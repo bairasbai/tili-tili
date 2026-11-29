@@ -92,11 +92,12 @@ fence. В production этот флаг запрещён; требования §
 ls -la "$BACKUP_DIR"
 
 # 2. Развернуть выбранную копию в новую базу на отдельном стенде.
-#    DATABASE_URL — источник для свежей копии. ADMIN_URL — служебная
-#    база на стенде восстановления и роль с правом CREATE DATABASE.
+#    DATABASE_URL задаёт имя исходной базы для проверки границы.
+#    Без DUMP по этому адресу снимается свежая копия.
+#    ADMIN_URL — служебная база и роль с правом CREATE DATABASE.
 #    Укажите свободное имя DRILL_DB. При занятом имени скрипт остановится.
 #    Перед восстановлением он сверит фактическое имя подключения.
-#    Без DUMP он снимет свежую копию для плановой репетиции.
+DATABASE_URL=postgres://source-host:5432/tili \
 DUMP="$BACKUP_DIR/tili-<время>.dump" DRILL_DB=tili_restore \
   ADMIN_URL=postgres://postgres:…@restore-host:5432/postgres sh scripts/restore-drill.sh
 
