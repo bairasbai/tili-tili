@@ -36,7 +36,11 @@
 задавайте в окружении команды Compose.
 Для первого запуска профиля `localdb` с пустым томом задайте там же
 непустой `POSTGRES_PASSWORD`. Его проверяет контейнер PostgreSQL
-при инициализации.
+при инициализации. Для этого профиля в `DATABASE_URL` используйте
+хост `db` и порт `5432` внутри сети Compose. База и пользователь должны
+соответствовать `POSTGRES_DB` и `POSTGRES_USER` (по умолчанию `tili`).
+Используйте пароль `POSTGRES_PASSWORD`, закодировав его специальные символы
+по правилам URL.
 
 | Шаг | Переменные | Без них |
 |---|---|---|
@@ -54,13 +58,14 @@ Redis включается вместе с составом и обязател�
 ограничителя запросов, фоновых задач (push, уборка архива и удалённых
 аккаунтов, дайджесты, напоминания о брони) и живого канала между процессами.
 
-Перед локальным запуском мигратора установите зависимости в `Тили-тили/backend`
-командой `corepack pnpm@10.34.5 install --frozen-lockfile --node-linker=hoisted`.
-
 ## 2. База: миграции
+
+Для PostgreSQL, доступной с хоста, установите зависимости и выполните
+миграции из `Тили-тили/backend`.
 
 ```bash
 cd Тили-тили/backend
+corepack pnpm@10.34.5 install --frozen-lockfile --node-linker=hoisted
 # Чистая установка в выделенной тестовой БД выбранной версии.
 corepack pnpm@10.34.5 run migrate:fresh
 # Обновление целевой БД после проверки резервной копии и репетиции.
@@ -70,6 +75,19 @@ corepack pnpm@10.34.5 run migrate up
 `migrate:fresh` проверяет чистую установку в схеме `tili_fresh` и удаляет эту
 схему после проверки. Подтверждённые версии и результаты перечислены в
 [репетициях T023](tasks/wedding-platform-master-plan/delivery.md#приёмка-миграций-после-309-и-311).
+
+Для профиля `localdb` запустите базу и выполните миграции внутри сети
+Compose, из каталога `deploy`.
+
+```bash
+docker compose -f docker-compose.prod.yml --profile localdb up -d --wait db &&
+docker compose -f docker-compose.prod.yml --profile localdb run --rm -T --build --no-deps migrate
+```
+
+Одноразовый контейнер `migrate` использует ту же настройку `DATABASE_URL`,
+что и `api`. Compose ждёт готовности PostgreSQL принимать TCP-подключения.
+Порт PostgreSQL остаётся внутри сети Compose.
+
 Если обновление возвращает ненулевой код, остановите выкладку. Для отката
 с данными используйте проверенную процедуру [восстановления](RUNBOOK.md#4-нужно-восстановить-данные).
 
@@ -88,6 +106,9 @@ docker compose -f docker-compose.prod.yml up -d --build
 docker compose -f docker-compose.prod.yml ps                     # api — healthy (иначе см. логи)
 docker compose -f docker-compose.prod.yml logs api --tail=50
 ```
+
+При использовании `localdb` добавьте `--profile localdb` во все три команды
+после успешного завершения миграций из §2.
 
 `api` считается живым по `/health/ready` — 503, пока база или Redis
 недоступны, и `web` не поднимается раньше него.
@@ -123,6 +144,9 @@ docker compose -f docker-compose.prod.yml logs api --tail=50
 cd Тили-тили/backend && corepack pnpm@10.34.5 run migrate up && cd ../../deploy
 docker compose -f docker-compose.prod.yml up -d --build
 ```
+
+Для `localdb` выполните команды профиля из §2. После успешной миграции
+запустите `docker compose -f docker-compose.prod.yml --profile localdb up -d --build`.
 
 Миграции — до пересборки `api`: новый код ждёт новую схему, а не наоборот
 (все миграции пишутся совместимыми с предыдущей версией кода на время выката).

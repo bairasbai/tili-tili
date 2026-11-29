@@ -10,6 +10,7 @@
 # Запуск из папки deploy/:
 #   docker compose -f docker-compose.prod.yml up -d --build
 # Для локальной базы задайте POSTGRES_PASSWORD в окружении Compose.
+# Сначала запустите db и примените миграции по DEPLOY.md.
 #   docker compose -f docker-compose.prod.yml --profile localdb up -d --build
 #
 # Секреты api в ../Тили-тили/backend/.env. Пароль профиля localdb
@@ -36,7 +37,7 @@ services:
   api:
     build:
       context: ../Тили-тили/backend
-    env_file:
+    env_file: &backend_env
       - path: ../Тили-тили/backend/.env
         required: true
     environment:
@@ -88,11 +89,18 @@ services:
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tili} -d ${POSTGRES_DB:-tili}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s
       timeout: 3s
       retries: 10
     restart: unless-stopped
+
+  migrate:
+    profiles: ["migration"]
+    build:
+      context: ../Тили-тили/backend
+      target: migration
+    env_file: *backend_env
 
 volumes:
   redis-data:

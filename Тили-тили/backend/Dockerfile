@@ -23,6 +23,11 @@ COPY tsconfig.json ./
 COPY src ./src
 RUN pnpm run build
 
+FROM build AS migration
+COPY migrations ./migrations
+USER node
+CMD ["./node_modules/.bin/node-pg-migrate", "-m", "migrations", "up"]
+
 FROM base AS runtime
 ENV NODE_ENV=production
 COPY package.json pnpm-lock.yaml ./
