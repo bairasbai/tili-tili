@@ -1,4 +1,6 @@
 .github/scripts/install-ci-chromium.sh text eol=lf
+Тили-тили/backend/scripts/backup.sh text eol=lf
+Тили-тили/backend/scripts/restore-drill.sh text eol=lf
 Тили-тили/app/src/lib/api/schema.ts text eol=lf
 Тили-тили/backend/src/contract/*.generated.ts text eol=lf
 Тили-тили/backend/migrations/1757000000000_bootstrap.cjs text eol=crlf

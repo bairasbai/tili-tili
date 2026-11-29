@@ -12,6 +12,7 @@
 #   3. проверить адрес новой базы и развернуть в неё копию,
 #   4. убедиться, что схема на месте и данные читаются.
 #
+#   DATABASE_URL=postgres://source-host:5432/tili \
 #   DUMP="$BACKUP_DIR/tili-<время>.dump" DRILL_DB=tili_restore \
 #   ADMIN_URL=postgres://postgres:…@host:5432/postgres sh scripts/restore-drill.sh
 set -eu
