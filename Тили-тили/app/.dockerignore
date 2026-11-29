@@ -8,3 +8,6 @@ coverage
 .dockerignore
 README.md
 info.md
+# Тесты типизируются в CI вместе с исходниками бэкенда.
+src/**/*.test.ts
+src/**/*.test.tsx
