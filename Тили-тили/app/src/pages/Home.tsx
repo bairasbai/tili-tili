@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { compareAsc } from 'date-fns'
 import { Bell, Sparkles, CalendarDays, Mail, BarChart3, Map, Lightbulb } from 'lucide-react'
@@ -8,6 +8,7 @@ import { getBudget, getGuests, getTasks, getTips, getWedding, setHomeTipDecision
 import { getNotifications } from '@/lib/api/notifications'
 import { AiTip, Bar, SectionHead, Tile } from '@/components/chrome'
 import { PrebookedSlotCard } from '@/components/PrebookedSlot'
+import { FirstVisitGuide } from '@/components/FirstVisitGuide'
 import { listMyWeddings } from '@/lib/api/wedding'
 import { useStore } from '@/lib/store'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
@@ -49,6 +50,7 @@ function NotificationBell() {
 
 export default function Home() {
   const nav = useNavigate()
+  const quickActions = useRef<HTMLElement>(null)
   const { slots, slotsState, weddingDate, weddingId, weddingsState } = useStore()
   /* «Сейчас» снимается один раз за монтирование: время в теле компонента
    * запрещено (R-04), а отсчёт до свадьбы не обязан тикать посекундно —
@@ -82,7 +84,7 @@ export default function Home() {
    * правильнее из них не то, которое красивее.
    */
   const bq = useApi(() => weddingId && isCouple === true ? getBudget(weddingId) : Promise.resolve(null), [weddingId, isCouple])
-  const gq = useApi(() => weddingId ? getGuests(weddingId) : Promise.resolve([]), [weddingId])
+  const gq = useApi(() => weddingId ? getGuests(weddingId, captureTips()) : Promise.resolve([]), [weddingId, captureTips])
   const prebookedKey = slots.filter(s => s.state === 'prebooked').map(s => s.id).join(',')
   const tq = useApi(() => weddingId ? getTasks(weddingId) : Promise.resolve([]), [weddingId, prebookedKey])
   const wq = useApi(() => weddingId ? getWedding(weddingId) : Promise.resolve(null), [weddingId])
@@ -329,8 +331,13 @@ export default function Home() {
         </div>
       </div>}
 
+      {isCouple === true && ready(gq) && !gq.refreshing && gq.data?.length === 0 && (
+        <FirstVisitGuide focusAfterDismiss={() => quickActions.current?.focus()} />
+      )}
+
       {/* Быстрые действия */}
-      <div className="px-5 mt-4 grid grid-cols-3 md:grid-cols-6 gap-2.5 fade-up" style={{ animationDelay: '.18s' }}>
+      <section ref={quickActions} tabIndex={-1} aria-label={tr('Быстрые действия')}
+        className="px-5 mt-4 grid grid-cols-3 md:grid-cols-6 gap-2.5 fade-up" style={{ animationDelay: '.18s' }}>
         {([
           { Ico: Sparkles, tile: 'bg-[var(--rose-soft)]', l: tr('Спросить'), to: '/assistant' },
           { Ico: CalendarDays, tile: 'bg-[var(--honey)]', l: tr('Тайминг'), to: '/wedding/timeline' },
@@ -344,7 +351,7 @@ export default function Home() {
             <span className="text-[9.5px] font-semibold text-[var(--ink2)]">{l}</span>
           </button>
         ))}
-      </div>
+      </section>
 
       {/* Ближайшие дедлайны */}
       {weddingId && <div className="px-5 fade-up" style={{ animationDelay: '.22s' }}>
