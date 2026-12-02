@@ -37,6 +37,8 @@ import { OfferAvailabilityObservation } from '@/components/OfferComparisonTerms'
 import { OFFER_COMPARISON_FIELDS } from '@/lib/offerComparisonTerms'
 import { readSeating } from '@/lib/useSeating'
 import { slotEventContext, type ProgramEventMaterial } from '@/lib/slotEventContext'
+import { DayXContactDownload } from '@/components/DayXContactDownload'
+import { dayXContacts, isDayXContactRole, isDayXTeamSlot } from '@/lib/dayXContacts'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
 
 const PLAN_B_SCENARIOS = new Map([
@@ -684,7 +686,7 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
   const next = offlineMode ? undefined : clock.next
 
   const liveTeam = useMemo(() => (crewRead.data?.snapshot ?? [])
-    .filter(s => s.deal && ['booked', 'paid_deposit', 'done'].includes(s.deal.state ?? ''))
+    .filter(isDayXTeamSlot)
     .map(s => ({ id: s.id ?? '', label: s.label ?? '', vendor: s.deal?.vendor?.name ?? s.deal?.externalName ?? undefined,
       vendorId: s.deal?.vendor?.id, phone: s.deal?.externalPhone ?? undefined })), [crewRead.data])
   const team = offlineMode ? offline?.team ?? [] : checkingAccess || accessDenied ? [] : liveTeam
@@ -866,6 +868,9 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
             ))}
           </div>
           {chatErrAt('crew')}
+          {!offlineMode && !checkingAccess && !cacheDenied && revalidated && weddingId && scope && isDayXContactRole(role)
+            && dayXContacts(crewRead.data?.snapshot ?? []).length > 0 &&
+            <DayXContactDownload weddingId={weddingId} actorId={scope.userId} role={role} />}
         </div>
 
         {!offlineMode && !checkingAccess && !cacheDenied && !accessDenied && weddingId && pb.data?.canActivate === true &&
