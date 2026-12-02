@@ -16,6 +16,7 @@ import { getWedding } from '@/lib/api/weddingData'
 import { applyReferralCode, getMe, getReferral, signOutEverywhere } from '@/lib/api/auth'
 import { DatePicker } from '@/components/DatePicker'
 import { WeddingDateChange } from '@/components/WeddingDateChange'
+import { OrganizerSeasonBoard } from '@/components/OrganizerSeasonBoard'
 import { formatWeddingDate } from '@/lib/weddingDate'
 
 /* «Мы» — профиль пары */
@@ -133,6 +134,8 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
             {t('+ Пригласить в команду (партнёр, помощники, подрядчики)')}
           </button>
         </div>
+
+        <OrganizerSeasonBoard assertOrigin={assertOrigin} />
 
         {/* Код выдаёт сервер. Здесь стояло «ТИЛИ-АЛИНА · приглашено: 2» —
             код выдуманной пары, который кнопка «Копировать» клала человеку в
