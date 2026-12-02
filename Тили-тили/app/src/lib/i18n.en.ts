@@ -303,6 +303,7 @@ export const EN: Record<string, string> = {
   '8 фев': 'Feb 8',
   'Hold 72 ч': 'Hold 72 h',
   'PDF для печати А3': 'PDF for A3 printing',
+  'Карточки гостей и столов · PDF': 'Guest and table cards · PDF',
   'Push: дедлайны задач': 'Push: task deadlines',
   'Push: сделки и оплаты': 'Push: deals and payments',
   'Push: сообщения': 'Push: messages',
