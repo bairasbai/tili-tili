@@ -167,6 +167,26 @@ describe.skipIf(!live)('этап 5: гости, RSVP, рассадка, логи
     expect((await app.inject({ method: 'GET', url: `/invite/${firstCode}` })).statusCode).toBe(410)
   })
 
+  it('показывает новую действующую ссылку после открытия прежней и скрывает просроченный код', async () => {
+    const w = await newWedding()
+    const guest = await newGuest(w)
+    const guestList = `/weddings/${w.weddingId}/guests`
+    const read = async () => {
+      const reply = await app.inject({ url: guestList, headers: auth(w.token) })
+      expect(reply.statusCode).toBe(200)
+      return reply.json<{ id: string; inviteUrl: string | null; inviteUrlUsed: boolean }[]>().find(row => row.id === guest.guestId)
+    }
+    expect(await read()).toMatchObject({ inviteUrl: null, inviteUrlUsed: true })
+    const issued = await app.inject({ method: 'POST', url: `${guestList}/${guest.guestId}/invite-link`, headers: auth(w.token) })
+    expect(issued.statusCode).toBe(200)
+    const url = issued.json<{ url: string }>().url
+    expect(url).not.toContain(guest.code)
+    expect(await read()).toMatchObject({ inviteUrl: url, inviteUrlUsed: true })
+    await app.db!.query(`update guest_invite_codes set issued_at=now()-interval '2 hours', expires_at=now()-interval '1 hour'
+      where code=$1`, [url.split('/').pop()])
+    expect(await read()).toMatchObject({ inviteUrl: null, inviteUrlUsed: true })
+  })
+
   it('гость отвечает на приглашение без аккаунта', async () => {
     const w = await newWedding()
     const guest = await newGuest(w, 'Ольга', true)
