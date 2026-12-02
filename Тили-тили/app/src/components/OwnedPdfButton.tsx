@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Download } from 'lucide-react'
 import { t } from '@/lib/i18n'
-import type { PdfPageSize } from '@/lib/localPdf'
+import type { PdfPageSize, PdfText } from '@/lib/localPdf'
 import type { PlaceCard } from '@/lib/placeCardsPdf'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
 type PdfDocument = { filename: string } & (
-  { title: string; body: string; pageSize?: PdfPageSize } | { cards: readonly PlaceCard[] }
+  { title: string; body: PdfText; pageSize?: PdfPageSize } | { cards: readonly PlaceCard[] }
 )
 
 /** Export the current displayed snapshot, fenced through every asynchronous step. */

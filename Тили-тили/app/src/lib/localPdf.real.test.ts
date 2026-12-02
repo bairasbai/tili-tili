@@ -4,10 +4,23 @@ import { resolve } from 'node:path'
 import { expect, it } from 'vitest'
 import { createTextPdf } from './localPdf'
 import { createPlaceCardsPdf } from './placeCardsPdf'
+import { banquetPdfSections, buildBanquetSummary } from './banquetSummary'
 import { seatingPdfBody } from './seatingPdf'
 import { setI18nLang, t } from './i18n'
 import type { SeatingRead } from './useSeating'
 import { contractPdfBody, guestListPdfBody, programPdfBody } from './documentPdf'
+
+it('generates one banquet PDF for dietary notes longer than the single-section limit', async () => {
+  setI18nLang('ru')
+  const font = new Uint8Array(readFileSync(resolve('public/fonts/pdf/ProjectSans.ttf')))
+  const guests = Array.from({ length: 300 }, (_, index) => ({
+    name: `Гость ${index + 1}`.padEnd(120, 'и'), status: 'yes' as const, dietNote: `Без арахиса ${index + 1} `.padEnd(300, 'а'),
+  }))
+  const sections = banquetPdfSections(buildBanquetSummary(guests, []))
+  expect(sections.join('\n').length).toBeGreaterThan(100_000)
+  const bytes = await createTextPdf('Сводка для ресторана', sections, font)
+  expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe('%PDF')
+}, 30_000)
 
 it.each(['ru', 'en'] as const)('generates actual contract, program and guest PDFs in %s without HTML sinks', async language => {
   setI18nLang(language)
