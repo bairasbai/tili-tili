@@ -1713,6 +1713,8 @@ Object.assign(EN, {
   'и': 'and',
   'политику конфиденциальности': 'privacy policy',
   'Черновик.': 'Draft.',
+  'Реквизиты оператора для согласования': 'Data controller details for review',
+  'Адрес для запросов по данным': 'Email for data requests',
   'Текст не проверен юристом и не является публичной офертой. До запуска подлежит замене.': 'This text has not been reviewed by a lawyer and is not a binding offer. It must be replaced before launch.',
   'Оферта': 'Terms of service',
   'Условия использования сервиса': 'How the service works',
