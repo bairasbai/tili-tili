@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { Download } from 'lucide-react'
 import { t } from '@/lib/i18n'
 import type { PdfPageSize } from '@/lib/localPdf'
+import type { PlaceCard } from '@/lib/placeCardsPdf'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
-type PdfDocument = { title: string; body: string; filename: string; pageSize?: PdfPageSize }
+type PdfDocument = { filename: string } & (
+  { title: string; body: string; pageSize?: PdfPageSize } | { cards: readonly PlaceCard[] }
+)
 
 /** Export the current displayed snapshot, fenced through every asynchronous step. */
 export function OwnedPdfButton({ weddingId, snapshot, disabled = false, label, createDocument, verifyAccess, canExport, className }: {
@@ -38,9 +41,10 @@ export function OwnedPdfButton({ weddingId, snapshot, disabled = false, label, c
       await verifyAccess()
       if (!isCurrent()) return
       const document = createDocument()
-      const { downloadTextPdf } = await import('@/lib/localPdf')
+      const pdf = await import('@/lib/localPdf')
       if (!isCurrent()) return
-      await downloadTextPdf({ ...document, isCurrent, beforeDownload: verifyAccess })
+      if ('cards' in document) await pdf.downloadPlaceCardsPdf({ ...document, isCurrent, beforeDownload: verifyAccess })
+      else await pdf.downloadTextPdf({ ...document, isCurrent, beforeDownload: verifyAccess })
     } catch {
       if (isCurrent()) setError(true)
     } finally {

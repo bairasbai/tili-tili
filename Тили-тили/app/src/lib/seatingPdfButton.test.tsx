@@ -1,12 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SeatingPdfButton } from '@/components/SeatingPdfButton'
-import { seatingPdfBody } from './seatingPdf'
+import { seatingPdfBody, seatingPlaceCards } from './seatingPdf'
 import type { SeatingRead } from './useSeating'
+import type { PlaceCard } from './placeCardsPdf'
 import { setI18nLang } from './i18n'
 
 const state = vi.hoisted(() => ({ generation: 1, token: 'A', calls: [] as Array<{ isCurrent: () => boolean; body: string }>, downloads: 0,
-  finish: null as (() => void) | null, fail: false }))
+  cardCalls: [] as Array<{ isCurrent: () => boolean; cards: readonly PlaceCard[] }>, finish: null as (() => void) | null, fail: false }))
 vi.mock('./api/client', () => ({ accessTokenForWs: () => state.token }))
 vi.mock('./api/weddingData', () => ({ getGuests: async () => [] }))
 vi.mock('./useLegacyActionScope', () => ({
@@ -23,6 +24,12 @@ vi.mock('./localPdf', () => ({ downloadTextPdf: async (options: { isCurrent: () 
   await new Promise<void>(resolve => { state.finish = resolve })
   if (options.isCurrent()) { state.downloads++; return true }
   return false
+}, downloadPlaceCardsPdf: async (options: { isCurrent: () => boolean; cards: readonly PlaceCard[] }) => {
+  state.cardCalls.push(options)
+  await new Promise<void>(resolve => { state.finish = resolve })
+  if (!options.isCurrent()) return false
+  state.downloads++
+  return true
 } }))
 
 const data = () => ({ generation: 1, guests: [
@@ -31,7 +38,7 @@ const data = () => ({ generation: 1, guests: [
   { id: 'g3', name: 'Отказался', status: 'no', tableId: 't1' },
 ], tables: [{ id: 't1', name: 'Семья', capacity: 8 }] } as unknown as SeatingRead)
 
-beforeEach(() => { state.generation = 1; state.token = 'A'; state.calls = []; state.downloads = 0; state.finish = null; state.fail = false; setI18nLang('ru') })
+beforeEach(() => { state.generation = 1; state.token = 'A'; state.calls = []; state.cardCalls = []; state.downloads = 0; state.finish = null; state.fail = false; setI18nLang('ru') })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('local seating PDF', () => {
@@ -98,5 +105,35 @@ describe('local seating PDF', () => {
     await waitFor(() => expect(state.calls).toHaveLength(2))
     state.finish?.()
     await waitFor(() => expect(state.downloads).toBe(1))
+  })
+})
+
+describe('place cards PDF', () => {
+  it('exports names of assigned guests and signs for all tables', () => {
+    const value = data()
+    value.tables.push({ ...value.tables[0], id: 'empty', name: '' })
+    value.guests.push({ ...value.guests[0], id: 'unnamed', name: undefined })
+    value.guests.push({ ...value.guests[0], id: 'placeholder', name: 'Спутник', isPlaceholder: true })
+    expect(seatingPlaceCards(value)).toEqual([
+      { title: 'Әлиә <script>alert(1)</script>', subtitle: 'Семья' },
+      { title: 'Семья' },
+      { title: 'Стол 2' },
+    ])
+  })
+
+  it('disables an export with no tables', () => {
+    render(<SeatingPdfButton placeCards weddingId="w1" data={{ ...data(), tables: [] }} disabled={false} />)
+    expect((screen.getByRole('button', { name: 'Карточки гостей и столов · PDF' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it.each([false, true])('handles access changes during card generation (revoked = %s)', async (revoked) => {
+    render(<SeatingPdfButton placeCards weddingId="w1" data={data()} disabled={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Карточки гостей и столов · PDF' }))
+    await waitFor(() => expect(state.cardCalls).toHaveLength(1))
+    expect(state.cardCalls[0].cards).toEqual(seatingPlaceCards(data()))
+    if (revoked) state.generation++
+    state.finish?.()
+    await waitFor(() => expect((screen.getByRole('button') as HTMLButtonElement).disabled).toBe(false))
+    expect(state.downloads).toBe(revoked ? 0 : 1)
   })
 })

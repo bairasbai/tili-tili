@@ -1061,6 +1061,7 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
             гостей, и плашка «подрядчик получает обновление и подтверждает»:
             рассадка никому не рассылается. */}
         <SeatingPdfButton weddingId={weddingId} data={q.data} disabled={busy || editId !== null || selected !== null || !ready(q)} />
+        <SeatingPdfButton placeCards weddingId={weddingId} data={q.data} disabled={busy || editId !== null || selected !== null || !ready(q)} />
       </div>
     </div>
   )

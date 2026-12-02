@@ -1,5 +1,6 @@
 import type { Template } from '@pdfme/common';
 import { appRoot } from './i18n';
+import type { PlaceCard } from './placeCardsPdf';
 
 export type PdfPageSize = 'A4' | 'A3';
 
@@ -31,15 +32,15 @@ async function localFont(): Promise<Uint8Array> {
   return fontPromise;
 }
 
+type PdfDownload = { filename: string; isCurrent: () => boolean; beforeDownload?: () => Promise<unknown> };
+
 /** A late result is discarded after logout, navigation, refresh or a newer operation. */
-export async function downloadTextPdf(options: {
-  title: string; body: string; filename: string; pageSize?: PdfPageSize; isCurrent: () => boolean; beforeDownload?: () => Promise<unknown>;
-}): Promise<boolean> {
+async function downloadPdf(options: PdfDownload, render: (font: Uint8Array) => Promise<Uint8Array | null>): Promise<boolean> {
   if (!options.isCurrent()) return false;
   const font = await localFont();
   if (!options.isCurrent()) return false;
-  const bytes = await createTextPdf(options.title, options.body, font, options.pageSize);
-  if (!options.isCurrent()) return false;
+  const bytes = await render(font);
+  if (!bytes || !options.isCurrent()) return false;
   await options.beforeDownload?.();
   if (!options.isCurrent()) return false;
   const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }));
@@ -57,4 +58,16 @@ export async function downloadTextPdf(options: {
     // Safari needs the URL to survive the click's download dispatch.
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+}
+
+export function downloadTextPdf(options: PdfDownload & { title: string; body: string; pageSize?: PdfPageSize }): Promise<boolean> {
+  return downloadPdf(options, font => createTextPdf(options.title, options.body, font, options.pageSize));
+}
+
+export function downloadPlaceCardsPdf(options: PdfDownload & { cards: readonly PlaceCard[] }): Promise<boolean> {
+  return downloadPdf(options, async font => {
+    const { createPlaceCardsPdf } = await import('./placeCardsPdf');
+    if (!options.isCurrent()) return null;
+    return createPlaceCardsPdf(options.cards, font);
+  });
 }

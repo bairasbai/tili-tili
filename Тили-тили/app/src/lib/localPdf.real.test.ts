@@ -3,6 +3,7 @@ import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, it } from 'vitest'
 import { createTextPdf } from './localPdf'
+import { createPlaceCardsPdf } from './placeCardsPdf'
 import { seatingPdfBody } from './seatingPdf'
 import { setI18nLang, t } from './i18n'
 import type { SeatingRead } from './useSeating'
@@ -24,6 +25,13 @@ it.each(['ru', 'en'] as const)('generates actual contract, program and guest PDF
     const evidence = process.env.LOCAL_PDF_EVIDENCE_DIR
     if (evidence) { mkdirSync(evidence, { recursive: true }); writeFileSync(resolve(evidence, `${document.name}-${language}.pdf`), bytes) }
   }
+}, 30_000)
+
+it('generates place cards and a table sign with the project font', async () => {
+  const font = new Uint8Array(readFileSync(resolve('public/fonts/pdf/ProjectSans.ttf')))
+  const cards = Array.from({ length: 8 }, (_, i) => ({ title: `${i + 1}. Әлиә Ғәлиева`, subtitle: 'Семья' }))
+  const bytes = await createPlaceCardsPdf([...cards, { title: 'Семья' }], font)
+  expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe('%PDF')
 }, 30_000)
 
 it.each(['ru', 'en'] as const)('generates an actual multi-page A3 seating PDF in %s', async language => {
