@@ -5,6 +5,7 @@ import { Bar, Tile, TopBar } from '@/components/chrome'
 import { AsyncState, CabinetDenied, num, ready } from '@/components/AsyncState'
 import { CityPicker } from '@/components/CityPicker'
 import { VendorResources } from '@/components/VendorResources'
+import { VendorCalendarFeed } from '@/components/VendorCalendarFeed'
 import { PortfolioPhotos } from '@/components/PortfolioPhotos'
 import { ApiError, beginLocalSessionAction, onSessionChanged } from '@/lib/api/client'
 import { explainError, useApi } from '@/lib/api/useApi'
@@ -475,6 +476,7 @@ function VendorCalendar({ month, online, calendar, canConfirm, changeMonth }: {
             <p className="text-[10px] text-[var(--soft2)] mt-2">{t('Календарь проверен')} <time dateTime={snapshot.checkedAt}>{formatCalendarTime(snapshot.checkedAt)}</time></p>
             <button type="button" className="press rounded-lg mt-2 px-3 py-2 bg-[var(--bg)] text-xs font-semibold disabled:opacity-50"
               disabled={exporting || saving || calendar.refreshing} onClick={() => void download()}>{t('Скачать занятость в ICS')}</button>
+            <VendorCalendarFeed disabled={saving || calendar.refreshing} />
             {canConfirm && confirmableDates.length > 0 && <form className="mt-3" onSubmit={e => {
               e.preventDefault()
               if (dateToConfirm) void write(() => confirmVendorFreeDates([dateToConfirm]))
