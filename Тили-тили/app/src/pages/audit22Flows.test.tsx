@@ -70,10 +70,12 @@ afterEach(async () => {
 
 describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
   it('FE04 Home counts each named family row once, including independent yes/pending answers', async () => {
+    localStorage.setItem('tt_wedding_id', JSON.stringify(W))
     people = [{ id: 'g1', partyId: 'p', partyPosition: 1, partySize: 2, name: 'Анна', status: 'yes', plusOne: true },
       { id: 'g2', partyId: 'p', partyPosition: 2, partySize: 2, name: 'Борис', status: 'pending' }]
     mount(<Home />)
     await screen.findByText('1 подтвердили · 1 ждут ответа')
+    expect(screen.queryByRole('heading', { name: 'С чего начать подготовку' })).toBeNull()
   })
   it.each([program.date, null])('FE05 contract preview uses selected event date %s, including unknown date', async date => {
     store.slots = [{ id: 'slot', categoryId: 'photo', label: 'Фотограф', icon: '📷', tile: '', state: 'booked', dealId: DEAL,

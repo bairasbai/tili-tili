@@ -172,14 +172,17 @@ describe('обход ролей: главная помощника', () => {
     }
     const r = render(<MemoryRouter><StoreProvider><SwitchWedding /></StoreProvider></MemoryRouter>)
     await waitFor(() => expect(text(r)).toContain('PRIVATE_BUDGET_TIP'))
+    expect(await screen.findByRole('heading', { name: 'С чего начать подготовку' })).toBeTruthy()
     switching = true
     fireEvent.click(screen.getByRole('button', { name: 'Switch wedding' }))
     await waitFor(() => expect(calls.some(c => c.path === '/weddings/w2')).toBe(true))
     expect(text(r)).not.toContain('PRIVATE_BUDGET_TIP')
+    expect(screen.queryByRole('heading', { name: 'С чего начать подготовку' })).toBeNull()
     expect(calls.filter(c => /\/weddings\/w2\/(budget|tips)$/.test(c.path))).toHaveLength(0)
     expect((screen.getByRole('button', { name: /Бюджет/ }) as HTMLButtonElement).disabled).toBe(true)
     resolveMembership(new Response(JSON.stringify([{ ...WEDDING, id: 'w2', role: 'helper' }]), { headers: { 'Content-Type': 'application/json' } }))
     await waitFor(() => expect(text(r)).toContain('Бюджет ведёт пара — у вашей роли к нему доступа нет.'))
+    expect(screen.queryByRole('heading', { name: 'С чего начать подготовку' })).toBeNull()
     expect(calls.filter(c => /\/weddings\/w2\/(budget|tips)$/.test(c.path))).toHaveLength(0)
   })
 
@@ -187,6 +190,7 @@ describe('обход ролей: главная помощника', () => {
     serve(base({ '/weddings/w1/budget': withStatus(500, 'internal', 'Сервер упал') }))
     await open('/home', 'Бюджет не загрузился')
   })
+
 })
 
 describe('обход ролей: команда и бюджет', () => {
