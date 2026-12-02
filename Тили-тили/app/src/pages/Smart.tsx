@@ -17,6 +17,7 @@ import { TimelineShiftControl } from '@/components/TimelineShift'
 import { PlanBScenarioEditor } from '@/components/PlanBScenarioEditor'
 import { PlanBPreviewDetails, PlanBPushStatus } from '@/components/PlanBPreviewDetails'
 import { DayXCoordination } from '@/components/DayXCoordination'
+import { GoldenHourCalculator } from '@/components/GoldenHourCalculator'
 import { recallDay, rememberDay } from '@/lib/offlineDay'
 import { AUTH_CHANGED_EVENT, forgetOfflineDay, offlineGeneration, offlineScope, subscribeOfflineChanges, type OfflineScope } from '@/lib/offlineAccess'
 import { safeGet } from '@/lib/usePersist'
@@ -743,6 +744,7 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
 
   const deviceTime = (iso: string) => new Date(iso).toLocaleString(getI18nLang() === 'en' ? 'en-GB' : 'ru-RU')
   const eventContexts = offline ? offline.events : sameContextVersion ? contexts.data?.data ?? [] : []
+  const liveWedding = !offlineMode && !checkingAccess && !accessDenied && ready(w) && ready(q) ? w.data : null
   const contextMismatch = !offline && events.some(block => block.eventId) && !!q.data && !!contexts.data && !sameContextVersion
   const programClock = (block: (typeof events)[number]) => {
     const zone = programZone(block, eventContexts, offline ? offline.weddingTimeZone : w.data?.tz)
@@ -838,6 +840,10 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
             <p className="text-[11.5px] opacity-60">{t('Тайминг ещё не собран. Его можно собрать на экране «Тайминг дня».')}</p>
           )}
         </div>
+
+        {weddingId && <div className="mt-5">
+          <GoldenHourCalculator defaultDate={offline?.weddingDate ?? liveWedding?.date} defaultCity={liveWedding?.city?.name} />
+        </div>}
 
         {/* Раньше здесь стояли четыре подрядчика со статусами «на месте» и
             «едет · 20 мин» и телефоны +7 000 000-00-00. Ни статусов, ни
