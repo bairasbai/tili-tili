@@ -14,6 +14,8 @@ import { registerAuth } from './plugins/auth.js'
 import { authRoutes } from './routes/auth.js'
 import { recoverySetupRoutes } from './routes/recoverySetup.js'
 import { recoveryRequestRoutes } from './routes/recoveryRequest.js'
+import { recoveryRestoreRoutes } from './routes/recoveryRestore.js'
+import type { SmsSender } from './auth/sms.js'
 import { paymentScheduleRoutes } from './routes/paymentSchedule.js'
 import { budgetRoutes } from './routes/budget.js'
 import { weddingItemSetRoutes } from './routes/weddingItemSets.js'
@@ -89,6 +91,7 @@ export interface AppServices {
   servicePayments?: ServicePaymentProvider
   /** Injected only on the local test stand until live mail delivery is configured. */
   recoverySetupSecret?: string
+  recoverySms?: Pick<SmsSender, 'send'>
 }
 
 /**
@@ -391,9 +394,11 @@ export async function buildApp(
   // Редакция политики — до входа: галочку согласия человек видит раньше токенов.
   await app.register(legalRoutes)
   await app.register(authRoutes)
-  const recoverySecret = config.env === 'test' ? services.recoverySetupSecret : undefined
-  await app.register(recoverySetupRoutes, { secret: recoverySecret })
+  const recoverySms = config.env === 'test' ? services.recoverySms : undefined
+  const recoverySecret = recoverySms ? services.recoverySetupSecret : undefined
+  await app.register(recoverySetupRoutes, { secret: recoverySecret, sms: recoverySms })
   await app.register(recoveryRequestRoutes, { secret: recoverySecret })
+  await app.register(recoveryRestoreRoutes, { secret: recoverySecret, sms: recoverySms })
   await app.register(userRoutes)
   await app.register(servicePlanRoutes)
   await app.register(servicePlanBillingRoutes, { provider: servicePayments })

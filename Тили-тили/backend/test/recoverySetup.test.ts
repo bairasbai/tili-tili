@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { SmsDeliveryError } from '../src/auth/sms.js'
 import type { Config } from '../src/config.js'
-import { signAccessToken } from '../src/auth/tokens.js'
+import { createRefreshToken, signAccessToken } from '../src/auth/tokens.js'
 import { sendDueRecoveryMail, type RecoveryMessage } from '../src/jobs/recovery-mail.js'
 
 const DATABASE = process.env.TEST_DATABASE_URL
@@ -27,14 +27,15 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
   let deliveryFailure: SmsDeliveryError | undefined
 
   beforeAll(async () => {
-    app = await buildApp(settings, [], { recoverySetupSecret: SETUP_SECRET })
-    await app.ready()
-    vi.spyOn(app.sms, 'send').mockImplementation(async (phone, message) => {
+    const send = async (phone: string, message: string) => {
       if (deliveryFailure) throw deliveryFailure
       const code = message.match(/\b(?:[0-9]{6}|[0-9]{4})\b/)?.[0]
       if (!code) throw new Error('No code in synthetic SMS')
       deliveries.push({ phone, code })
-    })
+    }
+    app = await buildApp(settings, [], { recoverySetupSecret: SETUP_SECRET, recoverySms: { send } })
+    await app.ready()
+    vi.spyOn(app.sms, 'send').mockImplementation(send)
   })
   afterAll(async () => {
     vi.restoreAllMocks()
@@ -393,15 +394,174 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
       .toEqual([{ recipient: email, kind: 'recovery_disabled' }])
   })
 
-  it('leaves setup unavailable without an explicitly injected local secret', async () => {
+  const testPhone = () => `+79${randomInt(100_000_000, 1_000_000_000)}`
+  const publicPost = (url: string, payload: object) => app.inject({ method: 'POST', url, payload })
+  async function ageSms(phone: string) {
+    await app.db!.query("update otp_codes set created_at = statement_timestamp() - interval '70 seconds' where phone = $1", [phone])
+  }
+  async function issueOtp(phone: string) {
+    const result = await publicPost('/auth/otp', { phone })
+    expect(result.statusCode, result.body).toBe(200)
+    return deliveries.at(-1)!.code
+  }
+  async function deliverLinks(email: string, field: 'recoverySetup' | 'recovery') {
+    const proofs: { path: string; emailProof: string }[] = []
+    await sendDueRecoveryMail(app.db!, {
+      secret: SETUP_SECRET, publicWebOrigin: PUBLIC_ORIGIN, send: async (mail) => {
+        if (mail.to !== email || !mail.text.includes(PUBLIC_ORIGIN)) return
+        const link = new URL(mail.text.split(' ').at(-1)!)
+        const fragment = new URLSearchParams(link.hash.slice(1))
+        const id = fragment.get(field)
+        if (id) proofs.push({
+          path: field === 'recovery' ? `/auth/recovery/${id}` : `${SETUP_PATH}/${id}`,
+          emailProof: fragment.get('proof')!,
+        })
+      },
+    })
+    return proofs
+  }
+  async function requestRecovery(email: string, userId: string) {
+    const response = await app.inject({
+      method: 'POST', url: '/auth/recovery/request', payload: { email },
+      remoteAddress: `2001:db8:${userId.slice(0, 4)}:${userId.slice(4,8)}:3::1`,
+    })
+    expect(response.statusCode, response.body).toBe(202)
+    const [link] = await deliverLinks(email, 'recovery')
+    expect(link).toBeDefined()
+    return link!
+  }
+  async function savedBinding(userId: string) {
+    const email = `restore-${userId}@example.invalid`
+    const recoveryKey = createRefreshToken()
+    await app.db!.query(`insert into account_recovery_settings (user_id,verified_email,verified_at,recovery_key_hash)
+       values ($1,$2,statement_timestamp(),$3)`, [userId, email, sha256(recoveryKey)])
+    return { email, recoveryKey }
+  }
+
+  it('recovers the same account through all three factors and closes old sessions and codes', async () => {
+    const { userId, phone: original, headers } = await owner()
+    const email = `restore-ui-${userId}@example.invalid`
+    await app.db!.query('update users set name=$2 where id=$1', [userId, 'Синтетическая пара'])
+    const begin = await post(SETUP_PATH, headers, { email })
+    expect(begin.statusCode, begin.body).toBe(201)
+    const setup = `${SETUP_PATH}/${begin.json().attemptId}`
+    expect((await post(`${setup}/verify-phone`, headers, { code: deliveries.at(-1)!.code })).statusCode).toBe(204)
+    const [confirmation] = await deliverLinks(email, 'recoverySetup')
+    expect(confirmation?.path).toBe(setup)
+    const prepared = await post(`${setup}/prepare`, headers, { emailProof: confirmation!.emailProof })
+    expect(prepared.statusCode, prepared.body).toBe(200)
+    const { issueId, recoveryKey } = prepared.json()
+    expect((await post(`${setup}/activate`, headers, { issueId })).statusCode).toBe(204)
+
+    const previousRefresh = createRefreshToken()
+    await app.db!.query('insert into sessions (id,user_id,refresh_hash) values ($1,$2,$3)',
+      [randomUUID(), userId, sha256(previousRefresh)])
+    await ageSms(original)
+    const oldLogin = await issueOtp(original)
+    const phone = testPhone()
+    const earlierLogin = await issueOtp(phone)
+    await ageSms(phone)
+    const { path, emailProof } = await requestRecovery(email, userId)
+    const payload = { phone, emailProof, recoveryKey }
+    const delivered = await publicPost(`${path}/send-sms`, payload)
+    expect(delivered.statusCode, delivered.body).toBe(200)
+    expect(delivered.headers['cache-control']).toBe('no-store')
+    const code = deliveries.at(-1)!.code
+    expect((await publicPost('/auth/otp/verify', { phone, code })).statusCode).toBe(401)
+    expect((await publicPost(`${path}/verify-sms`, { ...payload, phone: testPhone(), code })).statusCode).toBe(401)
+    const replies = await Promise.all([
+      publicPost(`${path}/verify-sms`, { ...payload, code }),
+      publicPost(`${path}/verify-sms`, { ...payload, code }),
+    ])
+    expect(replies.map((r) => r.statusCode).sort()).toEqual([204, 401])
+    expect((await publicPost('/auth/otp/verify', { phone: original, code: oldLogin })).statusCode).toBe(401)
+    expect((await publicPost('/auth/otp/verify', { phone, code: earlierLogin })).statusCode).toBe(401)
+    expect((await app.inject({ method: 'GET', url: '/users/me', headers })).statusCode).toBe(401)
+    expect((await publicPost('/auth/refresh', { refreshToken: previousRefresh })).statusCode).toBe(401)
+    expect((await state(userId))?.recovery_key_hash).toBeNull()
+    expect((await state(userId))?.verified_email).toBe(email)
+    expect((await app.db!.query('select id from account_recovery_challenges where user_id=$1', [userId])).rowCount).toBe(0)
+    const events = await app.db!.query("select action,diff from audit_log where actor_id=$1 and action='auth.phone_recovered'", [userId])
+    expect(events.rows).toEqual([{ action: 'auth.phone_recovered', diff: null }])
+    const notices: RecoveryMessage[] = []
+    await sendDueRecoveryMail(app.db!, {
+      secret: SETUP_SECRET, publicWebOrigin: PUBLIC_ORIGIN, send: async (notice) => { notices.push(notice) },
+    })
+    expect(notices.filter((notice) => notice.to === email).map((notice) => notice.text))
+      .toEqual(['Номер для входа в ваш аккаунт изменился.'])
+
+    const cooldown = await publicPost('/auth/otp', { phone })
+    expect(cooldown.statusCode, cooldown.body).toBe(429)
+    expect(Number(cooldown.headers['retry-after'])).toBeGreaterThan(0)
+    await ageSms(phone)
+    const login = await publicPost('/auth/otp/verify', { phone, code: await issueOtp(phone) })
+    expect(login.statusCode, login.body).toBe(200)
+    expect(login.json().consentRequired).toBe(false)
+    const nextHeaders = { authorization: `Bearer ${login.json().accessToken}` }
+    expect((await publicPost('/auth/refresh', { refreshToken: previousRefresh })).statusCode).toBe(401)
+    const me = await app.inject({ method: 'GET', url: '/users/me', headers: nextHeaders })
+    expect(me.statusCode, me.body).toBe(200)
+    expect(me.json()).toMatchObject({ id: userId, phone, name: 'Синтетическая пара' })
+    const exported = await app.inject({ method: 'GET', url: '/users/me/export', headers: nextHeaders })
+    expect(exported.statusCode, exported.body).toBe(200)
+    expect(exported.body).not.toContain(recoveryKey)
+    expect(exported.body).not.toContain(emailProof)
+  })
+
+  it('keeps a valid email link but invalidates other recovery SMS for a reassigned number', async () => {
+    const first = await owner()
+    const second = await owner()
+    const occupier = await owner()
+    const firstBinding = await savedBinding(first.userId)
+    const secondBinding = await savedBinding(second.userId)
+    const phone = testPhone()
+    await app.db!.query('update users set deleted_at = now() where id = $1', [occupier.userId])
+    const a = await requestRecovery(firstBinding.email, first.userId)
+    const b = await requestRecovery(secondBinding.email, second.userId)
+    const credentialsA = { phone, emailProof: a.emailProof, recoveryKey: firstBinding.recoveryKey }
+    const credentialsB = { phone, emailProof: b.emailProof, recoveryKey: secondBinding.recoveryKey }
+    expect((await publicPost(`${a.path}/send-sms`, { ...credentialsA, phone: occupier.phone })).statusCode).toBe(409)
+    expect((await publicPost(`${b.path}/send-sms`, credentialsB)).statusCode).toBe(200)
+    const codeB = deliveries.at(-1)!.code
+    await ageSms(phone)
+    expect((await publicPost(`${a.path}/send-sms`, credentialsA)).statusCode).toBe(200)
+    const codeA = deliveries.at(-1)!.code
+    expect((await publicPost(`${a.path}/verify-sms`, { ...credentialsA, code: codeA })).statusCode).toBe(204)
+    expect((await publicPost(`${b.path}/verify-sms`, { ...credentialsB, code: codeB })).statusCode).toBe(401)
+    const other = await app.db!.query('select email_token_hash, sms_code_hash from account_recovery_challenges where user_id=$1', [second.userId])
+    expect(other.rows).toEqual([{ email_token_hash: sha256(b.emailProof), sms_code_hash: null }])
+  })
+
+  it('shares invalid recovery key attempts across links and keeps the number on rejection', async () => {
+    const { userId, phone: original } = await owner()
+    const binding = await savedBinding(userId)
+    const a = await requestRecovery(binding.email, userId)
+    const b = await requestRecovery(binding.email, userId)
+    const wrongKey = createRefreshToken()
+    const phone = testPhone()
+    for (const link of [a, b, a, b, a]) {
+      const wrong = await publicPost(`${link.path}/send-sms`, { phone, emailProof: link.emailProof, recoveryKey: wrongKey })
+      expect(wrong.statusCode, wrong.body).toBe(401)
+    }
+    const limited = await publicPost(`${b.path}/send-sms`, { phone, emailProof: b.emailProof, recoveryKey: binding.recoveryKey })
+    expect(limited.statusCode, limited.body).toBe(429)
+    expect((await app.db!.query('select phone from users where id=$1', [userId])).rows).toEqual([{ phone: original }])
+  })
+
+  it('leaves recovery unavailable without an explicitly injected private SMS adapter', async () => {
     const { userId, headers } = await owner()
-    const disabled = await buildApp(settings)
+    const disabled = await buildApp(settings, [], { recoverySetupSecret: SETUP_SECRET })
     try {
       const response = await disabled.inject({
         method: 'POST', url: SETUP_PATH, headers, payload: { email: `${userId}@example.invalid` },
       })
       expect(response.statusCode, response.body).toBe(503)
       expect(response.json().error.code).toBe('not_configured')
+      const restore = await disabled.inject({
+        method: 'POST', url: `/auth/recovery/${randomUUID()}/send-sms`,
+        payload: { phone: testPhone(), emailProof: '1'.repeat(64), recoveryKey: createRefreshToken() },
+      })
+      expect(restore.statusCode).toBe(503)
       expect(await state(userId)).toBeUndefined()
     } finally {
       await disabled.close()

@@ -4,7 +4,7 @@ import { reserveSmsCode } from '../auth/sms-budget.js'
 import { lockProfileMutation } from '../auth/profile-access.js'
 import { normalizeRecoveryEmail, RECOVERY_EMAIL_MAX_LENGTH } from '../auth/recovery-email.js'
 import { setupEmailProof, setupHash } from '../auth/recovery-proofs.js'
-import { SmsDeliveryError } from '../auth/sms.js'
+import { SmsDeliveryError, type SmsSender } from '../auth/sms.js'
 import { createRefreshToken, hashRefreshToken, safeEqual } from '../auth/tokens.js'
 import { AppError, TooManyRequests, conflict, unauthorized } from '../errors.js'
 import { UUID_ID, uuidv7 } from '../ids.js'
@@ -82,9 +82,12 @@ const attemptParams = {
   properties: { attemptId: UUID_ID },
 } as const
 
-export async function recoverySetupRoutes(app: FastifyInstance, options: { secret: string | undefined }) {
+export async function recoverySetupRoutes(app: FastifyInstance, options: {
+  secret: string | undefined
+  sms: Pick<SmsSender, 'send'> | undefined
+}) {
   function setupSecret(): string {
-    if (!options.secret || options.secret.length < 32) {
+    if (!options.secret || options.secret.length < 32 || !options.sms) {
       throw new AppError(503, 'not_configured', 'Настройка резервного доступа пока недоступна')
     }
     return options.secret
@@ -178,7 +181,7 @@ export async function recoverySetupRoutes(app: FastifyInstance, options: { secre
     })
 
     try {
-      await app.sms.send(phone, `Тили-тили: код настройки резервного входа ${code}. Никому его не сообщайте.`)
+      await options.sms!.send(phone, `Тили-тили: код настройки резервного входа ${code}. Никому его не сообщайте.`)
     } catch (error) {
       await db().tx(async (client) => {
         const canceled = await client.query(

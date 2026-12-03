@@ -27,6 +27,14 @@ const OTP_PHONE_LOCK = 4_210_002
 export async function lockOtpPhone(client: Queryable, phone: string): Promise<void> {
   await client.query('select pg_advisory_xact_lock($1::int, hashtext($2))', [OTP_PHONE_LOCK, phone])
 }
+
+export async function lockOtpPhonePair(client: Queryable, current: string, next: string): Promise<void> {
+  // All number changes order the actual lock keys, including hash collisions.
+  const { rows } = await client.query<{ key: number }>(
+    'select distinct hashtext(phone) as key from unnest($1::text[]) phone order by key', [[current, next]],
+  )
+  for (const { key } of rows) await client.query('select pg_advisory_xact_lock($1::int, $2::int)', [OTP_PHONE_LOCK, key])
+}
 /**
  * Второй лимит — на источник запроса: лимит на номер не мешает перебирать
  * номера, шлём по одному коду на тысячу чужих телефонов, платим мы.

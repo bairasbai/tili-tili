@@ -685,6 +685,128 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /auth/recovery/{attemptId}/send-sms:
+    post:
+      tags: [auth]
+      security: []
+      summary: Отправить SMS на новый номер после проверки ссылки и резервного кода
+      parameters:
+        - in: path
+          name: attemptId
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [emailProof, recoveryKey, phone]
+              properties:
+                emailProof: {type: string, pattern: '^[0-9a-f]{64}$'}
+                recoveryKey: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+                phone: {type: string, minLength: 1, maxLength: 32}
+      responses:
+        '200':
+          description: SMS отправлено
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [expiresIn, resendAfter]
+                properties:
+                  expiresIn: {type: integer}
+                  resendAfter: {type: integer}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Требуется другой номер (recovery_phone_unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          description: Ошибка операции восстановления (recovery_failed)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Отправка SMS не подтверждена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Резервное восстановление временно недоступно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /auth/recovery/{attemptId}/verify-sms:
+    post:
+      tags: [auth]
+      security: []
+      summary: Заменить номер существующего аккаунта после проверки трёх факторов
+      description: |
+        Погашает резервный код, подтверждения и прежние сессии. Для входа
+        в тот же аккаунт запросите обычный SMS-код уже на новый номер.
+      parameters:
+        - in: path
+          name: attemptId
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [emailProof, recoveryKey, phone, code]
+              properties:
+                emailProof: {type: string, pattern: '^[0-9a-f]{64}$'}
+                recoveryKey: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+                phone: {type: string, minLength: 1, maxLength: 32}
+                code: {type: string, pattern: '^[0-9]{6}$'}
+      responses:
+        '204':
+          description: Номер изменён, прежние сессии завершены
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Требуется другой номер (recovery_phone_unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          description: Ошибка операции восстановления (recovery_failed)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Резервное восстановление временно недоступно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /auth/refresh:
     post:
       tags:
