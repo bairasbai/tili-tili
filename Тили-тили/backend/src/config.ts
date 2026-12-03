@@ -38,6 +38,7 @@ export interface Config {
   host: string
   corsOrigins: string[]
   publicWebOrigin: string
+  vendorLinkPreviewEnabled: boolean
   databaseUrl: string | null
   redisUrl: string | null
   jwtAccessSecret: string | null
@@ -319,6 +320,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     host: envText(source.HOST) ?? '0.0.0.0',
     corsOrigins,
     publicWebOrigin: parsePublicWebOrigin(source.PUBLIC_WEB_ORIGIN, production),
+    vendorLinkPreviewEnabled: envText(source.VENDOR_LINK_PREVIEW_ENABLED) === 'true',
     // В production подключения обязательны: сервер без базы поднимется и будет
     // отдавать 200 на /health, притворяясь живым. Лучше не стартовать вовсе.
     databaseUrl: production ? required('DATABASE_URL', source.DATABASE_URL) : envText(source.DATABASE_URL),

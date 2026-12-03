@@ -1674,6 +1674,45 @@ paths:
                 $ref: '#/components/schemas/VendorDetail'
         '404':
           $ref: '#/components/responses/NotFound'
+  /catalog/vendors/{vendorId}/link-preview:
+    get:
+      tags: [catalog]
+      summary: HTML для предпросмотра ссылки на опубликованную анкету
+      description: Доступен при явном включении функции. Содержит только название и город опубликованной анкеты.
+      security: []
+      parameters:
+        - name: vendorId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Обложка для предпросмотра
+          content:
+            text/html:
+              schema: {type: string}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /catalog/vendors/{vendorId}/link-preview/image:
+    get:
+      tags: [catalog]
+      summary: PNG опубликованной анкеты для предпросмотра ссылки
+      security: []
+      parameters:
+        - name: vendorId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Карточка 1200 × 630 пикселей
+          content:
+            image/png:
+              schema: {type: string, format: binary}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /catalog/vendors/{vendorId}/availability:
     get:
       tags:
