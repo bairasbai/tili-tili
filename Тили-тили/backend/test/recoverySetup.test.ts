@@ -281,7 +281,7 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
     const db = app.db!
     const countIssued = () => db.query('select id from account_recovery_challenges where user_id=$1', [userId])
     const source = `2001:db8:${userId.slice(0, 4)}:${userId.slice(4, 8)}:4::1`
-    await db.tx(async (holder) => {
+    const queuedId = await db.tx(async (holder) => {
       await holder.query('select id from users where id=$1 for update', [userId])
       const response = await app.inject({
         method: 'POST', url: '/auth/recovery/request', remoteAddress: source, payload: { email },
@@ -290,10 +290,13 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
       expect(response.body).toBe('')
       expect((await countIssued()).rowCount).toBe(0)
       expect(await processRecoveryRequests(db, SETUP_SECRET)).toEqual({ issued: 0, deferred: 1, discarded: 0 })
-      const { rows: [queued] } = await db.query<{ sealed_email: Buffer }>('select sealed_email from account_recovery_requests')
+      const { rows: [queued] } = await db.query<{ id: string; sealed_email: Buffer }>(
+        'select id, sealed_email from account_recovery_requests',
+      )
       expect(queued?.sealed_email.includes(Buffer.from(email))).toBe(false)
+      return queued!.id
     })
-    await db.query('update account_recovery_requests set available_at = statement_timestamp()')
+    await db.query('update account_recovery_requests set available_at = statement_timestamp() where id=$1', [queuedId])
     expect(await processRecoveryRequests(db, SETUP_SECRET)).toEqual({ issued: 1, deferred: 0, discarded: 0 })
     expect((await countIssued()).rowCount).toBe(1)
     expect(await processRecoveryRequests(db, SETUP_SECRET)).toEqual({ issued: 0, deferred: 0, discarded: 0 })
@@ -309,14 +312,18 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
       method: 'POST', url: '/auth/recovery/request', remoteAddress: source, payload: { email },
     })
     expect((await request()).statusCode).toBe(202)
+    const { rows: [expired] } = await db.query<{ id: string }>('select id from account_recovery_requests')
     await db.query(`update account_recovery_requests
       set created_at=statement_timestamp()-interval '20 minutes',
           available_at=statement_timestamp()-interval '20 minutes',
-          expires_at=statement_timestamp()-interval '5 minutes'`)
+          expires_at=statement_timestamp()-interval '5 minutes' where id=$1`, [expired!.id])
     expect((await request()).statusCode).toBe(202)
+    const { rows: [damaged] } = await db.query<{ id: string }>(
+      'select id from account_recovery_requests where expires_at > statement_timestamp()',
+    )
     await db.query(`update account_recovery_requests
       set sealed_email=set_byte(sealed_email, 0, get_byte(sealed_email, 0) # 1)
-      where expires_at > statement_timestamp()`)
+      where id=$1`, [damaged!.id])
     await db.tx(async (changing) => {
       await changing.query('select id from users where id=$1 for update', [userId])
       await changing.query('update account_recovery_settings set binding_xid=pg_current_xact_id() where user_id=$1', [userId])
