@@ -40,6 +40,7 @@ import { OwnedPdfButton } from '@/components/OwnedPdfButton'
 import { SeatingPdfButton } from '@/components/SeatingPdfButton'
 import { contractPdfBody } from '@/lib/documentPdf'
 import { InvitationDesigner } from '@/components/InvitationDesigner'
+import { GuestInviteQr } from '@/components/GuestInviteQr'
 import { slotEventContext, slotEventPrecondition } from '@/lib/slotEventContext'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { legacyCommandAttempt, uncertainLegacyCommand, type LegacyCommandAttempt } from '@/lib/legacyCommandAttempt'
@@ -1105,10 +1106,10 @@ export function InviteEditor() {
   const saved = savedSnap === designSnap
   const [busyId, setBusyId] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  /* Ссылки, выданные в этом сеансе: сервер отдаёт их и в списке гостей
-     (`inviteUrl`), но список перечитывается после ответа, а копировать
-     хочется сразу. */
-  const [links, setLinks] = useState<Record<string, string>>({})
+  /* Локальная выдача нужна только до замены снимка, на котором её запустили. */
+  const [issuedLink, setIssuedLink] = useState<{
+    guestId: string; url: string; previous: Awaited<ReturnType<typeof getGuests>> | null
+  } | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
   /* Перевыпуск открытой ссылки — необратимое действие: первое нажатие
      только предупреждает, и предупреждение стоит у конкретного гостя. */
@@ -1157,7 +1158,7 @@ export function InviteEditor() {
    */
   const issueLink = (guestId: string) => void run(guestId, async () => {
     const res = await guestInviteLink(weddingId!, guestId)
-    if (res?.url) setLinks(m => ({ ...m, [guestId]: res.url! }))
+    if (res?.url) setIssuedLink({ guestId, url: res.url, previous: gq.data })
     setReissueFor(null)
     gq.reload()
   })
@@ -1277,10 +1278,10 @@ export function InviteEditor() {
         )}
 
         {/*
-          * Именные ссылки вместо «разослать».
+          * Именные ссылки и их QR.
           *
           * Здесь стояли счётчик «гостей в рассылке» с кнопками ±, нарисованный
-          * QR-квадрат, общая ссылка `tili-tili.ru/i/alina-timur` и кнопка
+          * общая ссылка `tili-tili.ru/i/alina-timur` и кнопка
           * «Разослать приглашения», которая меняла только надпись на экране.
           * Ничего не отправлялось, и ссылки такой не существовало.
           *
@@ -1295,6 +1296,7 @@ export function InviteEditor() {
           </p>
           {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)] mt-2">{err}</p>}
           <div className="mt-3 space-y-2">
+            {weddingId && <AsyncState q={gq} />}
             {!guestList.length && ready(gq) && (
               <p className="text-[12px] text-[var(--soft)] py-2">{t('Список гостей пуст — добавьте гостей, чтобы выдать ссылки')}</p>
             )}
@@ -1302,7 +1304,9 @@ export function InviteEditor() {
               const id = g.id ?? ''
               /* Выданная и ещё не открытая ссылка приходит в списке гостей —
                  её копируют, а не выпускают заново. */
-              const url = links[id] ?? g.inviteUrl ?? null
+              const nextUrl = gq.refreshing && issuedLink?.guestId === id && issuedLink.previous === gq.data
+                ? issuedLink.url : null
+              const url = nextUrl ?? g.inviteUrl ?? null
               const busyHere = busyId === id
               return (
                 <div key={g.id} className="flex items-center gap-2">
@@ -1312,9 +1316,13 @@ export function InviteEditor() {
                   {!iAmCouple ? (
                     g.inviteUrlUsed ? <span className="text-[10.5px] text-[var(--sage-deep)] font-semibold shrink-0">{t('Открыта ✓')}</span> : null
                   ) : url ? (
+                    <>
+                    {weddingId && id && g.inviteUrl && ready(gq) && !gq.refreshing && ready(mine) && !mine.refreshing &&
+                      <GuestInviteQr weddingId={weddingId} guestId={id} guestName={g.name} issuedUrl={g.inviteUrl} onRefresh={gq.reload} />}
                     <button onClick={() => copy(url)} className="press text-[11px] font-bold px-3 py-1.5 rounded-full bg-[var(--bg)] flex items-center gap-1.5">
                       {copied === url ? <><Check size={12} className="text-[var(--sage-deep)]" />{t('Скопировано')}</> : <><Copy size={12} />{t('Копировать')}</>}
                     </button>
+                    </>
                   ) : g.inviteUrlUsed ? (
                     reissueFor === id ? (
                       <button disabled={busyHere} onClick={() => issueLink(id)} className="press text-[10.5px] font-bold px-3 py-1.5 rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight disabled:opacity-50">
