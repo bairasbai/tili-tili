@@ -5,7 +5,7 @@ import { REFRESH_TTL_SECONDS } from '../auth/tokens.js'
 import { knownTimeZone } from '../notify/quiet.js'
 import { clientIp } from './auth.js'
 import type { Queryable } from '../plugins/db.js'
-import { lockProfileMutation } from '../auth/profile-access.js'
+import { lockAccountSession, lockProfileMutation } from '../auth/profile-access.js'
 import { assertSeatingToken } from '../wedding/access.js'
 import { financialAmendmentExport } from '../payments/amendments.js'
 import { eventMoveExport } from '../orders/event-moves.js'
@@ -161,7 +161,8 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       // Keep wedding locks first, then pin the account before its consent rows.
       // Resource access holds the account before checking session/consent;
       // consent-first withdrawal could otherwise deadlock with that reader.
-      await client.query('select id from users where id=$1 for update', [userId])
+      await lockAccountSession(client, request)
+      await assertSeatingToken(request)
       await client.query('update consents set withdrawn_at = now() where user_id = $1 and withdrawn_at is null', [
         userId,
       ])
@@ -319,7 +320,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
        * удаление подрядчика вообще не трогает свадьбу, где его бронируют.
        * Порядок «свадьбы → users» одинаков в обеих транзакциях — цикла
        * ожидания нет. */
-      await client.query('select 1 from users where id = $1 for update', [userId])
+      await lockAccountSession(client, request)
       const { rows: active } = await client.query<{ side: string; title: string }>(
         `select 'vendor' as side, w.title
            from deals d join vendors v on v.id = d.vendor_id join weddings w on w.id = d.wedding_id
@@ -335,6 +336,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
                              where m2.wedding_id = w.id and m2.user_id <> $1 and m2.role = 'couple' and u2.deleted_at is null)`,
         [userId],
       )
+      await assertSeatingToken(request)
       if (active.length > 0) {
         const names = active.map((r) => r.title).filter(Boolean).slice(0, 5).join(', ')
         throw new AppError(
@@ -378,10 +380,14 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
   app.delete('/users/me/sessions', { preHandler: app.requireAuth }, async (request, reply) => {
     // Текущая сессия остаётся: человек нажимает «выйти везде», чтобы выгнать
     // чужого, а не себя. Выгнать себя — это кнопка «выйти».
-    await db().query('update sessions set revoked_at = now() where user_id = $1 and id <> $2 and revoked_at is null', [
-      request.caller!.userId,
-      request.caller!.sessionId,
-    ])
+    await db().tx(async (client) => {
+      await lockAccountSession(client, request)
+      await assertSeatingToken(request)
+      await client.query(
+        'update sessions set revoked_at = statement_timestamp() where user_id = $1 and id <> $2 and revoked_at is null',
+        [request.caller!.userId, request.caller!.sessionId],
+      )
+    })
     return reply.code(204).send()
   })
 
@@ -407,10 +413,14 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       // Условие по user_id обязательно: без него по чужому идентификатору
       // сессии можно выкинуть постороннего человека. Уже погашенная — 404,
       // а не 204 с перезаписью `revoked_at`.
-      const res = await db().query(
-        'update sessions set revoked_at = now() where id = $1 and user_id = $2 and revoked_at is null',
-        [sessionId, request.caller!.userId],
-      )
+      const res = await db().tx(async (client) => {
+        await lockAccountSession(client, request)
+        await assertSeatingToken(request)
+        return client.query(
+          'update sessions set revoked_at = statement_timestamp() where id = $1 and user_id = $2 and revoked_at is null',
+          [sessionId, request.caller!.userId],
+        )
+      })
       if (res.rowCount === 0) throw notFound('Сессия не найдена')
       return reply.code(204).send()
     },

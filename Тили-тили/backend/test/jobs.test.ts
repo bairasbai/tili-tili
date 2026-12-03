@@ -295,6 +295,22 @@ describe.skipIf(!live)('фоновые задачи', () => {
     expect(await n('select count(*)::text as n from otp_codes where phone = $1', [freshPhone])).toBe(1)
   })
 
+  it('expires idle sessions after the account lock is released', async () => {
+    const { userId } = await newUser()
+    const db = app.db!
+    const read = async () => (await db.query<{ revoked_at: Date | null }>(
+      'select revoked_at from sessions where user_id = $1', [userId],
+    )).rows
+    await db.tx(async (client) => {
+      await client.query('select id from users where id = $1 for update', [userId])
+      await db.query("update sessions set last_used_at = now() - interval '31 days' where user_id = $1", [userId])
+      await cleanup(app)
+      expect(await read()).toEqual([{ revoked_at: null }])
+    })
+    await cleanup(app)
+    expect(await read()).toEqual([{ revoked_at: expect.any(Date) }])
+  })
+
   /* ── страховка на бронь ───────────────────────────────────────────── */
   it('просроченная бронь снимается, даже если в приложение никто не заходил', async () => {
     const user = await newUser()
