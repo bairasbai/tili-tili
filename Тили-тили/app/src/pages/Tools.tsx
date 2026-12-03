@@ -42,6 +42,7 @@ import { SeatingFloorPlan } from '@/components/SeatingFloorPlan'
 import { contractPdfBody } from '@/lib/documentPdf'
 import { InvitationDesigner } from '@/components/InvitationDesigner'
 import { GuestInviteQr } from '@/components/GuestInviteQr'
+import { WeddingMicrositeSettings } from '@/components/WeddingMicrositeSettings'
 import { slotEventContext, slotEventPrecondition } from '@/lib/slotEventContext'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { legacyCommandAttempt, uncertainLegacyCommand, type LegacyCommandAttempt } from '@/lib/legacyCommandAttempt'
@@ -1072,6 +1073,12 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
 
 /* Редактор приглашений: сценарий → текст → вопросы гостям → именные ссылки */
 export function InviteEditor() {
+  const { weddingId } = useStore()
+  const scope = useLegacySessionKey(JSON.stringify(['invitations', weddingId]))
+  return <InviteEditorContent key={scope} />
+}
+
+function InviteEditorContent() {
   const nav = useNavigate()
   const { weddingDate, weddingId } = useStore()
   /*
@@ -1173,6 +1180,7 @@ export function InviteEditor() {
     <div className="pb-28">
       <TopBar back title={t('Приглашения')} sub={t('10 сценариев · ссылка · RSVP')} />
       {weddingId && ready(wq) && roleKnown && <div className="px-5"><InvitationDesigner weddingId={weddingId} legacyText={inviteText} canEdit={iAmCouple} /></div>}
+      {weddingId && ready(wq) && wq.data && roleKnown && iAmCouple && <WeddingMicrositeSettings weddingId={weddingId} />}
       {/* Свадьба — свой запрос: название, город, текст, тема и дресс-код
           приходят из него. Пока он не ответил, редактора нет: редактировать
           умолчания вместо серверного текста и есть та ошибка, которую здесь

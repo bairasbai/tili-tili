@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
- * Источник: Тили-тили_API_openapi.yaml (версия 0.142.0).
- * Операций: 398. Путей: 319. */
+ * Источник: Тили-тили_API_openapi.yaml (версия 0.143.0).
+ * Операций: 402. Путей: 321. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -249,6 +249,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/vendors/{vendorId}/resources/{resourceId}/retire","url":"/vendors/:vendorId/resources/:resourceId/retire","operationId":"retireVendorResource","summary":"Отключить ресурс с сохранением истории","tag":"vendor"},
   {"method":"POST","openapi":"/vendors/{vendorId}/resources/{resourceId}/windows","url":"/vendors/:vendorId/resources/:resourceId/windows","operationId":"createResourceCapacityWindow","summary":"Заявить конечное окно мощности","tag":"vendor","servicePlanAccess":"vendor_month"},
   {"method":"PATCH","openapi":"/vendors/{vendorId}/resources/{resourceId}/windows/{windowId}","url":"/vendors/:vendorId/resources/:resourceId/windows/:windowId","operationId":"patchResourceCapacityWindow","summary":"Изменить мощность точной версии окна","tag":"vendor","servicePlanAccess":"vendor_month"},
+  {"method":"GET","openapi":"/w/{pageToken}","url":"/w/:pageToken","operationId":null,"summary":"Просмотреть сайт свадьбы по действующей ссылке","tag":"weddings"},
   {"method":"GET","openapi":"/weddings","url":"/weddings","operationId":null,"summary":"Мои свадьбы","tag":"weddings"},
   {"method":"POST","openapi":"/weddings","url":"/weddings","operationId":null,"summary":"Создать свадьбу (после квиза)","tag":"weddings"},
   {"method":"GET","openapi":"/weddings/{weddingId}","url":"/weddings/:weddingId","operationId":null,"summary":"Карточка свадьбы (данные для Home)","tag":"weddings"},
@@ -340,6 +341,9 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/weddings/{weddingId}/menu-poll","url":"/weddings/:weddingId/menu-poll","operationId":null,"summary":"Опрос гостей по горячему","tag":"catering"},
   {"method":"PUT","openapi":"/weddings/{weddingId}/menu-poll","url":"/weddings/:weddingId/menu-poll","operationId":null,"summary":"Изменить опрос","tag":"catering","servicePlanAccess":"wedding"},
   {"method":"POST","openapi":"/weddings/{weddingId}/menu-poll/remind","url":"/weddings/:weddingId/menu-poll/remind","operationId":null,"summary":"Напомнить не выбравшим блюдо","tag":"catering","servicePlanAccess":"wedding"},
+  {"method":"DELETE","openapi":"/weddings/{weddingId}/microsite","url":"/weddings/:weddingId/microsite","operationId":null,"summary":"Отозвать сайт свадьбы и очистить опубликованные поля","tag":"weddings"},
+  {"method":"GET","openapi":"/weddings/{weddingId}/microsite","url":"/weddings/:weddingId/microsite","operationId":null,"summary":"Текущая публикация сайта свадьбы","tag":"weddings"},
+  {"method":"PUT","openapi":"/weddings/{weddingId}/microsite","url":"/weddings/:weddingId/microsite","operationId":null,"summary":"Подтвердить и опубликовать сайт свадьбы","tag":"weddings"},
   {"method":"GET","openapi":"/weddings/{weddingId}/notes","url":"/weddings/:weddingId/notes","operationId":null,"summary":"Заметки и идеи свадьбы","tag":"wedding"},
   {"method":"POST","openapi":"/weddings/{weddingId}/notes","url":"/weddings/:weddingId/notes","operationId":null,"summary":"Добавить заметку","tag":"wedding","servicePlanAccess":"wedding"},
   {"method":"DELETE","openapi":"/weddings/{weddingId}/notes/{noteId}","url":"/weddings/:weddingId/notes/:noteId","operationId":null,"summary":"Удалить заметку","tag":"wedding","servicePlanAccess":"wedding"},

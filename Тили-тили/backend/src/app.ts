@@ -55,6 +55,7 @@ import { inspirationRoutes } from './routes/inspiration.js'
 import { inviteRoutes } from './routes/invites.js'
 import { vendorRoutes } from './routes/vendor.js'
 import { weddingRoutes } from './routes/weddings.js'
+import { weddingMicrositeRoutes } from './routes/weddingMicrosite.js'
 import { coupleDecisionRoutes } from './routes/coupleDecisions.js'
 import { taskDelegationRoutes } from './routes/taskDelegations.js'
 import { attentionRoutes } from './routes/attention.js'
@@ -386,6 +387,7 @@ export async function buildApp(
   await app.register(servicePlanBillingRoutes, { provider: servicePayments })
   await app.register(geoRoutes)
   await app.register(weddingRoutes)
+  await app.register(weddingMicrositeRoutes)
   await app.register(coupleDecisionRoutes)
   await app.register(taskDelegationRoutes)
   await app.register(attentionRoutes)
