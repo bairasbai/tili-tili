@@ -162,7 +162,7 @@ export const servicePlanBillingRoutes: FastifyPluginAsync<{ provider?: ServicePa
     }
     const response = await provider.ensurePayment({
       orderId: reserved.id, amount: reserved.amount, currency: 'RUB', quoteExpiresAt: reserved.quote_expires_at,
-      createdAt: reserved.created_at, firstAttempt: reserved.firstAttempt,
+      createdAt: reserved.created_at, firstAttempt: reserved.firstAttempt, paymentId: reserved.provider_id,
       claimRetry: () => claimServicePaymentRetry(db, reserved, userId),
       description: reserved.terms_text,
       returnPath: (reserved.plan_code === 'wedding' ? '/settings' : '/vendor-app/settings') + '?serviceOrder=' + reserved.id,
@@ -205,7 +205,7 @@ export const servicePlanBillingRoutes: FastifyPluginAsync<{ provider?: ServicePa
     if (order.provider === MANUAL_PROVIDER) return customerView(await readManualOrder(db, order.id, userId), userId)
     if (provider && order.provider === provider.code && order.provider_requested_at &&
       (order.state === 'pending' || order.state === 'paid')) {
-      const payment = await provider.readPayment(order.id, { amount: order.amount, createdAt: order.created_at })
+      const payment = await provider.readPayment(order.id, { amount: order.amount, createdAt: order.created_at, paymentId: order.provider_id })
       if (payment?.orderId === order.id) {
         if (payment.state === 'not_registered') await expireUnregisteredServicePayment(db, order)
         else await settleServiceOrder(db, payment, observePilot)

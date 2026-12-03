@@ -6,6 +6,7 @@ import { signAccessToken } from '../src/auth/tokens.js'
 import { loadConfig } from '../src/config.js'
 import { requiresWeddingPlan } from '../src/service-plans/access.js'
 import { createSberSandboxProvider } from '../src/service-plans/sberSandbox.js'
+import { createYooKassaSandboxProvider, YOOKASSA_SANDBOX } from '../src/service-plans/yooKassaSandbox.js'
 import { seedUntrackedSlotDeal } from './helpers/dayFixture.js'
 import {
   MANUAL_PROVIDER, claimServicePayment, claimServicePaymentRetry, expireUnregisteredServicePayment,
@@ -202,6 +203,53 @@ describe.skipIf(!databaseUrl)('WP11 service pricing and orders on PostgreSQL', (
     expect((await openServiceOrder(db, input)).id).toBe(second.id)
     await expireUnregisteredServicePayment(db, await claimServicePayment(db, retry.id, companyOwnerId))
     expect((await openServiceOrder(db, input)).id).not.toBe(second.id)
+  })
+
+  it('rechecks a YooKassa test checkout using the payment ID saved before a restart', async () => {
+    const buyer = await user(randomUUID(), false)
+    const paymentId = randomUUID(), shopId = '123456', path = '/users/me/service-plan-orders'
+    let orderId: string | undefined
+    const http = vi.fn<typeof fetch>(async (input, init) => {
+      const url = new URL(String(input))
+      if (url.pathname === '/v3/me') return Response.json({ account_id: shopId, status: 'enabled', test: true })
+      if (init?.method === 'POST') orderId = JSON.parse(String(init.body)).metadata.order_id
+      else expect(url.pathname).toBe(`/v3/payments/${paymentId}`)
+      const isPaid = init?.method !== 'POST'
+      const now = new Date().toISOString()
+      return Response.json({ id: paymentId, test: true, status: isPaid ? 'succeeded' : 'pending',
+        paid: isPaid, created_at: now, captured_at: isPaid ? now : undefined,
+        recipient: { account_id: shopId }, metadata: { order_id: orderId }, amount: { value: '299.00', currency: 'RUB' },
+        confirmation: { type: 'redirect', confirmation_url: 'https://yoomoney.ru/checkout/test-fixture' } })
+    })
+    const config = { shopId, secretKey: 'test-fixture', returnOrigin: 'https://web.example.test' }
+    const startApp = () => buildApp({ env: 'test', databaseUrl: databaseUrl!, redisUrl: null, jwtAccessSecret: accessSecret,
+      jwtRefreshSecret: 'b'.repeat(48), policyVersion, servicePriceOperatorIds: [operatorId] }, [], {
+      servicePayments: createYooKassaSandboxProvider(config, http),
+    })
+    let checkout = await startApp()
+    try {
+      const wedding = await checkout.inject({ method: 'POST', url: '/weddings', headers: buyer,
+        payload: { partnerName: 'Партнёр', city: { name: 'Уфа', region: 'Башкортостан' } } })
+      expect(wedding.statusCode, wedding.body).toBe(201)
+      const targetId = wedding.json().id as string
+      const offers = await checkout.inject({ url: catalogPath, headers: buyer })
+      const published = offers.json().plans.find((entry: { code: string }) => entry.code === 'wedding')
+      const opened = await checkout.inject({ method: 'POST', url: path, headers: buyer,
+        payload: { code: 'wedding', targetId, priceId: published.price.id, termsVersion: 1, termsHash: published.checkoutTerms.hash } })
+      expect(opened.statusCode, opened.body).toBe(200)
+      expect(opened.json()).toMatchObject({ order: { id: orderId, state: 'pending' }, confirmationUrl: 'https://yoomoney.ru/checkout/test-fixture' })
+      const stored = await checkout.db!.query('select provider, provider_id from service_plan_orders where id=$1', [orderId])
+      expect(stored.rows[0]).toMatchObject({ provider: YOOKASSA_SANDBOX, provider_id: paymentId })
+      await checkout.close()
+      checkout = await startApp()
+      const settled = await checkout.inject({ url: `${path}/${orderId}`, headers: buyer })
+      expect(settled.statusCode, settled.body).toBe(200)
+      expect(settled.json()).toMatchObject({ id: orderId, state: 'paid' })
+      expect(await servicePlanAccess(checkout.db!, { code: 'wedding', targetId })).toBe(true)
+      expect(http.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/v3/me', '/v3/payments', `/v3/payments/${paymentId}`])
+    } finally {
+      await checkout.close()
+    }
   })
 
   it('starts and checks a wedding order over HTTP using only a test transport', async () => {

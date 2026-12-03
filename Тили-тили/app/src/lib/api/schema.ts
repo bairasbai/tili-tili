@@ -11847,7 +11847,7 @@ export interface paths {
         };
         /**
          * Посмотреть статус своего заказа тарифа
-         * @description Серверная сверка может вернуть service_order_unknown, service_payment_mismatch или service_payment_state_conflict.
+         * @description Серверная сверка может вернуть service_order_unknown, service_payment_mismatch или service_payment_state_conflict. Тестовый адаптер ЮKassa сообщает о неподтверждённых данных кодом yookassa_sandbox_invalid, а о недоступности шлюза кодом yookassa_sandbox_unavailable.
          */
         get: {
             parameters: {
@@ -11872,6 +11872,15 @@ export interface paths {
                 401: components["responses"]["Unauthorized"];
                 403: components["responses"]["Forbidden"];
                 404: components["responses"]["NotFound"];
+                /** @description Тестовый платёжный шлюз не подтвердил состояние заказа */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         put?: never;
