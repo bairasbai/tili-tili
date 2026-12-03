@@ -6,6 +6,7 @@ import { getTables } from './api/weddingWrite'
 import { forgetOfflineSeating, offlineGeneration, offlineScope, onOfflineSeatingRefused, sameOfflineScope, subscribeOfflineChanges, type OfflineScope } from './offlineAccess'
 import { useProgramOnline, useRegisteredProgramNamespace } from './offlineProgramHooks'
 import { parseSeating, recallSeating, rememberSeating } from './offlineSeating'
+import { seatingAssignmentsAgree } from './seatingAssignments'
 
 export async function readSeating(weddingId: string, scope: OfflineScope | null, isCurrent: () => boolean = () => true) {
   const generation = offlineGeneration()
@@ -32,10 +33,7 @@ export async function readSeating(weddingId: string, scope: OfflineScope | null,
     }
     const previous = recallSeating(weddingId, scope)
     if (previous && previous.role !== role) forgetOfflineSeating(weddingId)
-    const assignmentsAgree = tableRead.tables.every(tb => Array.isArray(tb.guestIds)
-      && new Set(tb.guestIds).size === tb.guestIds.length
-      && tb.guestIds.length === guestRead.guests.filter(g => g.tableId === tb.id).length
-      && tb.guestIds.every(id => guestRead.guests.some(g => g.id === id && g.tableId === tb.id)))
+    const assignmentsAgree = seatingAssignmentsAgree(guestRead.guests, tableRead.tables)
     const copy = assignmentsAgree && parseSeating({ schema: 1, scope, weddingId, role, savedAt: new Date().toISOString(),
       guestsReadAt: guestRead.receivedAt, tablesReadAt: tableRead.receivedAt,
       guests: guestRead.guests.map(g => ({ id: g.id, name: g.name, status: g.status, tableId: g.tableId ?? null })),
