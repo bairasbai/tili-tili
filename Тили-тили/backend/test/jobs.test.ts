@@ -311,6 +311,50 @@ describe.skipIf(!live)('фоновые задачи', () => {
     expect(await read()).toEqual([{ revoked_at: expect.any(Date) }])
   })
 
+  it('expires recovery attempts, mail and rate limits while keeping live entries', async () => {
+    const { userId } = await newUser()
+    const db = app.db!
+    const email = `${userId}@example.invalid`
+    const seed = async (start: number, end: number, revision: number) => {
+      const id = uuidv7()
+      const link = uuidv7()
+      const notice = uuidv7()
+      const subject = String(revision).repeat(64)
+      await db.query(`insert into account_recovery_challenges(id,user_id,revision,purpose,email,issued_at,expires_at)
+        values ($1,$2,$3,'recover',$4,statement_timestamp()+make_interval(mins=>$5),statement_timestamp()+make_interval(mins=>$6))`,
+      [id, userId, revision, email, start, end])
+      await db.query(`insert into account_recovery_mail(id,user_id,revision,kind,recipient,challenge_id,available_at,expires_at)
+        values ($1,$2,$3,'challenge_link',$4,$5,statement_timestamp()+make_interval(mins=>$6),statement_timestamp()+make_interval(mins=>$7)),
+               ($8,$2,$3,'address_changed',$4,null,statement_timestamp()+make_interval(mins=>$6),statement_timestamp()+make_interval(mins=>$7))`,
+      [link, userId, revision, email, id, start, end, notice])
+      await db.query(`insert into account_recovery_limits(bucket,subject_hash,user_id,window_start,expires_at,attempts)
+        values ($1,$2,$3,statement_timestamp()+make_interval(mins=>$4),statement_timestamp()+make_interval(mins=>$5),1)`,
+      [`test-${userId.replaceAll('-', '')}`, subject, userId, start, end])
+    }
+    await db.query('insert into account_recovery_settings(user_id) values ($1)', [userId])
+    await seed(-60, -30, 1)
+    await seed(0, 30, 2)
+    await db.tx(async (holder) => {
+      await holder.query('select id from account_recovery_challenges where user_id=$1 and revision=1 for update', [userId])
+      await holder.query('select id from account_recovery_mail where user_id=$1 and revision=1 for update', [userId])
+      await holder.query('select bucket from account_recovery_limits where user_id=$1 and expires_at <= now() for update', [userId])
+      await cleanup(app)
+      for (const [table, expected] of [
+        ['account_recovery_challenges', 2], ['account_recovery_mail', 4], ['account_recovery_limits', 2],
+      ] as const) {
+        expect((await holder.query(`select count(*)::int as n from ${table} where user_id=$1`, [userId])).rows)
+          .toEqual([{ n: expected }])
+      }
+    })
+    await cleanup(app)
+    expect((await db.query('select revision::int from account_recovery_challenges where user_id=$1', [userId])).rows)
+      .toEqual([{ revision: 2 }])
+    expect((await db.query('select revision::int from account_recovery_mail where user_id=$1 order by kind', [userId])).rows)
+      .toEqual([{ revision: 2 }, { revision: 2 }])
+    expect((await db.query('select subject_hash from account_recovery_limits where user_id=$1', [userId])).rows)
+      .toEqual([{ subject_hash: '2'.repeat(64) }])
+  })
+
   /* ── страховка на бронь ───────────────────────────────────────────── */
   it('просроченная бронь снимается, даже если в приложение никто не заходил', async () => {
     const user = await newUser()

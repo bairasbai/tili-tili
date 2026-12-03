@@ -634,6 +634,43 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
     expect((await app.inject({ method: 'DELETE', url, headers: auth(current.accessToken) })).statusCode).toBe(204)
   })
 
+  it.each(['/users/me', '/users/me/consent'])('clears recovery attempts and pending links on %s', async (url) => {
+    const phone = nextPhone()
+    const original = await signIn(phone)
+    await consent(original.accessToken)
+    const other = await signIn(nextPhone())
+    const db = app.db!
+    const seed = async (userId: string, currentPhone: string) => {
+      const email = `${userId}@example.invalid`
+      const challenge = uuidv7()
+      await db.query(
+        'insert into account_recovery_settings(user_id, verified_email, verified_at) values ($1,$2,statement_timestamp())',
+        [userId, email],
+      )
+      await db.query(`insert into account_recovery_challenges(id,user_id,revision,purpose,origin_session_id,email,phone,expires_at)
+        select $1,user_id,0,'configure',id,$3,$4,statement_timestamp()+interval '10 minutes'
+          from sessions where user_id=$2`, [challenge, userId, email, currentPhone])
+      await db.query(`insert into account_recovery_challenges(id,user_id,revision,purpose,email,expires_at)
+        values ($1,$2,0,'recover',$3,statement_timestamp()+interval '10 minutes')`, [uuidv7(), userId, email])
+      await db.query(`insert into account_recovery_mail(id,user_id,revision,kind,recipient,challenge_id,expires_at)
+        values ($1,$2,0,'challenge_link',$3,$4,statement_timestamp()+interval '10 minutes')`,
+      [uuidv7(), userId, email, challenge])
+    }
+    await seed(original.user.id, phone)
+    await seed(other.user.id, other.user.phone)
+    const counts = async (userId: string) => (await db.query<{ attempts: number; links: number }>(`select
+      (select count(*)::int from account_recovery_challenges where user_id=$1) as attempts,
+      (select count(*)::int from account_recovery_mail where user_id=$1) as links`, [userId])).rows[0]
+
+    expect(await counts(original.user.id)).toEqual({ attempts: 2, links: 1 })
+    expect((await app.inject({ method: 'DELETE', url, headers: auth(original.accessToken) })).statusCode).toBe(204)
+    expect(await counts(original.user.id)).toEqual({ attempts: 0, links: 0 })
+    expect(await counts(other.user.id)).toEqual({ attempts: 2, links: 1 })
+    await pretendMinutePassed(phone)
+    expect((await signIn(phone)).user.id).toBe(original.user.id)
+    expect(await counts(original.user.id)).toEqual({ attempts: 0, links: 0 })
+  })
+
   it('D1-24: тихие часы «25:00» — 422 от схемы, а не 500 от приведения к time', async () => {
     const user = await newUser()
     const res = await app.inject({

@@ -45,6 +45,14 @@ export async function cleanup(app: FastifyInstance): Promise<Record<string, numb
   }
   await drop('otp_codes', 'delete from otp_codes where expires_at < now()')
   await drop('idempotency_keys', "delete from idempotency_keys where created_at < now() - interval '1 day'")
+  // Account withdrawal and delivery can hold these rows. Expiry can wait for
+  // the next pass. Use the tuple IDs only within the statement that locks them.
+  for (const table of ['account_recovery_challenges', 'account_recovery_mail', 'account_recovery_limits']) {
+    await drop(table, `with expired as (
+      select ctid from ${table} where expires_at <= statement_timestamp() for update skip locked
+    )
+    delete from ${table} as item using expired where item.ctid = expired.ctid`)
+  }
   if (app.appConfig.telegramGuest) await cleanupTelegramGuestNotices(db)
   /* Срок refresh — 30 дней (ревью 015). Аккаунты, на которых сейчас
    * меняется доступ, оставляем следующему проходу. */

@@ -145,7 +145,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     // Отзыв согласия равносилен удалению аккаунта: без согласия обрабатывать
     // данные нельзя, а без данных сервис не работает.
     const userId = request.caller!.userId
-    /* Все четыре шага — одной транзакцией.
+    /* Все шаги — одной транзакцией.
      *
      * Раздельно они оставляли возможность половинчатого состояния: согласие
      * отозвано, а аккаунт жив. Человек после этого не может пользоваться
@@ -168,6 +168,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       ])
       await client.query('update users set deleted_at = now() where id = $1 and deleted_at is null', [userId])
       await client.query('update sessions set revoked_at = now() where user_id = $1 and revoked_at is null', [userId])
+      await client.query('delete from account_recovery_challenges where user_id = $1', [userId])
       await client.query(
         `insert into audit_log (actor_id, action, entity, entity_id) values ($1, 'consent.withdrawn', 'user', $1)`,
         [userId],
@@ -347,6 +348,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       }
       await client.query('update users set deleted_at = now() where id = $1 and deleted_at is null', [userId])
       await client.query('update sessions set revoked_at = now() where user_id = $1 and revoked_at is null', [userId])
+      await client.query('delete from account_recovery_challenges where user_id = $1', [userId])
       await client.query(
         `insert into audit_log (actor_id, action, entity, entity_id) values ($1, 'user.deleted', 'user', $1)`,
         [userId],
