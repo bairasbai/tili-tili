@@ -90,6 +90,5 @@
   "test/audit22Invite.test.ts",
   "test/additionalEventSnapshotValidation.test.ts",
   "test/audit22Privacy.test.ts",
-  "test/mediaManagedApi.test.ts",
-  "test/weddingMicrosite.test.ts"
+  "test/mediaManagedApi.test.ts"
 ]
