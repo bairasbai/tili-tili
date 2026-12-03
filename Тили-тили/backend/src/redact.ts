@@ -52,6 +52,7 @@ export function maskUrl(url: string): string {
   // External gateways can mount the same API under /api, /v1, or another prefix.
   const maskedPath = parts.map((part, index) =>
     index > 0 && part && SECRET_AT_SECOND_SEGMENT.has(parts[index - 1] ?? '') ? '***' : part).join('/')
+  if (/(?:^|\/)w\/[^/]+/.test(path)) return authority + maskedPath
   const supportRead = /(?:^|\/)admin\/weddings\/[^/]+(?:\/deals)?\/?$/.test(path)
 
   /* Альбом принимает гостевой токен строкой запроса, живой канал чата —

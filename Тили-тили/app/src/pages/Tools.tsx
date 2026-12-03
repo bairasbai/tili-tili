@@ -39,9 +39,12 @@ import { offlineGeneration, onOfflineSeatingRefused } from '@/lib/offlineAccess'
 import { OwnedPdfButton } from '@/components/OwnedPdfButton'
 import { SeatingPdfButton } from '@/components/SeatingPdfButton'
 import { SeatingFloorPlan } from '@/components/SeatingFloorPlan'
+import { BanquetSummaryCard } from '@/components/BanquetSummaryCard'
+import { ToolTabs } from '@/components/ToolTabs'
 import { contractPdfBody } from '@/lib/documentPdf'
 import { InvitationDesigner } from '@/components/InvitationDesigner'
 import { GuestInviteQr } from '@/components/GuestInviteQr'
+import { WeddingMicrositeSettings } from '@/components/WeddingMicrositeSettings'
 import { slotEventContext, slotEventPrecondition } from '@/lib/slotEventContext'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { legacyCommandAttempt, uncertainLegacyCommand, type LegacyCommandAttempt } from '@/lib/legacyCommandAttempt'
@@ -966,6 +969,8 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
   }
 
   const selectedName = selectedGuest?.name
+  const exportDisabled = busy || editId !== null || selected !== null || !ready(q)
+  const toolLink = 'press card-s flex min-h-11 items-center px-4 py-2 text-sm font-semibold'
 
   if (!live) return fallback(() => { pendingFocus.current = null })
   return (
@@ -975,7 +980,25 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
       {/* Столы — второй запрос со своими состояниями: раньше его отказ
           выглядел как «столов пока нет». */}
       {ready(guestsQ) && <AsyncState q={tablesQ} />}
-      {q.data && !!tables.length && <div className="mx-5 mt-3"><SeatingFloorPlan weddingId={weddingId} generation={q.data.generation} tables={tables} reload={q.reload} /></div>}
+      {q.data && <div className="mx-5">
+        <ToolTabs title={t('Инструменты банкета')} tabs={[
+          { id: 'hall', label: t('Зал и печать'), content: <>
+            {!!tables.length && <SeatingFloorPlan weddingId={weddingId} generation={q.data.generation} tables={tables} reload={q.reload} />}
+            <SeatingPdfButton weddingId={weddingId} data={q.data} disabled={exportDisabled} />
+            <SeatingPdfButton placeCards weddingId={weddingId} data={q.data} disabled={exportDisabled} />
+            <BanquetSummaryCard weddingId={weddingId} />
+          </> },
+          { id: 'program', label: t('Ведущий, музыка и речи'), content: <>
+            <Link className={toolLink} to="/dayx">{t('День X')}</Link>
+            <Link className={toolLink} to="/tools/speech">{t('Клятвы и тосты')}</Link>
+          </> },
+          { id: 'planning', label: t('Площадки, договоры и стиль'), content: <>
+            <Link className={toolLink} to="/compare">{t('Сравнение подрядчиков')}</Link>
+            <Link className={toolLink} to="/wedding">{t('Свадьба')}</Link>
+            <Link className={toolLink} to="/notes">{t('Заметки и идеи')}</Link>
+          </> },
+        ]} />
+      </div>}
       <div className="px-5 mt-3">
         <div className="px-1 py-3 flex flex-wrap items-center gap-2 border-b border-[var(--line)]">
           <h2 id="seating-unassigned" tabIndex={-1} className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold shrink-0 focus-visible:outline-2">{t('Без стола:')}</h2>
@@ -1060,11 +1083,6 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
           <span className="ml-auto">{t('из ответа гостя')}</span>
         </div>
         <button disabled={busy} onClick={addNewTable} className="press w-full card-s py-4 text-[13px] font-semibold flex items-center justify-center gap-2 disabled:opacity-50"><Plus size={15} />{t('Добавить стол')}</button>
-        {/* Убраны подсказка про «тётю Люду и дядю Рафика», которых нет среди
-            гостей, и плашка «подрядчик получает обновление и подтверждает»:
-            рассадка никому не рассылается. */}
-        <SeatingPdfButton weddingId={weddingId} data={q.data} disabled={busy || editId !== null || selected !== null || !ready(q)} />
-        <SeatingPdfButton placeCards weddingId={weddingId} data={q.data} disabled={busy || editId !== null || selected !== null || !ready(q)} />
       </div>
     </div>
   )
@@ -1072,6 +1090,12 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
 
 /* Редактор приглашений: сценарий → текст → вопросы гостям → именные ссылки */
 export function InviteEditor() {
+  const { weddingId } = useStore()
+  const scope = useLegacySessionKey(JSON.stringify(['invitations', weddingId]))
+  return <InviteEditorContent key={scope} />
+}
+
+function InviteEditorContent() {
   const nav = useNavigate()
   const { weddingDate, weddingId } = useStore()
   /*
@@ -1173,6 +1197,7 @@ export function InviteEditor() {
     <div className="pb-28">
       <TopBar back title={t('Приглашения')} sub={t('10 сценариев · ссылка · RSVP')} />
       {weddingId && ready(wq) && roleKnown && <div className="px-5"><InvitationDesigner weddingId={weddingId} legacyText={inviteText} canEdit={iAmCouple} /></div>}
+      {weddingId && ready(wq) && wq.data && roleKnown && iAmCouple && <WeddingMicrositeSettings weddingId={weddingId} />}
       {/* Свадьба — свой запрос: название, город, текст, тема и дресс-код
           приходят из него. Пока он не ответил, редактора нет: редактировать
           умолчания вместо серверного текста и есть та ошибка, которую здесь

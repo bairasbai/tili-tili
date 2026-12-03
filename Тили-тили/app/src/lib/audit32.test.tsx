@@ -384,6 +384,39 @@ describe('T3: столы переименовываются и удаляютс�
   const openSeating = () => renderAt('/wedding/seating', <Route path="/wedding/seating" element={<Seating />} />)
   const alerts = () => screen.queryAllByRole('alert').map(e => e.textContent).join(' | ')
 
+  it('группирует инструменты после загрузки рассадки и ведёт на действующие экраны', async () => {
+    const calls = serve(seating())
+    openSeating()
+
+    const hall = await screen.findByRole('tab', { name: 'Зал и печать' })
+    expect(hall.getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('button', { name: 'Сводка для ресторана' }).getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('link', { name: 'Клятвы и тосты' })).toBeNull()
+    hall.focus()
+    fireEvent.keyDown(hall, { key: 'ArrowRight' })
+    const program = screen.getByRole('tab', { name: 'Ведущий, музыка и речи' })
+    expect(document.activeElement).toBe(program)
+    expect(screen.getByRole('link', { name: 'Клятвы и тосты' }).getAttribute('href')).toBe('/tools/speech')
+    expect(screen.getByRole('link', { name: 'День X' }).getAttribute('href')).toBe('/dayx')
+    fireEvent.keyDown(program, { key: 'End' })
+    expect(screen.getByRole('link', { name: 'Сравнение подрядчиков' }).getAttribute('href')).toBe('/compare')
+    expect(screen.getByRole('link', { name: 'Заметки и идеи' }).getAttribute('href')).toBe('/notes')
+    expect(screen.getByRole('button', { name: 'Переименовать стол' })).toBeTruthy()
+    expect(calls.filter(call => /\/weddings\/w1\/(guests|tables)/.test(call.path)).every(call => call.method === 'GET')).toBe(true)
+  })
+
+  it('не открывает ресторанную сводку роли помощника при доступной рассадке', async () => {
+    const calls = serve(seating({ '/weddings': [{ ...WEDDING, role: 'helper' }] }))
+    openSeating()
+    expect(await screen.findByRole('button', { name: 'Переименовать стол' })).toBeTruthy()
+    const seatingReads = () => calls.filter(call => /\/weddings\/w1\/(guests|tables)/.test(call.path)).length
+    const before = seatingReads()
+    fireEvent.click(screen.getByRole('button', { name: 'Сводка для ресторана' }))
+    await screen.findByText('Сводка для ресторана доступна паре.')
+    expect(screen.queryByRole('button', { name: 'Скачать PDF для ресторана' })).toBeNull()
+    expect(seatingReads()).toBe(before)
+  })
+
   it('назначает место одной персоне и возвращает фокус к выбранному столу', async () => {
     const guest = { id: 'g1', name: 'Ольга', status: 'yes', tableId: null }
     const path = '/weddings/w1/guests/g1'

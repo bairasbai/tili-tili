@@ -861,9 +861,10 @@ export interface paths {
         put?: never;
         /**
          * Обновление access-token
-         * @description Refresh одноразовый: при обмене старый гасится, выдаётся новый.
-         *     Повторное предъявление уже погашенного — 401 `refresh_superseded`,
-         *     признак кражи, и тогда гасятся ВСЕ сессии пользователя.
+         * @description При обмене приложение выдаёт новый refresh-токен.
+         *     Предыдущий токен действующей сессии в течение 10 секунд получает 401 `refresh_superseded`.
+         *     Его повтор после этого окна завершает все сессии пользователя.
+         *     Токены завершённой сессии получают 401 `unauthorized` без отзыва других сессий.
          */
         post: {
             parameters: {
@@ -1373,6 +1374,214 @@ export interface paths {
                 };
                 403: components["responses"]["Forbidden"];
                 404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/weddings/{weddingId}/microsite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Текущая публикация сайта свадьбы
+         * @description Только пара. Адрес доступен пока публикация активна.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Текущая ревизия и активная публикация, если она есть. */
+                200: {
+                    headers: {
+                        /** @description Ревизия для If-Match */
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WeddingMicrositeState"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        /**
+         * Подтвердить и опубликовать сайт свадьбы
+         * @description Только пара. Обновление действующей публикации сохраняет ссылку. Первая запись и публикация после отзыва выпускают новый адрес.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header: {
+                    "If-Match": string;
+                };
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["WeddingMicrositeWrite"];
+                };
+            };
+            responses: {
+                /** @description Подтверждённая новая ревизия публикации. */
+                200: {
+                    headers: {
+                        /** @description Ревизия для If-Match */
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WeddingMicrositeState"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                /** @description microsite_revision_changed — устаревшая ревизия страницы */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description microsite_text_invalid или ошибка проверяемых полей */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description microsite_revision_required — требуется текущий If-Match */
+                428: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        /**
+         * Отозвать сайт свадьбы и очистить опубликованные поля
+         * @description Только пара. Прежний адрес перестаёт открывать публичные данные.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header: {
+                    "If-Match": string;
+                };
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Текущая ревизия с выключенной публикацией. */
+                200: {
+                    headers: {
+                        /** @description Ревизия для If-Match */
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WeddingMicrositeState"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                /** @description microsite_revision_changed — устаревшая ревизия страницы */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description microsite_revision_required — требуется текущий If-Match */
+                428: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/w/{pageToken}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Просмотреть сайт свадьбы по действующей ссылке
+         * @description Открытый ответ по непрогнозируемому адресу. Содержит только явно опубликованные поля. Метаданные превью нейтральны.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    pageToken: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Публичная HTML-страница с заголовками запрета кэширования и индексации. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/html": string;
+                    };
+                };
+                /** @description Страница недоступна. Публичные поля отсутствуют. */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/html": string;
+                    };
+                };
+                /** @description Хранилище временно недоступно. Публичные поля отсутствуют. */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/html": string;
+                    };
+                };
             };
         };
         put?: never;
@@ -20963,6 +21172,27 @@ export interface components {
          * @enum {string}
          */
         PrebookedCategory: "venue" | "photo" | "video" | "host";
+        WeddingMicrositeWrite: {
+            title: string;
+            /** Format: date */
+            date: string | null;
+            city: string | null;
+            story: string | null;
+            /** @enum {boolean} */
+            confirmPublic: true;
+        };
+        WeddingMicrositeState: {
+            revision: string;
+            publication: {
+                /** Format: uri */
+                url: string;
+                title: string;
+                /** Format: date */
+                date: string | null;
+                city: string | null;
+                story: string | null;
+            } | null;
+        };
         WeddingCompletion: {
             title: string;
             /** @enum {string} */

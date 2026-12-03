@@ -37,6 +37,7 @@ export interface Config {
   port: number
   host: string
   corsOrigins: string[]
+  publicWebOrigin: string
   databaseUrl: string | null
   redisUrl: string | null
   jwtAccessSecret: string | null
@@ -166,6 +167,17 @@ function envNumber(raw: string | undefined, fallback: number): number {
 /** Строка из окружения: пустая тоже значит «не задано». */
 function envText(raw: string | undefined): string | null {
   return raw === undefined || raw.trim() === '' ? null : raw
+}
+
+function parsePublicWebOrigin(raw: string | undefined, production: boolean): string {
+  const value = envText(raw)?.trim() ?? 'https://tili-tili.ru'
+  const url = URL.parse(value)
+  const loopback = url && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  if (!url || (url.protocol !== 'https:' && (production || !loopback || url.protocol !== 'http:')) ||
+      url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+    throw new ConfigError('PUBLIC_WEB_ORIGIN должен содержать HTTPS-origin без пути, параметров и учётных данных')
+  }
+  return url.origin
 }
 
 /**
@@ -306,6 +318,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     port: parsePort(source.PORT),
     host: envText(source.HOST) ?? '0.0.0.0',
     corsOrigins,
+    publicWebOrigin: parsePublicWebOrigin(source.PUBLIC_WEB_ORIGIN, production),
     // В production подключения обязательны: сервер без базы поднимется и будет
     // отдавать 200 на /health, притворяясь живым. Лучше не стартовать вовсе.
     databaseUrl: production ? required('DATABASE_URL', source.DATABASE_URL) : envText(source.DATABASE_URL),

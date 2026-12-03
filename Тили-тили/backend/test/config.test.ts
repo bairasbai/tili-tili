@@ -27,6 +27,13 @@ describe('конфигурация: разработка', () => {
       'http://b.ru',
     ])
   })
+
+  it('использует доверенный origin сайта и разрешает HTTP только на локальном стенде', () => {
+    expect(loadConfig(env({})).publicWebOrigin).toBe('https://tili-tili.ru')
+    expect(loadConfig(env({ PUBLIC_WEB_ORIGIN: 'http://127.0.0.1:49199' })).publicWebOrigin).toBe('http://127.0.0.1:49199')
+    expect(() => loadConfig(env({ ...PROD, PUBLIC_WEB_ORIGIN: 'http://127.0.0.1:49199' }))).toThrow(/PUBLIC_WEB_ORIGIN/)
+    expect(() => loadConfig(env({ PUBLIC_WEB_ORIGIN: 'https://stage.example.invalid/path?token=synthetic' }))).toThrow(/PUBLIC_WEB_ORIGIN/)
+  })
 })
 
 describe('конфигурация: пустая переменная — не ноль', () => {
