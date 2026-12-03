@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 import { Download } from 'lucide-react'
 import { t } from '@/lib/i18n'
-import type { PdfPageSize } from '@/lib/localPdf'
+import type { PdfPageSize, PdfText } from '@/lib/localPdf'
 import type { PlaceCard } from '@/lib/placeCardsPdf'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
 type PdfDocument = { filename: string } & (
-  { title: string; body: string; pageSize?: PdfPageSize } | { cards: readonly PlaceCard[] }
+  { title: string; body: PdfText; pageSize?: PdfPageSize } | { cards: readonly PlaceCard[] }
 )
 
+type TextDocument = { filename: string; text: string }
+
 /** Export the current displayed snapshot, fenced through every asynchronous step. */
-export function OwnedPdfButton({ weddingId, snapshot, disabled = false, label, createDocument, verifyAccess, canExport, className, requireCurrentSelection = true }: {
-  weddingId: string | null; snapshot: unknown; disabled?: boolean; label: string; createDocument: () => PdfDocument
-  verifyAccess: () => Promise<unknown>; canExport?: () => boolean; className?: string; requireCurrentSelection?: boolean
+export function OwnedPdfButton({ weddingId, snapshot, disabled = false, label, createDocument, verifyAccess, canExport, className,
+  requireCurrentSelection = true, busyLabel }: {
+  weddingId: string | null; snapshot: unknown; disabled?: boolean; label: string; createDocument: () => PdfDocument | TextDocument
+  verifyAccess: () => Promise<unknown>; canExport?: () => boolean; className?: string; requireCurrentSelection?: boolean; busyLabel?: string
 }) {
   const sessionKey = useLegacySessionKey(weddingId ?? '')
   const captureAccess = useLegacyActionScope(sessionKey, requireCurrentSelection ? weddingId : null)
@@ -43,7 +46,8 @@ export function OwnedPdfButton({ weddingId, snapshot, disabled = false, label, c
       const document = createDocument()
       const pdf = await import('@/lib/localPdf')
       if (!isCurrent()) return
-      if ('cards' in document) await pdf.downloadPlaceCardsPdf({ ...document, isCurrent, beforeDownload: verifyAccess })
+      if ('text' in document) await pdf.downloadPlainText({ ...document, isCurrent, beforeDownload: verifyAccess })
+      else if ('cards' in document) await pdf.downloadPlaceCardsPdf({ ...document, isCurrent, beforeDownload: verifyAccess })
       else await pdf.downloadTextPdf({ ...document, isCurrent, beforeDownload: verifyAccess })
     } catch {
       if (isCurrent()) setError(true)
@@ -58,8 +62,8 @@ export function OwnedPdfButton({ weddingId, snapshot, disabled = false, label, c
   return <>
     <button type="button" disabled={disabled || busy || !weddingId} aria-busy={busy} onClick={() => void save()}
       className={className ?? 'press card-s py-4 text-[12.5px] font-semibold flex items-center justify-center gap-2 disabled:opacity-50'}>
-      <Download size={15} />{busy ? t('Готовим PDF…') : label}
+      <Download size={15} />{busy ? busyLabel ?? t('Готовим PDF…') : label}
     </button>
-    {error && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{t('Не удалось сохранить PDF. Повторите.')}</p>}
+    {error && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{busyLabel ? t('Не удалось скачать файл. Попробуйте ещё раз.') : t('Не удалось сохранить PDF. Повторите.')}</p>}
   </>
 }
