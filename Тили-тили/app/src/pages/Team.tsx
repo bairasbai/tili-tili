@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { Check, ChevronRight, Copy, Crown, Heart, Link2, Shield, Users, X } from 'lucide-react'
 import { Tile, TopBar } from '@/components/chrome'
 import { AsyncState } from '@/components/AsyncState'
+import { LeaveWedding } from '@/components/LeaveWedding'
 import { useStore } from '@/lib/store'
 import { cn, copyText } from '@/lib/utils'
 import { t, key } from '@/lib/i18n'
@@ -11,6 +12,9 @@ import { getMe, JOIN_CODE_KEY } from '@/lib/api/auth'
 import { listMyWeddings } from '@/lib/api/wedding'
 import { useApi } from '@/lib/api/useApi'
 import { useEscape } from '@/lib/useEscape'
+import { useLiveAccess } from '@/lib/offlineProgramHooks'
+import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
+import { usePersist } from '@/lib/usePersist'
 
 /* «Наша команда» — единое пространство свадьбы: роли и приглашения.
  * Бэкенд-модель: Wedding 1—n Member(userId, role: couple|helper|vendor|guest, joinedAt).
@@ -69,12 +73,24 @@ function daysLeft(iso: string | undefined, now: number): string {
 const ASSIGNABLE_ROLES = ['couple', 'helper', 'coordinator'] as const
 
 export function Team() {
-  const nav = useNavigate()
   const { city, weddingId } = useStore()
+  const scope = useLegacySessionKey(JSON.stringify(weddingId))
+  return <TeamContent key={scope} city={city} weddingId={weddingId} scope={scope} />
+}
+
+function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore>, 'city' | 'weddingId'> & { scope: string }) {
+  const nav = useNavigate()
+  const capture = useLegacyActionScope(scope, weddingId)
+  const teamMembersId = useId()
+  const [storedLargeText, setLargeText] = usePersist(`tt_family_team_text:${weddingId ?? ''}`, false)
+  const largeText = storedLargeText === true
   const [invite, setInvite] = useState<typeof ROLES[number] | null>(null)
   const [inviteCode, setInviteCode] = useState('')
   const [copied, setCopied] = useState(false)
   const [members, setMembers] = useState<Member[]>([])
+  const [membersCurrent, setMembersCurrent] = useState(false)
+  const [memberReadError, setMemberReadError] = useState<string | null>(null)
+  const memberRequest = useRef(0)
   /* Список пришёл. Без этого «Пока только вы» стояло и тогда, когда состав
      неизвестен: пустой массив до ответа и пустой массив после — разные вещи. */
   const [loaded, setLoaded] = useState(false)
@@ -95,11 +111,11 @@ export function Team() {
    * Пока роль не пришла, блока нет: показать его значит обещать право,
    * которого ещё не знаем; на его месте — состояние запроса (RF-03).
    */
-  const mine = useApi(() => listMyWeddings(), [])
-  const myRole = mine.data?.find(w => w.id === weddingId)?.role ?? null
+  const mine = useApi(() => listMyWeddings(capture()), [capture])
+  const myWedding = mine.data?.find(w => w.id === weddingId)
+  const myRole = myWedding?.role ?? null
   const iAmCouple = myRole === 'couple'
-  /* Кто я в списке участников: над собой действий нет — «убрать себя» это
-     выход из свадьбы, отдельного экрана для него пока нет. */
+  /* В списке участников действия с чужим участием отделены от выхода из своей роли. */
   const me = useApi(() => getMe(), [])
   const myId = me.data?.id ?? null
   /* Участник, над которым открыт выбор роли / подтверждение удаления. */
@@ -107,24 +123,36 @@ export function Team() {
   const [removeFor, setRemoveFor] = useState<string | null>(null)
   const [memberBusy, setMemberBusy] = useState(false)
 
-  const explain = (e: unknown) => e instanceof ApiError
+  const explain = useCallback((e: unknown) => e instanceof ApiError
     ? (e.isDown ? t('Сервер недоступен. Попробуйте позже') : e.message)
-    : t('Что-то пошло не так')
+    : t('Что-то пошло не так'), [])
 
   const load = useCallback(async () => {
     if (!weddingId) return
+    let read: LegacyAction
+    try { read = capture(); read.assertCurrent() } catch { return }
+    const request = ++memberRequest.current
+    const current = () => request === memberRequest.current && read.isCurrent()
+    setMembersCurrent(false)
     try {
       const [m, iv] = await Promise.all([
-        api.get(url('/weddings/{weddingId}/members', { weddingId })),
-        api.get(url('/weddings/{weddingId}/invites', { weddingId })),
+        api.get(url('/weddings/{weddingId}/members', { weddingId }), read),
+        api.get(url('/weddings/{weddingId}/invites', { weddingId }), read),
       ])
-      setMembers(m ?? [])
+      if (!current()) return
+      if (!Array.isArray(m)) throw new Error('Server did not return team members')
+      setMembers(m)
       setInvites(iv ?? [])
       setLoaded(true)
-    } catch (e) { setErr(explain(e)) }
-  }, [weddingId])
+      setMembersCurrent(true)
+      setMemberReadError(null)
+    } catch (e) { if (current()) setMemberReadError(explain(e)) }
+  }, [capture, explain, weddingId])
 
   useEffect(() => { void load() }, [load])
+  const { reload: reloadRole } = mine
+  const refresh = useCallback(() => { reloadRole(); void load() }, [load, reloadRole])
+  const online = useLiveAccess(refresh)
 
   /*
    * Смена роли и удаление участника (D1-14). Контракт и сервер умели это
@@ -188,12 +216,13 @@ export function Team() {
 
   const copy = (text: string) => { copyText(text); setCopied(true); setTimeout(() => setCopied(false), 1800) }
   const inviteUrl = (code: string) => `tili-tili.ru/join/${code}`
+  const pageError = err ?? memberReadError
 
   return (
     <div className="pb-28">
       <TopBar back title={t('Наша команда')} sub={`${t('единое пространство · ')}${city}`} />
       <div className="px-5 mt-3 space-y-3.5">
-        {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)] leading-relaxed px-1">{err}</p>}
+        {pageError && <p role="alert" className="text-[12px] text-[var(--rose-ink)] leading-relaxed px-1">{pageError}</p>}
         {/* Без свадьбы приглашать некуда — но «свадьбы нет» не факт о вышедшем
             человеке (ERR-0278/R-278): не вошёл — зовём войти, а не заводить
             свадьбу заново. Молчащая кнопка хуже объяснения: человек жмёт и не
@@ -208,12 +237,20 @@ export function Team() {
             <button onClick={() => nav('/auth')} className="press mt-3 px-5 h-[40px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
           </div>
         ))}
+        {loaded && myRole && <div role="group" aria-label={t('Режим для родителей')}
+          className="card flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+          {online && membersCurrent && !mine.refreshing && <p className={cn('text-[var(--soft)]', largeText ? 'text-sm' : 'text-xs')}>{t('Участников в команде')} · {members.length}</p>}
+          <button type="button" aria-controls={teamMembersId} aria-pressed={largeText} onClick={() => setLargeText(value => value !== true)}
+            className="min-h-11 rounded-lg border border-[var(--line)] px-3 text-sm font-semibold aria-pressed:bg-[var(--sage-soft)]">
+            {t('Крупный шрифт')}
+          </button>
+        </div>}
         {/* Кто уже внутри */}
-        <div className="card px-4 py-1.5">
+        <div id={teamMembersId} className="card px-4 py-1.5">
           {/* Утверждение о составе команды — только когда состав известен.
               При отказе сервера «Пока только вы» врало бы о том, что
               помощников нет. */}
-          {!loaded && !err && weddingId && (
+          {!loaded && !pageError && weddingId && (
             <p className="text-[11.5px] text-[var(--soft)] py-4 text-center">{t('Загружаем…')}</p>
           )}
           {loaded && members.length === 0 && (
@@ -228,8 +265,8 @@ export function Team() {
                 <div className="flex items-center gap-3">
                   <Tile icon={ROLE_ICON[m.role ?? 'helper'] ?? '🤝'} tile={ROLE_TILE[m.role ?? 'helper'] ?? 'bg-[var(--sage-soft)]'} size={42} />
                   <div className="flex-1 min-w-0">
-                    <b className="text-[13px]">{m.user?.name || t('Без имени')}</b>
-                    <p className="text-[10px] text-[var(--soft)]">{t(ROLE_NAME[m.role ?? ''] ?? m.role)}</p>
+                    <b className={cn('break-words', largeText ? 'text-[17px]' : 'text-[13px]')}>{m.user?.name || t('Без имени')}</b>
+                    <p className={cn('text-[var(--soft)]', largeText ? 'text-sm' : 'text-[10px]')}>{t(ROLE_NAME[m.role ?? ''] ?? m.role)}</p>
                   </div>
                   {m.role === 'couple' && <Crown size={14} className="text-[var(--gold-soft)]" />}
                   {actions && (
@@ -327,6 +364,8 @@ export function Team() {
               убирает крестиком в строке участника (D1-14). */}
           <p className="text-[11px] text-[var(--ink2)] leading-relaxed"><b>{t('Безопасность:')}</b> {t('каждая ссылка одноразовая и живёт 7 дней. Отозвать можно в один тап — ссылка перестанет открываться.')}</p>
         </div>
+        {weddingId && (myRole === 'helper' || myRole === 'coordinator') && <LeaveWedding weddingId={weddingId}
+          title={myWedding?.title || t('Свадьба')} checking={!online || mine.refreshing} onAccessChanged={mine.reload} />}
       </div>
 
       {/* Шторка приглашения */}
