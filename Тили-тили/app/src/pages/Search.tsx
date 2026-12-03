@@ -19,7 +19,7 @@ import type { components } from '@/lib/api/schema'
 import { useStore } from '@/lib/store'
 import { cn, copyText, currentMonth, plural } from '@/lib/utils'
 import { chatRouteForVendor } from '@/lib/api/chats'
-import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired } from '@/lib/api/client'
+import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired, SIGN_IN_REQUIRED } from '@/lib/api/client'
 import { listMyWeddings } from '@/lib/api/wedding'
 import { t } from '@/lib/i18n'
 import { OfferRequestComposer } from '@/components/OfferRequestComposer'
@@ -1012,7 +1012,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
         {detail.error && !needsSignIn && <ErrorState error={detail.error} retry={() => { detail.reload(); cats.reload() }} />}
         {(detail.forbidden || needsSignIn) && (
           <>
-            <p role="alert" className="text-[12.5px] text-[var(--rose-ink)] leading-relaxed">{needsSignIn ? t('Войдите, чтобы открыть анкету') : detail.forbiddenText}</p>
+            <p role="alert" className="text-[12.5px] text-[var(--rose-ink)] leading-relaxed">{needsSignIn ? t(SIGN_IN_REQUIRED) : detail.forbiddenText}</p>
             <button onClick={() => nav('/auth', { state: { vendorProfileId: id } })} className="press mt-3 px-5 h-[40px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
           </>
         )}
