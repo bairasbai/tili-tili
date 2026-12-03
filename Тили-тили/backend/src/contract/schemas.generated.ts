@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 361. */
+ * Схем: 362. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -14641,6 +14641,28 @@ export const CONTRACT_SCHEMAS = {
               }
           ]
       },
+      "VendorProfileVideo": {
+          "type": "object",
+          "required": [
+              "id",
+              "url",
+              "durationS"
+          ],
+          "properties": {
+              "id": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "url": {
+                  "type": "string"
+              },
+              "durationS": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 180
+              }
+          }
+      },
       "VendorProgramAck": {
           "type": "object",
           "additionalProperties": false,
@@ -18264,6 +18286,7 @@ export type ContractSchemaName =
   | "VendorPackageInput"
   | "VendorPage"
   | "VendorPaymentRecord"
+  | "VendorProfileVideo"
   | "VendorProgramAck"
   | "VendorProgramBlock"
   | "VendorProgramSnapshot"

@@ -6451,6 +6451,122 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/vendor/profile/videos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Видео в моей анкете подрядчика */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Видео текущего владельца */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VendorProfileVideo"][];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        put?: never;
+        /**
+         * Добавить видео в свою анкету
+         * @description Принимает нормализованную HTTPS-ссылку YouTube, RUTUBE, VK Видео или Kinescope. Повтор того же адреса и длительности возвращает сохранённую работу.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        url: string;
+                        durationS: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Сохранённая работа */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VendorProfileVideo"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+                /** @description `vendor_blocked` — анкета заблокирована. `portfolio_limit` — достигнут лимит видео. `video_already_saved` — этот адрес уже добавлен с другой длительностью. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vendor/profile/videos/{videoId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Удалить видео из своей анкеты */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    videoId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Работа удалена из анкеты */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/vendor/profile/publish": {
         parameters: {
             query?: never;
@@ -21447,6 +21563,12 @@ export interface components {
         VendorPage: {
             items?: components["schemas"]["Vendor"][];
             nextCursor?: string | null;
+        };
+        VendorProfileVideo: {
+            /** Format: uuid */
+            id: string;
+            url: string;
+            durationS: number;
         };
         VendorDetail: components["schemas"]["Vendor"] & {
             /** @description Длительность выступления в анкете артиста. */
