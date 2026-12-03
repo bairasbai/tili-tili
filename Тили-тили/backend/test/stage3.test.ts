@@ -258,6 +258,48 @@ describe.skipIf(!live)('этап 3: каталог и анкета подряд�
     expect(res.json().hasVideo).toBe(true)
   })
 
+  it('исключает ролики с ключами доступа из карточки и фильтра каталога, сохраняя их в кабинете', async () => {
+    const marker = `Сценарий роликов ${randomInt(100000000, 999999999)}`
+    const clip = '1234567890abcdef1234567890abcdef'
+    const restricted = [
+      `https://rutube.ru/play/embed/${clip}/?p=fixture-key`,
+      `https://rutube.ru/video/private/${clip}/`,
+      `https://rutube.ru/play/embed/${clip}/?%70=fixture-encoded`,
+      'https://vk.com/video_ext.php?oid=-12&id=45&hash=fixture-hash',
+      'https://media.example.test/clip.mp4?X-Amz-Signature=fixture-signature',
+      'https://fixture-user@media.example.test/clip.mp4',
+      'https://media.example.test/%70rivate/clip.mp4',
+      'https://media.example.test/clip.mp4?apiKey=fixture-api',
+      'https://media.example.test/clip.mp4?authToken=fixture-auth',
+      'https://media.example.test/clip.mp4?sessionToken=fixture-session',
+      'https://media.example.test/clip.mp4?jwt=fixture-jwt',
+    ].map(url => ({ kind: 'video', url, durationS: 90 }))
+    const publicVideo = { kind: 'video', url: 'https://example.test/show%20reel.mp4?quality=hd', durationS: 110 }
+    const photo = 'https://example.test/portrait.webp'
+    const hidden = await newVendor({ name: `${marker} А`, media: restricted, portfolioUrls: [photo] })
+    const listed = await newVendor({ name: `${marker} Б`, media: [publicVideo] })
+    await app.db!.query('update vendors set rating = 5 where id = $1', [hidden.vendorId])
+
+    const publicRead = await app.inject({ url: `/catalog/vendors/${hidden.vendorId}`, headers: auth(reader) })
+    expect(publicRead.statusCode, publicRead.body).toBe(200)
+    expect(publicRead.json()).toMatchObject({ hasVideo: false, gallery: [photo], media: [{ kind: 'photo', url: photo }] })
+    expect(publicRead.json().media).toHaveLength(1)
+    expect(publicRead.body).not.toContain('fixture-')
+    const owner = await app.inject({ url: '/vendor/profile', headers: auth(hidden.token) })
+    expect(owner.json().media.filter((item: { kind: string }) => item.kind === 'video')).toEqual(restricted)
+
+    const query = new URLSearchParams({ q: marker, categoryId: 'photo', hasVideo: 'true', limit: '1' })
+    const unfiltered = new URLSearchParams(query)
+    unfiltered.delete('hasVideo')
+    const firstPage = await app.inject({ url: '/catalog/vendors?' + unfiltered.toString(), headers: auth(reader) })
+    expect(firstPage.json().items[0].id).toBe(hidden.vendorId)
+    const filtered = await app.inject({ url: '/catalog/vendors?' + query.toString(), headers: auth(reader) })
+    expect(filtered.statusCode, filtered.body).toBe(200)
+    expect(filtered.json()).toMatchObject({ items: [{ id: listed.vendorId, hasVideo: true }], nextCursor: null })
+    const ordinaryRead = await app.inject({ url: `/catalog/vendors/${listed.vendorId}`, headers: auth(reader) })
+    expect(ordinaryRead.json()).toMatchObject({ hasVideo: true, media: [publicVideo] })
+  })
+
   it('ограничение длительности стоит и в базе, а не только в схеме', async () => {
     const vendor = await newVendor()
     await expect(

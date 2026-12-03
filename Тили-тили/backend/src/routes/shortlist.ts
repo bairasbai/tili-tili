@@ -9,6 +9,7 @@ import { publicRating } from '../reviews/rating.js'
 import { assertSeatingToken, type Role } from '../wedding/access.js'
 import { lockOrderPrincipal } from '../orders/context.js'
 import type { SlotProgramContext } from '../deals/program-event-context.js'
+import { VENDOR_HAS_PUBLIC_VIDEO } from '../catalog/vendors.js'
 
 type Occupancy = 'free' | 'held' | 'busy' | null
 
@@ -243,7 +244,7 @@ export async function loadShortlist(
             c.name as city, v.price_from::text as price_from, v.currency,
             v.rating::text as rating, v.reviews_count, v.couple_reviews_count,
             v.photo_url, v.verified_at,
-            exists (select 1 from vendor_media m where m.vendor_id = v.id and m.kind = 'video') as has_video,
+            ${VENDOR_HAS_PUBLIC_VIDEO} as has_video,
             coalesce((select p.mode from vendor_availability_policy p where p.vendor_id=v.id), 'legacy_day') as booking_mode,
             coalesce((
               select jsonb_agg(jsonb_build_object(
