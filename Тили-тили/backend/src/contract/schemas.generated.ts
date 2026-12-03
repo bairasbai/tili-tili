@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 356. */
+ * Схем: 360. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -10660,6 +10660,153 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "ReceivedGiftCash": {
+          "type": [
+              "object",
+              "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+              "amount",
+              "currency"
+          ],
+          "properties": {
+              "amount": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+              },
+              "currency": {
+                  "type": "string",
+                  "enum": [
+                      "RUB"
+                  ]
+              }
+          }
+      },
+      "ReceivedWeddingGift": {
+          "type": "object",
+          "required": [
+              "id",
+              "version",
+              "giverName",
+              "giftName",
+              "cash",
+              "thanked",
+              "archived",
+              "recordedAt"
+          ],
+          "properties": {
+              "id": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "version": {
+                  "type": "integer",
+                  "minimum": 1
+              },
+              "giverName": {
+                  "type": "string"
+              },
+              "giftName": {
+                  "type": [
+                      "string",
+                      "null"
+                  ]
+              },
+              "cash": {
+                  "$ref": "contract#/definitions/ReceivedGiftCash"
+              },
+              "thanked": {
+                  "type": "boolean"
+              },
+              "archived": {
+                  "type": "boolean"
+              },
+              "recordedAt": {
+                  "type": "string",
+                  "format": "date-time"
+              }
+          }
+      },
+      "ReceivedWeddingGiftList": {
+          "type": "object",
+          "required": [
+              "items",
+              "cash",
+              "knownCashCount",
+              "activeCount",
+              "thankedCount"
+          ],
+          "properties": {
+              "items": {
+                  "type": "array",
+                  "items": {
+                      "$ref": "contract#/definitions/ReceivedWeddingGift"
+                  }
+              },
+              "cash": {
+                  "$ref": "contract#/definitions/ReceivedGiftCash"
+              },
+              "knownCashCount": {
+                  "type": "integer",
+                  "minimum": 0
+              },
+              "activeCount": {
+                  "type": "integer",
+                  "minimum": 0
+              },
+              "thankedCount": {
+                  "type": "integer",
+                  "minimum": 0
+              }
+          }
+      },
+      "ReceivedWeddingGiftWrite": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "version",
+              "operationId",
+              "giverName",
+              "giftName",
+              "cash",
+              "thanked",
+              "archived"
+          ],
+          "properties": {
+              "version": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+              },
+              "operationId": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "giverName": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+              },
+              "giftName": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "maxLength": 200
+              },
+              "cash": {
+                  "$ref": "contract#/definitions/ReceivedGiftCash"
+              },
+              "thanked": {
+                  "type": "boolean"
+              },
+              "archived": {
+                  "type": "boolean"
+              }
+          }
+      },
       "RentalDepositSummary": {
           "type": "object",
           "required": [
@@ -18013,6 +18160,10 @@ export type ContractSchemaName =
   | "PublishServicePlanPrice"
   | "PublishedOrderTerms"
   | "Readiness"
+  | "ReceivedGiftCash"
+  | "ReceivedWeddingGift"
+  | "ReceivedWeddingGiftList"
+  | "ReceivedWeddingGiftWrite"
   | "RentalDepositSummary"
   | "RentalDetails"
   | "ResourceCapacityWindow"

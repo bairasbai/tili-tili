@@ -7,16 +7,17 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 /* Копирование с фолбэком: navigator.clipboard недоступен в не-HTTPS и части WebView */
-export async function copyText(text: string): Promise<boolean> {
+export async function copyText(text: string, isCurrent: () => boolean = () => true): Promise<boolean> {
+  if (!isCurrent()) return false
   if (navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text)
-      return true
+      return isCurrent()
     } catch {
       // Some browsers expose the clipboard API but reject writes.
     }
   }
-  return legacyCopy(text)
+  return isCurrent() && legacyCopy(text)
 }
 function legacyCopy(text: string) {
   const ta = document.createElement('textarea')

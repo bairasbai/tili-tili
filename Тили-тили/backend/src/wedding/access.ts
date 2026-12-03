@@ -84,6 +84,7 @@ const MATRIX: Rule[] = [
    * ниже по списку не должно незаметно открыть их помощнику (ревью 018, P-05). */
   { url: /^\/weddings\/:weddingId\/(payment-schedule|payments)(\/|$)/, by: { GET: ONLY_COUPLE, POST: ONLY_COUPLE, PATCH: ONLY_COUPLE, DELETE: ONLY_COUPLE } },
   { url: /^\/weddings\/:weddingId\/wishlist/, by: { GET: ONLY_COUPLE, POST: ONLY_COUPLE, PUT: ONLY_COUPLE, PATCH: ONLY_COUPLE, DELETE: ONLY_COUPLE } },
+  { url: /^\/weddings\/:weddingId\/received-gifts(\/|$)/, by: { GET: ONLY_COUPLE, PUT: ONLY_COUPLE } },
   { url: /^\/weddings\/:weddingId\/(anti-gifts|funds)/, by: { GET: ONLY_COUPLE, POST: ONLY_COUPLE, PUT: ONLY_COUPLE, DELETE: ONLY_COUPLE } },
 
   // Карточка свадьбы: смотрят все свои, правит только пара.
