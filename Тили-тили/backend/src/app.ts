@@ -394,8 +394,10 @@ export async function buildApp(
   // Редакция политики — до входа: галочку согласия человек видит раньше токенов.
   await app.register(legalRoutes)
   await app.register(authRoutes)
-  const recoverySms = config.env === 'test' ? services.recoverySms : undefined
-  const recoverySecret = recoverySms ? services.recoverySetupSecret : undefined
+  const recoverySms = config.env === 'test' ? services.recoverySms : config.accountRecovery ? app.sms : undefined
+  const recoverySecret = recoverySms
+    ? (config.env === 'test' ? services.recoverySetupSecret : config.accountRecovery?.secret)
+    : undefined
   await app.register(recoverySetupRoutes, { secret: recoverySecret, sms: recoverySms })
   await app.register(recoveryRequestRoutes, { secret: recoverySecret })
   await app.register(recoveryRestoreRoutes, { secret: recoverySecret, sms: recoverySms })

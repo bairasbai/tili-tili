@@ -44,7 +44,8 @@ async function applyBinding(
   try {
     await client.query(
       `update account_recovery_settings set revision = revision + 1, verified_email = $2,
-              verified_at = $3, recovery_key_hash = $4 where user_id = $1`,
+              verified_at = $3, recovery_key_hash = $4, binding_xid = pg_current_xact_id()
+        where user_id = $1`,
       [attempt.user_id, binding?.email ?? null, binding?.verifiedAt ?? null, binding?.keyHash ?? null],
     )
   } catch (error) {

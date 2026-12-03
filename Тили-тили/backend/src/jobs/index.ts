@@ -17,6 +17,9 @@ import { readCompletionReminderCandidates } from '../wedding/completion.js'
 import { createTelegramSender } from '../telegram/bot.js'
 import { cleanupTelegramGuestNotices, sendDueTelegramGuestNotices } from '../telegram/guest-notices.js'
 import { DELETE_OLD_SMS_RESERVATIONS } from '../auth/sms-budget.js'
+import { processRecoveryRequests } from './recovery-requests.js'
+import { sendDueRecoveryMail } from './recovery-mail.js'
+import { createRecoveryMailGateway } from './recovery-mail-gateway.js'
 
 /**
  * Фоновые задачи — BullMQ на том же Redis (раздел 5 плана).
@@ -48,7 +51,7 @@ export async function cleanup(app: FastifyInstance): Promise<Record<string, numb
   await drop('idempotency_keys', "delete from idempotency_keys where created_at < now() - interval '1 day'")
   // Account withdrawal and delivery can hold these rows. Expiry can wait for
   // the next pass. Use the tuple IDs only within the statement that locks them.
-  for (const table of ['account_recovery_challenges', 'account_recovery_mail', 'account_recovery_limits']) {
+  for (const table of ['account_recovery_challenges', 'account_recovery_mail', 'account_recovery_limits', 'account_recovery_requests']) {
     await drop(table, `with expired as (
       select ctid from ${table} where expires_at <= statement_timestamp() for update skip locked
     )
@@ -876,6 +879,24 @@ export async function cateringSummary(app: FastifyInstance): Promise<number> {
 
 async function runTick(app: FastifyInstance, name: string): Promise<unknown> {
   if (!app.db) return { skipped: 'нет базы' }
+  if (name === 'account-recovery') {
+    const recovery = app.appConfig.accountRecovery
+    if (!recovery) return { skipped: 'Резервное восстановление отключено' }
+    try {
+      const requests = await processRecoveryRequests(app.db, recovery.secret)
+      const mail = await sendDueRecoveryMail(app.db, {
+        secret: recovery.secret,
+        publicWebOrigin: app.appConfig.publicWebOrigin,
+        send: createRecoveryMailGateway(recovery.mailGateway),
+      })
+      if (mail.retry > 0) {
+        app.log.warn({ opsEvent: 'account_recovery_mail_retry', count: mail.retry }, 'Почтовый шлюз не принял часть писем восстановления')
+      }
+      return { requests, mail }
+    } catch {
+      throw new Error('Не удалось обработать очередь восстановления')
+    }
+  }
   if (name === 'push') return sendDuePushes(app.db, app.appConfig)
   if (name === 'telegram-guest-notices') return app.appConfig.telegramGuest
     ? sendDueTelegramGuestNotices(app.db, createTelegramSender(app.appConfig.telegramGuest)) : { skipped: 'Telegram не настроен' }
@@ -960,8 +981,14 @@ export async function registerJobs(app: FastifyInstance): Promise<void> {
   /* Планировщик именованный: повторный вызов при рестарте обновляет
    * расписание, а не заводит вторую такую же задачу. Иначе после десяти
    * деплоев уборка шла бы десять раз в час. */
-  const schedule = config.telegramGuest ? [...SCHEDULE, { name: 'telegram-guest-notices', every: 60_000 }] : SCHEDULE
-  if (!config.telegramGuest) await queue.removeJobScheduler('repeat:telegram-guest-notices')
+  const schedule = [...SCHEDULE]
+  for (const [name, enabled] of [
+    ['telegram-guest-notices', config.telegramGuest !== null],
+    ['account-recovery', config.accountRecovery !== null],
+  ] as const) {
+    if (enabled) schedule.push({ name, every: 60_000 })
+    else await queue.removeJobScheduler(`repeat:${name}`)
+  }
   for (const item of schedule) {
     await queue.upsertJobScheduler(
       `repeat:${item.name}`,

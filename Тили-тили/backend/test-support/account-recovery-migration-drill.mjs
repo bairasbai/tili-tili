@@ -3,6 +3,8 @@ import { createHash, randomUUID } from 'node:crypto'
 
 export const ACCOUNT_RECOVERY_LATEST = 1765690000000
 export const ACCOUNT_RECOVERY_MIGRATION = '1765690000000_account_recovery'
+export const ACCOUNT_RECOVERY_QUEUE_LATEST = 1765720000000
+export const ACCOUNT_RECOVERY_QUEUE_MIGRATION = '1765720000000_account_recovery_request_queue'
 
 export async function runAccountRecoveryCycle({ snapshot, migrate, assertJournal, manifest, write, db }) {
   const before = await snapshot()
@@ -16,7 +18,7 @@ export async function runAccountRecoveryCycle({ snapshot, migrate, assertJournal
       : installed.data[table]
     assert.deepEqual(after, rows, 'Account recovery changed prior data in ' + table)
   }
-  await assertJournal(manifest.map(row => row.name))
+  await assertJournal(manifest.map(row => row.name).filter(name => name !== ACCOUNT_RECOVERY_QUEUE_MIGRATION))
   await migrate('up', ACCOUNT_RECOVERY_LATEST)
   assert.deepEqual(await snapshot(), installed)
   await migrate('down', ACCOUNT_RECOVERY_MIGRATION, undefined, true)
@@ -72,4 +74,35 @@ export async function runAccountRecoveryCycle({ snapshot, migrate, assertJournal
   assert.equal((await db.query('select 1 from account_recovery_settings where user_id=$1', [other])).rowCount, 1)
   assert.equal((await db.query('select 1 from account_recovery_limits where subject_hash=$1 and user_id is null',
     [hash(address)])).rowCount, 1)
+}
+
+export async function runAccountRecoveryQueueCycle({ snapshot, migrate, assertJournal, manifest, write }) {
+  const before = await snapshot()
+  await migrate('up', ACCOUNT_RECOVERY_QUEUE_LATEST)
+  const installed = await snapshot()
+  assert.deepEqual(installed.data.account_recovery_requests, [])
+  for (const [table, rows] of Object.entries(before.data)) {
+    let after = installed.data[table]
+    if (table === 'pgmigrations') after = after.filter(row => row.name !== ACCOUNT_RECOVERY_QUEUE_MIGRATION)
+    if (table === 'account_recovery_settings') {
+      after = after.map(({ binding_xid: bindingXid, ...row }) => {
+        assert(bindingXid != null)
+        return row
+      })
+    }
+    assert.deepEqual(after, rows, 'Recovery request queue changed prior data in ' + table)
+  }
+  await assertJournal(manifest.map(row => row.name))
+  await migrate('up', ACCOUNT_RECOVERY_QUEUE_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', ACCOUNT_RECOVERY_QUEUE_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', ACCOUNT_RECOVERY_QUEUE_LATEST)
+
+  const id = randomUUID()
+  await write('insert into account_recovery_requests (id,sealed_email) values ($1,$2)', [id, Buffer.alloc(32)])
+  const populated = await snapshot()
+  await migrate('down', ACCOUNT_RECOVERY_QUEUE_MIGRATION, 'account recovery request queue is not empty', true)
+  assert.deepEqual(await snapshot(), populated)
+  await write('delete from account_recovery_requests where id=$1', [id])
 }

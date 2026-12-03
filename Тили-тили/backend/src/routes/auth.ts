@@ -244,6 +244,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
           )
           if (!restored.rowCount) throw unauthorized('Аккаунт удалён')
           await client.query(
+            'update account_recovery_settings set binding_xid = pg_current_xact_id() where user_id = $1',
+            [userId],
+          )
+          await client.query(
             `insert into audit_log (actor_id, action, entity, entity_id) values ($1, 'user.restored', 'user', $1)`,
             [userId],
           )

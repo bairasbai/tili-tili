@@ -1,11 +1,12 @@
 import { uuidv7 } from '../ids.js'
 import { recoveryEmailProof, setupEmailProof } from '../auth/recovery-proofs.js'
 import { hashRefreshToken, safeEqual } from '../auth/tokens.js'
-import type { Queryable } from '../plugins/db.js'
+import type { Db, Queryable } from '../plugins/db.js'
 
 const MAX_ATTEMPTS = 5
 const MAX_PER_TICK = 20
-const SEND_TIMEOUT_MS = 10_000
+const SEND_TIMEOUT_MS = 4_000
+const TICK_BUDGET_MS = 12_000
 
 export interface RecoveryMessage {
   deliveryId: string
@@ -68,61 +69,72 @@ async function messageFor(db: Queryable, id: string, lease: string, secret: stri
 /** The adapter must honor the abort signal and deduplicate by deliveryId
  * through the retry window, including when the first response was lost. */
 export async function sendDueRecoveryMail(
-  db: Queryable,
+  db: Db,
   { secret, publicWebOrigin, send }: { secret: string; publicWebOrigin: string; send: SendRecoveryMail },
 ) {
   const stats = { sent: 0, retry: 0, discarded: 0 }
-  for (let count = 0; count < MAX_PER_TICK; count += 1) {
-    const lease = uuidv7()
-    const { rows: [claimed] } = await db.query<{ id: string }>(
-      `with next as (
-         select m.id from account_recovery_mail m
-          where m.sent_at is null and m.delivery_attempts < $2
-            and m.available_at <= statement_timestamp() and m.expires_at > statement_timestamp()
-            and (m.leased_until is null or m.leased_until <= statement_timestamp())
-          order by m.available_at, m.id limit 1 for update of m skip locked
-       )
-       update account_recovery_mail m set lease_id = $1,
-          leased_until = least(m.expires_at, statement_timestamp() + interval '30 seconds'),
-          delivery_attempts = m.delivery_attempts + 1
-         from next where m.id = next.id returning m.id`,
-      [lease, MAX_ATTEMPTS],
-    )
-    if (!claimed) break
-
-    const keys = [claimed.id, lease]
-    const mail = await messageFor(db, claimed.id, lease, secret, publicWebOrigin)
-    if (!mail) {
-      const result = await db.query('delete from account_recovery_mail where id = $1 and lease_id = $2', keys)
-      stats.discarded += result.rowCount ?? 0
-      continue
-    }
-
-    try {
-      await send(mail, AbortSignal.timeout(SEND_TIMEOUT_MS))
-    } catch {
-      // Delivery errors can contain the message and recipient. Expose counters only.
-      const retry = await db.query(
-        `update account_recovery_mail set available_at = statement_timestamp() + interval '1 minute',
-           lease_id = null, leased_until = null
-          where id = $1 and lease_id = $2 and delivery_attempts < $3
-            and expires_at > statement_timestamp() + interval '1 minute'`,
-        [...keys, MAX_ATTEMPTS],
-      )
-      if (retry.rowCount) {
-        stats.retry += retry.rowCount
-        continue
-      }
-      const result = await db.query('delete from account_recovery_mail where id = $1 and lease_id = $2', keys)
-      stats.discarded += result.rowCount ?? 0
-      continue
-    }
-    const sent = await db.query(
-      `update account_recovery_mail set sent_at = statement_timestamp(), lease_id = null, leased_until = null
-        where id = $1 and lease_id = $2`,
-      keys,
-    )
-    stats.sent += sent.rowCount ?? 0
+  const stopAt = performance.now() + TICK_BUDGET_MS
+  for (let count = 0; count < MAX_PER_TICK && performance.now() < stopAt; count += 1) {
+    const result = await db.tx((client) => deliverNext(client, secret, publicWebOrigin, send))
+    if (!result) break
+    stats[result.kind] += result.count
   }
   return stats
+}
+
+type DeliveryResult = { kind: 'sent' | 'retry' | 'discarded'; count: number }
+
+async function deliverNext(
+  db: Queryable, secret: string, publicWebOrigin: string, send: SendRecoveryMail,
+): Promise<DeliveryResult | null> {
+  // Keep dispatch ordered with changes to the binding and session. Other
+  // accounts can continue while those rows are locked by another operation.
+  const lease = uuidv7()
+  const { rows: [claimed] } = await db.query<{ id: string }>(
+    `with next as (
+       select m.id from account_recovery_mail m
+       join users u on u.id = m.user_id
+        where m.sent_at is null and m.delivery_attempts < $2
+          and m.available_at <= statement_timestamp() and m.expires_at > statement_timestamp()
+          and (m.leased_until is null or m.leased_until <= statement_timestamp())
+        order by m.available_at, m.id limit 1 for update of u, m skip locked
+     )
+     update account_recovery_mail m set lease_id = $1,
+        leased_until = least(m.expires_at, statement_timestamp() + interval '30 seconds'),
+        delivery_attempts = m.delivery_attempts + 1
+       from next where m.id = next.id returning m.id`,
+    [lease, MAX_ATTEMPTS],
+  )
+  if (!claimed) return null
+
+  const keys = [claimed.id, lease]
+  const mail = await messageFor(db, claimed.id, lease, secret, publicWebOrigin)
+  if (!mail) {
+    const result = await db.query('delete from account_recovery_mail where id = $1 and lease_id = $2', keys)
+    return { kind: 'discarded', count: result.rowCount ?? 0 }
+  }
+
+  try {
+    await send(mail, AbortSignal.timeout(SEND_TIMEOUT_MS))
+  } catch {
+    // Delivery errors can contain the message and recipient. Expose counters only.
+    const retry = await db.query(
+      `update account_recovery_mail set available_at = statement_timestamp() + interval '1 minute',
+         lease_id = null, leased_until = null
+        where id = $1 and lease_id = $2 and delivery_attempts < $3
+          and expires_at > statement_timestamp() + interval '1 minute'`,
+      [...keys, MAX_ATTEMPTS],
+    )
+    if (retry.rowCount) {
+      return { kind: 'retry', count: retry.rowCount }
+    }
+    const result = await db.query('delete from account_recovery_mail where id = $1 and lease_id = $2', keys)
+    return { kind: 'discarded', count: result.rowCount ?? 0 }
+  }
+  const sent = await db.query(
+    `update account_recovery_mail set sent_at = statement_timestamp(), lease_id = null, leased_until = null
+      where id = $1 and lease_id = $2`,
+    keys,
+  )
+  return { kind: 'sent', count: sent.rowCount ?? 0 }
 }

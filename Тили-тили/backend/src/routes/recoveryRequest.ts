@@ -1,10 +1,9 @@
 import type { FastifyInstance } from 'fastify'
 import { normalizeRecoveryEmail, RECOVERY_EMAIL_MAX_LENGTH } from '../auth/recovery-email.js'
-import { recoveryEmailProof, recoveryHash } from '../auth/recovery-proofs.js'
+import { recoveryHash } from '../auth/recovery-proofs.js'
+import { enqueueRecoveryRequest } from '../auth/recovery-request-queue.js'
 import { clientIp } from '../auth/sms-budget.js'
-import { hashRefreshToken } from '../auth/tokens.js'
 import { AppError } from '../errors.js'
-import { uuidv7 } from '../ids.js'
 import type { Queryable } from '../plugins/db.js'
 
 const MAX_PER_ADDRESS_HOUR = 3
@@ -60,32 +59,7 @@ export async function recoveryRequestRoutes(app: FastifyInstance, options: { sec
         if (!await reserveRequest(client, 'request_ip', recoveryHash(secret, 'rate-ip', source), MAX_PER_IP_HOUR, at)) return
         if (!await reserveRequest(client, 'request_email', recoveryHash(secret, 'rate-email', email), MAX_PER_ADDRESS_HOUR, at)) return
 
-        const { rows: [account] } = await client.query<{ id: string }>(
-          `select u.id from account_recovery_settings s join users u on u.id = s.user_id
-            where s.verified_email = $1 and s.recovery_key_hash is not null and u.deleted_at is null
-            for update of u`,
-          [email],
-        )
-        if (!account) return
-        // A change that committed while we waited on the account may have replaced the binding.
-        const { rows: [binding] } = await client.query<{ revision: string; verified_email: string }>(
-          `select revision, verified_email from account_recovery_settings
-            where user_id = $1 and verified_email = $2 and recovery_key_hash is not null`,
-          [account.id, email],
-        )
-        if (!binding) return
-
-        const attempt = uuidv7()
-        await client.query(
-          `with inserted as (
-             insert into account_recovery_challenges (id, user_id, revision, purpose, email, expires_at, email_token_hash)
-             values ($1, $2, $3, 'recover', $4, statement_timestamp() + interval '15 minutes', $5)
-             returning id, user_id, revision, email, expires_at
-           )
-           insert into account_recovery_mail (id, user_id, revision, kind, recipient, challenge_id, expires_at)
-           select $6, user_id, revision, 'challenge_link', email, id, expires_at from inserted`,
-          [attempt, account.id, binding.revision, binding.verified_email, hashRefreshToken(recoveryEmailProof(secret, attempt)), uuidv7()],
-        )
+        await enqueueRecoveryRequest(client, secret, email)
       })
     } catch (error) {
       const code = (error as { code?: unknown } | null)?.code

@@ -340,7 +340,8 @@ describe.skipIf(!live)('фоновые задачи', () => {
     }
     await db.query('insert into account_recovery_settings(user_id) values ($1)', [userId])
     await seed(-60, -30, 1)
-    await seed(0, 30, 2)
+    // Keep the live cleanup fixture outside the delivery worker's due window.
+    await seed(24 * 60, 25 * 60, 2)
     await db.tx(async (holder) => {
       await holder.query('select id from account_recovery_challenges where user_id=$1 and revision=1 for update', [userId])
       await holder.query('select id from account_recovery_mail where user_id=$1 and revision=1 for update', [userId])

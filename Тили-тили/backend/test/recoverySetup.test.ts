@@ -6,6 +6,7 @@ import { SmsDeliveryError } from '../src/auth/sms.js'
 import type { Config } from '../src/config.js'
 import { createRefreshToken, signAccessToken } from '../src/auth/tokens.js'
 import { sendDueRecoveryMail, type RecoveryMessage } from '../src/jobs/recovery-mail.js'
+import { processRecoveryRequests } from '../src/jobs/recovery-requests.js'
 
 const DATABASE = process.env.TEST_DATABASE_URL
 const ACCESS_SECRET = 'synthetic-recovery-access'.repeat(3)
@@ -194,7 +195,12 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
     expect((await post(`${SETUP_PATH}/${revokedAttempt}/verify-phone`, revoked.headers, {
       code: deliveries.at(-1)!.code,
     })).statusCode).toBe(204)
-    await app.db!.query('update sessions set revoked_at = statement_timestamp() where user_id = $1', [revoked.userId])
+    await app.db!.tx(async (revoking) => {
+      await revoking.query('select id from users where id=$1 for update', [revoked.userId])
+      await revoking.query('update sessions set revoked_at = statement_timestamp() where user_id = $1', [revoked.userId])
+      expect(await sendDueRecoveryMail(app.db!, mailConfig)).toEqual({ sent: 0, retry: 0, discarded: 0 })
+      expect(calls).toHaveLength(2)
+    })
     expect(await sendDueRecoveryMail(app.db!, mailConfig)).toEqual({ sent: 0, retry: 0, discarded: 1 })
     expect(calls).toHaveLength(2)
   })
@@ -216,6 +222,7 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
     expect(shape(unknown)).toMatchObject({ status: 202, body: '', cache: 'no-store' })
     const first = await request(address.toUpperCase(), `${source}1`)
     expect(shape(first)).toEqual(shape(unknown))
+    expect(await processRecoveryRequests(app.db!, SETUP_SECRET)).toEqual({ issued: 1, deferred: 0, discarded: 1 })
     const proofRows = async () => (await app.db!.query<{ id: string; email_token_hash: string }>(
       `select id, email_token_hash from account_recovery_challenges
         where user_id = $1 and purpose = 'recover' and closed_at is null order by id`, [userId],
@@ -224,6 +231,7 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
     expect(old).toBeDefined()
     const parallel = await Promise.all(Array.from({ length: 5 }, (_, i) => request(address, `${source}${i + 2}`)))
     expect(parallel.map(shape)).toEqual(parallel.map(() => shape(unknown)))
+    expect(await processRecoveryRequests(app.db!, SETUP_SECRET)).toEqual({ issued: 2, deferred: 0, discarded: 0 })
     const all = await proofRows()
     expect(all).toHaveLength(3)
     expect(all).toContainEqual(old)
@@ -263,7 +271,81 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
     const allowed = await request(address, `2001:db8:${source}::241`)
     expect(allowed.statusCode).toBe(blocked.statusCode)
     expect(allowed.body).toBe(blocked.body)
+    expect(await processRecoveryRequests(app.db!, SETUP_SECRET)).toEqual({ issued: 1, deferred: 0, discarded: 20 })
     expect((await attempts()).rowCount).toBe(1)
+  })
+
+  it('accepts the request during an account lock and defers only background processing', async () => {
+    const { userId } = await owner()
+    const { email } = await savedBinding(userId)
+    const db = app.db!
+    const countIssued = () => db.query('select id from account_recovery_challenges where user_id=$1', [userId])
+    const source = `2001:db8:${userId.slice(0, 4)}:${userId.slice(4, 8)}:4::1`
+    await db.tx(async (holder) => {
+      await holder.query('select id from users where id=$1 for update', [userId])
+      const response = await app.inject({
+        method: 'POST', url: '/auth/recovery/request', remoteAddress: source, payload: { email },
+      })
+      expect(response.statusCode).toBe(202)
+      expect(response.body).toBe('')
+      expect((await countIssued()).rowCount).toBe(0)
+      expect(await processRecoveryRequests(db, SETUP_SECRET)).toEqual({ issued: 0, deferred: 1, discarded: 0 })
+      const { rows: [queued] } = await db.query<{ sealed_email: Buffer }>('select sealed_email from account_recovery_requests')
+      expect(queued?.sealed_email.includes(Buffer.from(email))).toBe(false)
+    })
+    await db.query('update account_recovery_requests set available_at = statement_timestamp()')
+    expect(await processRecoveryRequests(db, SETUP_SECRET)).toEqual({ issued: 1, deferred: 0, discarded: 0 })
+    expect((await countIssued()).rowCount).toBe(1)
+    expect(await processRecoveryRequests(db, SETUP_SECRET)).toEqual({ issued: 0, deferred: 0, discarded: 0 })
+    expect(await deliverLinks(email, 'recovery')).toHaveLength(1)
+  }, 5000)
+
+  it('drops expired requests, damaged ciphertext and requests from before the binding changed', async () => {
+    const { userId } = await owner()
+    const { email } = await savedBinding(userId)
+    const db = app.db!
+    const source = `2001:db8:${userId.slice(0, 4)}:${userId.slice(4, 8)}:5::1`
+    const request = () => app.inject({
+      method: 'POST', url: '/auth/recovery/request', remoteAddress: source, payload: { email },
+    })
+    expect((await request()).statusCode).toBe(202)
+    await db.query(`update account_recovery_requests
+      set created_at=statement_timestamp()-interval '20 minutes',
+          available_at=statement_timestamp()-interval '20 minutes',
+          expires_at=statement_timestamp()-interval '5 minutes'`)
+    expect((await request()).statusCode).toBe(202)
+    await db.query(`update account_recovery_requests
+      set sealed_email=set_byte(sealed_email, 0, get_byte(sealed_email, 0) # 1)
+      where expires_at > statement_timestamp()`)
+    await db.tx(async (changing) => {
+      await changing.query('select id from users where id=$1 for update', [userId])
+      await changing.query('update account_recovery_settings set binding_xid=pg_current_xact_id() where user_id=$1', [userId])
+      expect((await request()).statusCode).toBe(202)
+    })
+    expect(await processRecoveryRequests(db, SETUP_SECRET)).toEqual({ issued: 0, deferred: 0, discarded: 2 })
+    expect((await db.query('select id from account_recovery_requests')).rowCount).toBe(0)
+    expect(await deliverLinks(email, 'recovery')).toEqual([])
+  })
+
+  it('does not reopen queued recovery requests after removing and restoring an account', async () => {
+    const { userId, phone, headers } = await owner()
+    const { email } = await savedBinding(userId)
+    const request = () => app.inject({
+      method: 'POST', url: '/auth/recovery/request',
+      remoteAddress: `2001:db8:${userId.slice(0, 4)}:${userId.slice(4, 8)}:6::1`,
+      payload: { email },
+    })
+    expect((await request()).statusCode).toBe(202)
+    const removed = await app.inject({ method: 'DELETE', url: '/users/me', headers })
+    expect(removed.statusCode, removed.body).toBe(204)
+    expect((await request()).statusCode).toBe(202)
+    const login = await publicPost('/auth/otp/verify', { phone, code: await issueOtp(phone) })
+    expect(login.statusCode, login.body).toBe(200)
+    expect(await processRecoveryRequests(app.db!, SETUP_SECRET)).toEqual({ issued: 0, deferred: 0, discarded: 2 })
+    expect(await deliverLinks(email, 'recovery')).toHaveLength(0)
+    expect((await request()).statusCode).toBe(202)
+    expect(await processRecoveryRequests(app.db!, SETUP_SECRET)).toEqual({ issued: 1, deferred: 0, discarded: 0 })
+    expect(await deliverLinks(email, 'recovery')).toHaveLength(1)
   })
 
   it('counts wrong SMS codes across attempts and clears its reservation when delivery fails', async () => {
@@ -431,6 +513,7 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
       remoteAddress: `2001:db8:${userId.slice(0, 4)}:${userId.slice(4,8)}:3::1`,
     })
     expect(response.statusCode, response.body).toBe(202)
+    await processRecoveryRequests(app.db!, SETUP_SECRET)
     const [link] = await deliverLinks(email, 'recovery')
     expect(link).toBeDefined()
     return link!

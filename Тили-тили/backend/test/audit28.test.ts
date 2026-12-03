@@ -652,8 +652,8 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
           from sessions where user_id=$2`, [challenge, userId, email, currentPhone])
       await db.query(`insert into account_recovery_challenges(id,user_id,revision,purpose,email,expires_at)
         values ($1,$2,0,'recover',$3,statement_timestamp()+interval '10 minutes')`, [uuidv7(), userId, email])
-      await db.query(`insert into account_recovery_mail(id,user_id,revision,kind,recipient,challenge_id,expires_at)
-        values ($1,$2,0,'challenge_link',$3,$4,statement_timestamp()+interval '10 minutes')`,
+      await db.query(`insert into account_recovery_mail(id,user_id,revision,kind,recipient,challenge_id,available_at,expires_at)
+        values ($1,$2,0,'challenge_link',$3,$4,statement_timestamp()+interval '1 day',statement_timestamp()+interval '2 days')`,
       [uuidv7(), userId, email, challenge])
     }
     await seed(original.user.id, phone)

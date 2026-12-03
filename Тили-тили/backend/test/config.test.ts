@@ -13,6 +13,39 @@ const PROD = {
   JWT_REFRESH_SECRET: 'b'.repeat(48),
 }
 
+describe('конфигурация резервного восстановления', () => {
+  const enabled = {
+    ...PROD,
+    ACCOUNT_RECOVERY_ENABLED: 'true',
+    ACCOUNT_RECOVERY_SECRET: 'r'.repeat(48),
+    ACCOUNT_RECOVERY_MAIL_URL: 'https://mail-gateway.example.invalid/deliver',
+    ACCOUNT_RECOVERY_MAIL_TOKEN: 'm'.repeat(48),
+    SMS_PROVIDER: 'smsaero',
+  }
+
+  it('выключает восстановление без явного согласованного включения', () => {
+    expect(loadConfig(env(PROD)).accountRecovery).toBeNull()
+    expect(loadConfig(env({ ...enabled, ACCOUNT_RECOVERY_ENABLED: 'false' })).accountRecovery).toBeNull()
+    expect(() => loadConfig(env({ ...enabled, ACCOUNT_RECOVERY_ENABLED: 'typo' }))).toThrow(/ACCOUNT_RECOVERY_ENABLED/)
+  })
+
+  it('разрешает работу с отдельными секретами, HTTPS и фоновым диспетчером', () => {
+    expect(loadConfig(env(enabled)).accountRecovery).toEqual({
+      secret: enabled.ACCOUNT_RECOVERY_SECRET,
+      mailGateway: { url: enabled.ACCOUNT_RECOVERY_MAIL_URL, token: enabled.ACCOUNT_RECOVERY_MAIL_TOKEN },
+    })
+    expect(() => loadConfig(env({ ...enabled, SMS_PROVIDER: '' }))).toThrow(/SMS-провайдер/)
+    expect(() => loadConfig(env({ ...enabled, ACCOUNT_RECOVERY_SECRET: PROD.JWT_ACCESS_SECRET }))).toThrow(/отдельный ключ/)
+    expect(() => loadConfig(env({ ...enabled, ACCOUNT_RECOVERY_MAIL_TOKEN: PROD.JWT_REFRESH_SECRET }))).toThrow(/токен шлюза/)
+    expect(() => loadConfig(env({ ...enabled, ACCOUNT_RECOVERY_MAIL_TOKEN: 'bad\nheader' }))).toThrow(/токен шлюза/)
+  })
+
+  it.each(['http://localhost', 'https://user:pass@mail.example.invalid', 'https://mail.example.invalid/?key=1',
+    'https://mail.example.invalid/#1'])('отклоняет недопустимый адрес %s', (url) => {
+    expect(() => loadConfig(env({ ...enabled, ACCOUNT_RECOVERY_MAIL_URL: url }))).toThrow(/ACCOUNT_RECOVERY_MAIL_URL/)
+  })
+})
+
 describe('конфигурация: разработка', () => {
   it('поднимается без подключений и секретов', () => {
     const c = loadConfig(env({ NODE_ENV: 'development' }))
