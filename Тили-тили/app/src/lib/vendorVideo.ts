@@ -61,3 +61,12 @@ export function portfolioVideoItems(media: readonly VendorMedia[] | undefined) {
   }
   return [...unique.values()]
 }
+
+export function writableVendorVideoAddress(value: string): string | null {
+  const video = parseVendorVideo(value)
+  if (!video) return null
+  const address = new URL(value)
+  if (address.hash || [...address.searchParams.keys()].some(name =>
+    /^(?:p|hash|jwt|policy|private|pass|key-pair-id|(?:[^=&#;]*[-_])?(?:token|key|secret|signature|credential|auth|authorization|password|sig)|(?:access|auth|session)token|(?:api|auth)key)$/i.test(name))) return null
+  return video.provider === 'Kinescope' ? video.playerUrl : video.watchUrl
+}
