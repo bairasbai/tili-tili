@@ -75,6 +75,7 @@ beforeEach(() => {
   scope.weddingId='w1';correctionResponse='ok';historyStatus=200;historyPaging=false;historyActor='partner'
   downloadPdf.mockClear()
   setI18nLang('ru'); localStorage.clear(); localStorage.setItem('tt_auth', JSON.stringify({ accessToken: 'a', refreshToken: 'r' }))
+  localStorage.setItem('tt_wedding_id', JSON.stringify(scope.weddingId))
   state = { range: { from: '2027-01-01', to: '2027-12-31', today: '2027-01-01', timeZone: 'Asia/Yekaterinburg', includeOverdue: true, includeCancelled: false }, readOnly: false,
     summary: { committed: money(1000000), recorded: money(100000), remaining: money(900000), unallocated: money(100000), inactiveDealRecorded: money(0), unknownPrices: 0, unknownAmountPayments: 0, amountIncomplete: false },
     dueInWindow: money(400000), overdueRemaining: money(0), items: [{ ...stage }],
@@ -87,7 +88,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); setI18nLang('ru') })
 
 describe('доплаты на день свадьбы', () => {
-  const label = 'Скачать PDF доплат на день свадьбы'
+  const label = 'Скачать PDF доплат'
   const dayPath = `/wedding/payments?day=${stage.due}&wedding=w1`
   const openDay = (path = dayPath) => render(<MemoryRouter initialEntries={[path]}><PaymentSchedule /></MemoryRouter>)
   function dateRange() {
@@ -96,6 +97,7 @@ describe('доплаты на день свадьбы', () => {
 
   it('запрашивает точный день, печатает открытый остаток и повторно читает график перед файлом', async () => {
     dateRange()
+    state.deals[0] = { ...state.deals[0]!, name: 'Фотограф\nСцена' }
     state.items.push(
       { ...stage, id: 'other', due: '2027-05-02', title: 'На другой день' },
       { ...stage, id: 'closed', status: 'covered', title: 'Закрытый этап' },
@@ -107,6 +109,8 @@ describe('доплаты на день свадьбы', () => {
       filename: 'tili-payments-2027-05-01.pdf', body: expect.arrayContaining([expect.stringMatching(/Фотограф.*Аванс.*4\s?000/)]),
     }))
     const { body } = downloadPdf.mock.calls[0]![0]
+    expect(body).toHaveLength(1)
+    expect(body?.[0]).toContain('[Фотограф Сцена] Аванс')
     expect(body?.join(' ')).not.toMatch(/другой день|Закрытый этап/)
     expect(reads[0]).toContain('from=2027-05-01&to=2027-05-01&includeOverdue=false')
     expect(writes).toEqual([])
@@ -121,6 +125,17 @@ describe('доплаты на день свадьбы', () => {
     await waitFor(() => expect(reads.filter(path => path.includes('/payment-schedule?'))).toHaveLength(3))
     expect(downloadPdf).not.toHaveBeenCalled()
     expect(writes).toEqual([])
+  })
+
+  it('убирает суммы и отменяет PDF, если повторная проверка доступа отказала', async () => {
+    dateRange()
+    openDay()
+    const save = await screen.findByRole('button', { name: label })
+    status = 403
+    fireEvent.click(save)
+    expect(await screen.findByText('Доступ к финансовой истории изменился — откройте раздел снова')).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Итоги по активным сделкам' })).toBeNull()
+    expect(downloadPdf).not.toHaveBeenCalled()
   })
 
   it.each(['/wedding/payments?day=2027-05-01&wedding=w2', '/wedding/payments?day=2027-02-29&wedding=w1'])(

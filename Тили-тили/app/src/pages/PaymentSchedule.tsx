@@ -237,7 +237,8 @@ function ScheduleSession({ weddingId, day }: { weddingId: string | null; day: st
           <button className={button + ' grad text-[var(--on-grad)] flex items-center gap-2'} disabled={disabled || !data.deals.some(d => d.canPlan)} onClick={event => open({ mode: 'new' }, event.currentTarget)}><Plus size={17} />{t('Добавить этап')}</button>
           <button className={button + ' bg-[var(--card)] flex items-center gap-2'} disabled={busy || q.refreshing} onClick={q.reload}><RefreshCw size={16} />{t('Обновить данные')}</button>
           <button className={button + ' bg-[var(--card)] flex items-center gap-2'} disabled={busy || q.refreshing} onClick={() => void download()}><Download size={16} />{t('История CSV')}</button>
-          {day && weddingId && <DayPaymentPdf weddingId={weddingId} date={day} data={data} disabled={busy || q.refreshing} reload={q.reload} />}
+          {day && weddingId && <DayPaymentPdf weddingId={weddingId} date={day} data={data} disabled={busy || q.refreshing}
+            reload={q.reload} revoke={revoke} />}
         </div>
         {!data.deals.some(d => d.canPlan) && !data.readOnly && <p className="card p-4 text-sm">{t('Для графика нужна забронированная сделка с согласованной ценой.')} <Link to="/wedding" className="underline">{t('Команда подрядчиков')}</Link></p>}
         {data.summary.unallocated.amount !== 0 && <p role="status" className="card p-4 text-sm leading-relaxed">{t('Есть оплаты без активного этапа:')} <strong>{fmt(data.summary.unallocated.amount)}</strong>. {t('Привяжите их в истории, вместо того чтобы отмечать оплату повторно.')}</p>}
