@@ -8,6 +8,8 @@ import { VendorResources } from '@/components/VendorResources'
 import { VendorCalendarFeed } from '@/components/VendorCalendarFeed'
 import { VendorProfileShare } from '@/components/VendorProfileShare'
 import { PortfolioPhotos } from '@/components/PortfolioPhotos'
+import { VendorVideoEditor } from '@/components/VendorVideoEditor'
+import { useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { ApiError, beginLocalSessionAction, onSessionChanged } from '@/lib/api/client'
 import { explainError, useApi } from '@/lib/api/useApi'
 import {
@@ -683,6 +685,11 @@ const priceText = (price: number | null) =>
  * `POST /vendor/profile/publish` и ставит анкету в каталог.
  */
 export function VendorProfileWizard() {
+  const scope = useLegacySessionKey('vendor-profile-wizard')
+  return <ScopedVendorProfileWizard key={scope} />
+}
+
+function ScopedVendorProfileWizard() {
   const origin = useRef<ReturnType<typeof beginLocalSessionAction> | null>(null)
   const [sessionChanged, setSessionChanged] = useState(false)
   const [rightsConfirmed, setRightsConfirmed] = useState(false)
@@ -702,6 +709,7 @@ export function VendorProfileWizard() {
   const [publishedNow, setPublishedNow] = useState(false)
 
   const profile = useApi(() => getVendorProfile().catch(noProfile), [])
+  const [savedVideoProfile, setSavedVideoProfile] = useState<NonNullable<typeof profile.data> | null>(null)
   const cats = useApi(() => getCategories(), [])
 
   /* Поля заполняются ответом сервера один раз — дальше ими владеет форма.
@@ -712,6 +720,7 @@ export function VendorProfileWizard() {
      что серверное значение не трогали — в том числе цену с копейками. */
   const [priceFromDraft, setPriceFromDraft] = useState<string | null>(null)
   const p = profile.data
+  const videoProfile = savedVideoProfile ?? p
   if (!sessionChanged && form === null && ready(profile)) {
     setForm({
       name: p?.name ?? '',
@@ -775,6 +784,7 @@ export function VendorProfileWizard() {
       const sent = submittedForm.packages
       const saved = await saveVendorProfile(submittedForm, { assertCurrent })
       assertCurrent()
+      setSavedVideoProfile(saved)
       /* id новых пакетов — из ответа, по месту в списке: сервер пишет пакеты в присланном
          порядке и читает ответ в той же транзакции (019, FR-006). Без переноса следующий шаг
          прислал бы пакет снова без id — сервер завёл бы его заново, а только что созданный
@@ -996,8 +1006,12 @@ export function VendorProfileWizard() {
         )}
 
         {step === 3 && (
-          <PortfolioPhotos confirmed={!!p?.mediaRights || rightsConfirmed} confirming={busy}
-            onConfirmRights={() => saveAnd(() => setRightsConfirmed(true), true)} legacy={p?.gallery ?? []} />
+          <div className="space-y-3">
+            <PortfolioPhotos confirmed={!!p?.mediaRights || rightsConfirmed} confirming={busy}
+              onConfirmRights={() => saveAnd(() => setRightsConfirmed(true), true)} legacy={p?.gallery ?? []} />
+            {videoProfile?.id && <VendorVideoEditor profileId={videoProfile.id} confirmed={!!videoProfile.mediaRights || rightsConfirmed}
+              published={!!videoProfile.published} blocked={!!videoProfile.blocked} />}
+          </div>
         )}
 
         {step === 4 && form && (
