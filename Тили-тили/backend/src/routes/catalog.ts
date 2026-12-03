@@ -6,8 +6,10 @@ import { MIN_REVIEWS_TO_SHOW } from '../reviews/rating.js'
 import { holdDatesOf } from '../catalog/holds.js'
 import { externalBusyDates } from '../catalog/external-calendar.js'
 import { assertRealDate } from '../wedding/dates.js'
+import { ARTIST_CATEGORY_ID, ARTIST_GENRES, type ArtistGenre } from '../vendor/artist-profile.js'
 import {
   VENDOR_COLUMNS,
+  VENDOR_DETAIL_COLUMNS,
   VENDOR_HAS_PUBLIC_VIDEO,
   VENDOR_LIVE_JOIN,
   assertVendorLive,
@@ -157,6 +159,7 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
           properties: {
             q: { type: 'string', maxLength: 100 },
             categoryId: { type: 'string', maxLength: 40 },
+            artistGenre: { type: 'string', enum: ARTIST_GENRES },
             city: { type: 'string', maxLength: 80 },
             radiusKm: { type: 'integer', minimum: 0, maximum: 1000, default: 100 },
             priceMin: { type: 'integer', minimum: 0, maximum: MONEY_MAX },
@@ -175,6 +178,7 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
       const query = request.query as {
         q?: string
         categoryId?: string
+        artistGenre?: ArtistGenre
         city?: string
         radiusKm?: number
         priceMin?: number
@@ -221,7 +225,13 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
         where.push(filled)
       }
 
-      if (query.categoryId) add('v.category_id = ?', query.categoryId)
+      if (query.artistGenre) {
+        if (query.categoryId && query.categoryId !== ARTIST_CATEGORY_ID) {
+          throw validationFailed({ artistGenre: 'Фильтр жанра доступен в категории «Шоу-программа / Артисты»' })
+        }
+        where.push(`v.category_id = '${ARTIST_CATEGORY_ID}'`)
+        add('v.artist_genre = ?', query.artistGenre)
+      } else if (query.categoryId) add('v.category_id = ?', query.categoryId)
       /* Расстояние до города поиска — тем же гаверсинусом, что и фильтр по
        * радиусу (фича 011): ноль у своего города, null без координат у
        * одного из городов; без `city` сравнивать нечего — колонка пустая. */
@@ -373,7 +383,7 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
     const { vendorId } = request.params as { vendorId: string }
     if (!isUuid(vendorId)) throw notFound('Анкета не найдена')
     const { rows } = await db().query<VendorRow & { about: string | null; user_id: string }>(
-      `select ${VENDOR_COLUMNS}, v.about, v.user_id
+      `select ${VENDOR_DETAIL_COLUMNS}, v.about, v.user_id
          from vendors v ${VENDOR_LIVE_JOIN} left join cities c on c.id = v.city_id
         where v.id = $1 and v.published_at is not null`,
       [vendorId],
@@ -394,7 +404,7 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
        * Условие `user_id = caller` — тем же запросом, а не отдельной проверкой
        * прав: две строки для одного факта расходятся. */
       const { rows: mine } = await db().query<VendorRow & { about: string | null; published_at: Date | null; blocked_at: Date | null }>(
-        `select ${VENDOR_COLUMNS}, v.about, v.published_at, v.blocked_at
+        `select ${VENDOR_DETAIL_COLUMNS}, v.about, v.published_at, v.blocked_at
            from vendors v join users u on u.id = v.user_id left join cities c on c.id = v.city_id
           where v.id = $1 and v.user_id = $2`,
         [vendorId, request.caller!.userId],

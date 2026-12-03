@@ -247,6 +247,44 @@ describe('список категории: «Показать ещё» по ку
     expect(r.container.textContent ?? '').toContain('Анкета 30')
     expect(screen.getByText('Показать ещё')).toBeTruthy()
   })
+
+  it('при смене жанра и возврате к нему не добавляет запоздавшую страницу прежней выдачи', async () => {
+    let finishOldPage!: (data: unknown) => void
+    const oldPage = new Promise(resolve => { finishOldPage = resolve })
+    let vocalReads = 0
+    const artist = (name: string, artistGenre: string) => vendor({ name, categoryId: 'show', artistGenre })
+    const calls = serve({
+      ...BASE, '/catalog/categories': [{ id: 'show', title: 'Шоу-программа / Артисты' }],
+      '/catalog/vendors': (call: Call) => {
+        const filters = new URL(call.url, 'http://test').searchParams
+        const genre = filters.get('artistGenre')
+        const cursor = filters.get('cursor')
+        if (cursor === 'previous-vocal') return oldPage
+        if (cursor === 'new-vocal') return { items: [artist('Свежая следующая страница', 'vocal')] }
+        if (genre === 'vocal') return ++vocalReads === 1
+          ? { items: [artist('Первый список вокала', 'vocal')], nextCursor: 'previous-vocal' }
+          : { items: [artist('Обновлённый вокал', 'vocal')], nextCursor: 'new-vocal' }
+        if (genre === 'folk') return { items: [artist('Народный ансамбль из выдачи', 'folk')] }
+        return { items: [artist('Все опубликованные артисты', 'vocal')] }
+      },
+    })
+    const r = await open('/search/show', 'Все опубликованные артисты')
+    const genre = screen.getByLabelText('Жанр')
+    fireEvent.change(genre, { target: { value: 'vocal' } })
+    expect(await screen.findByText('Первый список вокала')).toBeTruthy()
+    fireEvent.click(screen.getByText('Показать ещё'))
+    expect(calls.some(call => call.url.includes('artistGenre=vocal') && call.url.includes('cursor=previous-vocal'))).toBe(true)
+
+    fireEvent.change(genre, { target: { value: 'folk' } })
+    expect(screen.queryByText('Показать ещё')).toBeNull()
+    expect(await screen.findByText('Народный ансамбль из выдачи')).toBeTruthy()
+    fireEvent.change(genre, { target: { value: 'vocal' } })
+    expect(await screen.findByText('Обновлённый вокал')).toBeTruthy()
+    await act(async () => { finishOldPage({ items: [artist('Устаревший хвост выдачи', 'vocal')] }) })
+    expect(r.container.textContent).not.toContain('Устаревший хвост выдачи')
+    fireEvent.click(screen.getByText('Показать ещё'))
+    expect(await screen.findByText('Свежая следующая страница')).toBeTruthy()
+  })
 })
 
 /* ── D5-15, D5-18, D5-26а. Карточка подрядчика ───────────────────────────── */

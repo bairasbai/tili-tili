@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 import { Search as SearchIcon, SlidersHorizontal, Play, MapPin, Calendar, Check, Phone } from 'lucide-react'
 import { fmt, rub } from '@/lib/money'
 import { CATEGORY_TILE, DEFAULT_TILE } from '@/lib/categoryTiles'
 import { getAvailability, getCategories, getVendors, getVendor, requestConcierge, reviewsPendingRating, type Vendor, type VendorFilters } from '@/lib/api/catalog'
 import { useApi, explainError } from '@/lib/api/useApi'
+import { ARTIST_CATEGORY_ID, artistGenreLabel, artistGenres, type ArtistGenre } from '@/lib/artistProfile'
 import { formatWeddingDate, monthGrid, monthTitle } from '@/lib/weddingDate'
 import { ShortlistReplaceDialog, TopBar, VendorCard } from '@/components/chrome'
 import { VendorPortfolioVideos } from '@/components/VendorPortfolioVideos'
@@ -334,6 +335,7 @@ function VendorListView() {
   const connection = useCandidateConnection()
   const [filter, setFilter] = useState('free')
   const [showFilters, setShowFilters] = useState(true)
+  const [artistGenre, setArtistGenre] = useState<ArtistGenre | ''>('')
   /* Радиус поиска (фича 011, блокер №16). Умолчание 100 — ровно то, что сервер
      делал и молча: анкета из Бирска приходила в выдачу «Уфа» без единого
      слова об этом. Теперь радиус виден и меняется: «только город» → 0. */
@@ -379,8 +381,9 @@ function VendorListView() {
    * страницу из тридцати записей значит показывать «топ» из случайной
    * тридцатки, а не из полутора тысяч.
    */
-  const filters: VendorFilters = {
+  const filters = useMemo<VendorFilters>(() => ({
     categoryId: catId,
+    artistGenre: catId === ARTIST_CATEGORY_ID && artistGenre ? artistGenre : undefined,
     city,
     date: filter === 'free' ? calendarDate : null,
     hasVideo: filter === 'video' ? true : undefined,
@@ -389,8 +392,8 @@ function VendorListView() {
     sort: filter === 'budget' ? 'price_asc' : 'rating',
     limit: 30,
     radiusKm: radius,
-  }
-  const list = useApi(() => getVendors(filters), [catId, city, calendarDate, filter, radius])
+  }), [catId, artistGenre, city, calendarDate, filter, radius])
+  const list = useApi(() => getVendors(filters), [filters])
 
   /*
    * Страницы после первой.
@@ -401,10 +404,19 @@ function VendorListView() {
    * запроса: сменился фильтр или город — первая страница едет заново, а
    * хвост прошлого запроса к ней не пришивается.
    */
-  const pageKey = [catId, city, calendarDate ?? '', filter, radius].join('|')
-  const [more, setMore] = useState<{ key: string; items: Vendor[]; next: string | null }>({ key: '', items: [], next: null })
-  const [moreBusy, setMoreBusy] = useState(false)
-  const [moreErr, setMoreErr] = useState<string | null>(null)
+  const pageScope = useMemo(() => ({ filters, pending: false }), [filters])
+  const currentPageScope = useRef<typeof pageScope | null>(null)
+  useLayoutEffect(() => {
+    currentPageScope.current = pageScope
+    return () => { currentPageScope.current = null }
+  }, [pageScope])
+  const [more, setMore] = useState<{
+    scope: typeof pageScope
+    items: Vendor[]
+    next: string | null
+    busy: boolean
+    error: string | null
+  } | null>(null)
   /*
    * Заявка консьержу (План §18.12, фича 008, экран 18). Пока анкет в городе
    * мало, пустая выдача честно предлагает подбор руками за сутки: путь
@@ -436,25 +448,28 @@ function VendorListView() {
       setCz({ step: 'sent' })
     } catch (e) { setCzErr(explainError(e)) } finally { setCzBusy(false) }
   }
-  const tail = more.key === pageKey ? more : null
-  const nextCursor = tail ? tail.next : (list.data?.nextCursor ?? null)
-  const shown = [...(list.data?.items ?? []), ...(tail?.items ?? [])]
+  const visibleList = ready(list) && !list.refreshing ? list.data : null
+  const tail = visibleList && more?.scope === pageScope ? more : null
+  const nextCursor = tail ? tail.next : (visibleList?.nextCursor ?? null)
+  // Other categories keep their readable profiles while a linked slot is rechecked.
+  const displayed = catId === ARTIST_CATEGORY_ID ? visibleList : list.data
+  const shown = [...(displayed?.items ?? []), ...(tail?.items ?? [])]
+  const moreBusy = !!tail?.busy
+  const moreErr = tail?.error
 
   const loadMore = async () => {
-    if (!nextCursor || moreBusy) return
-    setMoreBusy(true)
-    setMoreErr(null)
+    if (!nextCursor || pageScope.pending || currentPageScope.current !== pageScope) return
+    pageScope.pending = true
+    const pending = { scope: pageScope, items: tail?.items ?? [], next: nextCursor, busy: true, error: null }
+    setMore(pending)
     try {
-      const page = await getVendors({ ...filters, cursor: nextCursor })
-      setMore(m => ({
-        key: pageKey,
-        items: [...(m.key === pageKey ? m.items : []), ...(page?.items ?? [])],
-        next: page?.nextCursor ?? null,
-      }))
+      const page = await getVendors({ ...pageScope.filters, cursor: nextCursor })
+      if (currentPageScope.current !== pageScope) return
+      setMore({ ...pending, items: [...pending.items, ...(page?.items ?? [])], next: page?.nextCursor ?? null, busy: false })
     } catch (e) {
-      setMoreErr(explainError(e))
+      if (currentPageScope.current === pageScope) setMore({ ...pending, busy: false, error: explainError(e) })
     } finally {
-      setMoreBusy(false)
+      pageScope.pending = false
     }
   }
 
@@ -466,7 +481,7 @@ function VendorListView() {
   /* Радиус в подписи — тот, что ушёл в запрос: «рядом» без километров
      читалось как «в городе», а сервер искал в сотне. */
   const radiusLabel = radius === 0 ? t('только город') : `${t('до')} ${radius} ${t('км')}`
-  const sub = ready(list)
+  const sub = visibleList
     ? `${nextCursor ? `${t('первые')} ${shown.length}` : `${shown.length} ${t('рядом')}`} · ${radiusLabel} · ${t('сортировка:')} ${sortLabel}`
     : undefined
 
@@ -502,6 +517,14 @@ function VendorListView() {
           {[50, 100, 300].map(km => <option key={km} value={km}>{`${t('до')} ${km} ${t('км')}`}</option>)}
         </select>
       </div>}
+      {showFilters && catId === ARTIST_CATEGORY_ID && <label className="mx-5 mt-3 flex items-center gap-3 text-sm">
+        <span>{t('Жанр')}</span>
+        <select value={artistGenre} onChange={e => setArtistGenre(e.target.value as ArtistGenre | '')}
+          className="min-w-0 min-h-11 rounded-xl bg-[var(--card)] px-3">
+          <option value="">{t('Все жанры')}</option>
+          {artistGenres.map(genre => <option key={genre} value={genre}>{artistGenreLabel(genre)}</option>)}
+        </select>
+      </label>}
       <div className="px-5">
         <CandidateLoadState
           active={!!weddingId}
@@ -533,7 +556,7 @@ function VendorListView() {
             categoryTitle={cat?.title}
             categoryIcon={cat?.icon}
             tile={CATEGORY_TILE[catId] ?? DEFAULT_TILE}
-            freeOnDate={filter === 'free' && !!calendarDate}
+            freeOnDate={!!visibleList && filter === 'free' && !!calendarDate}
             candidateAction={v.id && (canManageCandidates || shortlistEntries.some(entry => entry.vendor?.id === v.id)) ? <CandidateControl
               weddingId={weddingId}
               slotId={slot?.id}
@@ -557,7 +580,7 @@ function VendorListView() {
             </button>
           </div>
         )}
-        {!list.loading && !list.error && !cats.error && !list.forbidden && !cats.forbidden && shown.length === 0 && (
+        {visibleList && !cats.error && !cats.forbidden && shown.length === 0 && (
           <div className="text-center py-10 fade-up">
             <b className="text-[14px]">{t('Под фильтр никто не подходит')}</b>
             <p className="text-[11.5px] text-[var(--soft)] mt-1.5">{t('Смягчите условия — или спросите Тиля, он расширит поиск')}</p>
@@ -1085,6 +1108,13 @@ function VendorDetailView({ id }: { id: string | undefined }) {
           {freeOnDate && <span className="text-[9px] font-bold px-2.5 py-1.5 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)] whitespace-nowrap">{t('● Свободен на вашу дату')}</span>}
         </div>
         <p className="text-[13px] text-[var(--ink2)] leading-relaxed mt-3 font-light">{v.about}</p>
+        {v.categoryId === ARTIST_CATEGORY_ID && (v.artistGenre || v.artistSetDuration || v.artistRider) && (
+          <dl className="card-s mt-3 space-y-2 p-4 text-xs break-words">
+            {v.artistGenre && <div><dt className="font-semibold">{t('Жанр')}</dt><dd>{artistGenreLabel(v.artistGenre)}</dd></div>}
+            {v.artistSetDuration && <div><dt className="font-semibold">{t('Длительность сета')}</dt><dd>{v.artistSetDuration}</dd></div>}
+            {v.artistRider && <div><dt className="font-semibold">{t('Технические требования к площадке')}</dt><dd className="whitespace-pre-wrap">{v.artistRider}</dd></div>}
+          </dl>
+        )}
 
         {/* Контакт: только своим — тем, кто уже забронировал */}
         <div className="card-s p-4 mt-3.5 flex items-center gap-3">

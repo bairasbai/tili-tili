@@ -1,6 +1,7 @@
 import type { Queryable } from '../plugins/db.js'
 import { notFound } from '../errors.js'
 import { publicRating } from '../reviews/rating.js'
+import { ARTIST_CATEGORY_ID, type ArtistGenre } from '../vendor/artist-profile.js'
 
 /**
  * Сборка карточек подрядчика в один слой.
@@ -14,6 +15,9 @@ export interface VendorRow {
   id: string
   name: string
   category_id: string
+  artist_genre?: ArtistGenre | null
+  artist_set_duration?: string | null
+  artist_rider?: string | null
   city: string | null
   price_from: string | null
   currency: string
@@ -87,16 +91,19 @@ export const PUBLIC_VENDOR_VIDEO_ROW = String.raw`m.kind = 'video'
 export const VENDOR_HAS_PUBLIC_VIDEO = `exists (select 1 from vendor_media m where m.vendor_id = v.id and (${PUBLIC_VENDOR_VIDEO_ROW}))`
 
 export const VENDOR_COLUMNS = `
-  v.id, v.name, v.category_id, c.name as city, v.price_from::text as price_from, v.currency,
+  v.id, v.name, v.category_id, v.artist_genre, c.name as city, v.price_from::text as price_from, v.currency,
   v.rating::text as rating, v.reviews_count, v.couple_reviews_count, v.photo_url, v.verified_at, v.created_at, v.phone,
   ${VENDOR_HAS_PUBLIC_VIDEO} as has_video,
   coalesce((select p.mode from vendor_availability_policy p where p.vendor_id = v.id), 'legacy_day') as booking_mode`
+
+export const VENDOR_DETAIL_COLUMNS = `${VENDOR_COLUMNS}, v.artist_set_duration, v.artist_rider`
 
 export function toVendor(r: VendorRow) {
   return {
     id: r.id,
     name: r.name,
     categoryId: r.category_id,
+    ...(r.category_id === ARTIST_CATEGORY_ID && r.artist_genre ? { artistGenre: r.artist_genre } : {}),
     city: r.city,
     priceFrom: r.price_from === null ? null : { amount: Number(r.price_from), currency: r.currency },
     /* До трёх отзывов ПАР числа нет — в выдаче стоит «Новый на платформе»
@@ -206,6 +213,8 @@ export async function loadDetail(db: Queryable, vendorId: string, row: VendorRow
 
   return {
     ...toVendor(row),
+    ...(row.category_id === ARTIST_CATEGORY_ID && row.artist_set_duration ? { artistSetDuration: row.artist_set_duration } : {}),
+    ...(row.category_id === ARTIST_CATEGORY_ID && row.artist_rider ? { artistRider: row.artist_rider } : {}),
     // Номер приходит пустым, пока сделки нет: это не «телефона не указали»,
     // а «ещё рано». Клиент показывает вместо него кнопку «Написать».
     phone: showPhone ? phone : null,

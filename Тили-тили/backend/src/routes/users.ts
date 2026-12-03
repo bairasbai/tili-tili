@@ -704,7 +704,8 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
      * лежит в хранилище по служебному адресу, и выдавать адрес наружу
      * значило бы раздать ключ от него. */
     const { rows: vendor } = await db().query<{ id: string }>(
-      `select v.id, v.name, v.about, v.category_id, c.name as city, c.region, v.phone, v.photo_url,
+      `select v.id, v.name, v.about, v.category_id, v.artist_genre, v.artist_set_duration, v.artist_rider,
+              c.name as city, c.region, v.phone, v.photo_url,
               v.price_from::text as price_from, v.currency, v.years,
               v.published_at, v.verified_at, v.rating::text as rating, v.reviews_count, v.couple_reviews_count,
               v.created_at

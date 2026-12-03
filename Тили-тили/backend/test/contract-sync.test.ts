@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
+import Fastify from 'fastify'
 import { readOperations, render, CONTRACT_FILE, OUT_FILE } from '../scripts/gen-contract.mjs'
 import { CONTRACT_OPERATIONS } from '../src/contract/paths.generated.js'
+import { CONTRACT_SCHEMAS, ref } from '../src/contract/schemas.generated.js'
 
 /**
  * Сторож против расхождения: контракт поправили, `pnpm run gen:contract`
@@ -45,5 +47,25 @@ describe('генерация списка путей', () => {
     const expected = render(readOperations(), version)
     const actual = fs.readFileSync(OUT_FILE, 'utf8').split('\r\n').join('\n')
     expect(actual).toBe(expected)
+  })
+
+  it('позволяет сохранить, очистить или не менять жанр артиста', async () => {
+    const app = Fastify({ ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
+    app.addSchema(CONTRACT_SCHEMAS)
+    app.put('/profile', { schema: { body: ref('VendorUpsert') } }, async (_request, reply) => reply.code(204).send())
+    const profile = { name: 'Ансамбль', categoryId: 'show', city: { name: 'Казань', region: 'Татарстан' } }
+    try {
+      for (const [payload, expected] of [
+        [profile, 204],
+        [{ ...profile, artistGenre: 'vocal' }, 204],
+        [{ ...profile, artistGenre: null }, 204],
+        [{ ...profile, artistGenre: 'unknown' }, 400],
+      ] as const) {
+        const response = await app.inject({ method: 'PUT', url: '/profile', payload })
+        expect(response.statusCode, response.body).toBe(expected)
+      }
+    } finally {
+      await app.close()
+    }
   })
 })

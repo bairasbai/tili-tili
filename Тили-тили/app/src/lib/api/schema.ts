@@ -2278,6 +2278,8 @@ export interface paths {
                 query?: {
                     q?: string;
                     categoryId?: string;
+                    /** @description Фильтр по жанру до пагинации. Ограничивает выдачу категорией show. */
+                    artistGenre?: components["schemas"]["ArtistGenre"];
                     city?: string;
                     /**
                      * @description Радиус выдачи в километрах от центра города `city` (координаты
@@ -2319,7 +2321,7 @@ export interface paths {
                     };
                 };
                 400: components["responses"]["BadRequest"];
-                /** @description `bad_date` — календарная дата в `date` не существует */
+                /** @description `bad_date` — календарная дата в `date` не существует. `validation_failed` — недопустимый жанр или жанр указан вместе с другой категорией. */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -6284,6 +6286,9 @@ export interface paths {
          *     городов подходят под название — 422 `city_ambiguous`; портфолио с
          *     видео без длительности — 422 `video_duration_required`; видео длиннее
          *     предела — 422 `video_too_long`.
+         *
+         *     Поля артиста доступны для `show`: отсутствие поля сохраняет значение, null очищает.
+         *     При смене категории поля очищаются. Попытка заполнить их в другой категории — 422 `validation_failed`.
          *
          *     Пакеты сохраняются по `id` (019, FR-006): `id` не своего пакета —
          *     чужого, уже удалённого или не uuid — 422 `unknown_package` с полем
@@ -21445,10 +21450,13 @@ export interface components {
             /** Format: uuid */
             nextAfter: string | null;
         };
+        /** @enum {string} */
+        ArtistGenre: "vocal" | "cover_band" | "instrumental" | "dance_show" | "illusion" | "folk";
         Vendor: {
             id?: string;
             name?: string;
             categoryId?: string;
+            artistGenre?: components["schemas"]["ArtistGenre"];
             city?: string;
             priceFrom?: components["schemas"]["Money"] | null;
             /** @example 4.9 */
@@ -21486,6 +21494,10 @@ export interface components {
             durationS: number;
         };
         VendorDetail: components["schemas"]["Vendor"] & {
+            /** @description Длительность выступления в анкете артиста. */
+            artistSetDuration?: string;
+            /** @description Технические требования из опубликованной анкеты артиста. */
+            artistRider?: string;
             about?: string;
             /**
              * @description Рабочий телефон подрядчика. Отдельное поле анкеты, а не номер
@@ -21852,6 +21864,9 @@ export interface components {
         VendorUpsert: {
             name: string;
             categoryId: string;
+            artistGenre?: components["schemas"]["ArtistGenre"] | (null);
+            artistSetDuration?: string | null;
+            artistRider?: string | null;
             /**
              * @description Регион можно не присылать, если название города в справочнике
              *     единственное. Иначе он обязателен: «Октябрьский» есть и в

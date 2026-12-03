@@ -1,5 +1,6 @@
 import { absoluteApiUrl, api, url } from './client'
 import type { components } from './schema'
+import { ARTIST_CATEGORY_ID, type ArtistGenre } from '../artistProfile'
 
 /*
  * Кабинет подрядчика.
@@ -47,6 +48,9 @@ export interface VendorDraft {
    * `false` не отправляем: подтверждение не отзывается сохранением имени.
    */
   mediaRights?: boolean
+  artistGenre?: ArtistGenre | null
+  artistSetDuration?: string | null
+  artistRider?: string | null
 }
 
 export const saveVendorProfile = (draft: VendorDraft, options?: { assertCurrent?: () => void }) =>
@@ -58,6 +62,11 @@ export const saveVendorProfile = (draft: VendorDraft, options?: { assertCurrent?
     ...(draft.phone ? { phone: draft.phone } : {}),
     ...(draft.priceFrom ? { priceFrom: { amount: draft.priceFrom, currency: 'RUB' } } : {}),
     ...(draft.mediaRights ? { mediaRights: true } : {}),
+    ...(draft.categoryId === ARTIST_CATEGORY_ID ? {
+      artistGenre: draft.artistGenre,
+      artistSetDuration: draft.artistSetDuration,
+      artistRider: draft.artistRider,
+    } : {}),
     /* Пакеты отправляем всегда, даже пустым списком: правило сервера —
        «поля нет, значит не трогай». Без этого удалённый последний пакет
        остался бы жить в анкете. Портфолио, наоборот, не отправляем вовсе —
