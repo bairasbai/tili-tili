@@ -6134,7 +6134,7 @@ export interface paths {
                     };
                 };
                 403: components["responses"]["Forbidden"];
-                /** @description Анкета заблокирована, сумма видео достигла лимита или видео добавлено с другой длительностью */
+                /** @description `vendor_blocked` — анкета заблокирована. `portfolio_limit` — достигнут лимит видео. `video_already_saved` — этот адрес уже добавлен с другой длительностью. */
                 409: {
                     headers: {
                         [name: string]: unknown;
