@@ -5,9 +5,9 @@ import * as Sentry from '@sentry/node'
 import { buildApp } from '../src/app.js'
 import { withTerminalDayFixture } from './helpers/dayFixture.js'
 import { hashCode, MAX_ATTEMPTS } from '../src/auth/otp.js'
-import { signAccessToken } from '../src/auth/tokens.js'
+import { createRefreshToken, hashRefreshToken, signAccessToken } from '../src/auth/tokens.js'
 import { uuidv7 } from '../src/ids.js'
-import { createDb } from '../src/plugins/db.js'
+import { createDb, type Queryable } from '../src/plugins/db.js'
 import * as ratelimit from '../src/plugins/ratelimit.js'
 import { notify, notifyWedding } from '../src/notify/notify.js'
 import { announceDealEvents, eraseDeletedUsers, rsvpDigest } from '../src/jobs/index.js'
@@ -288,6 +288,86 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
       kicked.user.id,
     ])
     expect(rows).toHaveLength(0)
+  })
+
+  it('keeps the replacement session when an earlier refresh resumes after account recovery', async () => {
+    const old = await signIn(nextPhone())
+    await consent(old.accessToken)
+    const refresh = (token: string) => app.inject({ method: 'POST', url: '/auth/refresh', payload: { refreshToken: token } })
+    expect((await refresh(old.refreshToken)).statusCode).toBe(200)
+    const db = app.db!
+    await db.query("update sessions set rotated_at = now() - interval '1 minute' where user_id = $1", [old.user.id])
+    const presented = hashRefreshToken(old.refreshToken)
+    const replacement = createRefreshToken()
+    const newPhone = nextPhone()
+    const query = db.query
+    const discovery = vi.spyOn(db, 'query').mockImplementation(async (sql, values) => {
+      const result = await query(sql, values)
+      if (sql.includes('prev_refresh_hash = $1') && values?.[0] === presented) {
+        // Emulate the account transaction the recovery route will execute.
+        await db.tx(async (client) => {
+          await client.query('update users set phone = $2 where id = $1', [old.user.id, newPhone])
+          await client.query('update sessions set revoked_at = clock_timestamp() where user_id = $1', [old.user.id])
+          await client.query('insert into sessions (id, user_id, refresh_hash) values ($1, $2, $3)', [
+            uuidv7(), old.user.id, hashRefreshToken(replacement),
+          ])
+        })
+      }
+      return result
+    })
+    try {
+      const response = await refresh(old.refreshToken)
+      expect(response.statusCode).toBe(401)
+      expect(response.json().error.code).toBe('unauthorized')
+    } finally {
+      discovery.mockRestore()
+    }
+    const kept = await refresh(replacement)
+    expect(kept.statusCode).toBe(200)
+    expect(kept.json().user.phone).toBe(newPhone)
+    const reuse = await db.query("select 1 from audit_log where actor_id = $1 and action = 'auth.refresh_reuse'", [old.user.id])
+    expect(reuse.rowCount).toBe(0)
+  })
+
+  it('keeps the original account locked until the refresh response contains the original phone', async () => {
+    const phone = nextPhone()
+    const old = await signIn(phone)
+    const db = app.db!
+    const tx = db.tx
+    const replacementPhone = nextPhone()
+    let accountWasLocked = false
+    const refreshProfile = (query: Queryable['query']): Queryable['query'] => async (sql, values) => {
+      if (sql.startsWith('select id, name, phone from users') && values?.[0] === old.user.id) {
+        try {
+          await tx(async (client) => {
+            await client.query('select id from users where id = $1 for update nowait', [old.user.id])
+          })
+        } catch (error) {
+          if ((error as { code?: string }).code !== '55P03') throw error
+          accountWasLocked = true
+        }
+      }
+      return query(sql, values)
+    }
+    const query = db.query
+    const pooled = vi.spyOn(db, 'query').mockImplementation(refreshProfile(query))
+    const transactional = vi.spyOn(db, 'tx').mockImplementation((action) =>
+      tx((client) => action({ query: refreshProfile(client.query) })),
+    )
+    const refresh = (token: string) => app.inject({ method: 'POST', url: '/auth/refresh', payload: { refreshToken: token } })
+    const response = await refresh(old.refreshToken).finally(() => {
+      transactional.mockRestore()
+      pooled.mockRestore()
+    })
+    expect(response.statusCode).toBe(200)
+    expect(accountWasLocked).toBe(true)
+    expect(response.json().user.phone).toBe(phone)
+
+    await db.tx(async (client) => {
+      await client.query('update users set phone = $2 where id = $1', [old.user.id, replacementPhone])
+      await client.query('update sessions set revoked_at = clock_timestamp() where user_id = $1', [old.user.id])
+    })
+    expect((await refresh(response.json().refreshToken as string)).statusCode).toBe(401)
   })
 
   it('D1-06: три одновременных refresh одним токеном — одна пара выдана, остальным refresh_superseded, ничего не погашено', async () => {

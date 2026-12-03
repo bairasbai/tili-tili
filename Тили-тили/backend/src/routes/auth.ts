@@ -110,23 +110,23 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
    * Проигравшей отвечаем «уже обменян»: клиент умеет взять свежую пару из
    * общего хранилища.
    */
-  async function rotateTokens(userId: string, sessionId: string, oldHash: string): Promise<Tokens> {
+  async function rotateTokens(client: Queryable, userId: string, sessionId: string, oldHash: string): Promise<Tokens> {
     const refreshToken = createRefreshToken()
-    const swapped = await db().query(
+    const swapped = await client.query(
       `update sessions
-          set refresh_hash = $2, prev_refresh_hash = $3, rotated_at = now(), last_used_at = now()
+          set refresh_hash = $2, prev_refresh_hash = $3, rotated_at = statement_timestamp(), last_used_at = statement_timestamp()
         where id = $1 and refresh_hash = $3 and revoked_at is null`,
       [sessionId, hashRefreshToken(refreshToken), oldHash],
     )
     if (swapped.rowCount === 0) {
       // Перечитываем, чтобы назвать причину: сессию успели завершить или токен успели обменять.
-      const { rows } = await db().query<{ revoked_at: Date | null }>('select revoked_at from sessions where id = $1', [
+      const { rows } = await client.query<{ revoked_at: Date | null }>('select revoked_at from sessions where id = $1', [
         sessionId,
       ])
       if (!rows[0] || rows[0].revoked_at) throw unauthorized('Сессия завершена — войдите заново')
       throw new AppError(401, 'refresh_superseded', 'Токен обновления уже обменян — возьмите новый из хранилища')
     }
-    return withUser(db(), userId, sessionId, refreshToken)
+    return withUser(client, userId, sessionId, refreshToken)
   }
 
   async function withUser(client: Queryable, userId: string, sessionId: string, refreshToken: string): Promise<Tokens> {
@@ -405,75 +405,65 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     async (request) => {
       const { refreshToken } = request.body as { refreshToken: string }
       const hash = hashRefreshToken(refreshToken)
+      const presentedAt = Date.now()
 
-      const { rows } = await db().query<{
-        id: string
-        user_id: string
-        device: string | null
-        revoked_at: Date | null
-        last_used_at: Date
-        rotated_at: Date | null
-        current: boolean
-        deleted_at: Date | null
-      }>(
-        `select s.id, s.user_id, s.device, s.revoked_at, s.last_used_at, s.rotated_at,
-                (s.refresh_hash = $1) as current, u.deleted_at
-           from sessions s join users u on u.id = s.user_id
-          where s.refresh_hash = $1 or s.prev_refresh_hash = $1`,
+      const { rows: [match] } = await db().query<{ id: string; user_id: string; current: boolean }>(
+        'select id, user_id, (refresh_hash = $1) as current from sessions where refresh_hash = $1 or prev_refresh_hash = $1',
         [hash],
       )
-      const session = rows[0]
-      if (!session) throw unauthorized('Токен обновления недействителен')
+      const invalidToken = unauthorized('Токен обновления недействителен')
+      if (!match) throw invalidToken
+      const { id: sessionId, user_id: userId } = match
 
-      if (session.deleted_at) {
-        /* Мягко удалённый аккаунт: `assertLiveSession` отвечает ему 401 на
-         * каждом запросе, а обмен токенов до 2026-09-11 проходил — клиент
-         * ходил по кругу «401 → refresh 200 → повтор → 401», ротируя пару
-         * впустую. Сессию гасим: она заведена повторным входом удалённого
-         * (сам вход — решение владельца, см. D6-05) и больше ни к чему. */
-        await db().query('update sessions set revoked_at = now() where id = $1 and revoked_at is null', [session.id])
-        throw unauthorized('Аккаунт удалён')
-      }
+      const outcome = await db().tx(async (client) => {
+        // Вход, удаление и смена номера сериализуются по строке аккаунта.
+        // Состояние сессии читаем отдельным запросом уже после ожидания.
+        const { rows: [user] } = await client.query<{ deleted_at: Date | null }>(
+          'select deleted_at from users where id = $1 for update',
+          [userId],
+        )
+        if (!user) throw invalidToken
+        const { rows: [session] } = await client.query<{
+          revoked_at: Date | null
+          last_used_at: Date
+          rotated_at: Date | null
+          current: boolean
+          previous: boolean | null
+        }>(
+          `select revoked_at, last_used_at, rotated_at,
+                  (refresh_hash = $2) as current, (prev_refresh_hash = $2) as previous
+             from sessions where id = $1`,
+          [sessionId, hash],
+        )
+        if (!session) throw invalidToken
 
-      // Завершённая сессия потеряла силу для обоих refresh-хешей.
-      // Ответ для неё не должен затрагивать другие действующие устройства.
-      if (session.revoked_at) throw unauthorized('Сессия завершена — войдите заново')
+        if (!user.deleted_at && session.revoked_at) throw unauthorized('Сессия завершена — войдите заново')
+        const expired = session.current && Date.now() - session.last_used_at.getTime() > REFRESH_TTL_SECONDS * 1000
+        if (user.deleted_at || expired) {
+          await client.query('update sessions set revoked_at = statement_timestamp() where id = $1 and revoked_at is null', [sessionId])
+          return { error: unauthorized(user.deleted_at ? 'Аккаунт удалён' : 'Сессия истекла — войдите заново') }
+        }
+        if (session.current) return { tokens: await rotateTokens(client, userId, sessionId, hash) }
 
-      if (!session.current && session.rotated_at && Date.now() - session.rotated_at.getTime() < REFRESH_GRACE_MS) {
-        /* Прежний refresh предъявлен через секунды после обмена — это не
-         * вор, а вторая вкладка того же браузера: обе проснулись с одним
-         * истёкшим access и обе пошли обновляться, вторая — уже со старым
-         * токеном. До 2026-09-06 это считалось кражей и гасило ВСЕ сессии
-         * человека за то, что у него открыты две вкладки. Ей отвечаем
-         * «уже обменян» без гашения: свежая пара у первой вкладки жива,
-         * а хранилище у них общее. Окно короткое: вор со старым токеном
-         * внутри него получает ровно то же — ничего. */
-        throw new AppError(401, 'refresh_superseded', 'Токен обновления уже обменян — возьмите новый из хранилища')
-      }
+        // Соседняя вкладка может взять свежую пару из общего хранилища.
+        const superseded = new AppError(401, 'refresh_superseded', 'Токен обновления уже обменян — возьмите новый из хранилища')
+        if (!session.previous) {
+          // С момента поиска могло пройти сразу несколько успешных обменов.
+          throw match.current ? superseded : invalidToken
+        }
+        if (session.rotated_at && presentedAt - session.rotated_at.getTime() < REFRESH_GRACE_MS) throw superseded
 
-      if (!session.current) {
-        // Предъявлен предыдущий refresh этой сессии. Настоящий владелец так
-        // не делает: его клиент уже получил новый. Значит, токен украли —
-        // и неизвестно, у кого сейчас свежий. Выводим отовсюду.
-        await db().query('update sessions set revoked_at = now() where user_id = $1 and revoked_at is null', [
-          session.user_id,
-        ])
-        await db().query(
+        // Повтор вне окна завершает все сессии вместе с записью причины.
+        await client.query('update sessions set revoked_at = statement_timestamp() where user_id = $1 and revoked_at is null', [userId])
+        await client.query(
           `insert into audit_log (actor_id, action, entity, entity_id)
            values ($1, 'auth.refresh_reuse', 'session', $2)`,
-          [session.user_id, session.id],
+          [userId, sessionId],
         )
-        throw unauthorized('Токен обновления уже использован. Все сессии завершены — войдите заново.')
-      }
-
-      // 30 дней бездействия, а не 30 дней с первого входа: created_at теперь
-      // хранит настоящее время входа и показывается на экране устройств.
-      if (Date.now() - session.last_used_at.getTime() > REFRESH_TTL_SECONDS * 1000) {
-        await db().query('update sessions set revoked_at = now() where id = $1', [session.id])
-        throw unauthorized('Сессия истекла — войдите заново')
-      }
-
-      return rotateTokens(session.user_id, session.id, hash)
+        return { error: unauthorized('Токен обновления уже использован. Все сессии завершены — войдите заново.') }
+      })
+      if (outcome.error) throw outcome.error
+      return outcome.tokens
     },
   )
 
