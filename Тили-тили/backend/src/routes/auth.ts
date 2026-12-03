@@ -438,7 +438,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         if (!session) throw invalidToken
 
         if (!user.deleted_at && session.revoked_at) throw unauthorized('Сессия завершена — войдите заново')
-        const expired = session.current && Date.now() - session.last_used_at.getTime() > REFRESH_TTL_SECONDS * 1000
+        const expired = Date.now() - session.last_used_at.getTime() > REFRESH_TTL_SECONDS * 1000
         if (user.deleted_at || expired) {
           await client.query('update sessions set revoked_at = statement_timestamp() where id = $1 and revoked_at is null', [sessionId])
           return { error: unauthorized(user.deleted_at ? 'Аккаунт удалён' : 'Сессия истекла — войдите заново') }

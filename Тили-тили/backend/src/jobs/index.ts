@@ -43,12 +43,21 @@ export async function cleanup(app: FastifyInstance): Promise<Record<string, numb
   }
   await drop('otp_codes', 'delete from otp_codes where expires_at < now()')
   await drop('idempotency_keys', "delete from idempotency_keys where created_at < now() - interval '1 day'")
-  /* Сессия без обновления дольше срока refresh (30 дней) мертва — гасим,
-   * чтобы она не жила в списке устройств вечно (ревью 015); погашенные
-   * старше 90 дней удаляются. */
+  /* Срок refresh — 30 дней (ревью 015). Аккаунты, на которых сейчас
+   * меняется доступ, оставляем следующему проходу. */
   await drop(
     'sessions_expired',
-    "update sessions set revoked_at = now() where revoked_at is null and last_used_at < now() - interval '30 days'",
+    `with accounts as (
+       select u.id from users u
+       where exists (
+         select 1 from sessions s where s.user_id = u.id and s.revoked_at is null
+           and s.last_used_at < statement_timestamp() - interval '30 days'
+       )
+       order by u.id for update of u skip locked
+     )
+     update sessions s set revoked_at = statement_timestamp()
+       from accounts a where s.user_id = a.id and s.revoked_at is null
+         and s.last_used_at < statement_timestamp() - interval '30 days'`,
   )
   await drop(
     'sessions',

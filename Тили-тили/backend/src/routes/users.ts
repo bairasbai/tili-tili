@@ -380,10 +380,14 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
   app.delete('/users/me/sessions', { preHandler: app.requireAuth }, async (request, reply) => {
     // Текущая сессия остаётся: человек нажимает «выйти везде», чтобы выгнать
     // чужого, а не себя. Выгнать себя — это кнопка «выйти».
-    await db().query('update sessions set revoked_at = now() where user_id = $1 and id <> $2 and revoked_at is null', [
-      request.caller!.userId,
-      request.caller!.sessionId,
-    ])
+    await db().tx(async (client) => {
+      await lockAccountSession(client, request)
+      await assertSeatingToken(request)
+      await client.query(
+        'update sessions set revoked_at = statement_timestamp() where user_id = $1 and id <> $2 and revoked_at is null',
+        [request.caller!.userId, request.caller!.sessionId],
+      )
+    })
     return reply.code(204).send()
   })
 
@@ -409,10 +413,14 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       // Условие по user_id обязательно: без него по чужому идентификатору
       // сессии можно выкинуть постороннего человека. Уже погашенная — 404,
       // а не 204 с перезаписью `revoked_at`.
-      const res = await db().query(
-        'update sessions set revoked_at = now() where id = $1 and user_id = $2 and revoked_at is null',
-        [sessionId, request.caller!.userId],
-      )
+      const res = await db().tx(async (client) => {
+        await lockAccountSession(client, request)
+        await assertSeatingToken(request)
+        return client.query(
+          'update sessions set revoked_at = statement_timestamp() where id = $1 and user_id = $2 and revoked_at is null',
+          [sessionId, request.caller!.userId],
+        )
+      })
       if (res.rowCount === 0) throw notFound('Сессия не найдена')
       return reply.code(204).send()
     },

@@ -370,6 +370,47 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
     expect((await refresh(response.json().refreshToken as string)).statusCode).toBe(401)
   })
 
+  it('expires an idle previous refresh without closing another device', async () => {
+    const phone = nextPhone()
+    const stale = await signIn(phone, 'Неактивный телефон')
+    await consent(stale.accessToken)
+    const refresh = (token: string) => app.inject({ method: 'POST', url: '/auth/refresh', payload: { refreshToken: token } })
+    expect((await refresh(stale.refreshToken)).statusCode).toBe(200)
+    await pretendMinutePassed(phone)
+    const kept = await signIn(phone, 'Действующий телефон')
+    await app.db!.query(
+      `update sessions set last_used_at = now() - interval '31 days', rotated_at = now() - interval '31 days'
+        where user_id = $1 and device = 'Неактивный телефон'`,
+      [stale.user.id],
+    )
+    expect((await refresh(stale.refreshToken)).statusCode).toBe(401)
+    expect((await refresh(kept.refreshToken)).statusCode).toBe(200)
+  })
+
+  it('rejects logout on the retired device after recovery has replaced its session', async () => {
+    const old = await signIn(nextPhone())
+    await consent(old.accessToken)
+    const db = app.db!
+    const replacement = createRefreshToken()
+    const tx = db.tx
+    const probe = vi.spyOn(db, 'tx').mockImplementationOnce(async (action) => {
+      await tx(async (client) => {
+        await client.query('update users set phone = $2 where id = $1', [old.user.id, nextPhone()])
+        await client.query('update sessions set revoked_at = clock_timestamp() where user_id = $1', [old.user.id])
+        await client.query('insert into sessions (id, user_id, refresh_hash) values ($1, $2, $3)', [
+          uuidv7(), old.user.id, hashRefreshToken(replacement),
+        ])
+      })
+      return tx(action)
+    })
+    const logout = await app.inject({
+      method: 'DELETE', url: '/users/me/sessions', headers: auth(old.accessToken),
+    }).finally(() => probe.mockRestore())
+    expect(logout.statusCode).toBe(401)
+    const kept = await app.inject({ method: 'POST', url: '/auth/refresh', payload: { refreshToken: replacement } })
+    expect(kept.statusCode).toBe(200)
+  })
+
   it('D1-06: три одновременных refresh одним токеном — одна пара выдана, остальным refresh_superseded, ничего не погашено', async () => {
     const user = await newUser()
     await warmPool()
@@ -572,7 +613,8 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
 
     try {
       const result = await app.inject({ method: 'DELETE', url, headers: auth(old.accessToken) })
-      expect(probe).toHaveBeenCalledTimes(1)
+      // Withdrawing and the intervening logout each open a transaction.
+      expect(probe).toHaveBeenCalledTimes(2)
       expect(result.statusCode).toBe(401)
       expect(result.json().error.code).toBe('unauthorized')
     } finally {
