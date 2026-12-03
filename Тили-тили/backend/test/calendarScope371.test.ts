@@ -27,6 +27,16 @@ const WAIT_BOUND_MS = 8000
 describe.sequential('FULL371 actual native scope births waits and current replay', { timeout: 240_000 }, () => {
   const h = new Calendar371Fixture(), controls = new Set<Client>()
   beforeAll(() => h.open())
+  it('allocates a fresh fixture identity when another user already has the candidate phone', async () => {
+    const first = await h.actor()
+    const { phone } = (await h.db.query<{ phone: string }>('select phone from users where id=$1', [first.id])).rows[0]!
+    let candidates = 0
+    const second = await h.actor(undefined, () => ++candidates === 1 ? phone : `+79${randomInt(100_000_000, 1_000_000_000)}`)
+    const owners = await h.db.query<{ id: string; phone: string }>('select id,phone from users where id=any($1::uuid[])', [[first.id, second.id]])
+    expect(candidates).toBeGreaterThan(1)
+    expect(owners.rows.find(row => row.id === first.id)?.phone).toBe(phone)
+    expect(owners.rows.some(row => row.id === second.id && row.phone !== phone)).toBe(true)
+  })
   afterAll(async () => {
     const failures: unknown[] = []
     for (const client of controls) {

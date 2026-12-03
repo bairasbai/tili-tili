@@ -46,7 +46,6 @@ export class Calendar371Fixture {
   readonly users = new Set<string>(); readonly vendors = new Set<string>(); readonly weddings = new Set<string>()
   readonly resources = new Set<string>(); readonly sources = new Set<string>()
   private readonly couples = new Map<string, Actor>()
-  private readonly prefix = String(randomInt(10_000, 99_999)); private sequence = 0
   get db() { return this.app.db! }
   actorInput(a: Actor): OrderActor { return { userId: a.id, sessionId: a.sid, policyVersion: POLICY } }
   async open(): Promise<void> {
@@ -79,11 +78,17 @@ export class Calendar371Fixture {
         vendors: [...this.vendors], weddings: [...this.weddings], resources: [...this.resources], sources: [...this.sources] })}\n`)
     } finally { await this.app.close() }
   }
-  async actor(existingId?: string): Promise<Actor> {
+  async actor(existingId?: string, nextPhone = () => `+79${randomInt(100_000_000, 1_000_000_000)}`): Promise<Actor> {
     const id = existingId ?? randomUUID(), sid = randomUUID()
     if (!existingId) {
-      this.users.add(id)
-      await this.db.query("insert into users(id,phone,name) values($1,$2,'Synthetic full371 actor')", [id, `+79${this.prefix}${String(++this.sequence).padStart(4, '0')}`])
+      // Other suites create users in the same disposable DB. Let its unique
+      // index settle collisions without borrowing the existing user's identity.
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const created = await this.db.query(`insert into users(id,phone,name) values($1,$2,'Synthetic full371 actor')
+          on conflict (phone) do nothing returning id`, [id, nextPhone()])
+        if (created.rowCount) { this.users.add(id); break }
+      }
+      assert(this.users.has(id), 'SETUP_371: could not allocate a unique synthetic phone')
       await this.db.query('insert into consents(id,user_id,policy_version,adult) values($1,$2,$3,true)', [randomUUID(), id, POLICY])
     }
     await this.db.query('insert into sessions(id,user_id,refresh_hash) values($1,$2,$3)', [sid, id, randomUUID()])
