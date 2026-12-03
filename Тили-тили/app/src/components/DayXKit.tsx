@@ -128,10 +128,9 @@ function KitContent({ scope, storage, online, checking }: {
   }
 
   return (
-    <details className="mt-4 rounded-2xl bg-[var(--card)] p-4">
+    <details aria-busy={checking} className="mt-4 rounded-2xl bg-[var(--card)] p-4">
       <summary className="cursor-pointer font-semibold text-[13px]">{t('Сумка дня X и памятки')}</summary>
       <div className="mt-3 space-y-3 text-[12px]">
-        {checking && <p role="status">{t('Проверяем доступ…')}</p>}
         <fieldset disabled={checking}>
           <legend className="font-semibold">{t('Список сборов')}</legend>
           <p className="mt-1 opacity-60">{t('Отметки хранятся на этом устройстве.')}</p>

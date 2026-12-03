@@ -69,7 +69,7 @@ it('preserves the open checklist and selected guide while access is rechecked', 
   const select = screen.getByRole('combobox', { name: 'Памятка для' }) as HTMLSelectElement
   fireEvent.change(select, { target: { value: 'photographer' } })
   view.rerender(<DayXKit weddingId="first" userId="a" online checking />)
-  expect(screen.getByRole('status').textContent).toBe('Проверяем доступ…')
+  expect(screen.getByText('Сумка дня X и памятки').closest('details')?.getAttribute('aria-busy')).toBe('true')
   expect(select.disabled).toBe(true)
   expect(select.value).toBe('photographer')
   view.rerender(<DayXKit weddingId="first" userId="a" online />)
