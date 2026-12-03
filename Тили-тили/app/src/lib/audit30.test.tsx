@@ -303,6 +303,40 @@ describe('RF-03: экран команды говорит, что список �
     expect(screen.queryByRole('button', { name: 'Выйти из свадьбы' })).toBeNull()
   })
 
+  it('enlarges the names and roles in the real team list, keeping the preference by wedding', async () => {
+    serve(teamRoutes())
+    const routes = <Route path="/us/team" element={<Team />} />
+    const first = renderAt('/us/team', routes)
+    const control = await screen.findByRole('button', { name: 'Крупный шрифт' })
+    expect(screen.getByText('Участников в команде · 2')).toBeTruthy()
+    expect(control.getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByText('Мама').className).toContain('text-[13px]')
+    fireEvent.click(control)
+    expect(control.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByText('Мама').className).toContain('text-[17px]')
+    first.unmount()
+    renderAt('/us/team', routes)
+    expect((await screen.findByRole('button', { name: 'Крупный шрифт' })).getAttribute('aria-pressed')).toBe('true')
+    expect(localStorage.getItem('tt_family_team_text:w2')).toBeNull()
+  })
+
+  it('keeps the text toggle but hides the count when a refreshed member response has no body', async () => {
+    let missing = false
+    serve(teamRoutes({ '/weddings/w1/members': () => missing ? withStatus(204, '', '')
+      : [teamMember('u1', 'Аня', 'couple'), teamMember('u2', 'Мама', 'helper')] }))
+    renderAt('/us/team', <Route path="/us/team" element={<Team />} />)
+    await screen.findByText('Участников в команде · 2')
+    missing = true
+    fireEvent.focus(window)
+    await waitFor(() => expect(screen.queryByText(/Участников в команде/)).toBeNull())
+    expect(screen.getByRole('button', { name: 'Крупный шрифт' })).toBeTruthy()
+    await screen.findByRole('alert')
+    missing = false
+    fireEvent.focus(window)
+    await screen.findByText('Участников в команде · 2')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('поздний ответ после ухода со страницы обновляет свадьбу без смены открытого маршрута', async () => {
     let left = false
     const endpoint = '/weddings/w1/my-membership'
