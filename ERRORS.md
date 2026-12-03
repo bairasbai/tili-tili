@@ -4321,6 +4321,8 @@ CI PR #27 (backend, push-прогон): `audit3 › два одновремен�
 
 ## ERR-0434 · 2026-10-03 · CI phone collision в terms API fixture
 
+3 декабря 2026, PR №439. Серверный тест бронирования завершался на `users_phone_key` при создании синтетического пользователя. `orderLegacyIntegration.test.ts` резервирует телефон через `ON CONFLICT(phone) DO NOTHING` и пробует другой номер. Адресная проверка занимает первый номер заранее и подтверждает, что владелец номера сохранился.
+
 - PR36, head ed9b322: [backend job111140690199](https://github.com/bairasbai/tili-tili/actions/runs/37101122396/job/111140690199) завершился users_phone_key в orderTermsApi.actor():46 до проверки vendor_blocked. Итог145 passed/1 failed файл,3134 passed/1 failed тест. Второй backend job111140625307 того же head прошёл; это не отменяет первый отказ. Локальный сохранённый лог: .unlazy/codex-inventory-20261003/pr36-backend-failed-111140690199.log:6030.
 - Узкий test-only фикс: до8 INSERT ON CONFLICT(phone) DO NOTHING RETURNING id; формат/RNG сохранены, cleanup manifest пополняется только созданным UUID. Production, authority/assertions/таймауты не изменены. Отдельный текущий файл68/68 passed, vitest-codex381-terms-ci-fixture.log; scoped ESLint/tsc прошли. Новый full codex381-ci-fixture и CI текущего нового head проверяются отдельно.
 - Правило: подтверждённый unique conflict на подготовке синтетического actor не является найденным обходом авторизации. Случайная генерация не гарантирует свободный телефон; атомарная bounded allocation проверяет саму БД, не угадывает свободный номер отдельным SELECT.
