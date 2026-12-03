@@ -35,7 +35,7 @@ it('rejects invalid stored positions, clamps valid extremes, and handles deleted
 })
 
 const open = async (weddingId: string) => {
-  const mounted = render(<SeatingFloorPlan weddingId={weddingId} tables={tables} />)
+  const mounted = render(<SeatingFloorPlan weddingId={weddingId} tables={tables} generation={0} reload={() => {}} />)
   fireEvent.click(screen.getByText('Схема зала', { selector: 'summary' }))
   await screen.findByRole('region', { name: 'Расположение столов' })
   return mounted
