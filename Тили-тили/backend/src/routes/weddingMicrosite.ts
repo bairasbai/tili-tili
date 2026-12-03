@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { ref } from '../contract/schemas.generated.js'
-import { AppError, conflict, notFound } from '../errors.js'
+import { AppError, conflict, notFound, validationFailed } from '../errors.js'
 import { uuidv7 } from '../ids.js'
 import type { Queryable } from '../plugins/db.js'
 import { assertSeatingToken, lockGuestReadAccess, lockSeatingAccess, requireRole } from '../wedding/access.js'
-import { assertWeddingDate } from '../wedding/dates.js'
+import { assertRealDate } from '../wedding/dates.js'
 import { weddingMicrositeHtml, type MicrositeFields } from '../wedding/micrositeHtml.js'
 
 const settingsPath = '/weddings/:weddingId/microsite'
@@ -58,7 +58,7 @@ function normalizePublication(body: MicrositeFields): MicrositeFields {
   if (!title || [title, city, story].some(value => value?.includes('\0'))) {
     throw new AppError(422, 'microsite_text_invalid', 'Проверьте заголовок и текст страницы')
   }
-  if (date) assertWeddingDate(date)
+  if (date) assertRealDate(date)
   return { title, date, city, story }
 }
 
@@ -91,7 +91,13 @@ export async function weddingMicrositeRoutes(app: FastifyInstance): Promise<void
     return currentState(reply, origin, row)
   })
 
-  app.put<{ Body: MicrositeFields & { confirmPublic: true } }>(settingsPath, { schema: { body: ref('WeddingMicrositeWrite') } }, async (request, reply) => {
+  app.put<{ Body: MicrositeFields & { confirmPublic: true } }>(settingsPath, {
+    schema: { body: ref('WeddingMicrositeWrite') },
+    preValidation: async request => {
+      const input = request.body as { confirmPublic?: unknown } | null
+      if (input?.confirmPublic !== true) throw validationFailed({ confirmPublic: 'Нужно подтвердить публикацию' })
+    },
+  }, async (request, reply) => {
     const fields = normalizePublication(request.body)
     const next = await db().tx(async client => {
       const weddingId = await readActiveWedding(client, request, true)
@@ -123,13 +129,11 @@ export async function weddingMicrositeRoutes(app: FastifyInstance): Promise<void
 
   app.get<{ Params: { pageToken: string } }>('/w/:pageToken', async (request, reply) => {
     reply.type('text/html; charset=utf-8')
-      .header('Cache-Control', 'no-store')
-      .header('Referrer-Policy', 'no-referrer')
       .header('X-Robots-Tag', 'noindex, nofollow')
-      .header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
     const { pageToken } = request.params
+    if (!app.db) return reply.code(503).send(weddingMicrositeHtml(origin))
     if (!pageTokenPattern.test(pageToken)) return reply.code(404).send(weddingMicrositeHtml(origin))
-    const { rows } = await db().query<MicrositeFields>(`select p.title,p.event_date::text as date,p.city,p.story
+    const { rows } = await app.db.query<MicrositeFields>(`select p.title,p.event_date::text as date,p.city,p.story
       from wedding_microsites p
       join weddings w on w.id=p.wedding_id and w.cancelled_at is null and w.archived_at is null
       join wedding_members m on m.wedding_id=p.wedding_id and m.user_id=p.published_by and m.role='couple'

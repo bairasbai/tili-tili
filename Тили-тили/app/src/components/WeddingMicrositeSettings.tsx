@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { ApiError } from '@/lib/api/client'
 import { explainError, useApi } from '@/lib/api/useApi'
@@ -40,14 +40,15 @@ function MicrositeReader({ weddingId, scope, focusSummary }: { weddingId: string
     {!online && <p role="status" className="text-sm">{t('Нет связи с сервером')}</p>}
     <AsyncState q={q} />
     {q.refreshing && <p role="status" className="text-sm">{t('Загружаем публикацию…')}</p>}
-    {online && snapshot?.data && <MicrositeEditor key={snapshot.data.revision} capture={capture}
+    {online && snapshot?.data && <MicrositeEditor key={snapshot.data.revision} scope={scope}
       weddingId={weddingId} snapshot={snapshot} refresh={() => { focusSummary(); reload() }} />}
   </>
 }
 
-function MicrositeEditor({ weddingId, snapshot, capture, refresh }: {
-  weddingId: string; snapshot: SiteSnapshot; capture: ReturnType<typeof useLegacyActionScope>; refresh: () => void
+function MicrositeEditor({ weddingId, snapshot, scope, refresh }: {
+  weddingId: string; snapshot: SiteSnapshot; scope: string; refresh: () => void
 }) {
+  const capture = useLegacyActionScope(JSON.stringify([scope, snapshot.data?.revision]), weddingId)
   const publication = snapshot.data?.publication
   const [draft, setDraft] = useState<Fields>(() => ({
     title: publication?.title ?? '', date: publication?.date ?? null,
@@ -59,6 +60,7 @@ function MicrositeEditor({ weddingId, snapshot, capture, refresh }: {
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
   const [needsRefresh, setNeedsRefresh] = useState(false)
   const running = useRef(false)
+  const exportEpoch = useRef(0)
   const qrButton = useRef<HTMLButtonElement>(null)
   const downloadButton = useRef<HTMLButtonElement>(null)
   const confirmationHeading = useRef<HTMLHeadingElement>(null)
@@ -84,9 +86,21 @@ function MicrositeEditor({ weddingId, snapshot, capture, refresh }: {
     if (needsRefresh) refreshButton.current?.focus()
   }, [needsRefresh])
 
+  useEffect(() => {
+    function removeQr() { exportEpoch.current += 1; setPicture(null) }
+    function visibility() { if (document.visibilityState !== 'visible') removeQr() }
+    window.addEventListener('blur', removeQr)
+    document.addEventListener('visibilitychange', visibility)
+    return () => {
+      window.removeEventListener('blur', removeQr)
+      document.removeEventListener('visibilitychange', visibility)
+    }
+  }, [])
+
   async function run(command: Command) {
     if (running.current || needsRefresh || !validRevision || !snapshot.etag || !navigator.onLine) return
     const action = capture()
+    const version = exportEpoch.current
     running.current = true
     setBusy(true)
     setMessage(null)
@@ -98,15 +112,19 @@ function MicrositeEditor({ weddingId, snapshot, capture, refresh }: {
         return
       }
       if (!publication) return
+      const exportIsCurrent = () => action.isCurrent() && version === exportEpoch.current
+      const assertExport = () => {
+        if (!exportIsCurrent()) throw new Error('Microsite export no longer current')
+      }
       const renderQr = command === 'qr' ? await loadQrPngRenderer() : null
-      const latest = await getWeddingMicrosite(weddingId, action.assertCurrent)
-      action.assertCurrent()
+      const latest = await getWeddingMicrosite(weddingId, assertExport)
+      assertExport()
       if (latest.etag !== snapshot.etag || latest.data?.publication?.url !== publication.url) {
         throw new ApiError('http', 409, 'microsite_revision_changed', t('Состояние публикации изменилось. Загрузите текущую версию.'))
       }
       if (command === 'copy') {
         const copied = await copyText(publication.url).catch(() => false)
-        if (action.isCurrent()) setMessage({ text: copied ? t('Скопировано') : t('Не получилось скопировать ссылку'), error: !copied })
+        if (exportIsCurrent()) setMessage({ text: copied ? t('Скопировано') : t('Не получилось скопировать ссылку'), error: !copied })
       } else if (renderQr) setPicture(renderQr(publication.url))
       else if (picture) {
         const link = document.createElement('a')
@@ -117,6 +135,7 @@ function MicrositeEditor({ weddingId, snapshot, capture, refresh }: {
       }
     } catch (error) {
       if (!action.isCurrent()) return
+      if (command !== 'publish' && command !== 'revoke' && version !== exportEpoch.current) return
       if (document.activeElement === downloadButton.current) qrButton.current?.focus()
       setPicture(null)
       if (error instanceof ApiError) {

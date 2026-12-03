@@ -56,6 +56,7 @@ import { inviteRoutes } from './routes/invites.js'
 import { vendorRoutes } from './routes/vendor.js'
 import { weddingRoutes } from './routes/weddings.js'
 import { weddingMicrositeRoutes } from './routes/weddingMicrosite.js'
+import { micrositeContentSecurityPolicy } from './wedding/micrositeHtml.js'
 import { coupleDecisionRoutes } from './routes/coupleDecisions.js'
 import { taskDelegationRoutes } from './routes/taskDelegations.js'
 import { attentionRoutes } from './routes/attention.js'
@@ -216,7 +217,9 @@ export async function buildApp(
       || route === '/weddings/:weddingId/album/:photoId/content' || route === '/join/:guestToken/album/:photoId/content'
       || route === '/deals/:dealId/documents/:documentId/attachments/:uploadId/content'
       || route === '/deals/:dealId/order/delivery/files/:uploadId/content')
-    reply.header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'" + (privateFile ? '; sandbox' : ''))
+    const csp = route === '/w/:pageToken' ? micrositeContentSecurityPolicy
+      : "default-src 'none'; frame-ancestors 'none'" + (privateFile ? '; sandbox' : '')
+    reply.header('Content-Security-Policy', csp)
     reply.header('Cache-Control', privateFile ? 'private, no-store' : 'no-store')
     if (config.env === 'production' && request.protocol === 'https') {
       reply.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')

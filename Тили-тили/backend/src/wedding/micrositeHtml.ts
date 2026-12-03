@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 export interface MicrositeFields {
   title: string
   date: string | null
@@ -7,6 +9,18 @@ export interface MicrositeFields {
 
 const heading = 'Сайт свадьбы · Тили-тили'
 const description = 'Свадебная страница, опубликованная парой в «Тили-тили».'
+const stylesheet = `
+    :root { color-scheme: light; --bg: #fbf6f1; --card: #fff; --ink: #2a2421; --line: #d8cfc5; --soft: #5e554f; }
+    body { margin: 0; padding: clamp(1rem, 8vw, 5rem) 1rem; background: var(--bg); color: var(--ink); font-family: system-ui, sans-serif; }
+    main { max-width: 36rem; margin: auto; padding: clamp(1.5rem, 5vw, 3rem); border: 1px solid var(--line); border-radius: 1.5rem; background: var(--card); }
+    h1 { margin-top: 0; font: 600 clamp(2rem, 6vw, 3.5rem)/1.15 Georgia, serif; }
+    h1, p { overflow-wrap: anywhere; }
+    p { line-height: 1.6; }
+    .story { white-space: pre-wrap; }
+    .note { margin: 2rem 0 0; padding-top: 1rem; border-top: 1px solid var(--line); font-size: .95rem; color: var(--soft); }
+  `
+const styleDigest = createHash('sha256').update(stylesheet).digest('base64')
+export const micrositeContentSecurityPolicy = `default-src 'none'; style-src 'sha256-${styleDigest}'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`
 
 function escapeHtml(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
@@ -42,16 +56,7 @@ export function weddingMicrositeHtml(origin: string, page?: { fields: MicrositeF
   <meta name="twitter:title" content="${heading}">
   <meta name="twitter:description" content="${description}">
   <meta name="twitter:image" content="${image}">
-  <style>
-    :root { color-scheme: light; --bg: #fbf6f1; --card: #fff; --ink: #2a2421; --line: #d8cfc5; --soft: #5e554f; }
-    body { margin: 0; padding: clamp(1rem, 8vw, 5rem) 1rem; background: var(--bg); color: var(--ink); font-family: system-ui, sans-serif; }
-    main { max-width: 36rem; margin: auto; padding: clamp(1.5rem, 5vw, 3rem); border: 1px solid var(--line); border-radius: 1.5rem; background: var(--card); }
-    h1 { margin-top: 0; font: 600 clamp(2rem, 6vw, 3.5rem)/1.15 Georgia, serif; }
-    h1, p { overflow-wrap: anywhere; }
-    p { line-height: 1.6; }
-    .story { white-space: pre-wrap; }
-    .note { margin: 2rem 0 0; padding-top: 1rem; border-top: 1px solid var(--line); font-size: .95rem; color: var(--soft); }
-  </style>
+  <style>${stylesheet}</style>
 </head>
 <body><main>${body}</main></body>
 </html>`

@@ -1120,6 +1120,11 @@ paths:
           content:
             text/html:
               schema: {type: string}
+        '503':
+          description: Хранилище временно недоступно. Публичные поля отсутствуют.
+          content:
+            text/html:
+              schema: {type: string}
   /weddings/{weddingId}/members:
     get:
       tags:

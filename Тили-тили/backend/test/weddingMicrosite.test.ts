@@ -1,4 +1,4 @@
-import { randomInt, randomUUID } from 'node:crypto'
+import { createHash, randomInt, randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { buildApp } from '../src/app.js'
@@ -71,9 +71,11 @@ describe.skipIf(!DB)('public wedding microsite on PostgreSQL', () => {
     expect(initial.json()).toEqual({ revision: 'none', publication: null })
     expect(initial.headers.etag).toBe('"none"')
     expect((await app.inject({ method:'PUT', url:w.path, headers:w.owner.headers, payload:fields })).statusCode).toBe(428)
-    const invalid = await app.inject({ method:'PUT', url:w.path,
-      headers:{ ...w.owner.headers, 'if-match':'"none"' }, payload:{ ...fields, confirmPublic:false } })
-    expect(invalid.statusCode).toBe(422)
+    for (const confirmPublic of [false, 1, 'true']) {
+      const invalid = await app.inject({ method:'PUT', url:w.path,
+        headers:{ ...w.owner.headers, 'if-match':'"none"' }, payload:{ ...fields, confirmPublic } })
+      expect(invalid.statusCode).toBe(422)
+    }
     const publish = await app.inject({ method:'PUT', url:w.path,
       headers:{ ...w.owner.headers, 'if-match':'"none"', host:'other.invalid' }, payload:{ ...fields, title:'  Весенний день  ' } })
     expect(publish.statusCode, publish.body).toBe(200)
@@ -82,6 +84,10 @@ describe.skipIf(!DB)('public wedding microsite on PostgreSQL', () => {
     const result = await app.inject({ url: pathOf(publish.body), headers: { host:'other.invalid' } })
     expect(result.statusCode).toBe(200)
     expect(result.headers).toMatchObject({ 'cache-control':'no-store', 'referrer-policy':'no-referrer', 'x-robots-tag':'noindex, nofollow' })
+    const stylesheet = /<style>([\s\S]+?)<\/style>/.exec(result.body)![1]!
+    const styleHash = createHash('sha256').update(stylesheet).digest('base64')
+    expect(result.headers['content-security-policy']).toContain(`style-src 'sha256-${styleHash}'`)
+    expect(result.headers['content-security-policy']).not.toContain('unsafe-inline')
     const [head, body] = result.body.split('</head>')
     expect(head).toContain(`content="${url}"`)
     expect(head).not.toMatch(/Весенний день|Казань|Будем рады|other\.invalid/)
@@ -125,6 +131,17 @@ describe.skipIf(!DB)('public wedding microsite on PostgreSQL', () => {
     const newSite = await write(String(deleted.headers.etag))
     expect(pathOf(newSite.body)).not.toBe(pathOf(first.body))
     expect((await app.inject({ url:pathOf(first.body) })).statusCode).toBe(404)
+  })
+
+  it('can edit text on a published page whose wedding date is in an earlier year', async () => {
+    const w = await wedding()
+    const payload = { ...fields, date:'2019-06-15' }
+    const first = await app.inject({ method:'PUT',url:w.path,headers:{ ...w.owner.headers,'if-match':'"none"' },payload })
+    expect(first.statusCode, first.body).toBe(200)
+    const changed = await app.inject({ method:'PUT',url:w.path,headers:{ ...w.owner.headers,'if-match':String(first.headers.etag) },
+      payload:{ ...payload, story:'Новый текст' } })
+    expect(changed.statusCode, changed.body).toBe(200)
+    expect(changed.json().publication).toMatchObject({ date:'2019-06-15', story:'Новый текст' })
   })
 
   it.each(['author', 'role', 'cancel', 'archive'] as const)('invalidates the old address after %s', async change => {

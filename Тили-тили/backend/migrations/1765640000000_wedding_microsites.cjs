@@ -62,8 +62,8 @@ exports.down = (pgm) => {
     lock table weddings,users,wedding_members in share row exclusive mode;
     lock table wedding_microsites in access exclusive mode;
     do $$ begin
-      if exists (select 1 from wedding_microsites where page_token is not null) then
-        raise exception 'Published wedding sites exist; roll back the application with this migration in place';
+      if exists (select 1 from wedding_microsites) then
+        raise exception 'Wedding site revisions exist; roll back the application with this migration in place';
       end if;
     end; $$;
     drop trigger wedding_microsite_on_member_delete on wedding_members;
