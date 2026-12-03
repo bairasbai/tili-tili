@@ -1,3 +1,4 @@
+import { expectCurrentPublicTableFrame } from './helpers/currentPublicTableFrame.js'
 import assert from 'node:assert/strict'
 import { randomInt, randomUUID } from 'node:crypto'
 import { setTimeout as pause } from 'node:timers/promises'
@@ -27,6 +28,16 @@ const WAIT_BOUND_MS = 8000
 describe.sequential('FULL371 actual native scope births waits and current replay', { timeout: 240_000 }, () => {
   const h = new Calendar371Fixture(), controls = new Set<Client>()
   beforeAll(() => h.open())
+  it('allocates a fresh fixture identity when another user already has the candidate phone', async () => {
+    const first = await h.actor()
+    const { phone } = (await h.db.query<{ phone: string }>('select phone from users where id=$1', [first.id])).rows[0]!
+    let candidates = 0
+    const second = await h.actor(undefined, () => ++candidates === 1 ? phone : `+79${randomInt(100_000_000, 1_000_000_000)}`)
+    const owners = await h.db.query<{ id: string; phone: string }>('select id,phone from users where id=any($1::uuid[])', [[first.id, second.id]])
+    expect(candidates).toBeGreaterThan(1)
+    expect(owners.rows.find(row => row.id === first.id)?.phone).toBe(phone)
+    expect(owners.rows.some(row => row.id === second.id && row.phone !== phone)).toBe(true)
+  })
   afterAll(async () => {
     const failures: unknown[] = []
     for (const client of controls) {
@@ -383,7 +394,7 @@ describe.sequential('FULL371 actual native scope births waits and current replay
     assertOwnGet(await h.call(b.pair, 'GET', foreignUrl), foreignSource)
     const seed = { weddingIds: [b.wedding], vendorIds: [b.company.id], actor: h.actorInput(b.pair) }
     expect((await nativeLocate(h.db, seed)).weddings).toEqual([b.wedding])
-    const before = await opaqueFrame(); expect(Object.keys(before)).toHaveLength(160); for (const table of ['invitation_designs','tilly_actions','media_uploads','media_objects','order_delivery_steps','order_delivery_attachments','guest_thanks_batches','guest_thanks_recipients','support_cases','support_case_events','complaint_appeals','home_tip_decisions','wedding_decisions','wedding_decision_versions','wedding_task_delegations','offer_price_breakdowns','budget_family_contribution_versions','wedding_purchase_versions','wedding_item_versions','shuttle_change_requests','shuttle_pickup_notices','lodging_rooms','lodging_placements','contract_agreements','vendor_free_date_confirmations','vendor_external_calendar_periods','service_plan_manual_orders','vendor_calendar_feeds','wedding_microsites']) expect(Object.keys(before)).toContain(table)
+    const before = await opaqueFrame(); expectCurrentPublicTableFrame(Object.keys(before))
     let primary: { error: unknown } | undefined
     try {
       await control(async gate => {

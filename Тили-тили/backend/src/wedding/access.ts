@@ -97,6 +97,7 @@ const MATRIX: Rule[] = [
   { url: /^\/weddings\/:weddingId\/task-delegations\/(?::delegationId|recipients\/:recipientId)$/, by: { DELETE: DAY_COMMAND } },
 
   // Команда и приглашения: список видят все свои, меняет только пара.
+  { url: /^\/weddings\/:weddingId\/my-membership$/, by: { DELETE: ['helper', 'coordinator'] } },
   { url: /^\/weddings\/:weddingId\/members/, by: { GET: ALL_TEAM, PATCH: ONLY_COUPLE, DELETE: ONLY_COUPLE } },
   { url: /^\/weddings\/:weddingId\/invites/, by: { GET: ALL_TEAM, POST: ONLY_COUPLE } },
 
