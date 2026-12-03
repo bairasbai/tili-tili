@@ -49,7 +49,9 @@ export function maskUrl(url: string): string {
   const query = cut === -1 ? '' : relative.slice(cut)
 
   const parts = path.split('/')
-  if (parts.length > 2 && parts[2] && SECRET_AT_SECOND_SEGMENT.has(parts[1] ?? '')) parts[2] = '***'
+  // External gateways can mount the same API under /api, /v1, or another prefix.
+  const maskedPath = parts.map((part, index) =>
+    index > 0 && part && SECRET_AT_SECOND_SEGMENT.has(parts[index - 1] ?? '') ? '***' : part).join('/')
   const supportRead = /(?:^|\/)admin\/weddings\/[^/]+(?:\/deals)?\/?$/.test(path)
 
   /* Альбом принимает гостевой токен строкой запроса, живой канал чата —
@@ -65,5 +67,5 @@ export function maskUrl(url: string): string {
     return SECRET_PARAM.test(decoded) || (supportRead && /^(?:caseId|reason)$/i.test(decoded))
       ? `${separator}${name}=***` : whole
   })
-  return authority + parts.join('/') + maskedQuery
+  return authority + maskedPath + maskedQuery
 }

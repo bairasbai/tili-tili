@@ -31,9 +31,9 @@ export const setHomeTipDecision = (weddingId: string, tipId: string, decision: H
 export const getWeddingWeek = (weddingId: string, assertCurrent: () => void) =>
   api.get(url('/weddings/{weddingId}/week', { weddingId }), { assertCurrent })
 
-export function getTasks(weddingId: string, includeExcluded = false) {
+export function getTasks(weddingId: string, includeExcluded = false, options?: { assertCurrent?: () => void }) {
   const path = url('/weddings/{weddingId}/tasks', { weddingId })
-  return api.get(includeExcluded ? `${path}?includeExcluded=true` as typeof path : path)
+  return api.get(includeExcluded ? `${path}?includeExcluded=true` as typeof path : path, options)
 }
 
 export const getMembers = (weddingId: string, options?: { assertCurrent?: () => void }) =>
