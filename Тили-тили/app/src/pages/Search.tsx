@@ -1211,10 +1211,13 @@ function VendorDetailView({ id }: { id: string | undefined }) {
                 onSettled={() => { shortlist.reload(); refreshSlots() }}
               />
             </div>
+            {v.categoryId === 'show' && role === 'couple' && canAddCandidate && !alreadyCandidate && (
+              <p className="mt-2 text-[11px] text-[var(--soft)]">{t('Добавьте артиста в кандидаты, чтобы отправить приглашение на выступление.')}</p>
+            )}
             {role === 'couple' && weddingId && candidateEntry && (
               <>
                 {candidateEntry.request && <div className="card-s rounded-[16px] p-3 mt-3 text-[11px]"><OfferSummary request={candidateEntry.request} currentWeddingDate={eventContext.date} weddingTz={eventContext.timeZone} timeZoneKnown={eventContext.timeZoneKnown} /></div>}
-                <OfferRequestComposer weddingId={weddingId} slotId={candidateEntry.slotId} entries={[candidateEntry]} currentWeddingDate={eventContext.date} weddingTz={eventContext.timeZone} eventContextKey={eventContext.key} programEventContext={eventContext.precondition} canRequest={candidateAccessReady && role === 'couple' && eventContext.acquisitionReady} disabled={shortlist.refreshing} onChanged={shortlist.reload} />
+                <OfferRequestComposer weddingId={weddingId} slotId={candidateEntry.slotId} entries={[candidateEntry]} currentWeddingDate={eventContext.date} weddingTz={eventContext.timeZone} eventContextKey={eventContext.key} programEventContext={eventContext.precondition} forArtist={v.categoryId === 'show'} canRequest={candidateAccessReady && role === 'couple' && eventContext.acquisitionReady} disabled={shortlist.refreshing} onChanged={shortlist.reload} />
               </>
             )}
           </div>
