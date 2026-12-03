@@ -23,6 +23,7 @@ import { PlanBPreviewDetails, PlanBPushStatus } from '@/components/PlanBPreviewD
 import { DayXCoordination } from '@/components/DayXCoordination'
 import { HostNotes } from '@/components/HostNotes'
 import { GoldenHourCalculator } from '@/components/GoldenHourCalculator'
+import { ToolTabs } from '@/components/ToolTabs'
 import { recallDay, rememberDay } from '@/lib/offlineDay'
 import { AUTH_CHANGED_EVENT, forgetOfflineDay, offlineGeneration, offlineScope, subscribeOfflineChanges, type OfflineScope } from '@/lib/offlineAccess'
 import { safeGet } from '@/lib/usePersist'
@@ -766,6 +767,7 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
   const deviceTime = (iso: string) => new Date(iso).toLocaleString(getI18nLang() === 'en' ? 'en-GB' : 'ru-RU')
   const eventContexts = offline ? offline.events : sameContextVersion ? contexts.data?.data ?? [] : []
   const liveWedding = !offlineMode && !checkingAccess && !accessDenied && ready(w) && ready(q) ? w.data : null
+  const showKit = weddingId && scope && (offline || (!offlineMode && !cacheDenied && !accessDenied && isDayXContactRole(role)))
   const contextMismatch = !offline && events.some(block => block.eventId) && !!q.data && !!contexts.data && !sameContextVersion
   const programClock = (block: (typeof events)[number]) => {
     const zone = programZone(block, eventContexts, offline ? offline.weddingTimeZone : w.data?.tz)
@@ -862,10 +864,6 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
           )}
         </div>
 
-        {weddingId && <div className="mt-5">
-          <GoldenHourCalculator defaultDate={offline?.weddingDate ?? liveWedding?.date} defaultCity={liveWedding?.city?.name} />
-        </div>}
-
         {/* Раньше здесь стояли четыре подрядчика со статусами «на месте» и
             «едет · 20 мин» и телефоны +7 000 000-00-00. Ни статусов, ни
             телефонов такого рода сервер не знает: показываем свою команду и
@@ -893,18 +891,26 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
             ))}
           </div>
           {chatErrAt('crew')}
-          {!offlineMode && !checkingAccess && !cacheDenied && revalidated && weddingId && scope && isDayXContactRole(role)
-            && dayXContacts(crewRead.data?.snapshot ?? []).length > 0 &&
-            <DayXContactDownload weddingId={weddingId} actorId={scope.userId} role={role} />}
         </div>
 
         {!offlineMode && !checkingAccess && !cacheDenied && !accessDenied && weddingId && pb.data?.canActivate === true &&
           <DayXCoordination weddingId={weddingId} />}
 
-        {weddingId && scope && (offline || (!offlineMode && !cacheDenied && !accessDenied
-          && (role === 'couple' || role === 'helper' || role === 'coordinator'))) &&
-          <DayXKit weddingId={weddingId} userId={scope.userId} online={!offlineMode}
-            checking={!offlineMode && (!revalidated || checkingAccess)} />}
+        {weddingId && (
+          <ToolTabs title={t('Инструменты дня X')} tabs={[
+            { id: 'light', label: t('Свет для съёмки'), content:
+              <GoldenHourCalculator defaultDate={offline?.weddingDate ?? liveWedding?.date} defaultCity={liveWedding?.city?.name} /> },
+            ...(scope && showKit ? [
+              { id: 'kit', label: t('Контакты и сумка'), content: <>
+                {!offlineMode && !checkingAccess && !cacheDenied && revalidated && isDayXContactRole(role)
+                  && dayXContacts(crewRead.data?.snapshot ?? []).length > 0 &&
+                  <DayXContactDownload weddingId={weddingId} actorId={scope.userId} role={role} />}
+                <DayXKit weddingId={weddingId} userId={scope.userId} online={!offlineMode}
+                  checking={!offlineMode && (!revalidated || checkingAccess)} />
+              </> },
+            ] : []),
+          ]} />
+        )}
 
         <div className="rounded-[26px] p-5 mt-4 bg-[var(--card)]">
           <div className="flex items-center gap-3 flex-wrap">
