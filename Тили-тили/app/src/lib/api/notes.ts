@@ -13,13 +13,15 @@ export type Note = NonNullable<
   paths['/weddings/{weddingId}/notes']['get']['responses'][200]['content']['application/json']
 >[number]
 
-export const getNotes = (weddingId: string) => api.get(url('/weddings/{weddingId}/notes', { weddingId }))
+type NoteRequest = { assertCurrent?: () => void }
 
-export const createNote = (weddingId: string, text: string) =>
-  api.post(url('/weddings/{weddingId}/notes', { weddingId }), { text })
+export const getNotes = (weddingId: string, options?: NoteRequest) => api.get(url('/weddings/{weddingId}/notes', { weddingId }), options)
 
-export const deleteNote = (weddingId: string, noteId: string) =>
-  api.delete(url('/weddings/{weddingId}/notes/{noteId}', { weddingId, noteId }))
+export const createNote = (weddingId: string, text: string, options?: NoteRequest) =>
+  api.post(url('/weddings/{weddingId}/notes', { weddingId }), { text }, options)
+
+export const deleteNote = (weddingId: string, noteId: string, options?: NoteRequest) =>
+  api.delete(url('/weddings/{weddingId}/notes/{noteId}', { weddingId, noteId }), options)
 
 /** Ключ прежнего хранилища заметок на устройстве — читается один раз, ради переноса. */
 export const LEGACY_NOTES_KEY = 'tt_notes'

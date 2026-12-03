@@ -3,10 +3,12 @@ import { appRoot } from './i18n';
 import type { PlaceCard } from './placeCardsPdf';
 
 export type PdfPageSize = 'A4' | 'A3';
+export type PdfText = string | readonly string[];
 
 /** Local generation only. Text inputs never become HTML or executable markup. */
-export async function createTextPdf(title: string, body: string, font: Uint8Array, pageSize: PdfPageSize = 'A4'): Promise<Uint8Array> {
-  if (!title.trim() || !body.trim() || body.length > 100_000) throw new Error('Invalid PDF content');
+export async function createTextPdf(title: string, body: PdfText, font: Uint8Array, pageSize: PdfPageSize = 'A4'): Promise<Uint8Array> {
+  const bodies = typeof body === 'string' ? [body] : body;
+  if (!title.trim() || !bodies.length || bodies.some(text => !text.trim() || text.length > 100_000)) throw new Error('Invalid PDF content');
   const { generate } = await import('@pdfme/generator');
   const width = pageSize === 'A3' ? 297 : 210;
   const height = pageSize === 'A3' ? 420 : 297;
@@ -17,7 +19,7 @@ export async function createTextPdf(title: string, body: string, font: Uint8Arra
       { name: 'body', type: 'text', position: { x: 18, y: 38 }, width: width - 36, height: 10, fontName: 'ProjectSans', fontSize: 12, lineHeight: 1.4, overflow: 'expand' },
     ]],
   };
-  return generate({ template, inputs: [{ title, body }], options: { font: { ProjectSans: { data: new Uint8Array(font).buffer, fallback: true } } } });
+  return generate({ template, inputs: bodies.map(text => ({ title, body: text })), options: { font: { ProjectSans: { data: new Uint8Array(font).buffer, fallback: true } } } });
 }
 
 let fontPromise: Promise<Uint8Array> | null = null;
@@ -60,7 +62,7 @@ async function downloadPdf(options: PdfDownload, render: (font: Uint8Array) => P
   }
 }
 
-export function downloadTextPdf(options: PdfDownload & { title: string; body: string; pageSize?: PdfPageSize }): Promise<boolean> {
+export function downloadTextPdf(options: PdfDownload & { title: string; body: PdfText; pageSize?: PdfPageSize }): Promise<boolean> {
   return downloadPdf(options, font => createTextPdf(options.title, options.body, font, options.pageSize));
 }
 

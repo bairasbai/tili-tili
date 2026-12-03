@@ -5,6 +5,7 @@ import { AiTip, Bar, SectionHead, TopBar } from '@/components/chrome'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { ShuttleRequestList } from '@/components/ShuttleRequests'
 import { LodgingPanel } from '@/components/LodgingPanel'
+import { BanquetSummaryCard } from '@/components/BanquetSummaryCard'
 import { t } from '@/lib/i18n'
 import { copyText, pct, plural } from '@/lib/utils'
 import { fmt } from '@/lib/money'
@@ -635,6 +636,7 @@ export function Catering() {
             <p className="text-[10.5px] text-[var(--soft2)] mt-3 leading-relaxed">{t('Цифры обновляются по ответам гостей — передайте их кейтерингу сами.')}</p>
           </div>
         )}
+        {weddingId && <BanquetSummaryCard weddingId={weddingId} />}
         <AiTip text={t('Опрос встроен в приглашения: гость отвечает на RSVP и сразу выбирает горячее — один тап, без регистрации.')} />
       </div>
     </div>

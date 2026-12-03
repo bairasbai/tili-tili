@@ -8,6 +8,7 @@ import { externalBusyDates } from '../catalog/external-calendar.js'
 import { assertRealDate } from '../wedding/dates.js'
 import {
   VENDOR_COLUMNS,
+  VENDOR_HAS_PUBLIC_VIDEO,
   VENDOR_LIVE_JOIN,
   assertVendorLive,
   escapeLike,
@@ -279,7 +280,7 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
           query.q,
         )
       }
-      if (query.hasVideo) where.push("exists (select 1 from vendor_media m where m.vendor_id = v.id and m.kind = 'video')")
+      if (query.hasVideo) where.push(VENDOR_HAS_PUBLIC_VIDEO)
       if (query.date) {
         // Фильтр по несуществующей дате роняет запрос в базе, а не пустой ответ.
         assertRealDate(query.date, 'date')
@@ -384,7 +385,7 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
        * прятался «до брони», признаков не было, и предпросмотр «глазами
        * пары» отличался от предпросмотра черновика. Просмотр не считается —
        * условие `user_id <> caller` у счётчика ниже. */
-      return { ...(await loadDetail(db(), vendorId, rows[0])), published: true, blocked: false }
+      return { ...(await loadDetail(db(), vendorId, rows[0], { owner: true })), published: true, blocked: false }
     }
     if (!rows[0]) {
       /* Своя анкета — владельцу и до публикации, и под блокировкой: так он
@@ -399,7 +400,7 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
         [vendorId, request.caller!.userId],
       )
       if (!mine[0]) throw notFound('Анкета не найдена')
-      const own = await loadDetail(db(), vendorId, mine[0])
+      const own = await loadDetail(db(), vendorId, mine[0], { owner: true })
       return { ...own, published: mine[0].published_at !== null, blocked: mine[0].blocked_at !== null }
     }
     /* Счётчик просмотров — первая ступень воронки в кабинете подрядчика.
@@ -420,7 +421,7 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
       [vendorId, request.caller!.userId],
     )
     // Телефон уходит только тому, кто этого подрядчика уже забронировал.
-    return loadDetail(db(), vendorId, rows[0], request.caller!.userId)
+    return loadDetail(db(), vendorId, rows[0], { viewerId: request.caller!.userId })
   })
 
   /* ── занятость ────────────────────────────────────────────────────── */
