@@ -894,11 +894,13 @@ with sync_playwright() as p:
                 changed=owner.request.patch('http://127.0.0.1:3001/weddings/'+fixture['weddingId']+'/members/'+fixture['viewerId'],
                     headers={'Authorization':'Bearer '+fixture['owner']['accessToken']},data={'role':'helper'})
                 assert changed.status==200, f'Role change returned {changed.status}'
-                with contract.expect_response(lambda res: res.url.endswith('/deals/'+fixture['dealId']+'/documents')) as recheck:
+                document_list='/weddings/'+fixture['weddingId']+'/documents'
+                with contract.expect_response(lambda res: res.url.endswith(document_list)) as recheck:
                     contract.evaluate("window.dispatchEvent(new Event('focus'))")
-                assert recheck.value.status==403
-                expect(details.get_by_text('Договор оформляют пара и подрядчик, а не команда свадьбы')).to_be_visible()
-                expect(details.get_by_text(fixture['marker'],exact=True)).to_have_count(0)
+                assert recheck.value.status==403 and recheck.value.json()['error']['code']=='forbidden'
+                expect(contract.get_by_text('Документы ведёт пара — у вашей роли к ним доступа нет.',exact=True)).to_be_visible()
+                expect(details).to_have_count(0)
+                expect(contract.get_by_text(fixture['marker'],exact=True)).to_have_count(0)
                 base='/deals/'+fixture['dealId']
                 with deal.expect_response(lambda res: res.url.endswith(base+'/events')) as journal_check, \
                      deal.expect_response(lambda res: res.url.endswith(base+'/event-moves')) as moves_check:
