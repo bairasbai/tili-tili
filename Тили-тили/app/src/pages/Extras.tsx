@@ -7,6 +7,7 @@ import { getCategories, getFavorites } from '@/lib/api/catalog'
 import { useApi, explainError } from '@/lib/api/useApi'
 import { ApiError } from '@/lib/api/client'
 import { Tile, TopBar, VendorCard } from '@/components/chrome'
+import { WeddingMoodboard } from '@/components/WeddingMoodboard'
 import { AsyncState, ErrorState, ready } from '@/components/AsyncState'
 import { cn } from '@/lib/utils'
 import { t, getI18nLang } from '@/lib/i18n'
@@ -167,6 +168,7 @@ export function Notes() {
               {ready(q) && notes.length === 0 && <p className="text-center text-[12px] text-[var(--soft2)] py-10">{t('Заметок пока нет — запишите первую идею')}</p>}
               {ready(q) && <p className="text-center text-[10px] text-[var(--soft2)] pt-4">{t('Заметки видит вся команда свадьбы')}</p>}
             </div>
+            {q.data && ready(q) && <WeddingMoodboard weddingId={weddingId} />}
           </>
         )}
       </div>
