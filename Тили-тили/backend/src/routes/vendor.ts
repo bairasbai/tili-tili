@@ -8,8 +8,9 @@ import { issueVendorCalendarFeed, readVendorCalendarFeed, revokeVendorCalendarFe
 import { CalendarImportError, EXTERNAL_CALENDAR_FILE_LIMIT, EXTERNAL_CALENDAR_MAX_DAYS, readCalendarImport } from '../catalog/calendar-import.js'
 import { assertCalendarZone, externalBusyDates, freshCalendarConfirmationSql, writeExternalCalendar } from '../catalog/external-calendar.js'
 import { assertRealDate } from '../wedding/dates.js'
-import { VENDOR_COLUMNS, loadDetail, type VendorRow } from '../catalog/vendors.js'
+import { VENDOR_DETAIL_COLUMNS, loadDetail, type VendorRow } from '../catalog/vendors.js'
 import { profileCompleteness } from '../vendor/completeness.js'
+import { ARTIST_CATEGORY_ID, artistProfilePatch, artistProfileProperties, assertArtistProfileTypes, type ArtistProfilePatch } from '../vendor/artist-profile.js'
 import { lockResourceScope } from '../resources/model.js'
 import { assertServicePlanAccess } from '../service-plans/access.js'
 import { assertLegacyDateBookingAllowed } from '../resources/booking-boundary.js'
@@ -41,7 +42,7 @@ const MONEY_SCHEMA = {
   },
 } as const
 
-interface UpsertBody {
+interface UpsertBody extends ArtistProfilePatch {
   name: string
   categoryId: string
   city: { name: string; region: string }
@@ -55,6 +56,15 @@ interface UpsertBody {
   portfolioUrls?: string[]
   media?: { kind: 'photo' | 'video'; url: string; durationS?: number | null }[]
 }
+
+// $9 is the normalized patch. The JSON key distinguishes clear from preserve.
+const ARTIST_PROFILE_UPDATE = `
+  artist_genre = case when $3 <> '${ARTIST_CATEGORY_ID}' then null
+    when $9::jsonb ? 'artistGenre' then $9::jsonb->>'artistGenre' else vendors.artist_genre end,
+  artist_set_duration = case when $3 <> '${ARTIST_CATEGORY_ID}' then null
+    when $9::jsonb ? 'artistSetDuration' then $9::jsonb->>'artistSetDuration' else vendors.artist_set_duration end,
+  artist_rider = case when $3 <> '${ARTIST_CATEGORY_ID}' then null
+    when $9::jsonb ? 'artistRider' then $9::jsonb->>'artistRider' else vendors.artist_rider end`
 
 export async function vendorRoutes(app: FastifyInstance): Promise<void> {
   const db = () => {
@@ -85,7 +95,7 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
   /** `q` — клиент транзакции, когда ответ должен показать именно эту запись, а не следующую. */
   const loadMine = async (vendorId: string, q: Queryable = db()) => {
     const { rows } = await q.query<VendorRow & { about: string | null; city_region: string | null }>(
-      `select ${VENDOR_COLUMNS}, v.about, c.region as city_region
+      `select ${VENDOR_DETAIL_COLUMNS}, v.about, c.region as city_region
          from vendors v left join cities c on c.id = v.city_id
         where v.id = $1`,
       [vendorId],
@@ -144,12 +154,14 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
     '/vendor/profile',
     {
       preHandler: app.requireConsent,
+      preValidation: async request => assertArtistProfileTypes(request.body),
       schema: {
         body: {
           type: 'object',
           required: ['name', 'categoryId', 'city'],
           additionalProperties: false,
           properties: {
+            ...artistProfileProperties,
             name: { type: 'string', minLength: 2, maxLength: 120 },
             categoryId: { type: 'string', maxLength: 40 },
             /* Регион необязателен: в ответе город приходит одной строкой, и
@@ -211,6 +223,7 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
     },
     async (request) => {
       const body = request.body as UpsertBody
+      const artist = artistProfilePatch(body.categoryId, body)
       const userId = request.caller!.userId
 
       const { rows: cat } = await db().query('select 1 from categories where id = $1', [body.categoryId])
@@ -288,14 +301,16 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
         // The creation branch retains its unique-owner conflict protection.
         const { rows: saved } = await client.query<{ id: string }>(
           lockedVendorId !== null
-            ? `update vendors set category_id=$3, city_id=$4, name=$5, about=$6, price_from=$7, phone=$8
+            ? `update vendors set category_id=$3, city_id=$4, name=$5, about=$6, price_from=$7, phone=$8, ${ARTIST_PROFILE_UPDATE}
                where id=$1 and user_id=$2 returning id`
-            : `insert into vendors (id, user_id, category_id, city_id, name, about, price_from, currency, phone)
-           values ($1, $2, $3, $4, $5, $6, $7, 'RUB', $8)
+            : `insert into vendors (id, user_id, category_id, city_id, name, about, price_from, currency, phone,
+                               artist_genre, artist_set_duration, artist_rider)
+           values ($1, $2, $3, $4, $5, $6, $7, 'RUB', $8,
+                   $9::jsonb->>'artistGenre', $9::jsonb->>'artistSetDuration', $9::jsonb->>'artistRider')
            on conflict (user_id) do update
               set category_id = excluded.category_id, city_id = excluded.city_id,
                   name = excluded.name, about = excluded.about, price_from = excluded.price_from,
-                  phone = excluded.phone
+                  phone = excluded.phone, ${ARTIST_PROFILE_UPDATE}
            returning id`,
           [
             lockedVendorId ?? uuidv7(),
@@ -306,6 +321,7 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
             body.about ?? null,
             body.priceFrom?.amount ?? null,
             body.phone ?? null,
+            JSON.stringify(artist),
           ],
         )
         const id = saved[0]!.id

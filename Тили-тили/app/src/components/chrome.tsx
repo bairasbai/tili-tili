@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { useStore } from '@/lib/store'
 import { t, key } from '@/lib/i18n'
 import { reviewsPendingRating, type Vendor as ServerVendor } from '@/lib/api/catalog'
+import { artistGenreLabel } from '@/lib/artistProfile'
 import { getChats } from '@/lib/api/chats'
 import { useServerHealth } from '@/lib/api/health'
 import { useApi } from '@/lib/api/useApi'
@@ -203,6 +204,7 @@ export function VendorCard({ v, categoryTitle, categoryIcon, tile, freeOnDate, c
           <b className="font-serif-d text-[15px] block truncate">{v.name}</b>
           <span className="text-[10.5px] text-[var(--soft)] block mt-0.5">
             {categoryTitle}
+            {v.artistGenre && <span> · {artistGenreLabel(v.artistGenre)}</span>}
             {v.rating != null
               ? ` · ★ ${v.rating}${v.reviewsCount != null ? ` (${v.reviewsCount})` : ''}`
               : (v.reviewsCount ?? 0) > 0

@@ -1542,6 +1542,11 @@ paths:
           in: query
           schema:
             type: string
+        - name: artistGenre
+          in: query
+          description: Фильтр по жанру до пагинации. Ограничивает выдачу категорией show.
+          schema:
+            $ref: '#/components/schemas/ArtistGenre'
         - name: city
           in: query
           schema:
@@ -1614,7 +1619,7 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
-          description: '`bad_date` — календарная дата в `date` не существует'
+          description: '`bad_date` — календарная дата в `date` не существует. `validation_failed` — недопустимый жанр или жанр указан вместе с другой категорией.'
           content:
             application/json:
               schema:
@@ -4785,6 +4790,9 @@ paths:
         городов подходят под название — 422 `city_ambiguous`; портфолио с
         видео без длительности — 422 `video_duration_required`; видео длиннее
         предела — 422 `video_too_long`.
+
+        Поля артиста доступны для `show`: отсутствие поля сохраняет значение, null очищает.
+        При смене категории поля очищаются. Попытка заполнить их в другой категории — 422 `validation_failed`.
 
         Пакеты сохраняются по `id` (019, FR-006): `id` не своего пакета —
         чужого, уже удалённого или не uuid — 422 `unknown_package` с полем
@@ -18004,6 +18012,15 @@ components:
           format: uuid
           nullable: true
 
+    ArtistGenre:
+      type: string
+      enum:
+        - vocal
+        - cover_band
+        - instrumental
+        - dance_show
+        - illusion
+        - folk
     Vendor:
       type: object
       properties:
@@ -18013,6 +18030,8 @@ components:
           type: string
         categoryId:
           type: string
+        artistGenre:
+          $ref: '#/components/schemas/ArtistGenre'
         city:
           type: string
         priceFrom:
@@ -18065,6 +18084,14 @@ components:
         - $ref: '#/components/schemas/Vendor'
         - type: object
           properties:
+            artistSetDuration:
+              type: string
+              maxLength: 80
+              description: Длительность выступления в анкете артиста.
+            artistRider:
+              type: string
+              maxLength: 1200
+              description: Технические требования из опубликованной анкеты артиста.
             about:
               type: string
             phone:
@@ -18881,6 +18908,18 @@ components:
           type: string
         categoryId:
           type: string
+        artistGenre:
+          allOf:
+            - $ref: '#/components/schemas/ArtistGenre'
+          nullable: true
+        artistSetDuration:
+          type: string
+          maxLength: 80
+          nullable: true
+        artistRider:
+          type: string
+          maxLength: 1200
+          nullable: true
         city:
           allOf:
             - $ref: '#/components/schemas/CityRef'

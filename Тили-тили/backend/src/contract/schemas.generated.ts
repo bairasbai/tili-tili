@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 355. */
+ * Схем: 356. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -423,6 +423,17 @@ export const CONTRACT_SCHEMAS = {
                   "format": "date-time"
               }
           }
+      },
+      "ArtistGenre": {
+          "type": "string",
+          "enum": [
+              "vocal",
+              "cover_band",
+              "instrumental",
+              "dance_show",
+              "illusion",
+              "folk"
+          ]
       },
       "AuthTokens": {
           "type": "object",
@@ -13951,6 +13962,9 @@ export const CONTRACT_SCHEMAS = {
               "categoryId": {
                   "type": "string"
               },
+              "artistGenre": {
+                  "$ref": "contract#/definitions/ArtistGenre"
+              },
               "city": {
                   "type": "string"
               },
@@ -14176,6 +14190,16 @@ export const CONTRACT_SCHEMAS = {
               {
                   "type": "object",
                   "properties": {
+                      "artistSetDuration": {
+                          "type": "string",
+                          "maxLength": 80,
+                          "description": "Длительность выступления в анкете артиста."
+                      },
+                      "artistRider": {
+                          "type": "string",
+                          "maxLength": 1200,
+                          "description": "Технические требования из опубликованной анкеты артиста."
+                      },
                       "about": {
                           "type": "string"
                       },
@@ -15417,6 +15441,35 @@ export const CONTRACT_SCHEMAS = {
               },
               "categoryId": {
                   "type": "string"
+              },
+              "artistGenre": {
+                  "allOf": [
+                      {
+                          "$ref": "contract#/definitions/ArtistGenre"
+                      }
+                  ],
+                  "type": [
+                      "object",
+                      "array",
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                  ]
+              },
+              "artistSetDuration": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "maxLength": 80
+              },
+              "artistRider": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "maxLength": 1200
               },
               "city": {
                   "allOf": [
@@ -17748,6 +17801,7 @@ export type ContractSchemaName =
   | "AdminServicePlanCatalog"
   | "AffectedComplaintPage"
   | "AlbumPhoto"
+  | "ArtistGenre"
   | "AuthTokens"
   | "AvailabilityObservation"
   | "BroadcastResult"

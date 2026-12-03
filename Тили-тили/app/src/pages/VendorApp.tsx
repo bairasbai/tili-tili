@@ -10,6 +10,7 @@ import { VendorProfileShare } from '@/components/VendorProfileShare'
 import { PortfolioPhotos } from '@/components/PortfolioPhotos'
 import { ApiError, beginLocalSessionAction, onSessionChanged } from '@/lib/api/client'
 import { explainError, useApi } from '@/lib/api/useApi'
+import { ARTIST_CATEGORY_ID, artistGenreLabel, artistGenres, type ArtistGenre } from '@/lib/artistProfile'
 import {
   ackVendorUpdate,
   addVendorExternalCalendar,
@@ -707,6 +708,7 @@ export function VendorProfileWizard() {
   /* Поля заполняются ответом сервера один раз — дальше ими владеет форма.
      Без этого каждое перечитывание анкеты затирало бы то, что человек печатает. */
   const [form, setForm] = useState<WizardDraft | null>(null)
+  const [artistChanges, setArtistChanges] = useState<Pick<VendorDraft, 'artistGenre' | 'artistSetDuration' | 'artistRider'>>({})
   /* Сырая строка нужна только после правки поля: иначе `1500,50` сразу
      превращалось в 150050 и уже выглядело валидными рублями. `null` значит,
      что серверное значение не трогали — в том числе цену с копейками. */
@@ -723,6 +725,9 @@ export function VendorProfileWizard() {
       about: p?.about ?? '',
       phone: p?.phone ?? '',
       priceFrom: p?.priceFrom?.amount,
+      artistGenre: p?.artistGenre,
+      artistSetDuration: p?.artistSetDuration,
+      artistRider: p?.artistRider,
       /* Цена пакета — число, которое назвал подрядчик. Пакет без цены (заведён
          вне мастера) остаётся без цены: `?? 0` делал из него «0 ₽» в каталоге
          при первом же «Далее» (ERR-0281, R-281). `id` и состав — с сервера:
@@ -773,7 +778,12 @@ export function VendorProfileWizard() {
     setErr(null)
     try {
       const sent = submittedForm.packages
-      const saved = await saveVendorProfile(submittedForm, { assertCurrent })
+      const saved = await saveVendorProfile({
+        ...submittedForm,
+        artistGenre: artistChanges.artistGenre,
+        artistSetDuration: artistChanges.artistSetDuration,
+        artistRider: artistChanges.artistRider,
+      }, { assertCurrent })
       assertCurrent()
       /* id новых пакетов — из ответа, по месту в списке: сервер пишет пакеты в присланном
          порядке и читает ответ в той же транзакции (019, FR-006). Без переноса следующий шаг
@@ -785,6 +795,9 @@ export function VendorProfileWizard() {
       setForm(f => f && {
         ...f,
         mediaRights: saved.mediaRights,
+        artistGenre: saved.artistGenre,
+        artistSetDuration: saved.artistSetDuration,
+        artistRider: saved.artistRider,
         /* После правки берём каноническое значение из того же ответа, а не из
            ввода: пустое/нулевое поле сервер хранит как `null`, не как 0 ₽. */
         ...(submittedPriceText === null ? {} : { priceFrom: saved.priceFrom?.amount }),
@@ -792,6 +805,7 @@ export function VendorProfileWizard() {
           ? f.packages.map(pkg => (pkg.id || !ids.has(pkg.key) ? pkg : { ...pkg, id: ids.get(pkg.key) }))
           : f.packages,
       })
+      setArtistChanges(current => current === artistChanges ? {} : current)
       if (submittedPriceText !== null) {
         setPriceFromDraft(current => current === submittedPriceText ? null : current)
       }
@@ -910,6 +924,10 @@ export function VendorProfileWizard() {
                 разметке значили, что подрядчик из седьмой категории не мог
                 завести анкету вовсе. */}
             <AsyncState q={cats} />
+            {p?.categoryId === ARTIST_CATEGORY_ID && form?.categoryId && form.categoryId !== ARTIST_CATEGORY_ID &&
+              (p.artistGenre || p.artistSetDuration || p.artistRider) && (
+                <p role="status" className="mb-3 text-xs text-[var(--soft)]">{t('При сохранении другой категории сведения о выступлении будут удалены.')}</p>
+            )}
             <div className="grid grid-cols-2 gap-2.5">
               {(cats.data ?? []).map(c => (
                 <button key={c.id} onClick={() => set({ categoryId: c.id ?? '' })}
@@ -923,6 +941,33 @@ export function VendorProfileWizard() {
 
         {step === 1 && form && (
           <div className="space-y-3">
+            {form.categoryId === ARTIST_CATEGORY_ID && (
+              <fieldset className="card p-4 space-y-3">
+                <legend className="px-1 text-sm font-semibold">{t('Выступление и технические требования')}</legend>
+                <p className="text-xs text-[var(--soft)]">{t('Эти поля видны в опубликованной анкете. Укажите только данные о выступлении и требования к площадке.')}</p>
+                <label className="block space-y-1 text-xs font-semibold">
+                  <span>{t('Жанр')}</span>
+                  <select value={(artistChanges.artistGenre === undefined ? form.artistGenre : artistChanges.artistGenre) ?? ''}
+                    onChange={e => setArtistChanges(current => ({ ...current, artistGenre: (e.target.value as ArtistGenre | '') || null }))}
+                    className="block w-full min-h-11 rounded-xl bg-[var(--bg)] px-3">
+                    <option value="">{t('Не указан')}</option>
+                    {artistGenres.map(genre => <option key={genre} value={genre}>{artistGenreLabel(genre)}</option>)}
+                  </select>
+                </label>
+                <label className="block space-y-1 text-xs font-semibold">
+                  <span>{t('Длительность сета')}</span>
+                  <input value={artistChanges.artistSetDuration ?? form.artistSetDuration ?? ''} maxLength={80}
+                    onChange={e => setArtistChanges(current => ({ ...current, artistSetDuration: e.target.value }))}
+                    className="block w-full min-h-11 rounded-xl bg-[var(--bg)] px-3" />
+                </label>
+                <label className="block space-y-1 text-xs font-semibold">
+                  <span>{t('Технические требования к площадке')}</span>
+                  <textarea value={artistChanges.artistRider ?? form.artistRider ?? ''} maxLength={1200} rows={3}
+                    onChange={e => setArtistChanges(current => ({ ...current, artistRider: e.target.value }))}
+                    className="block w-full rounded-xl bg-[var(--bg)] px-3 py-2" />
+                </label>
+              </fieldset>
+            )}
             <label className="card p-4 block">
               <span className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('Имя / бренд')}</span>
               <input value={form.name} onChange={e => set({ name: e.target.value })} placeholder={t('Как вас искать парам')}

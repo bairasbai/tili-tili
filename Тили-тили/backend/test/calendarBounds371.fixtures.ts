@@ -67,8 +67,8 @@ export class Calendar371Fixture {
       .some(suffix => live.data.replaceAll('\\', '/').toLowerCase().endsWith(suffix)), 'SETUP_371: Root registered fresh data directory only')
     else assert.equal(process.env.CI, 'true', 'SETUP_371: non-Windows execution requires the owned CI disposable environment')
     const journal = (await this.db.query<{ name: string }>('select name from pgmigrations order by id')).rows
-    assert.equal(journal.length, 140, 'SETUP_371: schema140 required, missing DDL is not domain RED')
-    assert.equal(journal.at(-1)!.name, '1765640000000_wedding_microsites')
+    assert.equal(journal.length, 141, 'SETUP_371: schema141 required, missing DDL is not domain RED')
+    assert.equal(journal.at(-1)!.name, '1765650000000_vendor_artist_profile')
     const categories = (await this.db.query("select id from categories where id in ('florist','decor')")).rows
     assert.equal(categories.length, 2, 'SETUP_371: canonical fixture categories required')
   }
