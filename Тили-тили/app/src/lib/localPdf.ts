@@ -42,8 +42,12 @@ async function downloadPdf(options: PdfDownload, render: (font: Uint8Array) => P
   const bytes = await render(font);
   if (!bytes || !options.isCurrent()) return false;
   await options.beforeDownload?.();
+  return deliverFile(new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }), options);
+}
+
+function deliverFile(file: Blob, options: PdfDownload): boolean {
   if (!options.isCurrent()) return false;
-  const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }));
+  const url = URL.createObjectURL(file);
   const link = document.createElement('a');
   try {
     link.href = url;
@@ -70,4 +74,10 @@ export function downloadPlaceCardsPdf(options: PdfDownload & { cards: readonly P
     if (!options.isCurrent()) return null;
     return createPlaceCardsPdf(options.cards, font);
   });
+}
+
+export async function downloadPlainText(options: PdfDownload & { text: string }): Promise<boolean> {
+  if (!options.isCurrent()) return false;
+  await options.beforeDownload?.();
+  return deliverFile(new Blob([options.text], { type: 'text/plain;charset=utf-8' }), options);
 }

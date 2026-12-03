@@ -85,6 +85,22 @@ describe('DayX actual offline and access lifecycle', () => {
     expect(localStorage.getItem(OFFLINE_DAY_KEY)).toBeNull()
   })
 
+  it('removes the private host notes and moves focus to the day title when the couple role is revoked', async () => {
+    const options = { memberRole: 'couple' }
+    setup(200, options); open()
+    await screen.findByText('● LIVE')
+    const summary = await screen.findByText('Памятка ведущему', { selector: 'summary' })
+    fireEvent.click(summary)
+    const field = screen.getByRole('textbox', { name: 'Как представить гостя' })
+    field.focus()
+    fireEvent.change(field, { target: { value: 'Анна' } })
+    options.memberRole = 'helper'
+    await act(async () => vi.advanceTimersByTimeAsync(60_000))
+    expect(screen.queryByText('Памятка ведущему', { selector: 'summary' })).toBeNull()
+    expect(document.activeElement?.tagName).toBe('B')
+    expect(document.activeElement?.textContent).toContain('2027')
+  })
+
   it('never restores an offline copy after an authoritative HTTP404', async () => {
     localStorage.setItem(OFFLINE_DAY_KEY, JSON.stringify(saved()))
     setup(404); open()
