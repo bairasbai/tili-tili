@@ -92,7 +92,7 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
     )
     // Своя анкета видна владельцу и до публикации — иначе мастер не покажет,
     // что уже заполнено.
-    const detail = await loadDetail(q, vendorId, rows[0]!)
+    const detail = await loadDetail(q, vendorId, rows[0]!, { owner: true })
     const { rows: state } = await q.query<{
       published_at: Date | null
       moderated_at: Date | null

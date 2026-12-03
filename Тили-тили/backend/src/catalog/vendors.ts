@@ -75,10 +75,21 @@ export function escapeLike(s: string): string {
   return s.replace(/[\\%_]/g, (ch) => `\\${ch}`)
 }
 
+/** Historical video URLs may carry access keys. Share the filter across
+ * catalog pagination and media reads. Opaque ASCII escapes in the path
+ * can conceal access markers, while escaped spaces and UTF-8 names are fine. */
+const PUBLIC_VENDOR_VIDEO_ROW = String.raw`m.kind = 'video'
+  and m.url ~* '^https?://[^/@%?#\\[:space:][:cntrl:]]+(/[^\\[:space:][:cntrl:]]*)?$'
+  and split_part(m.url, '#', 1) !~* '/(private|protected)([/?;]|$)'
+  and m.url !~* '^[^?#]*%(25|2[3f]|3[bf]|5c|[46][1-9a-f]|[57][0-9a])'
+  and split_part(m.url, '#', 1) !~* '[?&;]([^=&#;]*%[^=&#;]*|p|hash|jwt|access[-_]?token|access[-_]?key|api[-_]?key|auth[-_]?token|session[-_]?token|(?:[^=&#;]*[-_])?(?:token|key|secret|signature|credential|auth|authorization|password|sig)|policy|key-pair-id)='`
+
+export const VENDOR_HAS_PUBLIC_VIDEO = `exists (select 1 from vendor_media m where m.vendor_id = v.id and (${PUBLIC_VENDOR_VIDEO_ROW}))`
+
 export const VENDOR_COLUMNS = `
   v.id, v.name, v.category_id, c.name as city, v.price_from::text as price_from, v.currency,
   v.rating::text as rating, v.reviews_count, v.couple_reviews_count, v.photo_url, v.verified_at, v.created_at, v.phone,
-  exists (select 1 from vendor_media m where m.vendor_id = v.id and m.kind = 'video') as has_video,
+  ${VENDOR_HAS_PUBLIC_VIDEO} as has_video,
   coalesce((select p.mode from vendor_availability_policy p where p.vendor_id = v.id), 'legacy_day') as booking_mode`
 
 export function toVendor(r: VendorRow) {
@@ -145,15 +156,20 @@ async function mayCall(db: Queryable, vendorId: string, userId: string | null): 
   return rows[0]!.ok
 }
 
-export async function loadDetail(db: Queryable, vendorId: string, row: VendorRow, viewerId: string | null = null) {
+type DetailAccess = { owner: true } | { viewerId: string }
+
+export async function loadDetail(db: Queryable, vendorId: string, row: VendorRow, access: DetailAccess) {
+  const isOwner = 'owner' in access
   const { rows: packages } = await db.query<PackageRow>(
     `select id, name, price::text as price, currency, items from vendor_packages
       where vendor_id = $1 order by sort, name`,
     [vendorId],
   )
   const { rows: media } = await db.query<MediaRow>(
-    'select kind, url, duration_s from vendor_media where vendor_id = $1 order by sort, url',
-    [vendorId],
+    `select m.kind, case when $2 or m.kind <> 'video' then m.url else split_part(m.url, '#', 1) end as url, m.duration_s
+       from vendor_media m where m.vendor_id = $1 and ($2 or m.kind <> 'video' or (${PUBLIC_VENDOR_VIDEO_ROW}))
+       order by m.sort, m.url`,
+    [vendorId, isOwner],
   )
   /* Первые отзывы — прямо в карточке. Пустой список означал «отзывов нет»
    * рядом с надписью «4,8 · 47 отзывов»: карточка — главный экран выбора
@@ -184,10 +200,9 @@ export async function loadDetail(db: Queryable, vendorId: string, row: VendorRow
     reply: r.reply ? { text: r.reply, createdAt: (r.replied_at ?? r.created_at).toISOString() } : null,
   }))
 
-  /* Своя анкета отдаётся владельцу целиком (`viewerId === null` приходит
-   * из кабинета, где строка и так своя), чужая — только с бронью. */
+  /* Телефон отдаётся владельцу анкеты и тому, кто забронировал подрядчика. */
   const phone = row.phone ?? null
-  const showPhone = viewerId === null || (await mayCall(db, vendorId, viewerId))
+  const showPhone = isOwner || (await mayCall(db, vendorId, access.viewerId))
 
   return {
     ...toVendor(row),

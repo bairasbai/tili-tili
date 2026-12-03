@@ -46,6 +46,7 @@ interface ShortlistEntry {
     photoUrl: string | null
     priceFrom: { amount: number; currency: string } | null
     rating: number | null
+    hasVideo: boolean
     packages: { id: string; name: string; price: { amount: number } | null; includes: string[] }[]
   } | null
 }
@@ -272,6 +273,21 @@ describe.skipIf(!live)('019 / US1: шорт-лист кандидатов', () =
     expect(response.statusCode, response.body).toBe(200)
     return response.json()
   }
+
+  it('ставит отметку видео в шортлисте только при наличии доступного ролика', async () => {
+    const wedding = await newWedding()
+    const vendor = await newVendor()
+    const slot = await slotOf(wedding, 'photo')
+    await app.db!.query("insert into vendor_media(id,vendor_id,kind,url,duration_s) values ($1,$2,'video',$3,90)",
+      [randomUUID(), vendor.vendorId, 'https://kinescope.io/embed/202589431?access_token=fixture-private'])
+    expect((await add(wedding.token, wedding.weddingId, vendor.vendorId)).statusCode).toBe(200)
+    const first = await read(wedding.token, wedding.weddingId, slot)
+    expect(first).toEqual([expect.objectContaining({ vendor: expect.objectContaining({ id: vendor.vendorId, hasVideo: false }) })])
+    await app.db!.query("insert into vendor_media(id,vendor_id,kind,url,duration_s) values ($1,$2,'video',$3,90)",
+      [randomUUID(), vendor.vendorId, 'https://youtu.be/AbCdEf789_-'])
+    const second = await read(wedding.token, wedding.weddingId, slot)
+    expect(second).toEqual([expect.objectContaining({ vendor: expect.objectContaining({ id: vendor.vendorId, hasVideo: true }) })])
+  })
 
   const remove = (token: string, weddingId: string, slotId: string, entryId: string) =>
     app.inject({
