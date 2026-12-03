@@ -19,7 +19,7 @@ import type { components } from '@/lib/api/schema'
 import { useStore } from '@/lib/store'
 import { cn, copyText, currentMonth, plural } from '@/lib/utils'
 import { chatRouteForVendor } from '@/lib/api/chats'
-import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired } from '@/lib/api/client'
+import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired, SIGN_IN_REQUIRED } from '@/lib/api/client'
 import { listMyWeddings } from '@/lib/api/wedding'
 import { t } from '@/lib/i18n'
 import { OfferRequestComposer } from '@/components/OfferRequestComposer'
@@ -647,6 +647,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
   }, [])
 
   const detail = useApi(() => id ? getVendor(id) : Promise.resolve(null), [id])
+  const needsSignIn = !isAuthorized() && detail.failure?.status === 401
   const readScope = JSON.stringify([weddingId, id, location.search])
   const candidateReadScope = `${readScope}:${connection.revision}`
   const bookingPolicy = useScopedApi(options => id ? getVendorBookingPolicy(id, options) : Promise.resolve(null), [id], readScope, weddingId)
@@ -1008,11 +1009,11 @@ function VendorDetailView({ id }: { id: string | undefined }) {
       <TopBar back title={t('Анкета подрядчика')} sub={searchCity} />
       <div className="px-5 mt-8 text-center fade-up">
         {detail.loading && <p className="text-[12.5px] text-[var(--soft)]">{t('Загружаем анкету…')}</p>}
-        {detail.error && <ErrorState error={detail.error} retry={() => { detail.reload(); cats.reload() }} />}
-        {detail.forbidden && (
+        {detail.error && !needsSignIn && <ErrorState error={detail.error} retry={() => { detail.reload(); cats.reload() }} />}
+        {(detail.forbidden || needsSignIn) && (
           <>
-            <p role="alert" className="text-[12.5px] text-[var(--rose-ink)] leading-relaxed">{detail.forbiddenText}</p>
-            <button onClick={() => nav('/auth')} className="press mt-3 px-5 h-[40px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
+            <p role="alert" className="text-[12.5px] text-[var(--rose-ink)] leading-relaxed">{needsSignIn ? t(SIGN_IN_REQUIRED) : detail.forbiddenText}</p>
+            <button onClick={() => nav('/auth', { state: { vendorProfileId: id } })} className="press mt-3 px-5 h-[40px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
           </>
         )}
         {!detail.loading && !detail.error && !detail.forbidden && <p className="text-[12.5px] text-[var(--soft)]">{t('Анкета не найдена')}</p>}
