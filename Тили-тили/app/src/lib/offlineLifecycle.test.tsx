@@ -52,6 +52,36 @@ describe('DayX actual offline and access lifecycle', () => {
   })
   afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
+  it('retains the preparation schedule across refresh, offline and a rate limit, then retires it on access denial', async () => {
+    const control = setup(); open()
+    await screen.findByText('● LIVE')
+    const summary = await screen.findByText('График свадебных сборов', { selector: 'summary' })
+    fireEvent.click(summary)
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить участника сборов' }))
+    const field = screen.getByRole('textbox', { name: 'Имя участника 1' })
+    fireEvent.change(field, { target: { value: 'Анна' } })
+    await act(async () => vi.advanceTimersByTimeAsync(60_000))
+    expect(screen.getByRole('textbox', { name: 'Имя участника 1' })).toBe(field)
+    expect(document.activeElement).toBe(field)
+
+    fireEvent(window, new Event('offline'))
+    expect(screen.queryByRole('textbox', { name: 'Имя участника 1' })).toBeNull()
+    fireEvent(window, new Event('online'))
+    expect(await screen.findByRole('textbox', { name: 'Имя участника 1' })).toHaveProperty('value', 'Анна')
+
+    control.status(429)
+    await act(async () => vi.advanceTimersByTimeAsync(60_000))
+    expect(screen.queryByRole('textbox', { name: 'Имя участника 1' })).toBeNull()
+    control.status(200)
+    await act(async () => vi.advanceTimersByTimeAsync(60_000))
+    expect(await screen.findByRole('textbox', { name: 'Имя участника 1' })).toHaveProperty('value', 'Анна')
+
+    control.status(404)
+    fireEvent.focus(window)
+    await screen.findAllByText('Access removed')
+    expect(screen.queryByText('График свадебных сборов', { selector: 'summary' })).toBeNull()
+  })
+
   it('hides the live day and its actions on window focus until access is checked', async () => {
     let checking = false
     let release!: () => void

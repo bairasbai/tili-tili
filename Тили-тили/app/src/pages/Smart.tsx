@@ -8,6 +8,7 @@ import { explainError, noWedding, useApi } from '@/lib/api/useApi'
 import { AsyncState, num, ready } from '@/components/AsyncState'
 import { GuestThanks } from '@/components/GuestThanks'
 import { AccountDataExport } from '@/components/AccountDataExport'
+import { MorningPreparation } from '@/components/MorningPreparation'
 import { getGuests, getPlanB, getSlots, getTimelineSnapshot, getWedding, getWeddingCompletion, getWeddingEvents, getWeddingEventsSnapshot } from '@/lib/api/weddingData'
 import { instant, programTime, programZone, timelineNow } from '@/lib/timelineClock'
 import { getAlbum } from '@/lib/api/gifts'
@@ -602,6 +603,8 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
   const unavailable = states.some(state => state.failure?.isDown)
   const offlineMode = !online || connectionLost || unavailable
   const role = w.data?.members?.find(member => member.user?.id === scope?.userId)?.role
+  const morningRole = role === 'couple' || role === 'coordinator' || role === 'helper'
+  const morningAccessRevoked = [w, q].some(({ failure }) => failure && [401, 403, 404, 410].includes(failure.status))
   const canPrepareSeating = ready(w) && !w.refreshing && !!role && role !== 'vendor'
   useEffect(() => {
     if (!weddingId || !scope || !online || !canPrepareSeating) return
@@ -911,6 +914,8 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
           <Zap size={16} /> {chatBusy === 'chat:team' ? t('Открываем чат…') : t('Написать всей команде')}
         </button>
         {chatErrAt('team')}
+        {weddingId && scope && !morningAccessRevoked && (!w.data || morningRole) &&
+          <MorningPreparation weddingId={weddingId} checking={checkingAccess || offlineMode || cacheDenied || !w.data || !q.data} />}
       </div>
     </div>
   )
