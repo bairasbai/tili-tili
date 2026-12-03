@@ -8,6 +8,7 @@ import { explainError, noWedding, useApi } from '@/lib/api/useApi'
 import { AsyncState, num, ready } from '@/components/AsyncState'
 import { GuestThanks } from '@/components/GuestThanks'
 import { HoneymoonPlanner } from '@/components/HoneymoonPlanner'
+import { PostWeddingDocsChecklist } from '@/components/PostWeddingDocsChecklist'
 import { TimeCapsule } from '@/components/TimeCapsule'
 import { AccountDataExport } from '@/components/AccountDataExport'
 import { MorningPreparation } from '@/components/MorningPreparation'
@@ -1104,6 +1105,7 @@ function AfterReady({ weddingId, canManage, checkingAccess, lastEventDate, timeZ
         {canManage && <GuestThanks weddingId={weddingId} />}
         {canManage && <TimeCapsule weddingId={weddingId} day={lastEventDate} zone={timeZone} checking={checkingAccess} onAccessChanged={onAccessChanged} />}
         {canManage && <HoneymoonPlanner weddingId={weddingId} checking={checkingAccess} />}
+        {canManage && <PostWeddingDocsChecklist weddingId={weddingId} checking={checkingAccess} />}
         {canManage && (
           <div className="mt-4">
             <SectionHeadSm title={t('Материалы и правки по сделкам')} />
