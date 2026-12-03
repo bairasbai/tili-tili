@@ -194,6 +194,73 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
     expect(calls).toHaveLength(2)
   })
 
+  it('accepts public recovery requests uniformly and preserves previously issued links', async () => {
+    const { userId } = await owner()
+    const address = `restore-${userId}@example.invalid`
+    await app.db!.query(`insert into account_recovery_settings (user_id, verified_email, verified_at, recovery_key_hash)
+      values ($1,$2,statement_timestamp(),$3)`, [userId, address, sha256('synthetic saved recovery key')])
+    const request = (email: string, remoteAddress: string) => app.inject({
+      method: 'POST', url: '/auth/recovery/request', remoteAddress, payload: { email },
+    })
+    const shape = (response: Awaited<ReturnType<typeof request>>) => ({
+      status: response.statusCode, body: response.body, cache: response.headers['cache-control'],
+      length: response.headers['content-length'], type: response.headers['content-type'],
+    })
+    const source = `2001:db8:${userId.slice(0, 4)}:${userId.slice(4, 8)}:1::`
+    const unknown = await request(`unknown-${userId}@example.invalid`, `${source}1`)
+    expect(shape(unknown)).toMatchObject({ status: 202, body: '', cache: 'no-store' })
+    const first = await request(address.toUpperCase(), `${source}1`)
+    expect(shape(first)).toEqual(shape(unknown))
+    const proofRows = async () => (await app.db!.query<{ id: string; email_token_hash: string }>(
+      `select id, email_token_hash from account_recovery_challenges
+        where user_id = $1 and purpose = 'recover' and closed_at is null order by id`, [userId],
+    )).rows
+    const [old] = await proofRows()
+    expect(old).toBeDefined()
+    const parallel = await Promise.all(Array.from({ length: 5 }, (_, i) => request(address, `${source}${i + 2}`)))
+    expect(parallel.map(shape)).toEqual(parallel.map(() => shape(unknown)))
+    const all = await proofRows()
+    expect(all).toHaveLength(3)
+    expect(all).toContainEqual(old)
+    const messages: RecoveryMessage[] = []
+    expect(await sendDueRecoveryMail(app.db!, {
+      secret: SETUP_SECRET, publicWebOrigin: PUBLIC_ORIGIN, send: async (email) => { messages.push(email) },
+    })).toEqual({ sent: 3, discarded: 0, retry: 0 })
+    expect(messages.map((mail) => mail.to)).toEqual([address, address, address])
+    for (const mail of messages) {
+      const link = new URL(mail.text.split(' ').at(-1)!)
+      const fragment = new URLSearchParams(link.hash.slice(1))
+      const challenge = all.find((row) => row.id === fragment.get('recovery'))
+      expect(challenge?.email_token_hash).toBe(sha256(fragment.get('proof')!))
+      expect(link.search).toBe('')
+      expect(link.hash).not.toContain(address)
+      expect(fragment.has('recoverySetup')).toBe(false)
+    }
+  })
+
+  it('shares a recovery request quota by source across different addresses', async () => {
+    const { userId } = await owner()
+    const address = `limited-${userId}@example.invalid`
+    await app.db!.query(`insert into account_recovery_settings (user_id, verified_email, verified_at, recovery_key_hash)
+      values ($1,$2,statement_timestamp(),$3)`, [userId, address, sha256('synthetic saved recovery key')])
+    const request = (email: string, remoteAddress: string) => app.inject({
+      method: 'POST', url: '/auth/recovery/request', remoteAddress, payload: { email },
+    })
+    const source = `${userId.slice(0, 4)}:${userId.slice(4, 8)}:2`
+    const completed = await Promise.all(Array.from({ length: 20 }, (_, i) =>
+      request(`unknown-${i}-${userId}@example.invalid`, `2001:db8:${source}::240`),
+    ))
+    expect(completed.every((response) => response.statusCode === 202)).toBe(true)
+    const blocked = await request(address, `2001:0DB8:${source.toUpperCase()}:0000:0000:0240`)
+    expect(blocked.statusCode).toBe(202)
+    const attempts = () => app.db!.query('select id from account_recovery_challenges where user_id = $1', [userId])
+    expect((await attempts()).rowCount).toBe(0)
+    const allowed = await request(address, `2001:db8:${source}::241`)
+    expect(allowed.statusCode).toBe(blocked.statusCode)
+    expect(allowed.body).toBe(blocked.body)
+    expect((await attempts()).rowCount).toBe(1)
+  })
+
   it('counts wrong SMS codes across attempts and clears its reservation when delivery fails', async () => {
     const { userId, phone, headers } = await owner()
     const email = `${userId}@example.invalid`

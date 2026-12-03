@@ -2,10 +2,11 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { CODE_TTL_SECONDS, MAX_ATTEMPTS, RECOVERY_PHONE_CODE_LENGTH, RESEND_AFTER_SECONDS, lockOtpPhone, maskPhone } from '../auth/otp.js'
 import { reserveSmsCode } from '../auth/sms-budget.js'
 import { lockProfileMutation } from '../auth/profile-access.js'
+import { normalizeRecoveryEmail, RECOVERY_EMAIL_MAX_LENGTH } from '../auth/recovery-email.js'
 import { setupEmailProof, setupHash } from '../auth/recovery-proofs.js'
 import { SmsDeliveryError } from '../auth/sms.js'
 import { createRefreshToken, hashRefreshToken, safeEqual } from '../auth/tokens.js'
-import { AppError, TooManyRequests, conflict, unauthorized, validationFailed } from '../errors.js'
+import { AppError, TooManyRequests, conflict, unauthorized } from '../errors.js'
 import { UUID_ID, uuidv7 } from '../ids.js'
 import type { Queryable } from '../plugins/db.js'
 
@@ -33,19 +34,6 @@ interface SetupAttempt {
 
 function invalidAttempt() {
   return unauthorized('Подтверждение недействительно или истекло. Начните настройку заново.')
-}
-
-function normalizeSetupEmail(value: string): string {
-  const email = value.trim().toLowerCase()
-  const characters = Array.from(email)
-  const hasControls = characters.some((character) => {
-    const code = character.charCodeAt(0)
-    return code < 32 || (code >= 127 && code <= 159)
-  })
-  if (characters.length > 254 || hasControls || !/^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/u.test(email)) {
-    throw validationFailed({ email: 'Укажите адрес электронной почты' })
-  }
-  return email
 }
 
 async function applyBinding(
@@ -137,7 +125,7 @@ export async function recoverySetupRoutes(app: FastifyInstance, options: { secre
         oneOf: [
           {
             type: 'object', required: ['email'], additionalProperties: false,
-            properties: { email: { type: 'string', minLength: 3, maxLength: 254 } },
+            properties: { email: { type: 'string', minLength: 3, maxLength: RECOVERY_EMAIL_MAX_LENGTH } },
           },
           {
             type: 'object', required: ['disable'], additionalProperties: false,
@@ -149,7 +137,7 @@ export async function recoverySetupRoutes(app: FastifyInstance, options: { secre
   }, (request, reply) => protectSetupDetails(request, async () => {
     const secret = setupSecret()
     const body = request.body as { email: string } | { disable: true }
-    const email = 'email' in body ? normalizeSetupEmail(body.email) : null
+    const email = 'email' in body ? normalizeRecoveryEmail(body.email) : null
 
     const { userId, sessionId } = request.caller!
     const { rows: [account] } = await db().query<{ phone: string }>('select phone from users where id = $1', [userId])

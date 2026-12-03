@@ -1,5 +1,5 @@
 import { uuidv7 } from '../ids.js'
-import { setupEmailProof } from '../auth/recovery-proofs.js'
+import { recoveryEmailProof, setupEmailProof } from '../auth/recovery-proofs.js'
 import { hashRefreshToken, safeEqual } from '../auth/tokens.js'
 import type { Queryable } from '../plugins/db.js'
 
@@ -26,12 +26,13 @@ interface MailDetails {
   kind: keyof typeof notices | 'challenge_link'
   recipient: string
   challenge_id: string | null
+  purpose: 'configure' | 'recover' | null
   email_token_hash: string | null
 }
 
 async function messageFor(db: Queryable, id: string, lease: string, secret: string, origin: string) {
   const { rows: [mail] } = await db.query<MailDetails>(
-    `select m.kind, m.recipient, m.challenge_id, c.email_token_hash
+    `select m.kind, m.recipient, m.challenge_id, c.purpose, c.email_token_hash
        from account_recovery_mail m
        join users u on u.id = m.user_id and u.deleted_at is null
        join account_recovery_settings s on s.user_id = m.user_id
@@ -39,9 +40,12 @@ async function messageFor(db: Queryable, id: string, lease: string, secret: stri
        left join sessions ss on ss.id = c.origin_session_id
       where m.id = $1 and m.lease_id = $2 and m.leased_until > statement_timestamp()
         and (m.challenge_id is null or (
-          c.purpose = 'configure' and c.closed_at is null and c.revision = s.revision
-          and c.phone = u.phone and c.phone_verified_at is not null
-          and c.expires_at > statement_timestamp() and ss.revoked_at is null and ss.id is not null
+          c.closed_at is null and c.revision = s.revision and c.expires_at > statement_timestamp()
+          and (
+            (c.purpose = 'configure' and c.phone = u.phone and c.phone_verified_at is not null
+              and ss.revoked_at is null and ss.id is not null)
+            or (c.purpose = 'recover' and c.email = s.verified_email and s.recovery_key_hash is not null)
+          )
         ))`,
     [id, lease],
   )
@@ -49,16 +53,16 @@ async function messageFor(db: Queryable, id: string, lease: string, secret: stri
   if (mail.kind !== 'challenge_link') {
     return { deliveryId: id, to: mail.recipient, subject: 'Изменение доступа к Тили-тили', text: notices[mail.kind] }
   }
-  if (!mail.challenge_id || !mail.email_token_hash) return null
-  const proof = setupEmailProof(secret, mail.challenge_id)
+  if (!mail.challenge_id || !mail.email_token_hash || !mail.purpose) return null
+  const restoring = mail.purpose === 'recover'
+  const proof = restoring ? recoveryEmailProof(secret, mail.challenge_id) : setupEmailProof(secret, mail.challenge_id)
   if (!safeEqual(hashRefreshToken(proof), mail.email_token_hash)) return null
   // A deep link through the static shell would copy its fragment to sessionStorage.
   const url = new URL('/', origin)
-  url.hash = new URLSearchParams({ recoverySetup: mail.challenge_id, proof }).toString()
-  return {
-    deliveryId: id, to: mail.recipient, subject: 'Подтвердите резервную почту Тили-тили',
-    text: `Откройте ссылку, чтобы продолжить настройку резервного доступа: ${url.href}`,
-  }
+  url.hash = new URLSearchParams({ [restoring ? 'recovery' : 'recoverySetup']: mail.challenge_id, proof }).toString()
+  const subject = restoring ? 'Восстановление доступа к Тили-тили' : 'Подтвердите резервную почту Тили-тили'
+  const action = restoring ? 'восстановление аккаунта' : 'настройку резервного доступа'
+  return { deliveryId: id, to: mail.recipient, subject, text: `Откройте ссылку, чтобы продолжить ${action}: ${url.href}` }
 }
 
 /** The adapter must honor the abort signal and deduplicate by deliveryId
@@ -76,9 +80,6 @@ export async function sendDueRecoveryMail(
           where m.sent_at is null and m.delivery_attempts < $2
             and m.available_at <= statement_timestamp() and m.expires_at > statement_timestamp()
             and (m.leased_until is null or m.leased_until <= statement_timestamp())
-            and (m.challenge_id is null or exists (
-              select 1 from account_recovery_challenges c where c.id = m.challenge_id and c.purpose = 'configure'
-            ))
           order by m.available_at, m.id limit 1 for update of m skip locked
        )
        update account_recovery_mail m set lease_id = $1,

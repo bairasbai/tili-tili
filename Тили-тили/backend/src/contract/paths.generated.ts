@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.143.0).
- * Операций: 417. Путей: 334. */
+ * Операций: 418. Путей: 335. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -44,6 +44,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/auth/oauth/{provider}","url":"/auth/oauth/:provider","operationId":null,"summary":"OAuth-вход (VK, Yandex, Google, Telegram)","tag":"auth"},
   {"method":"POST","openapi":"/auth/otp","url":"/auth/otp","operationId":null,"summary":"Запросить код из SMS","tag":"auth"},
   {"method":"POST","openapi":"/auth/otp/verify","url":"/auth/otp/verify","operationId":null,"summary":"Обменять код на токены","tag":"auth"},
+  {"method":"POST","openapi":"/auth/recovery/request","url":"/auth/recovery/request","operationId":null,"summary":"Запросить письмо для резервного восстановления","tag":"auth"},
   {"method":"POST","openapi":"/auth/refresh","url":"/auth/refresh","operationId":null,"summary":"Обновление access-token","tag":"auth"},
   {"method":"GET","openapi":"/calendar-feed/{token}/availability.ics","url":"/calendar-feed/:token/availability.ics","operationId":null,"summary":"Получить интервалы занятости по ссылке подписки","tag":"vendor"},
   {"method":"GET","openapi":"/catalog/categories","url":"/catalog/categories","operationId":null,"summary":"Категории подрядчиков (площадки, фото, декор…)","tag":"catalog"},
