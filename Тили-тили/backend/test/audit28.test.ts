@@ -396,6 +396,42 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
 
   /* ── профиль ──────────────────────────────────────────────────────── */
 
+  it.each(['/users/me', '/users/me/consent'])('rejects %s when the account session ends after the pre-handler', async (url) => {
+    const phone = nextPhone()
+    const old = await signIn(phone, 'Старый телефон')
+    await consent(old.accessToken)
+    await pretendMinutePassed(phone)
+    const current = await signIn(phone, 'Новый телефон')
+    const db = app.db!
+    const tx = db.tx
+    const probe = vi.spyOn(db, 'tx').mockImplementationOnce(async (action) => {
+      const ended = await app.inject({ method: 'DELETE', url: '/users/me/sessions', headers: auth(current.accessToken) })
+      expect(ended.statusCode).toBe(204)
+      return tx(action)
+    })
+
+    try {
+      const result = await app.inject({ method: 'DELETE', url, headers: auth(old.accessToken) })
+      expect(probe).toHaveBeenCalledTimes(1)
+      expect(result.statusCode).toBe(401)
+      expect(result.json().error.code).toBe('unauthorized')
+    } finally {
+      probe.mockRestore()
+    }
+
+    expect((await app.inject({ method: 'GET', url: '/users/me', headers: auth(current.accessToken) })).statusCode).toBe(200)
+    const audit = await db.query(
+      "select action from audit_log where actor_id = $1 and action in ('user.deleted', 'consent.withdrawn')",
+      [current.user.id],
+    )
+    expect(audit.rows).toEqual([])
+    if (url === '/users/me/consent') {
+      await db.query('update consents set policy_version = $2 where user_id = $1', [current.user.id, '2026-09-01'])
+      expect((await app.inject({ method: 'GET', url: '/users/me', headers: auth(current.accessToken) })).statusCode).toBe(403)
+    }
+    expect((await app.inject({ method: 'DELETE', url, headers: auth(current.accessToken) })).statusCode).toBe(204)
+  })
+
   it('D1-24: тихие часы «25:00» — 422 от схемы, а не 500 от приведения к time', async () => {
     const user = await newUser()
     const res = await app.inject({
