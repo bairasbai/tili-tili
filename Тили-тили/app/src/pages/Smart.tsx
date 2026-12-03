@@ -35,6 +35,7 @@ import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyAction
 import { listMyWeddings } from '@/lib/api/wedding'
 import { OfferSummary } from '@/components/OfferSummary'
 import { OfferAvailabilityObservation } from '@/components/OfferComparisonTerms'
+import { DayXKit } from '@/components/DayXKit'
 import { OFFER_COMPARISON_FIELDS } from '@/lib/offerComparisonTerms'
 import { readSeating } from '@/lib/useSeating'
 import { slotEventContext, type ProgramEventMaterial } from '@/lib/slotEventContext'
@@ -881,6 +882,11 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
 
         {!offlineMode && !checkingAccess && !cacheDenied && !accessDenied && weddingId && pb.data?.canActivate === true &&
           <DayXCoordination weddingId={weddingId} />}
+
+        {weddingId && scope && (offline || (!offlineMode && !cacheDenied && !accessDenied
+          && (role === 'couple' || role === 'helper' || role === 'coordinator'))) &&
+          <DayXKit weddingId={weddingId} userId={scope.userId} online={!offlineMode}
+            checking={!offlineMode && (!revalidated || checkingAccess)} />}
 
         <div className="rounded-[26px] p-5 mt-4 bg-[var(--card)]">
           <div className="flex items-center gap-3 flex-wrap">
