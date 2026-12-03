@@ -5,13 +5,14 @@ import { TopBar } from '@/components/chrome'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { useStore } from '@/lib/store'
 import { t } from '@/lib/i18n'
-import { formatWeddingDate } from '@/lib/weddingDate'
+import { formatWeddingDate, isRealIso } from '@/lib/weddingDate'
 import { fmt } from '@/lib/money'
 import { noWedding, useApi, explainError } from '@/lib/api/useApi'
 import { ApiError, newIdempotencyKey, onSessionChanged, onSessionExpired } from '@/lib/api/client'
 import { PaymentAmendmentHistory, PaymentCorrectionEditor, type PaymentCorrectionAttempt, type PaymentCorrectionDraft } from '@/components/PaymentAmendments'
 import { parsePaymentRubles, paymentRubles } from '@/lib/paymentAmount'
 import { paymentStatusLabel } from '@/lib/paymentEvidence'
+import { DayPaymentPdf } from '@/components/DayPaymentPdf'
 import { addPaymentReceipt, createPaymentInstallment, deletePaymentReceipt, exportPaymentHistory, getPaymentReceipt, getPaymentSchedule, linkPaymentPlan, listPaymentReceipts, payInstallment,
   updatePaymentInstallment, type PaymentInstallment, type PaymentRecord, type PaymentScheduleData, type ScheduleFilter } from '@/lib/api/paymentSchedule'
 
@@ -44,18 +45,22 @@ function saveFile(blob: Blob, filename: string) {
 
 export default function PaymentSchedule() {
   const { weddingId } = useStore()
+  const [params] = useSearchParams()
+  const date = params.get('day')
+  const day = date && isRealIso(date) && params.getAll('day').length === 1
+    && params.getAll('wedding').length === 1 && params.get('wedding') === weddingId ? date : null
   const [expired, setExpired] = useState(false)
   useEffect(() => { const clear = () => setExpired(true), a = onSessionChanged(clear), b = onSessionExpired(clear); return () => { a(); b() } }, [])
   if (expired) return <p role="alert" className="p-5 text-sm">{t('Сессия изменилась — откройте финансовый раздел снова')}</p>
   // Changing weddings must not carry an old financial form or idempotency key over.
-  return <ScheduleSession key={weddingId ?? 'none'} weddingId={weddingId} />
+  return <ScheduleSession key={JSON.stringify([weddingId, day])} weddingId={weddingId} day={day} />
 }
 
-function ScheduleSession({ weddingId }: { weddingId: string | null }) {
+function ScheduleSession({ weddingId, day }: { weddingId: string | null; day: string | null }) {
   const [params] = useSearchParams()
   const linkedInstallment = params.get('installment')
   const focusedInstallment = useRef<string | null>(null)
-  const [filter, setFilter] = useState<ScheduleFilter>({})
+  const [filter, setFilter] = useState<ScheduleFilter>(() => day ? { from: day, to: day, includeOverdue: false, includeCancelled: false } : {})
   const fingerprint = JSON.stringify(filter)
   const q = useApi(() => weddingId ? getPaymentSchedule(weddingId, filter) : noWedding(), [weddingId, fingerprint])
   const [editor, setEditor] = useState<Editor | null>(null)
@@ -232,6 +237,7 @@ function ScheduleSession({ weddingId }: { weddingId: string | null }) {
           <button className={button + ' grad text-[var(--on-grad)] flex items-center gap-2'} disabled={disabled || !data.deals.some(d => d.canPlan)} onClick={event => open({ mode: 'new' }, event.currentTarget)}><Plus size={17} />{t('Добавить этап')}</button>
           <button className={button + ' bg-[var(--card)] flex items-center gap-2'} disabled={busy || q.refreshing} onClick={q.reload}><RefreshCw size={16} />{t('Обновить данные')}</button>
           <button className={button + ' bg-[var(--card)] flex items-center gap-2'} disabled={busy || q.refreshing} onClick={() => void download()}><Download size={16} />{t('История CSV')}</button>
+          {day && weddingId && <DayPaymentPdf weddingId={weddingId} date={day} data={data} disabled={busy || q.refreshing} reload={q.reload} />}
         </div>
         {!data.deals.some(d => d.canPlan) && !data.readOnly && <p className="card p-4 text-sm">{t('Для графика нужна забронированная сделка с согласованной ценой.')} <Link to="/wedding" className="underline">{t('Команда подрядчиков')}</Link></p>}
         {data.summary.unallocated.amount !== 0 && <p role="status" className="card p-4 text-sm leading-relaxed">{t('Есть оплаты без активного этапа:')} <strong>{fmt(data.summary.unallocated.amount)}</strong>. {t('Привяжите их в истории, вместо того чтобы отмечать оплату повторно.')}</p>}

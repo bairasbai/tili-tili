@@ -22,7 +22,7 @@ import { GoldenHourCalculator } from '@/components/GoldenHourCalculator'
 import { recallDay, rememberDay } from '@/lib/offlineDay'
 import { AUTH_CHANGED_EVENT, forgetOfflineDay, offlineGeneration, offlineScope, subscribeOfflineChanges, type OfflineScope } from '@/lib/offlineAccess'
 import { safeGet } from '@/lib/usePersist'
-import { formatWeddingDate } from '@/lib/weddingDate'
+import { formatWeddingDate, isRealIso } from '@/lib/weddingDate'
 import { getCategories, getFavorites, getVendor } from '@/lib/api/catalog'
 import { getShortlist, type ShortlistEntry } from '@/lib/api/shortlist'
 import type { components } from '@/lib/api/schema'
@@ -760,6 +760,8 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
   const deviceTime = (iso: string) => new Date(iso).toLocaleString(getI18nLang() === 'en' ? 'en-GB' : 'ru-RU')
   const eventContexts = offline ? offline.events : sameContextVersion ? contexts.data?.data ?? [] : []
   const liveWedding = !offlineMode && !checkingAccess && !accessDenied && ready(w) && ready(q) ? w.data : null
+  const paymentDay = role === 'couple' && !w.refreshing && !q.refreshing && liveWedding?.date && isRealIso(liveWedding.date)
+    ? liveWedding.date : null
   const contextMismatch = !offline && events.some(block => block.eventId) && !!q.data && !!contexts.data && !sameContextVersion
   const programClock = (block: (typeof events)[number]) => {
     const zone = programZone(block, eventContexts, offline ? offline.weddingTimeZone : w.data?.tz)
@@ -826,6 +828,10 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
               onAccepted={() => { reloadTimeline(); reloadPlanB(); reloadContexts() }} />}
             <button disabled={offlineMode || checkingAccess || accessDenied || chatBusy === 'chat:day'} onClick={() => openChat('day', 'chat:day', dayChatRoute)} className="press flex-1 h-[44px] rounded-full text-[12px] font-bold border border-[var(--line)] disabled:opacity-50">{chatBusy === 'chat:day' ? t('Открываем чат…') : t('Чат дня X')}</button>
           </div>
+          {paymentDay && weddingId && <Link to={`/wedding/payments?${new URLSearchParams({ day: paymentDay, wedding: weddingId })}`}
+            className="press mt-3 min-h-11 rounded-full border border-[var(--line)] px-4 text-center text-xs font-bold flex items-center justify-center">
+            {t('Доплаты на день свадьбы')}
+          </Link>}
           {chatErrAt('day')}
         </div>
 

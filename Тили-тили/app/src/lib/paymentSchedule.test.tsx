@@ -6,7 +6,9 @@ import type { PaymentScheduleData } from './api/paymentSchedule'
 import { setI18nLang } from './i18n'
 import { saveTokens } from './api/client'
 const scope=vi.hoisted(()=>({weddingId:'w1'}))
+const downloadPdf = vi.hoisted(() => vi.fn(async (input: { body?: readonly string[]; beforeDownload?: () => Promise<unknown> }) => { await input.beforeDownload?.() }))
 vi.mock('@/lib/store', () => ({ useStore: () => scope }))
+vi.mock('@/lib/localPdf', () => ({ downloadTextPdf: downloadPdf }))
 const money = (amount: number) => ({ amount, currency: 'RUB' as const })
 const stage = { id: 'i1', dealId: 'd1', title: 'Аванс', amount: money(400000), paid: money(0), allocated: money(0), remaining: money(400000), due: '2027-05-01', version: 3, status: 'pending' as const, overdue: false, cancelReason: null, cancelledAt: null, unknownAmountPayments: 0 }
 let state: PaymentScheduleData
@@ -71,6 +73,7 @@ async function newForm() {
 }
 beforeEach(() => {
   scope.weddingId='w1';correctionResponse='ok';historyStatus=200;historyPaging=false;historyActor='partner'
+  downloadPdf.mockClear()
   setI18nLang('ru'); localStorage.clear(); localStorage.setItem('tt_auth', JSON.stringify({ accessToken: 'a', refreshToken: 'r' }))
   state = { range: { from: '2027-01-01', to: '2027-12-31', today: '2027-01-01', timeZone: 'Asia/Yekaterinburg', includeOverdue: true, includeCancelled: false }, readOnly: false,
     summary: { committed: money(1000000), recorded: money(100000), remaining: money(900000), unallocated: money(100000), inactiveDealRecorded: money(0), unknownPrices: 0, unknownAmountPayments: 0, amountIncomplete: false },
@@ -82,6 +85,54 @@ beforeEach(() => {
   uploadEnabled = true; receiptPost = 'ok'; receiptDelete = 204; serve()
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); setI18nLang('ru') })
+
+describe('доплаты на день свадьбы', () => {
+  const label = 'Скачать PDF доплат на день свадьбы'
+  const dayPath = `/wedding/payments?day=${stage.due}&wedding=w1`
+  const openDay = (path = dayPath) => render(<MemoryRouter initialEntries={[path]}><PaymentSchedule /></MemoryRouter>)
+  function dateRange() {
+    state.range = { ...state.range, from: stage.due, to: stage.due, includeOverdue: false, includeCancelled: false }
+  }
+
+  it('запрашивает точный день, печатает открытый остаток и повторно читает график перед файлом', async () => {
+    dateRange()
+    state.items.push(
+      { ...stage, id: 'other', due: '2027-05-02', title: 'На другой день' },
+      { ...stage, id: 'closed', status: 'covered', title: 'Закрытый этап' },
+    )
+    openDay()
+    fireEvent.click(await screen.findByRole('button', { name: label }))
+    await waitFor(() => expect(reads.filter(path => path.includes('/payment-schedule?'))).toHaveLength(3))
+    expect(downloadPdf).toHaveBeenCalledWith(expect.objectContaining({
+      filename: 'tili-payments-2027-05-01.pdf', body: expect.arrayContaining([expect.stringMatching(/Фотограф.*Аванс.*4\s?000/)]),
+    }))
+    const { body } = downloadPdf.mock.calls[0]![0]
+    expect(body?.join(' ')).not.toMatch(/другой день|Закрытый этап/)
+    expect(reads[0]).toContain('from=2027-05-01&to=2027-05-01&includeOverdue=false')
+    expect(writes).toEqual([])
+  })
+
+  it('не сохраняет старую копию при новом остатке', async () => {
+    dateRange()
+    openDay()
+    const save = await screen.findByRole('button', { name: label })
+    state.items[0] = { ...stage, remaining: money(200000) }
+    fireEvent.click(save)
+    await waitFor(() => expect(reads.filter(path => path.includes('/payment-schedule?'))).toHaveLength(3))
+    expect(downloadPdf).not.toHaveBeenCalled()
+    expect(writes).toEqual([])
+  })
+
+  it.each(['/wedding/payments?day=2027-05-01&wedding=w2', '/wedding/payments?day=2027-02-29&wedding=w1'])(
+    'игнорирует чужую или невозможную дату %s', async path => {
+      openDay(path)
+      await screen.findByRole('form', { name: 'Период платежей' })
+      expect(reads).toContain('/weddings/w1/payment-schedule')
+      expect(screen.queryByRole('button', { name: label })).toBeNull()
+    },
+  )
+})
+
 describe.each(['ru', 'en'] as const)('FR012: обозначения оплаты у пары (%s)', lang => {
   const labels = [
     ['recorded', 'deposit', 'Оплата отмечена', 'Payment recorded'],
