@@ -8,6 +8,7 @@ import { setI18nLang, type Lang } from './i18n'
 import { accessTokenForWs, beginLocalSessionAction, isAuthorized, onSessionChanged, onSessionExpired } from './api/client'
 import { offlineScope } from './offlineAccess'
 import { useProgramOnline } from './offlineProgramHooks'
+import { forgetReferenceDrafts } from './weddingMoodboard'
 import { reconcileOfflineDay } from './offlineDay'
 import { forgetLocally } from './api/auth'
 import { confirmWeddingReschedule, listMyWeddings, pickMyWedding, setWeddingDateOnServer, type MyWedding, type WeddingDateConfirmation } from './api/wedding'
@@ -516,6 +517,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     let wasAuthorized = isAuthorized()
     let monitor = beginLocalSessionAction()
     const change = () => {
+      forgetReferenceDrafts()
       const authorized = isAuthorized()
       if (wasAuthorized) {
         /* Tokens already belong to the new principal; forgetLocally would erase them. */

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { ChevronLeft, CloudRain, Zap, Heart, RefreshCw } from 'lucide-react'
 
@@ -7,6 +7,9 @@ import { TopBar, AiTip, Bar } from '@/components/chrome'
 import { explainError, noWedding, useApi } from '@/lib/api/useApi'
 import { AsyncState, num, ready } from '@/components/AsyncState'
 import { GuestThanks } from '@/components/GuestThanks'
+import { HoneymoonPlanner } from '@/components/HoneymoonPlanner'
+import { PostWeddingDocsChecklist } from '@/components/PostWeddingDocsChecklist'
+import { TimeCapsule } from '@/components/TimeCapsule'
 import { AccountDataExport } from '@/components/AccountDataExport'
 import { MorningPreparation } from '@/components/MorningPreparation'
 import { getGuests, getPlanB, getSlots, getTimelineSnapshot, getWedding, getWeddingCompletion, getWeddingEvents, getWeddingEventsSnapshot } from '@/lib/api/weddingData'
@@ -20,6 +23,7 @@ import { PlanBPreviewDetails, PlanBPushStatus } from '@/components/PlanBPreviewD
 import { DayXCoordination } from '@/components/DayXCoordination'
 import { HostNotes } from '@/components/HostNotes'
 import { GoldenHourCalculator } from '@/components/GoldenHourCalculator'
+import { ToolTabs } from '@/components/ToolTabs'
 import { recallDay, rememberDay } from '@/lib/offlineDay'
 import { AUTH_CHANGED_EVENT, forgetOfflineDay, offlineGeneration, offlineScope, subscribeOfflineChanges, type OfflineScope } from '@/lib/offlineAccess'
 import { safeGet } from '@/lib/usePersist'
@@ -763,6 +767,7 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
   const deviceTime = (iso: string) => new Date(iso).toLocaleString(getI18nLang() === 'en' ? 'en-GB' : 'ru-RU')
   const eventContexts = offline ? offline.events : sameContextVersion ? contexts.data?.data ?? [] : []
   const liveWedding = !offlineMode && !checkingAccess && !accessDenied && ready(w) && ready(q) ? w.data : null
+  const showKit = weddingId && scope && (offline || (!offlineMode && !cacheDenied && !accessDenied && isDayXContactRole(role)))
   const contextMismatch = !offline && events.some(block => block.eventId) && !!q.data && !!contexts.data && !sameContextVersion
   const programClock = (block: (typeof events)[number]) => {
     const zone = programZone(block, eventContexts, offline ? offline.weddingTimeZone : w.data?.tz)
@@ -859,10 +864,6 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
           )}
         </div>
 
-        {weddingId && <div className="mt-5">
-          <GoldenHourCalculator defaultDate={offline?.weddingDate ?? liveWedding?.date} defaultCity={liveWedding?.city?.name} />
-        </div>}
-
         {/* Раньше здесь стояли четыре подрядчика со статусами «на месте» и
             «едет · 20 мин» и телефоны +7 000 000-00-00. Ни статусов, ни
             телефонов такого рода сервер не знает: показываем свою команду и
@@ -890,18 +891,26 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
             ))}
           </div>
           {chatErrAt('crew')}
-          {!offlineMode && !checkingAccess && !cacheDenied && revalidated && weddingId && scope && isDayXContactRole(role)
-            && dayXContacts(crewRead.data?.snapshot ?? []).length > 0 &&
-            <DayXContactDownload weddingId={weddingId} actorId={scope.userId} role={role} />}
         </div>
 
         {!offlineMode && !checkingAccess && !cacheDenied && !accessDenied && weddingId && pb.data?.canActivate === true &&
           <DayXCoordination weddingId={weddingId} />}
 
-        {weddingId && scope && (offline || (!offlineMode && !cacheDenied && !accessDenied
-          && (role === 'couple' || role === 'helper' || role === 'coordinator'))) &&
-          <DayXKit weddingId={weddingId} userId={scope.userId} online={!offlineMode}
-            checking={!offlineMode && (!revalidated || checkingAccess)} />}
+        {weddingId && (
+          <ToolTabs title={t('Инструменты дня X')} tabs={[
+            { id: 'light', label: t('Свет для съёмки'), content:
+              <GoldenHourCalculator defaultDate={offline?.weddingDate ?? liveWedding?.date} defaultCity={liveWedding?.city?.name} /> },
+            ...(scope && showKit ? [
+              { id: 'kit', label: t('Контакты и сумка'), content: <>
+                {!offlineMode && !checkingAccess && !cacheDenied && revalidated && isDayXContactRole(role)
+                  && dayXContacts(crewRead.data?.snapshot ?? []).length > 0 &&
+                  <DayXContactDownload weddingId={weddingId} actorId={scope.userId} role={role} />}
+                <DayXKit weddingId={weddingId} userId={scope.userId} online={!offlineMode}
+                  checking={!offlineMode && (!revalidated || checkingAccess)} />
+              </> },
+            ] : []),
+          ]} />
+        )}
 
         <div className="rounded-[26px] p-5 mt-4 bg-[var(--card)]">
           <div className="flex items-center gap-3 flex-wrap">
@@ -989,11 +998,22 @@ function AfterPage({ weddingId }: { weddingId: string | null }) {
   const q = useApi(() => weddingId ? getWeddingCompletion(weddingId, { assertCurrent: capture().assertCurrent }) : noWedding(),
     [weddingId, capture])
   const { reload } = q
-  const online = useProgramOnline(reload)
+  const pageHeading = useRef<HTMLDivElement>(null)
+  const availableActions = useRef<HTMLDivElement>(null)
+  const lastControl = useRef<HTMLElement | null>(null)
+  const checkAccess = useCallback(() => {
+    const active = document.activeElement
+    if (active instanceof HTMLElement && availableActions.current?.contains(active)) {
+      lastControl.current = active
+      pageHeading.current?.focus()
+    }
+    reload()
+  }, [reload])
+  const online = useProgramOnline(checkAccess)
   const tracking = !!q.data && q.data.state !== 'cancelled'
   useEffect(() => {
     const refreshVisible = () => {
-      if (document.visibilityState === 'visible' && navigator.onLine) reload()
+      if (document.visibilityState === 'visible' && navigator.onLine) checkAccess()
     }
     window.addEventListener('focus', refreshVisible)
     document.addEventListener('visibilitychange', refreshVisible)
@@ -1003,10 +1023,16 @@ function AfterPage({ weddingId }: { weddingId: string | null }) {
       document.removeEventListener('visibilitychange', refreshVisible)
       if (timer !== undefined) window.clearInterval(timer)
     }
-  }, [reload, tracking])
+  }, [checkAccess, tracking])
 
   const phase = online && ready(q) ? q.data : null
   const checkingAccess = online && q.refreshing
+  useLayoutEffect(() => {
+    if (checkingAccess || !lastControl.current) return
+    const control = lastControl.current
+    lastControl.current = null
+    if (phase && control.isConnected && document.activeElement === pageHeading.current) control.focus()
+  }, [checkingAccess, phase])
   const planned = programTime(phase?.completionAt, phase?.timeZone ?? null, getI18nLang())
   const stateText = phase?.state === 'ready' ? 'Поздравляем! Ваша свадьба состоялась'
     : phase?.state === 'schedule_incomplete' ? 'Уточните даты, часовые пояса и время окончания программы.'
@@ -1014,11 +1040,13 @@ function AfterPage({ weddingId }: { weddingId: string | null }) {
         : 'Итоги откроются после последнего мероприятия.'
   return (
     <div className="pb-28">
-      <TopBar back title={t('После свадьбы')} sub={checkingAccess ? undefined : formatWeddingDate(phase?.lastEventDate ?? null) || undefined} />
+      <div ref={pageHeading} tabIndex={-1} aria-label={t('После свадьбы')}>
+        <TopBar back title={t('После свадьбы')} sub={checkingAccess ? undefined : formatWeddingDate(phase?.lastEventDate ?? null) || undefined} />
+      </div>
       {online ? <AsyncState q={q} forbiddenText={q.forbiddenText} /> : <p role="status" className="px-5 mt-3 text-sm">{t('Нет связи с сервером')}</p>}
       {checkingAccess && <p role="status" className="px-5 mt-3 text-sm">{t('Проверяем доступ…')}</p>}
       {phase && (
-        <div className="px-5 mt-3" hidden={checkingAccess} inert={checkingAccess}>
+        <div ref={availableActions} className="px-5 mt-3" hidden={checkingAccess} inert={checkingAccess}>
           <div className="grad rounded-[32px] p-7 text-[var(--on-grad)] text-center relative overflow-hidden fade-up">
             <Heart size={26} className="mx-auto opacity-90" />
             <h2 className="font-serif-d text-[26px] mt-3">{phase.title}</h2>
@@ -1028,14 +1056,17 @@ function AfterPage({ weddingId }: { weddingId: string | null }) {
           {(phase.state === 'waiting' || phase.state === 'schedule_incomplete') && (
             <Link className="press card-s block mt-3 p-4 text-sm font-semibold" to="/wedding/events">{t('Открыть мероприятия')}</Link>
           )}
-          {phase.state === 'ready' && weddingId && <AfterReady weddingId={weddingId} canManage={phase.canManage} />}
+          {phase.state === 'ready' && weddingId && <AfterReady weddingId={weddingId} canManage={phase.canManage} checkingAccess={checkingAccess}
+            lastEventDate={phase.lastEventDate} timeZone={phase.timeZone} onAccessChanged={checkAccess} />}
         </div>
       )}
     </div>
   )
 }
 
-function AfterReady({ weddingId, canManage }: { weddingId: string; canManage: boolean }) {
+function AfterReady({ weddingId, canManage, checkingAccess, lastEventDate, timeZone, onAccessChanged }: {
+  weddingId: string; canManage: boolean; checkingAccess: boolean; lastEventDate: string | null; timeZone: string | null; onAccessChanged: () => void
+}) {
   const guests = useApi(() => getGuests(weddingId), [weddingId])
   const album = useApi(() => getAlbum(weddingId), [weddingId])
   const reviews = useApi(() => canManage ? getGuestReviews(weddingId) : Promise.resolve(null), [weddingId, canManage])
@@ -1078,6 +1109,9 @@ function AfterReady({ weddingId, canManage }: { weddingId: string; canManage: bo
           <Link className="press card-s p-4 font-semibold" to="/support">{t('Поддержка')}</Link>
         </div>
         {canManage && <GuestThanks weddingId={weddingId} />}
+        {canManage && <TimeCapsule weddingId={weddingId} day={lastEventDate} zone={timeZone} checking={checkingAccess} onAccessChanged={onAccessChanged} />}
+        {canManage && <HoneymoonPlanner weddingId={weddingId} checking={checkingAccess} />}
+        {canManage && <PostWeddingDocsChecklist weddingId={weddingId} checking={checkingAccess} />}
         {canManage && (
           <div className="mt-4">
             <SectionHeadSm title={t('Материалы и правки по сделкам')} />

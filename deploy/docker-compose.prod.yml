@@ -25,6 +25,7 @@ services:
       args:
         # Публичный ключ Web Push — пара к VAPID_PUBLIC_KEY бэкенда (блокер №4).
         VITE_VAPID_PUBLIC_KEY: ${VITE_VAPID_PUBLIC_KEY:-}
+        VITE_PUBLIC_WEB_ORIGIN: ${PUBLIC_WEB_ORIGIN:-}
         # Публичные реквизиты для черновика T013, встраиваются в клиент.
         VITE_LEGAL_OPERATOR_NAME: ${VITE_LEGAL_OPERATOR_NAME:-}
         VITE_LEGAL_OPERATOR_DETAILS: ${VITE_LEGAL_OPERATOR_DETAILS:-}
