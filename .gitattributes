@@ -158,3 +158,4 @@
 Тили-тили/backend/migrations/1765660000000_received_wedding_gifts.cjs text eol=lf
 Тили-тили/backend/migrations/1765670000000_budget_family_contribution_sides.cjs text eol=lf
 Тили-тили/backend/migrations/1765680000000_telegram_guest_notices.cjs text eol=lf
+Тили-тили/backend/migrations/1765690000000_account_recovery.cjs text eol=lf
