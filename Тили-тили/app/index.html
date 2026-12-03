@@ -65,6 +65,11 @@
             })
           }
         }
+        var fragment = window.location.hash || ''
+        if (root !== null && new URLSearchParams(fragment.slice(1)).has('recovery')) {
+          window.location.replace(window.location.origin + root + fragment)
+          return
+        }
         /* SHELL_ENTRY_ASSETS */
         if (root === null) return
         try { sessionStorage.setItem('tt_redirect', p + window.location.search + window.location.hash) } catch (e) { /* приватный режим */ }

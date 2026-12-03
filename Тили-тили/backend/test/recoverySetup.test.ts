@@ -552,6 +552,9 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
     const { userId, headers } = await owner()
     const disabled = await buildApp(settings, [], { recoverySetupSecret: SETUP_SECRET })
     try {
+      const availability = await disabled.inject('/auth/recovery/availability')
+      expect(availability.json()).toEqual({ enabled: false })
+      expect((await app.inject('/auth/recovery/availability')).json()).toEqual({ enabled: true })
       const response = await disabled.inject({
         method: 'POST', url: SETUP_PATH, headers, payload: { email: `${userId}@example.invalid` },
       })

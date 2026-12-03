@@ -232,14 +232,14 @@ describe('D6-12: опрос /health', () => {
  * подменёнными `window` и `sessionStorage`: проверяется тот код, который
  * уйдёт в сборку, а не его пересказ в тесте.
  */
-function runShim(pathname: string) {
+function runShim(pathname: string, hash = '') {
   const html = projectFile('index.html')
   const shim = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1]
   expect(shim, 'первый <script> в index.html не найден').toBeTruthy()
   const replaced: string[] = []
   const stored: Record<string, string> = {}
   const fakeWindow = {
-    location: { pathname, search: '', hash: '', origin: 'https://tili-tili.ru', replace: (u: string) => { replaced.push(u) } },
+    location: { pathname, search: '', hash, origin: 'https://tili-tili.ru', replace: (u: string) => { replaced.push(u) } },
   }
   const fakeStorage = { setItem: (k: string, v: string) => { stored[k] = v } }
   new Function('window', 'sessionStorage', shim!)(fakeWindow, fakeStorage)
@@ -288,6 +288,13 @@ describe('D6-06: шим deep-link', () => {
     expect(runShim('/index.html').replaced).toEqual([])
     expect(runShim('/assets/app.js').replaced).toEqual([])
   })
+
+  it('переносит фрагмент восстановления через корень без записи в sessionStorage', () => {
+    const hash = `#recovery=11111111-1111-4111-8111-111111111111&proof=${'1'.repeat(64)}`
+    const result = runShim('/app/auth/recovery', hash)
+    expect(result.stored).toEqual({})
+    expect(result.replaced).toEqual([`https://tili-tili.ru/app/${hash}`])
+  })
 })
 
 describe('D6-06: восстановление адреса в main.tsx', () => {
@@ -318,6 +325,17 @@ describe('D6-06: восстановление адреса в main.tsx', () => {
     await import('@/main')
     expect(location.pathname).toBe('/wedding/guests')
     expect(sessionStorage.getItem('tt_redirect')).toBeNull()
+  })
+
+  it('открывает экран восстановления без доказательства в адресной строке', async () => {
+    const proof = '1'.repeat(64)
+    history.replaceState(null, '', `/#recovery=11111111-1111-4111-8111-111111111111&proof=${proof}`)
+    sessionStorage.setItem('tt_redirect', '/wedding/guests')
+    await import('@/main')
+    expect(location.pathname).toBe('/auth/recovery')
+    expect(location.hash).toBe('')
+    expect(sessionStorage.getItem('tt_redirect')).toBeNull()
+    expect(JSON.stringify(localStorage)).not.toContain(proof)
   })
 })
 

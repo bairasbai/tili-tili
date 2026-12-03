@@ -122,6 +122,11 @@ export async function recoveryRestoreRoutes(app: FastifyInstance, options: {
   secret: string | undefined
   sms: Pick<SmsSender, 'send'> | undefined
 }) {
+  app.get('/auth/recovery/availability', (_request, reply) =>
+    reply.header('Cache-Control', 'no-store').send({
+      enabled: Boolean(options.secret && options.secret.length >= 32 && options.sms && app.db),
+    }))
+
   function dependencies() {
     if (!options.secret || options.secret.length < 32 || !options.sms || !app.db) {
       throw new AppError(503, 'not_configured', 'Резервное восстановление пока недоступно')

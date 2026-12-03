@@ -6,8 +6,7 @@ import './index.css'
 import App from './App.tsx'
 import { observeController, observeRegistration } from '@/lib/serviceWorkerUpdate'
 import { sanitizeOfflineBootstrap } from '@/lib/offlineBootstrap'
-
-sanitizeOfflineBootstrap()
+import { captureRecoveryLink } from '@/lib/recoveryLink'
 
 // PWA: офлайн-режим и «установить на экран»
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
@@ -36,7 +35,15 @@ try {
  * бросает SecurityError на верхнем уровне модуля, до `createRoot`: вместо
  * приложения человек получал бы пустую страницу.
  */
-if (redirect && redirect.startsWith('/') && !redirect.startsWith('//')) history.replaceState(null, '', redirect)
+const recoveredRedirectFragment = redirect && redirect.startsWith('/') && !redirect.startsWith('//')
+  ? redirect.split('#').slice(1).join('#') : ''
+if (captureRecoveryLink(location.hash) || captureRecoveryLink(recoveredRedirectFragment)) {
+  history.replaceState(null, '', appRoot() + 'auth/recovery')
+} else if (redirect && redirect.startsWith('/') && !redirect.startsWith('//')) {
+  history.replaceState(null, '', redirect)
+}
+
+sanitizeOfflineBootstrap()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

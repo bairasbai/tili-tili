@@ -653,6 +653,24 @@ paths:
           $ref: '#/components/responses/Validation'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+  /auth/recovery/availability:
+    get:
+      tags: [auth]
+      security: []
+      summary: Доступность резервного восстановления
+      responses:
+        '200':
+          description: Состояние функции на сервере
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled]
+                properties:
+                  enabled: {type: boolean}
   /auth/recovery/request:
     post:
       tags: [auth]

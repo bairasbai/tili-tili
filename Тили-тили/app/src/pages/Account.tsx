@@ -12,7 +12,7 @@ import { useStore } from '@/lib/store'
 import { Check } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { getI18nLang, t, reloadToRoot } from '@/lib/i18n'
-import { api, ApiError, beginLocalSessionAction, isAuthorized, onSessionChanged, onSessionExpired, saveTokens, SESSION_EXPIRED } from '@/lib/api/client'
+import { api, ApiError, beginLocalSessionAction, clearConsentOutdated, isAuthorized, onSessionChanged, onSessionExpired, saveTokens, SESSION_EXPIRED } from '@/lib/api/client'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { getPolicy } from '@/lib/api/legal'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
@@ -64,6 +64,7 @@ export function Auth() {
   const nav = useNavigate()
   const loc = useLocation()
   const { adoptWeddings, finishOnboarding } = useStore()
+  const recovery = useApi(() => api.get('/auth/recovery/availability', { auth: false }), [])
   const [step, setStep] = useState<0 | 1 | 2>(0)
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState(['', '', '', ''])
@@ -250,6 +251,7 @@ export function Auth() {
       if (consent) {
         try {
           await api.post('/users/me/consent', { policyVersion: LEGAL_TEXT_VERSION, adult })
+          if (loc.state?.recoveryLogin === true) clearConsentOutdated()
         } catch (e) {
           saveTokens(null)
           throw e
@@ -437,6 +439,11 @@ export function Auth() {
       )}
 
       <div className="px-7 pb-[max(28px,env(safe-area-inset-bottom))]">
+        {step === 0 && !signedIn && recovery.data?.enabled && (
+          <Link to="/auth/recovery" className="press mb-4 block text-center text-sm font-semibold text-[var(--rose-ink)] underline underline-offset-2">
+            {t('Потеряли доступ к номеру?')}
+          </Link>
+        )}
         {err && step < 2 && (
           <p role="alert" className="text-[12px] text-[var(--rose-ink)] text-center mb-3 leading-relaxed">{err}</p>
         )}

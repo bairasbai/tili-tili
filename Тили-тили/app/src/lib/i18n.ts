@@ -42,6 +42,10 @@ const APP_ROOT: string = (() => {
 export function appRoot(): string { return APP_ROOT }
 
 export function reloadToRoot(): void {
+  if (new URLSearchParams(location.hash.slice(1)).has('recovery')) {
+    location.replace(APP_ROOT + location.hash)
+    return
+  }
   try {
     sessionStorage.setItem('tt_redirect', location.pathname + location.search + location.hash)
   } catch { /* noop */ }

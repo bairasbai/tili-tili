@@ -1,11 +1,13 @@
 import { Fragment, Suspense, lazy, useEffect, useReducer } from 'react'
-import { Navigate, Route, Routes, useLocation } from 'react-router'
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { StoreProvider, useStore } from '@/lib/store'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { TabBar, VendorTabBar, OfflineBanner } from '@/components/chrome'
 import { AppUpdate } from '@/components/AppUpdate'
-import { t } from '@/lib/i18n'
+import { getI18nLang, t } from '@/lib/i18n'
+import { safeGet } from '@/lib/usePersist'
 import { CONSENT_OUTDATED_KEY, consentOutdated, isAuthorized, onConsentOutdated } from '@/lib/api/client'
+import { captureRecoveryLink, clearRecoveryLink } from '@/lib/recoveryLink'
 import Onboarding from '@/pages/Onboarding'
 import Quiz from '@/pages/Quiz'
 import Home from '@/pages/Home'
@@ -41,6 +43,7 @@ const load = {
   admin: () => import('@/pages/Admin'),
 }
 
+const AccountRecovery = lazy(() => import('@/pages/AccountRecovery'))
 const SearchCategories = lazy(() => load.search().then(m => ({ default: m.SearchCategories })))
 const VendorList = lazy(() => load.search().then(m => ({ default: m.VendorList })))
 const VendorDetail = lazy(() => load.search().then(m => ({ default: m.VendorDetail })))
@@ -207,9 +210,10 @@ function Shell() {
   // новый экран — всегда с верха страницы (иначе на телефоне кажется, что «ничего не нажалось»)
   useEffect(() => { window.scrollTo(0, 0) }, [loc.pathname])
   const p = loc.pathname
+  const enterRecoveredAccount = p === '/auth' && loc.state?.recoveryLogin === true
   /* Гейт держит вошедшего с устаревшей подписью на любом несвободном пути —
      гостевые токены и документы не трогает (F4, RL-1). */
-  const gated = consentOutdated() && isAuthorized() && !consentGateFree(p)
+  const gated = consentOutdated() && isAuthorized() && !consentGateFree(p) && !enterRecoveredAccount
   /* Кабинет подрядчика — со своей навигацией (фича 007): на всех `/vendor-app*`,
      кроме переписки, где низ занимает поле ввода — как у пары в `/us/chats/:id`. */
   const vendorTab = p.startsWith('/vendor-app') && !p.startsWith('/vendor-app/chats/')
@@ -362,11 +366,36 @@ function Shell() {
 }
 
 export default function App() {
+  const { pathname, hash, key } = useLocation()
+  const navigate = useNavigate()
+  const recovering = pathname === '/auth/recovery'
+  useEffect(() => {
+    if (!recovering) {
+      clearRecoveryLink()
+      return
+    }
+    const theme = safeGet('tt_theme') === 'dark' ? 'dark' : 'light'
+    document.documentElement.lang = getI18nLang()
+    document.documentElement.dataset.theme = theme
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#1E1A16' : '#FBF6F1')
+  }, [recovering])
+  useEffect(() => {
+    const followLink = () => {
+      if (captureRecoveryLink(window.location.hash)) void navigate('/auth/recovery', { replace: true })
+    }
+    if (hash) followLink()
+    window.addEventListener('hashchange', followLink)
+    return () => window.removeEventListener('hashchange', followLink)
+  }, [hash, navigate])
   return (
     <ErrorBoundary>
-      <StoreProvider>
-        <Shell />
-      </StoreProvider>
+      {recovering ? (
+        <div className="app-shell no-tab">
+          <Suspense fallback={<RouteLoading />}><AccountRecovery key={key} /></Suspense>
+        </div>
+      ) : (
+        <StoreProvider><Shell /></StoreProvider>
+      )}
     </ErrorBoundary>
   )
 }
