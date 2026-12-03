@@ -9100,7 +9100,9 @@ paths:
       summary: Посмотреть статус своего заказа тарифа
       description: >
         Серверная сверка может вернуть service_order_unknown, service_payment_mismatch
-        или service_payment_state_conflict.
+        или service_payment_state_conflict. Тестовый адаптер ЮKassa сообщает о
+        неподтверждённых данных кодом yookassa_sandbox_invalid, а о недоступности
+        шлюза кодом yookassa_sandbox_unavailable.
       security:
         - bearerAuth: []
       parameters:
@@ -9121,6 +9123,11 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '502':
+          description: Тестовый платёжный шлюз не подтвердил состояние заказа
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /users/me:
     get:
       tags:

@@ -7,6 +7,13 @@
 Перед выпуском сверяйтесь с [условиями приёмки](RELEASE-BLOCKERS.md).
 При аварии используйте [инструкцию эксплуатации](RUNBOOK.md).
 
+`SERVICE_PLAN_YOOKASSA_SANDBOX_ENABLED=false` по умолчанию. Тестовый режим
+принимает настройки магазина только при `NODE_ENV=test` и одноразовой локальной
+PostgreSQL. Перед созданием заказа API ЮKassa должен подтвердить включённый
+тестовый магазин. Ответы о статусе платежа также должны быть тестовыми.
+При потере ответа заказ сохраняет статус ожидания до подтверждения.
+[Тестирование ЮKassa](https://yookassa.ru/developers/payment-acceptance/testing-and-going-live/testing)
+
 [Состав выпуска](deploy/docker-compose.prod.yml) запускает `web` (nginx,
 статика PWA, SPA-fallback и прокси `/api`), `api` (Fastify) и `redis`.
 Подключение к PostgreSQL задаёт `DATABASE_URL`. Профиль `localdb` может
