@@ -36,7 +36,6 @@ export const EN: Record<string, string> = {
   'Отключить резервный доступ': 'Turn off account recovery',
   'Подтвердите отключение кодом из SMS на текущем номере.': 'Enter the text message code sent to your current number to turn off recovery.',
   'Введите код из SMS на текущем номере, чтобы отправить письмо.': 'Enter the text message code sent to your current number to send the email.',
-  'Подтвердить отключение': 'Confirm turning off recovery',
   'Отправить письмо': 'Send email',
   'Откройте письмо в этом браузере, чтобы подтвердить адрес.': 'Open the email in this browser to verify the address.',
   'Подтвердить почту и получить код': 'Verify email and get a recovery key',
