@@ -91,6 +91,7 @@ const InviteEditor = lazy(() => load.tools().then(m => ({ default: m.InviteEdito
 const Assistant = lazy(() => load.smart().then(m => ({ default: m.Assistant })))
 const Compare = lazy(() => load.smart().then(m => ({ default: m.Compare })))
 const DayX = lazy(() => load.smart().then(m => ({ default: m.DayX })))
+const Speech = lazy(() => import('@/pages/Speech'))
 const After = lazy(() => load.smart().then(m => ({ default: m.After })))
 const PlanB = lazy(() => load.smart().then(m => ({ default: m.PlanB })))
 
@@ -270,6 +271,7 @@ function Shell() {
           <Route path="/favorites" element={<Favorites />} />
           <Route path="/notes" element={<Notes />} />
           <Route path="/tools/alcohol" element={<AlcoholCalc />} />
+          <Route path="/tools/speech" element={<Speech />} />
           <Route path="/wedding" element={<WeddingTeam />} />
           <Route path="/wedding/slot/:id" element={<SlotDetail />} />
           <Route path="/wedding/budget" element={<Budget />} />

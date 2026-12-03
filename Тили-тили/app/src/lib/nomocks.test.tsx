@@ -46,7 +46,7 @@ const ROUTES = [
   '/us', '/us/chats', '/us/chats/c1', '/us/team',
   '/deal/d1', '/deal/d1/event-moves/p1', '/assistant', '/compare', '/dayx', '/after',
   '/deal/88888888-8888-4888-8888-888888888888/terms',
-  '/favorites', '/venues', '/notes', '/tools/alcohol',
+  '/favorites', '/venues', '/notes', '/tools/alcohol', '/tools/speech',
   '/vendor-app', '/vendor-app/profile', '/vendor-app/staff', '/vendor-app/deals', '/vendor-app/verification',
   '/vendor-app/leads/l1', '/vendor-app/deals/d1', '/vendor-app/reviews', '/vendor-app/analytics',
   '/vendor-app/deals/88888888-8888-4888-8888-888888888888/terms',

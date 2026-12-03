@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { randomInt } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { buildApp } from '../src/app.js'
@@ -241,6 +241,87 @@ describe.skipIf(!live)('прод: календарь подрядчика и о�
     expect((await calendar(vendor.token, '2027-06')).map(d => [d.date, d.source])).toEqual([
       ['2027-06-11', 'ics'], ['2027-06-26', 'ics'],
     ])
+  })
+
+  it('выдаёт и отзывает подписку, маскирует секрет и защищает от запоздалых действий', async () => {
+    const vendor = await newVendor()
+    const outsider = await newUser()
+    const route = '/vendor/calendar/feed'
+    const status = () => app.inject({ url: route, headers: auth(vendor.token) })
+    const issue = (expectedRevision: string | null) => app.inject({ method: 'PUT', url: route,
+      payload: { expectedRevision }, headers: auth(vendor.token) })
+    const read = (token: string) => app.inject({ url: `/calendar-feed/${token}/availability.ics` })
+    expect((await app.inject({ url: route, headers: auth(outsider.token) })).statusCode).toBe(403)
+    for (const expectedRevision of ['', false, 0]) {
+      const invalid = await app.inject({ method: 'PUT', url: route, payload: { expectedRevision }, headers: auth(vendor.token) })
+      expect(invalid.statusCode).toBe(422)
+    }
+    expect((await status()).json()).toEqual({ enabled: false, revision: null })
+    const race = await Promise.all([issue(null), issue(null)])
+    expect(race.map(result => result.statusCode).sort()).toEqual([200, 409])
+    const created = race.find(result => result.statusCode === 200)!
+    const { token, revision } = created.json() as { token: string; revision: string }
+    expect(created.headers['cache-control']).toContain('no-store')
+    expect((await status()).json()).toEqual({ enabled: true, revision })
+    const day = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)
+    const busy = await app.inject({ method: 'POST', url: '/vendor/calendar/busy', headers: auth(vendor.token),
+      payload: { dates: [day], status: 'busy' } })
+    expect(busy.statusCode, busy.body).toBe(204)
+    const feed = await read(token)
+    expect(feed.statusCode, feed.body).toBe(200)
+    expect(feed.headers['content-type']).toContain('text/calendar')
+    expect(feed.headers['cache-control']).toContain('no-store')
+    expect(feed.body).toContain(`DTSTART;VALUE=DATE:${day.replaceAll('-', '')}`)
+    expect(feed.body).not.toContain(vendor.vendorId)
+    expect(feed.body.match(/^UID:.+$/gm)).toEqual((await read(token)).body.match(/^UID:.+$/gm))
+    expect((await app.inject({ url: `/calendar-feed/${token}/wrong.ics` })).body).not.toContain(token)
+    const rotated = (await issue(revision)).json() as { token: string; revision: string }
+    expect(rotated.token).not.toBe(token)
+    expect((await read(token)).statusCode).toBe(404)
+    const removed = await app.inject({ method: 'DELETE', url: `${route}/${rotated.revision}`, headers: auth(vendor.token) })
+    expect(removed.statusCode).toBe(204)
+    expect((await read(rotated.token)).statusCode).toBe(404)
+    expect((await issue(null)).statusCode).toBe(409)
+    const disabled = (await status()).json() as { enabled: boolean; revision: string }
+    expect(disabled.enabled).toBe(false)
+    const beforeRace = (await issue(disabled.revision)).json() as { token: string }
+    let pendingRead: ReturnType<typeof read> | undefined
+    await app.db!.tx(async client => {
+      const lock = await client.query<{ pid: number }>('select pg_backend_pid() pid from vendors where id=$1 for update', [vendor.vendorId])
+      pendingRead = read(beforeRace.token)
+      await vi.waitFor(async () => {
+        const { rows } = await app.db!.query(
+          "select 1 from pg_stat_activity where $1=any(pg_blocking_pids(pid)) and query like 'select id from vendors where id=%for share'",
+          [lock.rows[0]!.pid],
+        )
+        expect(rows).toHaveLength(1)
+      }, { timeout: 3000 })
+      await client.query('update vendor_calendar_feeds set token_digest=null,revision=gen_random_uuid() where vendor_id=$1', [vendor.vendorId])
+    })
+    expect((await pendingRead!).statusCode).toBe(404)
+    const afterRace = (await status()).json() as { revision: string }
+    const reopened = (await issue(afterRace.revision)).json() as { token: string }
+    expect((await read(reopened.token)).statusCode).toBe(200)
+    await app.db!.query('update vendors set blocked_at=now() where id=$1', [vendor.vendorId])
+    expect((await read(reopened.token)).statusCode).toBe(404)
+    await app.db!.query('update vendors set blocked_at=null where id=$1', [vendor.vendorId])
+    expect((await read(reopened.token)).statusCode).toBe(404)
+
+    const afterBlock = (await status()).json() as { revision: string }
+    const afterConsent = (await issue(afterBlock.revision)).json() as { token: string }
+    const owner = (await app.db!.query<{ user_id: string }>('select user_id from vendors where id=$1', [vendor.vendorId])).rows[0]!
+    await app.db!.query("update consents set policy_version='2026-09-01' where user_id=$1", [owner.user_id])
+    expect((await read(afterConsent.token)).statusCode).toBe(404)
+    const renewed = await app.inject({ method: 'POST', url: '/users/me/consent',
+      headers: auth(vendor.token), payload: { policyVersion: '2026-09-02' } })
+    expect(renewed.statusCode).toBe(201)
+    expect((await read(afterConsent.token)).statusCode).toBe(200)
+    const withdrawn = await app.inject({ method: 'DELETE', url: '/users/me/consent', headers: auth(vendor.token) })
+    expect(withdrawn.statusCode).toBe(204)
+    expect((await read(afterConsent.token)).statusCode).toBe(404)
+    await app.db!.query('update users set deleted_at=null where id=$1', [owner.user_id])
+    await app.db!.query("update consents set withdrawn_at=null where user_id=$1 and policy_version='2026-09-02'", [owner.user_id])
+    expect((await read(afterConsent.token)).statusCode).toBe(404)
   })
 
   it('свободная дата появляется только после явного подтверждения владельца, истекает и уступает брони', async () => {

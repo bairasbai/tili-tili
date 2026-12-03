@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
- * Источник: Тили-тили_API_openapi.yaml (версия 0.141.0).
- * Операций: 394. Путей: 316. */
+ * Источник: Тили-тили_API_openapi.yaml (версия 0.142.0).
+ * Операций: 398. Путей: 319. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -45,6 +45,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/auth/otp","url":"/auth/otp","operationId":null,"summary":"Запросить код из SMS","tag":"auth"},
   {"method":"POST","openapi":"/auth/otp/verify","url":"/auth/otp/verify","operationId":null,"summary":"Обменять код на токены","tag":"auth"},
   {"method":"POST","openapi":"/auth/refresh","url":"/auth/refresh","operationId":null,"summary":"Обновление access-token","tag":"auth"},
+  {"method":"GET","openapi":"/calendar-feed/{token}/availability.ics","url":"/calendar-feed/:token/availability.ics","operationId":null,"summary":"Получить интервалы занятости по ссылке подписки","tag":"vendor"},
   {"method":"GET","openapi":"/catalog/categories","url":"/catalog/categories","operationId":null,"summary":"Категории подрядчиков (площадки, фото, декор…)","tag":"catalog"},
   {"method":"POST","openapi":"/catalog/concierge","url":"/catalog/concierge","operationId":null,"summary":"Заявка консьержу при пустой выдаче","tag":"catalog"},
   {"method":"GET","openapi":"/catalog/vendors","url":"/catalog/vendors","operationId":null,"summary":"Каталог подрядчиков с фильтрами","tag":"catalog"},
@@ -202,6 +203,9 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"DELETE","openapi":"/vendor/calendar/external","url":"/vendor/calendar/external","operationId":null,"summary":"Убрать выбранный интервал внешнего заказа","tag":"vendor"},
   {"method":"GET","openapi":"/vendor/calendar/external","url":"/vendor/calendar/external","operationId":null,"summary":"Даты внешних заказов владельца","tag":"vendor"},
   {"method":"POST","openapi":"/vendor/calendar/external","url":"/vendor/calendar/external","operationId":null,"summary":"Добавить занятость от внешних заказов","tag":"vendor","servicePlanAccess":"vendor_month"},
+  {"method":"GET","openapi":"/vendor/calendar/feed","url":"/vendor/calendar/feed","operationId":null,"summary":"Получить состояние календарной подписки","tag":"vendor"},
+  {"method":"PUT","openapi":"/vendor/calendar/feed","url":"/vendor/calendar/feed","operationId":null,"summary":"Создать или заменить календарную подписку","tag":"vendor"},
+  {"method":"DELETE","openapi":"/vendor/calendar/feed/{revision}","url":"/vendor/calendar/feed/:revision","operationId":null,"summary":"Отозвать календарную подписку","tag":"vendor"},
   {"method":"PUT","openapi":"/vendor/calendar/import","url":"/vendor/calendar/import","operationId":null,"summary":"Заменить занятость из файла iCalendar","tag":"vendor","servicePlanAccess":"conditional"},
   {"method":"GET","openapi":"/vendor/companies/{vendorId}/staff","url":"/vendor/companies/:vendorId/staff","operationId":"listVendorStaff","summary":"Состав команды для владельца или своё членство для сотрудника","tag":"vendor"},
   {"method":"POST","openapi":"/vendor/companies/{vendorId}/staff","url":"/vendor/companies/:vendorId/staff","operationId":"inviteVendorStaff","summary":"Пригласить сотрудника с указанным аккаунтом","tag":"vendor"},

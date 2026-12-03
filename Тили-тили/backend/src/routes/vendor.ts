@@ -4,6 +4,7 @@ import { uuidv7 } from '../ids.js'
 import type { Queryable } from '../plugins/db.js'
 import { holdDatesOf } from '../catalog/holds.js'
 import { exportVendorCalendar } from '../catalog/calendar-export.js'
+import { issueVendorCalendarFeed, readVendorCalendarFeed, revokeVendorCalendarFeed, vendorCalendarFeedStatus } from '../catalog/calendar-feed.js'
 import { CalendarImportError, EXTERNAL_CALENDAR_FILE_LIMIT, EXTERNAL_CALENDAR_MAX_DAYS, readCalendarImport } from '../catalog/calendar-import.js'
 import { assertCalendarZone, externalBusyDates, freshCalendarConfirmationSql, writeExternalCalendar } from '../catalog/external-calendar.js'
 import { assertRealDate } from '../wedding/dates.js'
@@ -91,7 +92,7 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
     )
     // Своя анкета видна владельцу и до публикации — иначе мастер не покажет,
     // что уже заполнено.
-    const detail = await loadDetail(q, vendorId, rows[0]!)
+    const detail = await loadDetail(q, vendorId, rows[0]!, { owner: true })
     const { rows: state } = await q.query<{
       published_at: Date | null
       moderated_at: Date | null
@@ -612,6 +613,39 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
     return reply.type('text/calendar; charset=utf-8')
       .header('content-disposition', 'attachment; filename="availability.ics"')
       .header('cache-control', 'private, no-store').send(output)
+  })
+
+  app.get('/vendor/calendar/feed', { preHandler: app.requireConsent }, async request => {
+    const actor = { ...request.caller!, policyVersion: app.appConfig.policyVersion }
+    return db().tx(client => vendorCalendarFeedStatus(client, actor))
+  })
+
+  app.put('/vendor/calendar/feed', {
+    preHandler: app.requireConsent,
+    schema: { body: {
+      type: 'object', additionalProperties: false, required: ['expectedRevision'],
+      properties: { expectedRevision: { anyOf: [{ const: null }, { type: 'string', format: 'uuid' }] } },
+    } },
+  }, async request => {
+    const { expectedRevision } = request.body as { expectedRevision: string | null }
+    const actor = { ...request.caller!, policyVersion: app.appConfig.policyVersion }
+    return db().tx(client => issueVendorCalendarFeed(client, actor, expectedRevision))
+  })
+
+  app.delete('/vendor/calendar/feed/:revision', {
+    preHandler: app.requireConsent,
+    schema: { params: { type: 'object', required: ['revision'], properties: { revision: { type: 'string', format: 'uuid' } } } },
+  }, async (request, reply) => {
+    const { revision } = request.params as { revision: string }
+    const actor = { ...request.caller!, policyVersion: app.appConfig.policyVersion }
+    await db().tx(client => revokeVendorCalendarFeed(client, actor, revision))
+    return reply.code(204).send()
+  })
+
+  app.get('/calendar-feed/:token/availability.ics', async (request, reply) => {
+    const { token } = request.params as { token: string }
+    const output = await db().tx(client => readVendorCalendarFeed(client, token, app.appConfig.policyVersion))
+    return reply.type('text/calendar; charset=utf-8').send(output)
   })
 
   app.put(

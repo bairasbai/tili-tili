@@ -1,21 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 import { Download } from 'lucide-react'
 import { t } from '@/lib/i18n'
-import type { PdfPageSize } from '@/lib/localPdf'
+import type { PdfPageSize, PdfText } from '@/lib/localPdf'
 import type { PlaceCard } from '@/lib/placeCardsPdf'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
 type PdfDocument = { filename: string } & (
-  { title: string; body: string; pageSize?: PdfPageSize } | { cards: readonly PlaceCard[] }
+  { title: string; body: PdfText; pageSize?: PdfPageSize } | { cards: readonly PlaceCard[] }
 )
 
 /** Export the current displayed snapshot, fenced through every asynchronous step. */
-export function OwnedPdfButton({ weddingId, snapshot, disabled = false, label, createDocument, verifyAccess, canExport, className }: {
+export function OwnedPdfButton({ weddingId, snapshot, disabled = false, label, createDocument, verifyAccess, canExport, className, requireCurrentSelection = true }: {
   weddingId: string | null; snapshot: unknown; disabled?: boolean; label: string; createDocument: () => PdfDocument
-  verifyAccess: () => Promise<unknown>; canExport?: () => boolean; className?: string
+  verifyAccess: () => Promise<unknown>; canExport?: () => boolean; className?: string; requireCurrentSelection?: boolean
 }) {
   const sessionKey = useLegacySessionKey(weddingId ?? '')
-  const captureAccess = useLegacyActionScope(sessionKey, weddingId)
+  const captureAccess = useLegacyActionScope(sessionKey, requireCurrentSelection ? weddingId : null)
   const latest = useRef({ weddingId, snapshot, disabled, revision: 0 })
   if (latest.current.weddingId !== weddingId || latest.current.snapshot !== snapshot || latest.current.disabled !== disabled) {
     latest.current = { weddingId, snapshot, disabled, revision: latest.current.revision + 1 }

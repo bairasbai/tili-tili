@@ -1,17 +1,19 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Heart, Plus, Trash2, Wine, Users } from 'lucide-react'
 import { fmt, rub } from '@/lib/money'
 import { CATEGORY_TILE, DEFAULT_TILE } from '@/lib/categoryTiles'
 import { getCategories, getFavorites } from '@/lib/api/catalog'
 import { useApi, explainError } from '@/lib/api/useApi'
-import { ApiError } from '@/lib/api/client'
+import { ApiError, beginLocalSessionAction } from '@/lib/api/client'
 import { Tile, TopBar, VendorCard } from '@/components/chrome'
 import { AsyncState, ErrorState, ready } from '@/components/AsyncState'
 import { cn } from '@/lib/utils'
 import { t, getI18nLang } from '@/lib/i18n'
 import { useStore } from '@/lib/store'
 import { createNote, deleteNote, getNotes, readLegacyNotes, LEGACY_NOTES_KEY } from '@/lib/api/notes'
+import { VenueVisitComparison } from '@/components/VenueVisitComparison'
+import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
 
 /* Избранное — отложенные подрядчики (боль: «кандидаты теряются в переписках») */
 export function Favorites() {
@@ -64,58 +66,95 @@ export function Favorites() {
  * Без свадьбы заметок нет: они принадлежат ей, а не аккаунту.
  */
 export function Notes() {
-  const nav = useNavigate()
   const { weddingId } = useStore()
-  const q = useApi(() => (weddingId ? getNotes(weddingId) : Promise.resolve(null)), [weddingId])
+  const scope = useLegacySessionKey(weddingId ?? '')
+  return <WeddingNotes key={scope} scope={scope} weddingId={weddingId} />
+}
+
+const noteLimit = 2000
+let legacyTransferInProgress = false
+
+function WeddingNotes({ weddingId, scope }: { weddingId: string | null; scope: string }) {
+  const nav = useNavigate()
+  const capture = useLegacyActionScope(scope)
+  const q = useApi(() => (weddingId ? getNotes(weddingId, capture()) : Promise.resolve(null)), [weddingId, capture])
   const notes = q.data ?? []
   const [text, setText] = useState('')
+  const editor = useRef<HTMLTextAreaElement>(null)
   const [busy, setBusy] = useState<'add' | 'move' | string | null>(null)
+  const pending = useRef(false)
   const [err, setErr] = useState<string | null>(null)
   /* Заметки прежней версии читаются один раз, на монтировании: хранилище — не
      состояние экрана, и перечитывать его на каждом рендере незачем. */
   const [legacy, setLegacy] = useState<string[]>(() => readLegacyNotes())
 
-  const run = async (key: string, action: () => Promise<unknown>) => {
-    if (busy) return
+  const run = async (key: string, action: (origin: LegacyAction) => Promise<unknown>) => {
+    if (pending.current) return
+    const origin = capture()
+    if (!origin.isCurrent()) return
+    pending.current = true
     setBusy(key)
     setErr(null)
     try {
-      await action()
-      q.reload()
+      await action(origin)
+      if (origin.isCurrent()) q.reload()
     } catch (e) {
+      if (!origin.isCurrent()) return
       setErr(explainError(e))
       /* Заметки уже нет (партнёр удалил её раньше) — список перечитывается,
          иначе строка оставалась бы с крестиком, который отвечает 404 (ревью 015). */
       if (e instanceof ApiError && e.status === 404) q.reload()
     } finally {
-      setBusy(null)
+      pending.current = false
+      if (origin.isCurrent()) setBusy(null)
     }
   }
   const add = () => {
     const body = text.trim()
-    if (!body || !weddingId) return
-    void run('add', async () => { await createNote(weddingId, body); setText('') })
+    if (!body || !weddingId || [...body].length > noteLimit) return
+    void run('add', async origin => {
+      await createNote(weddingId, body, origin)
+      if (origin.isCurrent()) setText(current => current.trim() === body ? '' : current)
+    })
   }
-  const remove = (id: string) => { if (weddingId) void run(id, () => deleteNote(weddingId, id)) }
+  const appendComparison = (summary: string) => {
+    if (text.trim() === summary || text.trimEnd().endsWith('\n\n' + summary)) {
+      editor.current?.focus()
+      return true
+    }
+    const draft = [text.trim(), summary].filter(Boolean).join('\n\n')
+    if ([...draft].length > noteLimit) return false
+    setText(draft)
+    editor.current?.focus()
+    return true
+  }
+  const remove = (id: string) => { if (weddingId) void run(id, origin => deleteNote(weddingId, id, origin)) }
   /* Перенос: по запросу на заметку, старые первыми — так они лягут в том же
      порядке, что были. Хранилище очищается только после того, как все ушли:
      оборвалось на середине — оставшиеся ждут следующего нажатия, а те, что
      уже на сервере, из списка переноса убираются. */
   const move = () => {
     if (!weddingId) return
-    void run('move', async () => {
-      const rest = [...legacy]
+    if (legacyTransferInProgress) { setErr(t('Перенос заметок уже идёт.')); return }
+    void run('move', async origin => {
+      const transfer = beginLocalSessionAction()
+      legacyTransferInProgress = true
       try {
-        for (const item of [...legacy].reverse()) {
-          await createNote(weddingId, item)
+        const rest = readLegacyNotes()
+        if (origin.isCurrent()) setLegacy([...rest])
+        for (const item of [...rest].reverse()) {
+          await createNote(weddingId, item, transfer)
+          transfer.assertCurrent()
           rest.splice(rest.indexOf(item), 1)
+          try {
+            if (rest.length) localStorage.setItem(LEGACY_NOTES_KEY, JSON.stringify(rest.map(t => ({ text: t }))))
+            else localStorage.removeItem(LEGACY_NOTES_KEY)
+          } catch { /* приватный режим */ }
+          if (origin.isCurrent()) setLegacy([...rest])
         }
       } finally {
-        setLegacy(rest)
-        try {
-          if (rest.length) localStorage.setItem(LEGACY_NOTES_KEY, JSON.stringify(rest.map(t => ({ text: t }))))
-          else localStorage.removeItem(LEGACY_NOTES_KEY)
-        } catch { /* приватный режим */ }
+        transfer.close()
+        legacyTransferInProgress = false
       }
     })
   }
@@ -135,10 +174,15 @@ export function Notes() {
         ) : (
           <>
             <div className="card-s flex items-center gap-2.5 px-4 py-2">
-              <input value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()}
-                placeholder={t('Новая заметка…')} className="flex-1 bg-transparent outline-none text-[13.5px] py-2.5 placeholder:text-[var(--soft2)]" />
-              <button onClick={add} disabled={!!busy || !text.trim()} className="press w-9 h-9 rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0 disabled:opacity-50" aria-label={t('Добавить')}><Plus size={16} /></button>
+              <textarea ref={editor} rows={2} aria-label={t('Новая заметка…')} value={text} onChange={e => setText(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); add() } }}
+                placeholder={t('Новая заметка…')} className="min-w-0 flex-1 bg-transparent outline-none text-[13.5px] py-2.5 placeholder:text-[var(--soft2)]" />
+              <button onClick={add} disabled={!!busy || !text.trim() || [...text.trim()].length > noteLimit} className="press w-9 h-9 rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0 disabled:opacity-50" aria-label={t('Добавить')}><Plus size={16} /></button>
             </div>
+            {[...text.trim()].length > noteLimit && <p role="alert" className="mt-2 text-[12px] text-[var(--rose-ink)]">
+              {t('В заметке должно быть не больше 2000 символов.')}
+            </p>}
+            {ready(q) && q.data !== null && <VenueVisitComparison disabled={q.refreshing || !!busy} onDraft={appendComparison} />}
             {err && <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] mt-2 leading-relaxed">{err}</p>}
             {legacy.length > 0 && (
               <div className="card-s p-4 mt-3 fade-up">

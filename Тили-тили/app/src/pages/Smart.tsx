@@ -36,9 +36,12 @@ import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyAction
 import { listMyWeddings } from '@/lib/api/wedding'
 import { OfferSummary } from '@/components/OfferSummary'
 import { OfferAvailabilityObservation } from '@/components/OfferComparisonTerms'
+import { DayXKit } from '@/components/DayXKit'
 import { OFFER_COMPARISON_FIELDS } from '@/lib/offerComparisonTerms'
 import { readSeating } from '@/lib/useSeating'
 import { slotEventContext, type ProgramEventMaterial } from '@/lib/slotEventContext'
+import { DayXContactDownload } from '@/components/DayXContactDownload'
+import { dayXContacts, isDayXContactRole, isDayXTeamSlot } from '@/lib/dayXContacts'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
 
 const PLAN_B_SCENARIOS = new Map([
@@ -688,7 +691,7 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
   const next = offlineMode ? undefined : clock.next
 
   const liveTeam = useMemo(() => (crewRead.data?.snapshot ?? [])
-    .filter(s => s.deal && ['booked', 'paid_deposit', 'done'].includes(s.deal.state ?? ''))
+    .filter(isDayXTeamSlot)
     .map(s => ({ id: s.id ?? '', label: s.label ?? '', vendor: s.deal?.vendor?.name ?? s.deal?.externalName ?? undefined,
       vendorId: s.deal?.vendor?.id, phone: s.deal?.externalPhone ?? undefined })), [crewRead.data])
   const team = offlineMode ? offline?.team ?? [] : checkingAccess || accessDenied ? [] : liveTeam
@@ -875,10 +878,18 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
             ))}
           </div>
           {chatErrAt('crew')}
+          {!offlineMode && !checkingAccess && !cacheDenied && revalidated && weddingId && scope && isDayXContactRole(role)
+            && dayXContacts(crewRead.data?.snapshot ?? []).length > 0 &&
+            <DayXContactDownload weddingId={weddingId} actorId={scope.userId} role={role} />}
         </div>
 
         {!offlineMode && !checkingAccess && !cacheDenied && !accessDenied && weddingId && pb.data?.canActivate === true &&
           <DayXCoordination weddingId={weddingId} />}
+
+        {weddingId && scope && (offline || (!offlineMode && !cacheDenied && !accessDenied
+          && (role === 'couple' || role === 'helper' || role === 'coordinator'))) &&
+          <DayXKit weddingId={weddingId} userId={scope.userId} online={!offlineMode}
+            checking={!offlineMode && (!revalidated || checkingAccess)} />}
 
         <div className="rounded-[26px] p-5 mt-4 bg-[var(--card)]">
           <div className="flex items-center gap-3 flex-wrap">

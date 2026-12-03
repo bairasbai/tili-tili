@@ -73,6 +73,7 @@ const GUEST_COLUMNS = `
     order by b.bus_id limit 1) as bus_id,
   (select h.hotel_id from hotel_bookings h where h.party_id = g.party_id limit 1) as hotel_id,
   (select c.code from guest_invite_codes c where c.party_id = g.party_id and c.used_at is null
+    and c.expires_at > statement_timestamp()
     order by c.issued_at desc limit 1) as invite_code,
   (select true from guest_invite_codes c where c.party_id = g.party_id and c.used_at is not null limit 1) as invite_used`
 
