@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.143.0).
- * Операций: 408. Путей: 326. */
+ * Операций: 409. Путей: 327. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -263,6 +263,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"DELETE","openapi":"/weddings/{weddingId}/album/{photoId}","url":"/weddings/:weddingId/album/:photoId","operationId":null,"summary":"Удалить кадр из альбома свадьбы","tag":"album"},
   {"method":"PATCH","openapi":"/weddings/{weddingId}/album/{photoId}","url":"/weddings/:weddingId/album/:photoId","operationId":null,"summary":"Одобрить или скрыть кадр","tag":"album","servicePlanAccess":"conditional"},
   {"method":"GET","openapi":"/weddings/{weddingId}/album/{photoId}/content","url":"/weddings/:weddingId/album/:photoId/content","operationId":null,"summary":"Получить проверенный кадр для команды свадьбы","tag":"album"},
+  {"method":"GET","openapi":"/weddings/{weddingId}/album/card","url":"/weddings/:weddingId/album/card","operationId":null,"summary":"Получить метку для печатной карточки альбома","tag":"album"},
   {"method":"PUT","openapi":"/weddings/{weddingId}/anti-gifts","url":"/weddings/:weddingId/anti-gifts","operationId":null,"summary":"Список «просим не дарить»","tag":"wishlist","servicePlanAccess":"wedding"},
   {"method":"GET","openapi":"/weddings/{weddingId}/attention","url":"/weddings/:weddingId/attention","operationId":null,"summary":"Режим внимания и действующий координатор","tag":"weddings"},
   {"method":"PATCH","openapi":"/weddings/{weddingId}/attention","url":"/weddings/:weddingId/attention","operationId":null,"summary":"Изменить режим внимания; только пара","tag":"weddings"},

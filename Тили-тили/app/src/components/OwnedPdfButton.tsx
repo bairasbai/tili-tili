@@ -3,10 +3,11 @@ import { Download } from 'lucide-react'
 import { t } from '@/lib/i18n'
 import type { PdfPageSize, PdfText } from '@/lib/localPdf'
 import type { PlaceCard } from '@/lib/placeCardsPdf'
+import type { AlbumCardPdf } from '@/lib/albumCardPdf'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
 type PdfDocument = { filename: string } & (
-  { title: string; body: PdfText; pageSize?: PdfPageSize } | { cards: readonly PlaceCard[] }
+  { title: string; body: PdfText; pageSize?: PdfPageSize } | { cards: readonly PlaceCard[] } | AlbumCardPdf
 )
 
 type TextDocument = { filename: string; text: string }
@@ -48,6 +49,7 @@ export function OwnedPdfButton({ weddingId, snapshot, disabled = false, label, c
       if (!isCurrent()) return
       if ('text' in document) await pdf.downloadPlainText({ ...document, isCurrent, beforeDownload: verifyAccess })
       else if ('cards' in document) await pdf.downloadPlaceCardsPdf({ ...document, isCurrent, beforeDownload: verifyAccess })
+      else if ('qrValue' in document) await pdf.downloadAlbumCardPdf({ ...document, isCurrent, beforeDownload: verifyAccess })
       else await pdf.downloadTextPdf({ ...document, isCurrent, beforeDownload: verifyAccess })
     } catch {
       if (isCurrent()) setError(true)

@@ -2,6 +2,7 @@ import type { Template } from '@pdfme/common';
 import { appRoot } from './i18n';
 import type { PlaceCard } from './placeCardsPdf';
 import type { FloorNode } from './seatingFloor';
+import type { AlbumCardPdf } from './albumCardPdf';
 
 export type PdfPageSize = 'A4' | 'A3';
 export type PdfText = string | readonly string[];
@@ -83,6 +84,13 @@ export function downloadPlaceCardsPdf(options: PdfDownload & { cards: readonly P
     const { createPlaceCardsPdf } = await import('./placeCardsPdf');
     if (!options.isCurrent()) return null;
     return createPlaceCardsPdf(options.cards, font);
+  });
+}
+
+export function downloadAlbumCardPdf(options: PdfDownload & AlbumCardPdf): Promise<boolean> {
+  return downloadPdf(options, async font => {
+    const { createAlbumCardPdf } = await import('./albumCardPdf');
+    return options.isCurrent() ? createAlbumCardPdf(options, font) : null;
   });
 }
 
