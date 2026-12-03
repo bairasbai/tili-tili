@@ -15324,7 +15324,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Список одобренных кадров по приглашению */
+        /**
+         * Список одобренных кадров по приглашению
+         * @description Если метка карточки относится к другой свадьбе, сервер возвращает 404 `album_card_mismatch`.
+         */
         get: {
             parameters: {
                 query?: {

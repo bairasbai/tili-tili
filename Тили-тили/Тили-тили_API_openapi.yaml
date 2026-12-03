@@ -11507,6 +11507,8 @@ paths:
     get:
       tags: [album]
       summary: Список одобренных кадров по приглашению
+      description: |
+        Если метка карточки относится к другой свадьбе, сервер возвращает 404 `album_card_mismatch`.
       security: []
       parameters:
         - $ref: '#/components/parameters/GuestToken'
