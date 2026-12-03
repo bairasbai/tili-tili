@@ -253,10 +253,19 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
 
   /* ── вход и сессии ────────────────────────────────────────────────── */
 
-  it('D1-01: выгнанное устройство со своим же текущим refresh получает 401, остальные сессии живы', async () => {
+  it.each(['текущий', 'предыдущий внутри окна', 'предыдущий после окна'])('D1-01: завершённое устройство предъявляет %s refresh, остальные сессии живы', async (tokenKind) => {
     const phone = nextPhone()
     const kicked = await signIn(phone, 'Старый телефон')
     await consent(kicked.accessToken)
+    if (tokenKind !== 'текущий') {
+      const rotated = await app.inject({ method: 'POST', url: '/auth/refresh', payload: { refreshToken: kicked.refreshToken } })
+      expect(rotated.statusCode).toBe(200)
+    }
+    if (tokenKind === 'предыдущий после окна') {
+      await app.db!.query("update sessions set rotated_at = now() - interval '1 minute' where user_id = $1", [
+        kicked.user.id,
+      ])
+    }
     await pretendMinutePassed(phone)
     const keeper = await signIn(phone, 'Новый телефон')
 
@@ -265,7 +274,7 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
       (await app.inject({ method: 'DELETE', url: '/users/me/sessions', headers: auth(keeper.accessToken) })).statusCode,
     ).toBe(204)
 
-    // Старое устройство штатно идёт обновлять пару своим текущим refresh.
+    // Старое устройство пытается обновить пару после завершения своей сессии.
     const res = await app.inject({ method: 'POST', url: '/auth/refresh', payload: { refreshToken: kicked.refreshToken } })
     expect(res.statusCode).toBe(401)
     expect(res.json().error.code).toBe('unauthorized')
@@ -273,6 +282,8 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
     /* До фикса это считалось кражей и гасило ВСЕ сессии — включая ту,
      * с которой человек только что «выгнал постороннего». */
     expect((await app.inject({ method: 'GET', url: '/users/me', headers: auth(keeper.accessToken) })).statusCode).toBe(200)
+    const kept = await app.inject({ method: 'POST', url: '/auth/refresh', payload: { refreshToken: keeper.refreshToken } })
+    expect(kept.statusCode).toBe(200)
     const { rows } = await app.db!.query("select 1 from audit_log where actor_id = $1 and action = 'auth.refresh_reuse'", [
       kicked.user.id,
     ])
