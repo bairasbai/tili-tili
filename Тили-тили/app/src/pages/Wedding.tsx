@@ -14,6 +14,7 @@ import { getAlbum, removeAlbumPhoto, setAlbumApproved, setPhotoApproved } from '
 import { getTeamAlbumImage } from '@/lib/api/album'
 import { AlbumPhotoImage } from '@/components/AlbumPhotoImage'
 import { ContractAttachments } from '@/components/ContractAttachments'
+import { VenueCostAudit } from '@/components/VenueCostAudit'
 import { addBudgetItem, addGuest, addGuestMember, addTask as addTaskApi, autogenTimeline, deleteBudgetItem, deleteGuest, deleteTask, importGuests, patchGuest, patchTask, putTimeline, remindGuests, renameTask, resetBudgetCategoryLimit, setBudgetCategoryLimit, setBudgetItemDealLink, setBudgetReserve, setTaskApplicability, setTaskDone, toTimelineDraft, type GuestImportRow, type TimelineDraft } from '@/lib/api/weddingWrite'
 import { guestNameKey, normalizeRuPhone, parseGuestList } from '@/lib/guestsImport'
 import { listMyWeddings, setBudgetTotal } from '@/lib/api/wedding'
@@ -2440,12 +2441,19 @@ const CONTRACT_TITLE: Record<string, string> = {
 }
 
 export function Documents() {
-  const nav = useNavigate()
   const { weddingId } = useStore()
+  const scope = useLegacySessionKey(weddingId ?? '')
+  return <DocumentsContent key={scope} weddingId={weddingId} />
+}
+
+function DocumentsContent({ weddingId }: { weddingId: ReturnType<typeof useStore>['weddingId'] }) {
+  const nav = useNavigate()
   const [params] = useSearchParams()
   const documentId = params.get('document')
   // Даты согласований загружаются при раскрытии редакции.
   const q = useApi(() => weddingId ? getDocuments(weddingId) : noWedding(), [weddingId])
+  const online = useLiveAccess(q.reload)
+  const auditAccessRevoked = q.failure && [401, 403, 404, 410].includes(q.failure.status)
   const documents = q.data ?? []
   const selected = documentId ? documents.find(document => document.id === documentId) : undefined
   const ordered = selected ? [selected, ...documents.filter(document => document !== selected)] : documents
@@ -2483,6 +2491,8 @@ export function Documents() {
           </button>
         ))}
       </div>
+
+      {weddingId && !auditAccessRevoked && <VenueCostAudit checking={!online || !ready(q) || !q.data || q.refreshing} />}
 
       {/* Здесь стоял второй, выдуманный список «Подписанные»: «Договор с
           фотографом · подписан обеими сторонами · PDF» и «Аренда усадьбы
