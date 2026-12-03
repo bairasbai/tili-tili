@@ -8,6 +8,7 @@ import { explainError, noWedding, useApi } from '@/lib/api/useApi'
 import { AsyncState, num, ready } from '@/components/AsyncState'
 import { GuestThanks } from '@/components/GuestThanks'
 import { AccountDataExport } from '@/components/AccountDataExport'
+import { MorningPreparation } from '@/components/MorningPreparation'
 import { getGuests, getPlanB, getSlots, getTimelineSnapshot, getWedding, getWeddingCompletion, getWeddingEvents, getWeddingEventsSnapshot } from '@/lib/api/weddingData'
 import { instant, programTime, programZone, timelineNow } from '@/lib/timelineClock'
 import { getAlbum } from '@/lib/api/gifts'
@@ -17,6 +18,7 @@ import { TimelineShiftControl } from '@/components/TimelineShift'
 import { PlanBScenarioEditor } from '@/components/PlanBScenarioEditor'
 import { PlanBPreviewDetails, PlanBPushStatus } from '@/components/PlanBPreviewDetails'
 import { DayXCoordination } from '@/components/DayXCoordination'
+import { HostNotes } from '@/components/HostNotes'
 import { GoldenHourCalculator } from '@/components/GoldenHourCalculator'
 import { recallDay, rememberDay } from '@/lib/offlineDay'
 import { AUTH_CHANGED_EVENT, forgetOfflineDay, offlineGeneration, offlineScope, subscribeOfflineChanges, type OfflineScope } from '@/lib/offlineAccess'
@@ -572,6 +574,9 @@ async function readDaySnapshot<T>(fetcher: () => Promise<T>): Promise<{ snapshot
 
 function DayXContent({ scope }: { scope: OfflineScope | null }) {
   const nav = useNavigate()
+  const dayTitle = useRef<HTMLElement>(null)
+  const hostNotesFocused = useRef(false)
+  const [hostNotesRevision, setHostNotesRevision] = useState(0)
   const { weddingId } = useStore()
   /* Отказ открыть чат — под той кнопкой, которую нажали: экран длинный, и
      строка у верхней карточки для нижней кнопки не видна (RF-04). */
@@ -605,7 +610,17 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
   const unavailable = states.some(state => state.failure?.isDown)
   const offlineMode = !online || connectionLost || unavailable
   const role = w.data?.members?.find(member => member.user?.id === scope?.userId)?.role
+  const morningRole = role === 'couple' || role === 'coordinator' || role === 'helper'
+  const morningAccessRevoked = [w, q].some(({ failure }) => failure && [401, 403, 404, 410].includes(failure.status))
   const canPrepareSeating = ready(w) && !w.refreshing && !!role && role !== 'vendor'
+  const hostNotesAccessRevoked = [w, q].some(({ failure }) => failure && [401, 403, 404, 410].includes(failure.status))
+  const showHostNotes = !hostNotesAccessRevoked && (!w.data || role === 'couple')
+  useLayoutEffect(() => {
+    if (!showHostNotes && hostNotesFocused.current) {
+      hostNotesFocused.current = false
+      dayTitle.current?.focus()
+    }
+  }, [showHostNotes])
   useEffect(() => {
     if (!weddingId || !scope || !online || !canPrepareSeating) return
     // Optional offline preparation; refusals clean the copy in the shared API client.
@@ -764,7 +779,7 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
       <div className="px-5 pt-7 flex items-center justify-between">
         <button onClick={() => goBack(x => nav(x), (to, o) => nav(to, o))} className="press w-10 h-10 rounded-full flex items-center justify-center bg-[var(--card)]" aria-label={t('Назад')}><ChevronLeft size={18} /></button>
         <div className="text-center">
-          <b className="font-serif-d text-[19px]">{offline?.weddingDate ? formatWeddingDate(offline.weddingDate) : !offlineMode && !checkingAccess && !accessDenied && w.data?.date ? formatWeddingDate(w.data.date) : t('День X')}</b>
+          <b ref={dayTitle} tabIndex={-1} className="font-serif-d text-[19px]">{offline?.weddingDate ? formatWeddingDate(offline.weddingDate) : !offlineMode && !checkingAccess && !accessDenied && w.data?.date ? formatWeddingDate(w.data.date) : t('День X')}</b>
           <p className="text-[9.5px] tracking-[.2em] font-bold text-[var(--dark-gold)]">{t('РЕЖИМ ДНЯ СВАДЬБЫ')}</p>
         </div>
         <div className="w-10" />
@@ -915,6 +930,19 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
           )}
         </div>
 
+        <div onFocusCapture={() => { hostNotesFocused.current = true }} onBlurCapture={e => {
+          if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) hostNotesFocused.current = false
+        }}>
+          {weddingId && scope && showHostNotes &&
+            <HostNotes key={hostNotesRevision} weddingId={weddingId} userId={scope.userId} checking={checkingAccess || offlineMode || cacheDenied || !w.data || !q.data}
+              onAccessRevoked={() => {
+                if (hostNotesFocused.current) dayTitle.current?.focus()
+                setHostNotesRevision(revision => revision + 1)
+                setCheckingAccess(true)
+                reloadWedding(); reloadTimeline()
+              }} />}
+        </div>
+
         {/* SOS-координатора в контракте нет: отдельного пути «позвать
             координатора» не существует, а телефон +7 000 000-00-00 был
             выдуман. Пишем в командный чат — там координатор и сидит. */}
@@ -922,6 +950,8 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
           <Zap size={16} /> {chatBusy === 'chat:team' ? t('Открываем чат…') : t('Написать всей команде')}
         </button>
         {chatErrAt('team')}
+        {weddingId && scope && !morningAccessRevoked && (!w.data || morningRole) &&
+          <MorningPreparation weddingId={weddingId} checking={checkingAccess || offlineMode || cacheDenied || !w.data || !q.data} />}
       </div>
     </div>
   )

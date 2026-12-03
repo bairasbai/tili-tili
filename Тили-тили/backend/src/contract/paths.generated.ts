@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.142.0).
- * Операций: 401. Путей: 321. */
+ * Операций: 402. Путей: 322. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -343,6 +343,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/weddings/{weddingId}/menu-poll","url":"/weddings/:weddingId/menu-poll","operationId":null,"summary":"Опрос гостей по горячему","tag":"catering"},
   {"method":"PUT","openapi":"/weddings/{weddingId}/menu-poll","url":"/weddings/:weddingId/menu-poll","operationId":null,"summary":"Изменить опрос","tag":"catering","servicePlanAccess":"wedding"},
   {"method":"POST","openapi":"/weddings/{weddingId}/menu-poll/remind","url":"/weddings/:weddingId/menu-poll/remind","operationId":null,"summary":"Напомнить не выбравшим блюдо","tag":"catering","servicePlanAccess":"wedding"},
+  {"method":"DELETE","openapi":"/weddings/{weddingId}/my-membership","url":"/weddings/:weddingId/my-membership","operationId":null,"summary":"Выйти из своей роли помощника или координатора","tag":"weddings"},
   {"method":"GET","openapi":"/weddings/{weddingId}/notes","url":"/weddings/:weddingId/notes","operationId":null,"summary":"Заметки и идеи свадьбы","tag":"wedding"},
   {"method":"POST","openapi":"/weddings/{weddingId}/notes","url":"/weddings/:weddingId/notes","operationId":null,"summary":"Добавить заметку","tag":"wedding","servicePlanAccess":"wedding"},
   {"method":"DELETE","openapi":"/weddings/{weddingId}/notes/{noteId}","url":"/weddings/:weddingId/notes/:noteId","operationId":null,"summary":"Удалить заметку","tag":"wedding","servicePlanAccess":"wedding"},

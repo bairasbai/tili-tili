@@ -1051,6 +1051,29 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Member'
+  /weddings/{weddingId}/my-membership:
+    delete:
+      tags:
+        - weddings
+      summary: Выйти из своей роли помощника или координатора
+      description: Удаляет участие владельца сессии только в указанной свадьбе. Состав пары и другие свадьбы остаются доступны по прежним правам.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+      responses:
+        '204':
+          description: Участие завершено
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Состав команды изменился, требуется повторное чтение
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /weddings/{weddingId}/members/{userId}:
     patch:
       tags:
