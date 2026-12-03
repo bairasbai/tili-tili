@@ -1,3 +1,4 @@
+import { CURRENT_PUBLIC_TABLE_COUNT } from './helpers/currentPublicTableFrame.js'
 import { randomInt, randomUUID } from 'node:crypto'
 import { Agent } from 'node:https'
 import pg from 'pg'
@@ -178,14 +179,14 @@ async function prepareDeliveryDatabase(): Promise<string> {
       await check.connect(); isolation.own = await deliveryIdentity(deliveryQuery(check))
       assert.deepEqual([isolation.own.name,isolation.own.oid,isolation.own.sysid,isolation.own.data], [name,oid,isolation.parent.sysid,isolation.parent.data])
       expect((await check.query<{ name: string }>('select name from pgmigrations order by id')).rows.map(r => r.name)).toEqual(migrationNames)
-      expect((await check.query("select count(*)::int n from pg_tables where schemaname='public'")).rows).toEqual([{ n: 160 }])
+      expect((await check.query("select count(*)::int n from pg_tables where schemaname='public'")).rows).toEqual([{ n: CURRENT_PUBLIC_TABLE_COUNT }])
       expect((await check.query("select tablename from pg_tables where schemaname='public' and tablename in ('contract_agreements','invitation_designs','tilly_actions') order by tablename")).rows)
         .toEqual([{tablename:'contract_agreements'},{tablename:'invitation_designs'},{tablename:'tilly_actions'}])
       expect((await check.query('select (select count(*)::int from notifications) notices,(select count(*)::int from push_subscriptions) subscriptions,(select count(*)::int from notification_push_deliveries) deliveries')).rows).toEqual([{ notices: 0,subscriptions: 0,deliveries: 0 }])
     } finally { await closeSetupClient(check) }
     for (const pin of sourcePins) assert.equal(createHash('sha256').update(readFileSync(pin.file)).digest('hex').toUpperCase(), pin.sha256)
     remaining(); assert(!setupExpired)
-    deliveryArtifact('isolated-ready.json', { run, own: isolation.own, migrationCount: migrationNames.length, tables: 160, initialQueueEmpty: true, sourcePins, at: new Date().toISOString(), production: false })
+    deliveryArtifact('isolated-ready.json', { run, own: isolation.own, migrationCount: migrationNames.length, tables: CURRENT_PUBLIC_TABLE_COUNT, initialQueueEmpty: true, sourcePins, at: new Date().toISOString(), production: false })
   } catch (error) { primary = { error } }
   try { await closeSetupClient(parent) } catch (error) { primary = { error: primary ? new AggregateError([primary.error,error], 'Delivery creator and parent close failed') : error } }
   clearTimeout(watchdog)

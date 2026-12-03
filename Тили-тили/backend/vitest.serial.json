@@ -91,5 +91,5 @@
   "test/additionalEventSnapshotValidation.test.ts",
   "test/audit22Privacy.test.ts",
   "test/mediaManagedApi.test.ts",
-  "test/weddingMicrosite.test.ts"
+  "test/guestTelegram.test.ts"
 ]

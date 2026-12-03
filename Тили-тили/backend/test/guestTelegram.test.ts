@@ -209,21 +209,23 @@ describe.skipIf(!databaseUrl)('Telegram guest consent and durable delivery on Po
     expect(send.mock.calls[0]).toEqual(['123045', 'Изменилась точка сбора трансфера. Проверьте её в своём приглашении Тили-тили.'])
 
     await changePickup('PRIVATE PICKUP B', 'PRIVATE PICKUP C')
-    let beforeCommit!: () => void
+    let beforeCommit!: (pid: number) => void
     let release!: () => void
-    const removed = new Promise<void>(resolve => { beforeCommit = resolve })
+    const removed = new Promise<number>(resolve => { beforeCommit = resolve })
     const held = new Promise<void>(resolve => { release = resolve })
     const removal = db.tx(async client => {
+      const { rows } = await client.query<{ pid: number }>('select pg_backend_pid() pid')
       await client.query('delete from bus_bookings where bus_id=$1 and guest_id=$2', [bus, w.guests[0]])
-      beforeCommit()
+      beforeCommit(rows[0]!.pid)
       await held
     })
-    await removed
+    const removalPid = await removed
     const delivery = sendDueTelegramGuestNotices(db, send)
     try {
       await vi.waitFor(async () => {
         const blocked = await db.query(`select 1 from pg_stat_activity where datname=current_database()
-          and wait_event_type='Lock' and query like 'select 1 from shuttle_pickup_notices n%for share of b'`)
+          and wait_event_type='Lock' and query like 'select 1 from shuttle_pickup_notices n%for share of b'
+          and $1::int = any(pg_blocking_pids(pid))`, [removalPid])
         expect(blocked.rowCount).toBeGreaterThan(0)
       })
       expect(send).toHaveBeenCalledTimes(1)

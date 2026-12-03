@@ -27,12 +27,16 @@ import {
   type WeddingPlanner,
 } from '../wedding/templates.js'
 
-async function lockCalendarMemberMutation(client: Queryable, weddingId: string, targetUserId: string, actor: OrderActor) {
+const departingRoles = ['helper', 'coordinator'] as const
+
+async function lockCalendarMemberMutation(client: Queryable, weddingId: string, targetUserId: string, actor: OrderActor,
+  { allowedRoles = ['couple'], allowCancelled = false }: { allowedRoles?: readonly Role[]; allowCancelled?: boolean } = {}) {
   const scope = await prepareLegacyCalendarScope(client, { weddingIds: [weddingId], extraAccountIds: [targetUserId], actor })
   await lockOrderPrincipal(client, actor)
   const current = await client.query(`select m.user_id from wedding_members m join weddings w on w.id=m.wedding_id
-    where m.wedding_id=$1 and m.user_id=$2 and m.role='couple' and w.archived_at is null and w.cancelled_at is null`,
-  [weddingId, actor.userId])
+    where m.wedding_id=$1 and m.user_id=$2 and m.role::text=any($3::text[])
+      and w.archived_at is null and ($4::boolean or w.cancelled_at is null)`,
+  [weddingId, actor.userId, allowedRoles, allowCancelled])
   if (!current.rowCount) throw conflict('calendar_scope_changed', 'Состав команды изменился — обновите участников и повторите действие')
   return scope
 }
@@ -553,6 +557,23 @@ export async function weddingRoutes(app: FastifyInstance): Promise<void> {
       role: m.role,
       joinedAt: m.joined_at.toISOString(),
     }))
+  })
+
+  app.delete('/weddings/:weddingId/my-membership', async (request, reply) => {
+    requireRole(request, ...departingRoles)
+    const { weddingId } = request.member!
+    const actor = { ...request.caller!, policyVersion: app.appConfig.policyVersion }
+    await db().tx(async client => {
+      const scope = await lockCalendarMemberMutation(client, weddingId, actor.userId, actor, { allowedRoles: departingRoles, allowCancelled: true })
+      await client.query('select id from weddings where id=$1 for update', [weddingId])
+      await setTimelineActor(client, actor.userId)
+      const left = await client.query(`delete from wedding_members
+        where wedding_id=$1 and user_id=$2 and role::text=any($3::text[])`, [weddingId, actor.userId, departingRoles])
+      if (!left.rowCount) throw conflict('calendar_scope_changed', 'Состав команды изменился — обновите участников и повторите действие')
+      await scope.assertCurrent()
+      await assertSeatingToken(request)
+    })
+    return reply.code(204).send()
   })
 
   app.patch(

@@ -276,14 +276,20 @@ describe.skipIf(!live)('прод: ответы не беднее контрак�
     })
     expect(card.statusCode).toBe(200)
     expect(missing(card.json() as Record<string, unknown>, 'VendorDetail')).toEqual([])
+    for (const field of ['artistGenre', 'artistSetDuration', 'artistRider']) {
+      expect(card.json()).not.toHaveProperty(field)
+    }
 
     const list = await app.inject({
       method: 'GET',
-      url: '/catalog/vendors?limit=1',
+      url: '/catalog/vendors?' + new URLSearchParams({ categoryId: 'photo', q: `Анкета ${RUN}` }),
       headers: auth(reader.token),
     })
+    expect(list.statusCode).toBe(200)
     const items = list.json().items as Record<string, unknown>[]
-    expect(missing(items[0]!, 'Vendor')).toEqual([])
+    const listed = items.find(item => item.id === profile.json().id)
+    expect(listed).toBeDefined()
+    expect(missing(listed!, 'Vendor')).toEqual(['artistGenre'])
   })
 
   it('уведомление отдаёт все поля схемы Notification', async () => {

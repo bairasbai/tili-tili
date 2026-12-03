@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.143.0).
- * Операций: 409. Путей: 327. */
+ * Операций: 410. Путей: 328. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -349,6 +349,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"DELETE","openapi":"/weddings/{weddingId}/microsite","url":"/weddings/:weddingId/microsite","operationId":null,"summary":"Отозвать сайт свадьбы и очистить опубликованные поля","tag":"weddings"},
   {"method":"GET","openapi":"/weddings/{weddingId}/microsite","url":"/weddings/:weddingId/microsite","operationId":null,"summary":"Текущая публикация сайта свадьбы","tag":"weddings"},
   {"method":"PUT","openapi":"/weddings/{weddingId}/microsite","url":"/weddings/:weddingId/microsite","operationId":null,"summary":"Подтвердить и опубликовать сайт свадьбы","tag":"weddings"},
+  {"method":"DELETE","openapi":"/weddings/{weddingId}/my-membership","url":"/weddings/:weddingId/my-membership","operationId":null,"summary":"Выйти из своей роли помощника или координатора","tag":"weddings"},
   {"method":"GET","openapi":"/weddings/{weddingId}/notes","url":"/weddings/:weddingId/notes","operationId":null,"summary":"Заметки и идеи свадьбы","tag":"wedding"},
   {"method":"POST","openapi":"/weddings/{weddingId}/notes","url":"/weddings/:weddingId/notes","operationId":null,"summary":"Добавить заметку","tag":"wedding","servicePlanAccess":"wedding"},
   {"method":"DELETE","openapi":"/weddings/{weddingId}/notes/{noteId}","url":"/weddings/:weddingId/notes/:noteId","operationId":null,"summary":"Удалить заметку","tag":"wedding","servicePlanAccess":"wedding"},
