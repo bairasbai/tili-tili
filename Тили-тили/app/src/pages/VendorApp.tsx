@@ -6,6 +6,7 @@ import { AsyncState, CabinetDenied, num, ready } from '@/components/AsyncState'
 import { CityPicker } from '@/components/CityPicker'
 import { VendorResources } from '@/components/VendorResources'
 import { VendorCalendarFeed } from '@/components/VendorCalendarFeed'
+import { VendorProfileShare } from '@/components/VendorProfileShare'
 import { PortfolioPhotos } from '@/components/PortfolioPhotos'
 import { ApiError, beginLocalSessionAction, onSessionChanged } from '@/lib/api/client'
 import { explainError, useApi } from '@/lib/api/useApi'
@@ -33,6 +34,7 @@ import {
 import { getCategories } from '@/lib/api/catalog'
 import { getChats } from '@/lib/api/chats'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
+import { useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { cn, currentMonth, plural } from '@/lib/utils'
 import { getI18nLang, t } from '@/lib/i18n'
 import { fmt, parseWholeRubles, rub } from '@/lib/money'
@@ -51,6 +53,11 @@ import { formatWeddingDate, monthGrid, monthTitle, shortWeddingDate } from '@/li
  * подсказка «что ещё заполнить».
  */
 export function VendorDashboard() {
+  const scope = useLegacySessionKey('vendor-dashboard')
+  return <VendorDashboardContent key={scope} />
+}
+
+function VendorDashboardContent() {
   const nav = useNavigate()
   const [month, setMonth] = useState(currentMonth)
   const online = useProgramOnline()
@@ -141,6 +148,8 @@ export function VendorDashboard() {
               : <span className="text-[var(--honey-deep)] font-semibold">{t('Анкета не опубликована — пары её не видят')}</span>}
           </p>
         </div>
+
+        {p.id && <VendorProfileShare vendorId={p.id} published={p.published === true} blocked={p.blocked === true} online={online} />}
 
         {/* Плитки — по своим запросам: анкета пришла, а заявки или календарь
             могли и не прийти. «0 новых заявок» при их отказе — не факт. */}
