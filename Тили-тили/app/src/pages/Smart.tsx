@@ -8,6 +8,7 @@ import { explainError, noWedding, useApi } from '@/lib/api/useApi'
 import { AsyncState, num, ready } from '@/components/AsyncState'
 import { GuestThanks } from '@/components/GuestThanks'
 import { HoneymoonPlanner } from '@/components/HoneymoonPlanner'
+import { TimeCapsule } from '@/components/TimeCapsule'
 import { AccountDataExport } from '@/components/AccountDataExport'
 import { getGuests, getPlanB, getSlots, getTimelineSnapshot, getWedding, getWeddingCompletion, getWeddingEvents, getWeddingEventsSnapshot } from '@/lib/api/weddingData'
 import { instant, programTime, programZone, timelineNow } from '@/lib/timelineClock'
@@ -1018,14 +1019,17 @@ function AfterPage({ weddingId }: { weddingId: string | null }) {
           {(phase.state === 'waiting' || phase.state === 'schedule_incomplete') && (
             <Link className="press card-s block mt-3 p-4 text-sm font-semibold" to="/wedding/events">{t('Открыть мероприятия')}</Link>
           )}
-          {phase.state === 'ready' && weddingId && <AfterReady weddingId={weddingId} canManage={phase.canManage} checkingAccess={checkingAccess} />}
+          {phase.state === 'ready' && weddingId && <AfterReady weddingId={weddingId} canManage={phase.canManage} checkingAccess={checkingAccess}
+            lastEventDate={phase.lastEventDate} timeZone={phase.timeZone} onAccessChanged={checkAccess} />}
         </div>
       )}
     </div>
   )
 }
 
-function AfterReady({ weddingId, canManage, checkingAccess }: { weddingId: string; canManage: boolean; checkingAccess: boolean }) {
+function AfterReady({ weddingId, canManage, checkingAccess, lastEventDate, timeZone, onAccessChanged }: {
+  weddingId: string; canManage: boolean; checkingAccess: boolean; lastEventDate: string | null; timeZone: string | null; onAccessChanged: () => void
+}) {
   const guests = useApi(() => getGuests(weddingId), [weddingId])
   const album = useApi(() => getAlbum(weddingId), [weddingId])
   const reviews = useApi(() => canManage ? getGuestReviews(weddingId) : Promise.resolve(null), [weddingId, canManage])
@@ -1068,6 +1072,7 @@ function AfterReady({ weddingId, canManage, checkingAccess }: { weddingId: strin
           <Link className="press card-s p-4 font-semibold" to="/support">{t('Поддержка')}</Link>
         </div>
         {canManage && <GuestThanks weddingId={weddingId} />}
+        {canManage && <TimeCapsule weddingId={weddingId} day={lastEventDate} zone={timeZone} checking={checkingAccess} onAccessChanged={onAccessChanged} />}
         {canManage && <HoneymoonPlanner weddingId={weddingId} checking={checkingAccess} />}
         {canManage && (
           <div className="mt-4">
