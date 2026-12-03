@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 354. */
+ * Схем: 356. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -16213,6 +16213,114 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "WeddingMicrositeState": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "revision",
+              "publication"
+          ],
+          "properties": {
+              "revision": {
+                  "type": "string"
+              },
+              "publication": {
+                  "type": [
+                      "object",
+                      "null"
+                  ],
+                  "additionalProperties": false,
+                  "required": [
+                      "url",
+                      "title",
+                      "date",
+                      "city",
+                      "story"
+                  ],
+                  "properties": {
+                      "url": {
+                          "type": "string",
+                          "format": "uri"
+                      },
+                      "title": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                      },
+                      "date": {
+                          "type": [
+                              "string",
+                              "null"
+                          ],
+                          "format": "date"
+                      },
+                      "city": {
+                          "type": [
+                              "string",
+                              "null"
+                          ],
+                          "minLength": 1,
+                          "maxLength": 100
+                      },
+                      "story": {
+                          "type": [
+                              "string",
+                              "null"
+                          ],
+                          "minLength": 1,
+                          "maxLength": 1200
+                      }
+                  }
+              }
+          }
+      },
+      "WeddingMicrositeWrite": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "title",
+              "date",
+              "city",
+              "story",
+              "confirmPublic"
+          ],
+          "properties": {
+              "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+              },
+              "date": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date"
+              },
+              "city": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "minLength": 1,
+                  "maxLength": 100
+              },
+              "story": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "minLength": 1,
+                  "maxLength": 1200
+              },
+              "confirmPublic": {
+                  "type": "boolean",
+                  "enum": [
+                      true
+                  ]
+              }
+          }
+      },
       "WeddingOrder": {
           "type": "object",
           "additionalProperties": false,
@@ -17992,6 +18100,8 @@ export type ContractSchemaName =
   | "WeddingItemKit"
   | "WeddingItemList"
   | "WeddingItemWrite"
+  | "WeddingMicrositeState"
+  | "WeddingMicrositeWrite"
   | "WeddingOrder"
   | "WeddingPlanner"
   | "WeddingPublic"

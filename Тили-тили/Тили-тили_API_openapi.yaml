@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Тили-тили API
-  version: 0.142.0
+  version: 0.143.0
   description: >
     Контракт бэкенда для PWA «Тили-тили» (tili-tili.ru) — свадебный планировщик.
 
@@ -1034,6 +1034,98 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /weddings/{weddingId}/microsite:
+    get:
+      tags: [weddings]
+      summary: Текущая публикация сайта свадьбы
+      description: Только пара. Адрес доступен пока публикация активна.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+      responses:
+        '200':
+          description: Текущая ревизия и активная публикация, если она есть.
+          headers:
+            ETag: {description: Ревизия для If-Match, schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WeddingMicrositeState'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [weddings]
+      summary: Подтвердить и опубликовать сайт свадьбы
+      description: Только пара. Обновление действующей публикации сохраняет ссылку. Первая запись и публикация после отзыва выпускают новый адрес.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+        - {name: If-Match, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WeddingMicrositeWrite'}
+      responses:
+        '200':
+          description: Подтверждённая новая ревизия публикации.
+          headers:
+            ETag: {description: Ревизия для If-Match, schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WeddingMicrositeState'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: 'microsite_revision_changed — устаревшая ревизия страницы'}
+        '422': {description: 'microsite_text_invalid или ошибка проверяемых полей'}
+        '428': {description: 'microsite_revision_required — требуется текущий If-Match'}
+    delete:
+      tags: [weddings]
+      summary: Отозвать сайт свадьбы и очистить опубликованные поля
+      description: Только пара. Прежний адрес перестаёт открывать публичные данные.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+        - {name: If-Match, in: header, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Текущая ревизия с выключенной публикацией.
+          headers:
+            ETag: {description: Ревизия для If-Match, schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WeddingMicrositeState'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: 'microsite_revision_changed — устаревшая ревизия страницы'}
+        '428': {description: 'microsite_revision_required — требуется текущий If-Match'}
+  /w/{pageToken}:
+    servers: [{url: '/'}]
+    get:
+      tags: [weddings]
+      summary: Просмотреть сайт свадьбы по действующей ссылке
+      description: Открытый ответ по непрогнозируемому адресу. Содержит только явно опубликованные поля. Метаданные превью нейтральны.
+      security: []
+      parameters:
+        - {name: pageToken, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Публичная HTML-страница с заголовками запрета кэширования и индексации.
+          content:
+            text/html:
+              schema: {type: string}
+        '404':
+          description: Страница недоступна. Публичные поля отсутствуют.
+          content:
+            text/html:
+              schema: {type: string}
+        '503':
+          description: Хранилище временно недоступно. Публичные поля отсутствуют.
+          content:
+            text/html:
+              schema: {type: string}
   /weddings/{weddingId}/members:
     get:
       tags:
@@ -17508,6 +17600,33 @@ components:
       description: >-
         Категория слота шаблона, подрядчик которой уже найден вне приложения (фича 018): площадка, фотограф, видеограф,
         ведущий.
+    WeddingMicrositeWrite:
+      type: object
+      additionalProperties: false
+      required: [title, date, city, story, confirmPublic]
+      properties:
+        title: {type: string, minLength: 1, maxLength: 100}
+        date: {type: string, format: date, nullable: true}
+        city: {type: string, minLength: 1, maxLength: 100, nullable: true}
+        story: {type: string, minLength: 1, maxLength: 1200, nullable: true}
+        confirmPublic: {type: boolean, enum: [true]}
+    WeddingMicrositeState:
+      type: object
+      additionalProperties: false
+      required: [revision, publication]
+      properties:
+        revision: {type: string}
+        publication:
+          type: object
+          nullable: true
+          additionalProperties: false
+          required: [url, title, date, city, story]
+          properties:
+            url: {type: string, format: uri}
+            title: {type: string, minLength: 1, maxLength: 100}
+            date: {type: string, format: date, nullable: true}
+            city: {type: string, minLength: 1, maxLength: 100, nullable: true}
+            story: {type: string, minLength: 1, maxLength: 1200, nullable: true}
     WeddingCompletion:
       type: object
       required: [title, state, lastEventDate, timeZone, completionAt, canManage]
