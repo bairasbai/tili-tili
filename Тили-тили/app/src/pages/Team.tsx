@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router'
 import { Check, ChevronRight, Copy, Crown, Heart, Link2, Shield, Users, X } from 'lucide-react'
 import { Tile, TopBar } from '@/components/chrome'
 import { AsyncState } from '@/components/AsyncState'
+import { LeaveWedding } from '@/components/LeaveWedding'
 import { useStore } from '@/lib/store'
 import { cn, copyText } from '@/lib/utils'
 import { t, key } from '@/lib/i18n'
@@ -11,6 +12,8 @@ import { getMe, JOIN_CODE_KEY } from '@/lib/api/auth'
 import { listMyWeddings } from '@/lib/api/wedding'
 import { useApi } from '@/lib/api/useApi'
 import { useEscape } from '@/lib/useEscape'
+import { useLiveAccess } from '@/lib/offlineProgramHooks'
+import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
 /* «Наша команда» — единое пространство свадьбы: роли и приглашения.
  * Бэкенд-модель: Wedding 1—n Member(userId, role: couple|helper|vendor|guest, joinedAt).
@@ -69,8 +72,14 @@ function daysLeft(iso: string | undefined, now: number): string {
 const ASSIGNABLE_ROLES = ['couple', 'helper', 'coordinator'] as const
 
 export function Team() {
-  const nav = useNavigate()
   const { city, weddingId } = useStore()
+  const scope = useLegacySessionKey(JSON.stringify(weddingId))
+  return <TeamContent key={scope} city={city} weddingId={weddingId} scope={scope} />
+}
+
+function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore>, 'city' | 'weddingId'> & { scope: string }) {
+  const nav = useNavigate()
+  const capture = useLegacyActionScope(scope, weddingId)
   const [invite, setInvite] = useState<typeof ROLES[number] | null>(null)
   const [inviteCode, setInviteCode] = useState('')
   const [copied, setCopied] = useState(false)
@@ -95,11 +104,12 @@ export function Team() {
    * Пока роль не пришла, блока нет: показать его значит обещать право,
    * которого ещё не знаем; на его месте — состояние запроса (RF-03).
    */
-  const mine = useApi(() => listMyWeddings(), [])
-  const myRole = mine.data?.find(w => w.id === weddingId)?.role ?? null
+  const mine = useApi(() => listMyWeddings(capture()), [capture])
+  const myWedding = mine.data?.find(w => w.id === weddingId)
+  const myRole = myWedding?.role ?? null
+  const online = useLiveAccess(mine.reload)
   const iAmCouple = myRole === 'couple'
-  /* Кто я в списке участников: над собой действий нет — «убрать себя» это
-     выход из свадьбы, отдельного экрана для него пока нет. */
+  /* В списке участников действия с чужим участием отделены от выхода из своей роли. */
   const me = useApi(() => getMe(), [])
   const myId = me.data?.id ?? null
   /* Участник, над которым открыт выбор роли / подтверждение удаления. */
@@ -327,6 +337,8 @@ export function Team() {
               убирает крестиком в строке участника (D1-14). */}
           <p className="text-[11px] text-[var(--ink2)] leading-relaxed"><b>{t('Безопасность:')}</b> {t('каждая ссылка одноразовая и живёт 7 дней. Отозвать можно в один тап — ссылка перестанет открываться.')}</p>
         </div>
+        {weddingId && (myRole === 'helper' || myRole === 'coordinator') && <LeaveWedding weddingId={weddingId}
+          title={myWedding?.title || t('Свадьба')} checking={!online || mine.refreshing} onAccessChanged={mine.reload} />}
       </div>
 
       {/* Шторка приглашения */}
