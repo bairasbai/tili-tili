@@ -13,7 +13,7 @@ describe('banquet summary', () => {
       { name: 'Мила', status: 'pending', partyId: 'f', partyPosition: 3, dietNote: 'не подтверждено' },
       { name: 'Глеб', status: 'no', diet: 'halal', dietNote: 'не приедет' },
       { name: 'Лена', status: 'yes', dietNote: '   ' },
-    ], [{ id: 't1', name: 'Первый стол' }])
+    ], [{ id: 't1', name: 'Первый стол', capacity: 6 }])
 
     expect(summary).toMatchObject({ people: 3, cakeKg: 2, wine: 2, sparkling: 2, softDrinks: 5 })
     expect(summary.dietary).toHaveLength(2)
@@ -33,7 +33,7 @@ describe('banquet summary', () => {
   })
 
   it('rejects an older roster, missing tables and duplicate assignments', () => {
-    const tables = [{ id: 't1', guestIds: ['g1'] }, { id: 't2', guestIds: [] }]
+    const tables = [{ id: 't1', capacity: 6, guestIds: ['g1'] }, { id: 't2', capacity: 6, guestIds: [] }]
     expect(seatingAssignmentsAgree([{ id: 'g1', tableId: 't1' }], tables)).toBe(true)
     expect(seatingAssignmentsAgree([{ id: 'g1', tableId: 't2' }], tables)).toBe(false)
     expect(seatingAssignmentsAgree([{ id: 'g1', tableId: 'deleted' }], [])).toBe(false)
