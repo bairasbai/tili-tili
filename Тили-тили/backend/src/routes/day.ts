@@ -592,7 +592,7 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
           [weddingId,busId],
         )
         const pickupNotified = route.pickup === rows[0]!.pickup
-          ? undefined : await recordPickupNotices(client, weddingId, busId, route.pickup)
+          ? undefined : await recordPickupNotices(client, weddingId, busId, route.pickup, !!app.appConfig.telegramGuest)
         await noteCarrier(client, weddingId, rows[0]!, 'изменила')
         await assertSeatingToken(request)
         return { ...toBus(rows[0]!), ...(pickupNotified !== undefined ? { pickupNotified } : {}) }

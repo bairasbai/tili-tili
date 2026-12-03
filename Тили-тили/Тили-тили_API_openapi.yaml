@@ -3531,6 +3531,9 @@ paths:
                     description: Благодарности, размещённые для текущей редакции этого приглашения.
                     items:
                       $ref: '#/components/schemas/GuestThanksMessage'
+                  telegramGuestNotices:
+                    type: boolean
+                    description: Для этого приглашения доступны настройки Telegram.
                   partyId:
                     type: string
                     format: uuid
@@ -7887,6 +7890,95 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /join/{guestToken}/telegram:
+    parameters:
+      - $ref: '#/components/parameters/GuestToken'
+    get:
+      tags: [guests]
+      summary: Состояние Telegram для текущего приглашения
+      security: []
+      responses:
+        '200':
+          description: Доступность, подключение и ожидающий код
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GuestTelegramStatus'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    delete:
+      tags: [guests]
+      summary: Отключить Telegram для текущего приглашения
+      security: []
+      responses:
+        '204': {description: Подписка и неиспользованная ссылка удалены}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /join/{guestToken}/telegram/link:
+    post:
+      tags: [guests]
+      summary: Выдать одноразовую ссылку бота после согласия гостя
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/GuestToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GuestTelegramOptIn'}
+      responses:
+        '201':
+          description: Временная ссылка на личный чат бота
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GuestTelegramLink'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {description: telegram_already_connected — приглашение уже подключено}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {description: rate_limited — слишком частое обновление ссылки}
+        '501': {description: telegram_not_configured — канал недоступен}
+  /join/{guestToken}/telegram/confirm:
+    post:
+      tags: [guests]
+      summary: Подключить уведомления кодом из личного чата бота
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/GuestToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GuestTelegramConfirm'}
+      responses:
+        '204': {description: Подписка подключена}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {description: telegram_confirmation_invalid — неверный или просроченный код}
+        '422': {$ref: '#/components/responses/Validation'}
+        '501': {description: telegram_not_configured — канал недоступен}
+  /integrations/telegram/webhook:
+    post:
+      tags: [guests]
+      summary: Подписанный секретным заголовком входящий запрос Telegram
+      security: []
+      parameters:
+        - name: X-Telegram-Bot-Api-Secret-Token
+          in: header
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        '200':
+          description: Обновление обработано
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: {type: boolean, enum: [true]}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '501': {description: telegram_not_configured — канал недоступен}
   /join/{guestToken}/shuttle/seats/{busId}/{guestId}:
     delete:
       tags: [logistics-guest]
@@ -19183,6 +19275,32 @@ components:
             `DELETE …/slots/{slotId}/prebooked`. Счётчики готовности и подсказки
             Тиля (`GET …/tips`) считают такой слот забронированным, а `tileState`
             остаётся производной от сделки — `empty`.
+    GuestTelegramStatus:
+      type: object
+      required: [available, connected, pendingUntil, canConfirm]
+      properties:
+        available: {type: boolean}
+        connected: {type: boolean}
+        pendingUntil: {type: string, format: date-time, nullable: true}
+        canConfirm: {type: boolean}
+    GuestTelegramOptIn:
+      type: object
+      required: [consent]
+      additionalProperties: false
+      properties:
+        consent: {type: boolean, enum: [true]}
+    GuestTelegramLink:
+      type: object
+      required: [url, expiresAt]
+      properties:
+        url: {type: string, format: uri}
+        expiresAt: {type: string, format: date-time}
+    GuestTelegramConfirm:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code: {type: string, pattern: '^[0-9]{6}$'}
     FamilyContributionSide:
       type: string
       nullable: true
@@ -21740,9 +21858,11 @@ components:
           description: При адресном запросе эта редакция уже была включена другой операцией. Новый список не был отправлен.
         guestsAffected:
           type: integer
-          description: |
-            Скольких гостей (ответивших «да») касается — им сообщает команда.
-            Поле `notifiedGuests` (всегда 0, канала до гостей нет) снято в v0.30.0.
+          description: Скольких гостей, ответивших «да», касается изменение.
+        telegramQueued:
+          type: integer
+          minimum: 0
+          description: Количество приглашений, которым при этой активации поставлено уведомление в очередь Telegram.
     PlanBScenario:
       type: string
       enum: [rain, vendor_missing, power, transport]
@@ -21887,6 +22007,9 @@ components:
           description: Эта редакция сценария уже включена. Повтор не создаст новую рассылку.
         pushChannel:
           $ref: '#/components/schemas/PlanBPushChannel'
+        telegramGuestNotices:
+          type: boolean
+          description: Гости с активной подпиской смогут получить уведомление через Telegram.
         urgentEvent:
           type: object
           nullable: true

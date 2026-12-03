@@ -13,6 +13,8 @@ import { personCount } from '../routes/guests.js'
 import { prepareUserResourceErasure, prepareWeddingResourceErasure } from '../resources/erasure.js'
 import { releasePreparedDealResources } from '../resources/commitments.js'
 import { readCompletionReminderCandidates } from '../wedding/completion.js'
+import { createTelegramSender } from '../telegram/bot.js'
+import { cleanupTelegramGuestNotices, sendDueTelegramGuestNotices } from '../telegram/guest-notices.js'
 
 /**
  * Фоновые задачи — BullMQ на том же Redis (раздел 5 плана).
@@ -42,6 +44,7 @@ export async function cleanup(app: FastifyInstance): Promise<Record<string, numb
   }
   await drop('otp_codes', 'delete from otp_codes where expires_at < now()')
   await drop('idempotency_keys', "delete from idempotency_keys where created_at < now() - interval '1 day'")
+  if (app.appConfig.telegramGuest) await cleanupTelegramGuestNotices(db)
   /* Сессия без обновления дольше срока refresh (30 дней) мертва — гасим,
    * чтобы она не жила в списке устройств вечно (ревью 015); погашенные
    * старше 90 дней удаляются. */
@@ -841,6 +844,8 @@ export async function cateringSummary(app: FastifyInstance): Promise<number> {
 async function runTick(app: FastifyInstance, name: string): Promise<unknown> {
   if (!app.db) return { skipped: 'нет базы' }
   if (name === 'push') return sendDuePushes(app.db, app.appConfig)
+  if (name === 'telegram-guest-notices') return app.appConfig.telegramGuest
+    ? sendDueTelegramGuestNotices(app.db, createTelegramSender(app.appConfig.telegramGuest)) : { skipped: 'Telegram не настроен' }
   if (name === 'cleanup') return cleanup(app)
   if (name === 'media-cleanup') return app.appConfig.mediaStorage && app.managedMedia
     ? app.managedMedia.collect() : { skipped: 'media disabled' }
@@ -922,7 +927,9 @@ export async function registerJobs(app: FastifyInstance): Promise<void> {
   /* Планировщик именованный: повторный вызов при рестарте обновляет
    * расписание, а не заводит вторую такую же задачу. Иначе после десяти
    * деплоев уборка шла бы десять раз в час. */
-  for (const item of SCHEDULE) {
+  const schedule = config.telegramGuest ? [...SCHEDULE, { name: 'telegram-guest-notices', every: 60_000 }] : SCHEDULE
+  if (!config.telegramGuest) await queue.removeJobScheduler('repeat:telegram-guest-notices')
+  for (const item of schedule) {
     await queue.upsertJobScheduler(
       `repeat:${item.name}`,
       item.pattern ? { pattern: item.pattern } : { every: item.every! },
