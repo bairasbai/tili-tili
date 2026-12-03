@@ -35,7 +35,7 @@ describe('public account recovery', () => {
   })
 
   it('waits for consent to submit the factors, then confirms the new number and erases the proof', async () => {
-    expect(captureRecoveryLink(`#recovery=${attemptId}&proof=${emailProof}`)).toBe(true)
+    expect(captureRecoveryLink(`#recovery=${attemptId}&proof=${emailProof}`)).toBe('restore')
     const { post } = renderRecovery()
     const key = await screen.findByLabelText('Сохранённый код восстановления')
     expect(post).not.toHaveBeenCalled()
@@ -56,7 +56,7 @@ describe('public account recovery', () => {
   })
 
   it('rejects duplicate proof fragments and leaves the normal login visible when disabled', async () => {
-    expect(captureRecoveryLink(`#recovery=${attemptId}&proof=${emailProof}&proof=${emailProof}`)).toBe(true)
+    expect(captureRecoveryLink(`#recovery=${attemptId}&proof=${emailProof}&proof=${emailProof}`)).toBe('restore')
     expect(recoveryLink()).toBeNull()
     const { post } = renderRecovery(false)
     await waitFor(() => expect(screen.getByText('Резервное восстановление пока недоступно')).toBeTruthy())

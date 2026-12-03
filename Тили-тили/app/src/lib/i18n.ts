@@ -42,7 +42,8 @@ const APP_ROOT: string = (() => {
 export function appRoot(): string { return APP_ROOT }
 
 export function reloadToRoot(): void {
-  if (new URLSearchParams(location.hash.slice(1)).has('recovery')) {
+  const fragment = new URLSearchParams(location.hash.slice(1))
+  if (fragment.has('recovery') || fragment.has('recoverySetup')) {
     location.replace(APP_ROOT + location.hash)
     return
   }

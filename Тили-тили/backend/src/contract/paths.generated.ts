@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.143.0).
- * Операций: 421. Путей: 338. */
+ * Операций: 422. Путей: 338. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -186,6 +186,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"DELETE","openapi":"/users/me/push-subscriptions","url":"/users/me/push-subscriptions","operationId":null,"summary":"Отписаться от push","tag":"notifications"},
   {"method":"GET","openapi":"/users/me/push-subscriptions","url":"/users/me/push-subscriptions","operationId":null,"summary":"Мои push-подписки","tag":"notifications"},
   {"method":"POST","openapi":"/users/me/push-subscriptions","url":"/users/me/push-subscriptions","operationId":null,"summary":"Зарегистрировать подписку Web Push","tag":"notifications"},
+  {"method":"GET","openapi":"/users/me/recovery/setup","url":"/users/me/recovery/setup","operationId":null,"summary":"Текущая настройка резервной почты","tag":"auth"},
   {"method":"POST","openapi":"/users/me/recovery/setup","url":"/users/me/recovery/setup","operationId":null,"summary":"Начать настройку или отключение резервного доступа","tag":"auth"},
   {"method":"POST","openapi":"/users/me/recovery/setup/{attemptId}/activate","url":"/users/me/recovery/setup/:attemptId/activate","operationId":null,"summary":"Активировать адрес и сохранённый код","tag":"auth"},
   {"method":"POST","openapi":"/users/me/recovery/setup/{attemptId}/prepare","url":"/users/me/recovery/setup/:attemptId/prepare","operationId":null,"summary":"Подтвердить адрес и выдать резервный код для сохранения","tag":"auth"},

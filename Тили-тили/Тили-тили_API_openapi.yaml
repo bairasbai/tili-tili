@@ -9078,6 +9078,34 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
   /users/me/recovery/setup:
+    get:
+      tags: [auth]
+      security: [{bearerAuth: []}]
+      summary: Текущая настройка резервной почты
+      responses:
+        '200':
+          description: Подтверждённый адрес и наличие действующего сохранённого кода
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email, keyActive]
+                properties:
+                  email: {type: string, nullable: true}
+                  keyActive: {type: boolean}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          description: Резервная настройка временно недоступна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     post:
       tags: [auth]
       security: [{bearerAuth: []}]
@@ -9152,7 +9180,12 @@ paths:
         '204': {description: Номер подтверждён и письмо записано в очередь или резервный доступ отключён}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
-        '422': {$ref: '#/components/responses/Validation'}
+        '422':
+          description: Ошибка формы или неверный код из SMS (recovery_sms_invalid)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/RecoverySetupUnavailable'}
   /users/me/recovery/setup/{attemptId}/prepare:

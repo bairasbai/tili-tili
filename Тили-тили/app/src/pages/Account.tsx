@@ -850,6 +850,7 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
   const options = { assertCurrent: assertOrigin }
   const me = useApi(() => getMe(options), [])
   const sessions = useApi(() => getSessions(options), [])
+  const recovery = useApi(() => api.get('/auth/recovery/availability', { auth: false }), [])
   /* Своя анкета — только в кабинете и только ради ссылки «глазами пары»:
      404 здесь — «анкеты ещё нет», ссылки не будет; остальные отказы тоже
      не роняют настройки — они не про анкету. */
@@ -1225,6 +1226,13 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
           ? ready(profile) && !profile.refreshing ? profile.data?.id : null
           : ready(wedding) && ready(me) && !wedding.refreshing && iAmCouple && wedding.data?.id === weddingId
             ? weddingId : null} />
+        {ready(me) && recovery.data?.enabled && (
+          <Link to="/settings/recovery" className="press card flex items-center gap-3 px-4 py-3.5 text-[13px] font-medium">
+            <Shield size={16} aria-hidden="true" />
+            <span className="flex-1">{t('Резервная почта и восстановление')}</span>
+            <ChevronRight size={16} aria-hidden="true" />
+          </Link>
+        )}
         <div className="card px-4 py-1.5">
           <AsyncState q={sessions} />
           {/* Раньше здесь всегда стояли «iPhone · Safari» и «Android · Chrome ·

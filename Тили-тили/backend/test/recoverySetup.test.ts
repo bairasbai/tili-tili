@@ -149,6 +149,10 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
     ])
     expect(activation.map(response => response.statusCode).sort()).toEqual([204, 401])
     expect(await state(userId)).toEqual({ revision: 3, verified_email: nextEmail, recovery_key_hash: sha256(recoveryKey) })
+    const bindingDetails = await app.inject({ method: 'GET', url: SETUP_PATH, headers })
+    expect(bindingDetails.statusCode, bindingDetails.body).toBe(200)
+    expect(bindingDetails.headers['cache-control']).toBe('no-store')
+    expect(bindingDetails.json()).toEqual({ email: nextEmail, keyActive: true })
     expect((await post(`${path}/activate`, headers, { issueId })).statusCode).toBe(401)
     expect((await app.db!.query('select id from account_recovery_challenges where user_id=$1', [userId])).rowCount).toBe(0)
     expect((await app.db!.query('select recipient,kind from account_recovery_mail where user_id=$1', [userId])).rows)
@@ -280,15 +284,16 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
     const firstCode = deliveries.at(-1)!.code
     const wrong = (code: string) => code === '000000' ? '000001' : '000000'
     for (let tries = 0; tries < 4; tries++) {
-      expect((await post(`${SETUP_PATH}/${first.json().attemptId}/verify-phone`, headers,
-        { code: wrong(firstCode) })).statusCode).toBe(401)
+      const invalid = await post(`${SETUP_PATH}/${first.json().attemptId}/verify-phone`, headers, { code: wrong(firstCode) })
+      expect(invalid.statusCode, invalid.body).toBe(422)
+      expect(invalid.json().error.code).toBe('recovery_sms_invalid')
     }
     await app.db!.query("update otp_codes set created_at=now()-interval '2 minutes' where phone=$1", [phone])
     const second = await post(SETUP_PATH, headers, { email })
     expect(second.statusCode, second.body).toBe(201)
     const secondCode = deliveries.at(-1)!.code
     const path = `${SETUP_PATH}/${second.json().attemptId}/verify-phone`
-    expect((await post(path, headers, { code: wrong(secondCode) })).statusCode).toBe(401)
+    expect((await post(path, headers, { code: wrong(secondCode) })).statusCode).toBe(422)
     const limited = await post(path, headers, { code: secondCode })
     expect(limited.statusCode, limited.body).toBe(429)
     expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0)
@@ -480,6 +485,8 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
     expect((await publicPost('/auth/refresh', { refreshToken: previousRefresh })).statusCode).toBe(401)
     expect((await state(userId))?.recovery_key_hash).toBeNull()
     expect((await state(userId))?.verified_email).toBe(email)
+    const oldBinding = await app.inject({ method: 'GET', url: SETUP_PATH, headers })
+    expect(oldBinding.statusCode, oldBinding.body).toBe(401)
     expect((await app.db!.query('select id from account_recovery_challenges where user_id=$1', [userId])).rowCount).toBe(0)
     const events = await app.db!.query("select action,diff from audit_log where actor_id=$1 and action='auth.phone_recovered'", [userId])
     expect(events.rows).toEqual([{ action: 'auth.phone_recovered', diff: null }])

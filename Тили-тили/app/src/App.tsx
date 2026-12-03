@@ -1,4 +1,4 @@
-import { Fragment, Suspense, lazy, useEffect, useReducer } from 'react'
+import { Fragment, Suspense, lazy, useEffect, useLayoutEffect, useReducer } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { StoreProvider, useStore } from '@/lib/store'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
@@ -6,8 +6,8 @@ import { TabBar, VendorTabBar, OfflineBanner } from '@/components/chrome'
 import { AppUpdate } from '@/components/AppUpdate'
 import { getI18nLang, t } from '@/lib/i18n'
 import { safeGet } from '@/lib/usePersist'
-import { CONSENT_OUTDATED_KEY, consentOutdated, isAuthorized, onConsentOutdated } from '@/lib/api/client'
-import { captureRecoveryLink, clearRecoveryLink } from '@/lib/recoveryLink'
+import { CONSENT_OUTDATED_KEY, consentOutdated, isAuthorized, onConsentOutdated, onSessionChanged, onSessionExpired } from '@/lib/api/client'
+import { captureRecoveryLink, clearRecoveryLink, clearSetupRecoveryLink, recoveryLinkPath } from '@/lib/recoveryLink'
 import Onboarding from '@/pages/Onboarding'
 import Quiz from '@/pages/Quiz'
 import Home from '@/pages/Home'
@@ -44,6 +44,7 @@ const load = {
 }
 
 const AccountRecovery = lazy(() => import('@/pages/AccountRecovery'))
+const RecoverySettings = lazy(() => import('@/pages/RecoverySettings'))
 const SearchCategories = lazy(() => load.search().then(m => ({ default: m.SearchCategories })))
 const VendorList = lazy(() => load.search().then(m => ({ default: m.VendorList })))
 const VendorDetail = lazy(() => load.search().then(m => ({ default: m.VendorDetail })))
@@ -219,7 +220,7 @@ function Shell() {
   const vendorTab = p.startsWith('/vendor-app') && !p.startsWith('/vendor-app/chats/')
   const noTab =
     gated ||
-    ['/', '/quiz', '/invite', '/auth', '/dayx', '/assistant', '/gifts', '/delegated-tasks', '/staff-duties'].includes(p) ||
+    ['/', '/quiz', '/invite', '/auth', '/settings/recovery', '/dayx', '/assistant', '/gifts', '/delegated-tasks', '/staff-duties'].includes(p) ||
     /* Гость без аккаунта: нижняя навигация пары ему ни к чему и на чате дня. */
     p.startsWith('/invite/') ||
     p.startsWith('/i/') ||
@@ -260,6 +261,7 @@ function Shell() {
           <Route path="/home" element={onboarded ? <Home /> : <Navigate to="/" replace />} />
           <Route path="/notifications" element={<Notifications />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/settings/recovery" element={<RecoverySettings key={loc.key} />} />
           <Route path="/archived-contracts" element={<ArchivedContracts />} />
           <Route path="/support" element={<Support />} />
           <Route path="/support/cases/:caseId" element={<SupportCaseScreen />} />
@@ -369,19 +371,26 @@ export default function App() {
   const { pathname, hash, key } = useLocation()
   const navigate = useNavigate()
   const recovering = pathname === '/auth/recovery'
+  const configuringRecovery = pathname === '/settings/recovery'
+  useLayoutEffect(() => {
+    const changed = onSessionChanged(clearSetupRecoveryLink)
+    const expired = onSessionExpired(clearSetupRecoveryLink)
+    return () => { changed(); expired() }
+  }, [])
   useEffect(() => {
     if (!recovering) {
-      clearRecoveryLink()
+      if (!configuringRecovery) clearRecoveryLink()
       return
     }
     const theme = safeGet('tt_theme') === 'dark' ? 'dark' : 'light'
     document.documentElement.lang = getI18nLang()
     document.documentElement.dataset.theme = theme
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#1E1A16' : '#FBF6F1')
-  }, [recovering])
+  }, [configuringRecovery, recovering])
   useEffect(() => {
     const followLink = () => {
-      if (captureRecoveryLink(window.location.hash)) void navigate('/auth/recovery', { replace: true })
+      const kind = captureRecoveryLink(window.location.hash)
+      if (kind) void navigate(recoveryLinkPath(kind), { replace: true })
     }
     if (hash) followLink()
     window.addEventListener('hashchange', followLink)

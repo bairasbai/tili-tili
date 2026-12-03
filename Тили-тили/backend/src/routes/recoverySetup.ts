@@ -98,6 +98,19 @@ export async function recoverySetupRoutes(app: FastifyInstance, options: {
     return app.db
   }
 
+  app.get(SETUP_PATH, { preHandler: app.requireConsent }, (request, reply) => protectSetupDetails(request, async () => {
+    setupSecret()
+    const binding = await db().tx(async (client) => {
+      await lockProfileMutation(client, request)
+      const { rows: [details] } = await client.query<{ email: string | null; keyActive: boolean }>(
+        `select verified_email as email, recovery_key_hash is not null as "keyActive"
+           from account_recovery_settings where user_id = $1`, [request.caller!.userId],
+      )
+      return details ?? { email: null, keyActive: false }
+    })
+    return reply.header('Cache-Control', 'no-store').send(binding)
+  }))
+
   async function openAttempt(client: Queryable, request: FastifyRequest) {
     await lockProfileMutation(client, request)
     const { attemptId } = request.params as { attemptId: string }
@@ -261,7 +274,7 @@ export async function recoverySetupRoutes(app: FastifyInstance, options: {
       )
       return true
     })
-    if (!verified) throw invalidAttempt()
+    if (!verified) throw new AppError(422, 'recovery_sms_invalid', 'Код из SMS неверный. Проверьте его и попробуйте ещё раз.')
     return reply.code(204).send()
   }))
 
