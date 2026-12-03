@@ -12,6 +12,7 @@ import { registerSentry } from './plugins/sentry.js'
 import { CONTRACT_SCHEMAS } from './contract/schemas.generated.js'
 import { registerAuth } from './plugins/auth.js'
 import { authRoutes } from './routes/auth.js'
+import { recoverySetupRoutes } from './routes/recoverySetup.js'
 import { paymentScheduleRoutes } from './routes/paymentSchedule.js'
 import { budgetRoutes } from './routes/budget.js'
 import { weddingItemSetRoutes } from './routes/weddingItemSets.js'
@@ -85,6 +86,8 @@ import { tillyActionRoutes } from './tilly/actions.js'
 export interface AppServices {
   tillyModel?: TillyModel | null
   servicePayments?: ServicePaymentProvider
+  /** Injected only on the local test stand until the mail worker is wired. */
+  recoverySetupSecret?: string
 }
 
 /**
@@ -387,6 +390,7 @@ export async function buildApp(
   // Редакция политики — до входа: галочку согласия человек видит раньше токенов.
   await app.register(legalRoutes)
   await app.register(authRoutes)
+  await app.register(recoverySetupRoutes, { secret: config.env === 'test' ? services.recoverySetupSecret : undefined })
   await app.register(userRoutes)
   await app.register(servicePlanRoutes)
   await app.register(servicePlanBillingRoutes, { provider: servicePayments })

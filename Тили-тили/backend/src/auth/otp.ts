@@ -10,6 +10,7 @@ import type { Queryable } from '../plugins/db.js'
  * — 5 раз в час на номер. Перебор упирается в SMS, а не в проверку.
  */
 export const CODE_LENGTH = 4
+export const RECOVERY_PHONE_CODE_LENGTH = 6
 export const CODE_TTL_SECONDS = 5 * 60
 export const RESEND_AFTER_SECONDS = 60
 export const MAX_ATTEMPTS = 5
@@ -49,9 +50,9 @@ export const MAX_SENDS_PER_HOUR_PER_IP = 100
  */
 export const MAX_SENDS_PER_HOUR_TOTAL = 500
 
-export function generateCode(): string {
+export function generateCode(length = CODE_LENGTH): string {
   // randomInt, а не Math.random: предсказуемый код — это вход в чужой аккаунт.
-  return String(randomInt(0, 10 ** CODE_LENGTH)).padStart(CODE_LENGTH, '0')
+  return String(randomInt(0, 10 ** length)).padStart(length, '0')
 }
 
 /**

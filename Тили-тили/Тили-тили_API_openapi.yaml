@@ -94,7 +94,7 @@ info:
 
     - `db_unavailable` (503) — база данных недоступна.
 
-    - `not_configured` (503) — секрет для отправки SMS-кодов не настроен на сервере.
+    - `not_configured` (503) — на сервере недоступна требуемая конфигурация для SMS или резервного доступа.
 
     - `code_collision` (503) — генератор человекочитаемого кода исчерпал попытки подобрать свободный.
 
@@ -8905,6 +8905,150 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           $ref: '#/components/responses/NotFound'
+  /users/me/recovery/setup:
+    post:
+      tags: [auth]
+      security: [{bearerAuth: []}]
+      summary: Начать настройку или отключение резервного доступа
+      description: SMS отправляется на текущий номер аккаунта. До подтверждённого изменения действует прежняя привязка.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [email]
+                  properties:
+                    email: {type: string, minLength: 3, maxLength: 254}
+                - type: object
+                  additionalProperties: false
+                  required: [disable]
+                  properties:
+                    disable: {type: boolean, enum: [true]}
+      responses:
+        '201':
+          description: Код для настройки отправлен
+          headers:
+            Cache-Control: {schema: {type: string, enum: [no-store]}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [attemptId, expiresIn, resendAfter]
+                properties:
+                  attemptId: {type: string, format: uuid}
+                  expiresIn: {type: integer}
+                  resendAfter: {type: integer}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409':
+          description: Для отключения требуется действующий резервный адрес (recovery_not_set)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502':
+          description: Нет подтверждения отправки SMS (sms_failed)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '503': {$ref: '#/components/responses/RecoverySetupUnavailable'}
+  /users/me/recovery/setup/{attemptId}/verify-phone:
+    post:
+      tags: [auth]
+      security: [{bearerAuth: []}]
+      summary: Подтвердить текущий номер для настройки или отключения
+      description: |
+        Проверка доступна из исходной сессии. Лимит неправильных кодов распространяется на все попытки аккаунта.
+        При настройке в очередь ставится письмо с подтверждением. При отключении старая привязка и начатые попытки закрываются.
+      parameters:
+        - {name: attemptId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code]
+              properties:
+                code: {type: string, pattern: '^[0-9]{6}$'}
+      responses:
+        '204': {description: Номер подтверждён и письмо записано в очередь или резервный доступ отключён}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/RecoverySetupUnavailable'}
+  /users/me/recovery/setup/{attemptId}/prepare:
+    post:
+      tags: [auth]
+      security: [{bearerAuth: []}]
+      summary: Подтвердить адрес и выдать резервный код для сохранения
+      description: Ссылку подтверждает явное действие пользователя в исходной сессии. Повтор выдаёт новый черновой код.
+      parameters:
+        - {name: attemptId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [emailProof]
+              properties:
+                emailProof: {type: string, pattern: '^[0-9a-f]{64}$'}
+      responses:
+        '200':
+          description: Код выдан для сохранения
+          headers:
+            Cache-Control: {schema: {type: string, enum: [no-store]}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [issueId, recoveryKey]
+                properties:
+                  issueId: {type: string, format: uuid}
+                  recoveryKey: {type: string}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/RecoverySetupUnavailable'}
+  /users/me/recovery/setup/{attemptId}/activate:
+    post:
+      tags: [auth]
+      security: [{bearerAuth: []}]
+      summary: Активировать адрес и сохранённый код
+      description: Активируется только последняя выданная версия черновика в исходной сессии.
+      parameters:
+        - {name: attemptId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [issueId]
+              properties:
+                issueId: {type: string, format: uuid}
+      responses:
+        '204': {description: Резервный адрес и код активированы}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409':
+          description: Укажите другой адрес (recovery_email_in_use)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/RecoverySetupUnavailable'}
   /users/me/consent:
     post:
       tags:
@@ -16943,6 +17087,16 @@ components:
             $ref: '#/components/schemas/Error'
     TooManyRequests:
       description: Слишком часто — см. Retry-After
+      headers:
+        Retry-After:
+          description: Количество секунд до повтора
+          schema: {type: integer, minimum: 1}
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RecoverySetupUnavailable:
+      description: Настройка недоступна (not_configured, db_unavailable)
       content:
         application/json:
           schema:

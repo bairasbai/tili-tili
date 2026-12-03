@@ -260,9 +260,15 @@ describe.skipIf(!live)('фоновые задачи', () => {
     const user = await newUser()
     const expiredOtpId = uuidv7()
     await app.db!.query(
-      `insert into otp_codes (id, phone, code_hash, expires_at, attempts)
-       values ($1, $2, 'x', now() - interval '1 hour', 0)`,
+      `insert into otp_codes (id, phone, code_hash, created_at, expires_at, attempts)
+       values ($1, $2, 'x', now() - interval '25 hours', now() - interval '24 hours', 0)`,
       [expiredOtpId, nextPhone()],
+    )
+    const recentExpiredOtp = uuidv7()
+    await app.db!.query(
+      `insert into otp_codes (id, phone, code_hash, created_at, expires_at, attempts)
+       values ($1, $2, 'x', now() - interval '10 minutes', now() - interval '5 minutes', 0)`,
+      [recentExpiredOtp, nextPhone()],
     )
     const freshPhone = nextPhone()
     await app.db!.query(
@@ -290,6 +296,7 @@ describe.skipIf(!live)('фоновые задачи', () => {
       return Number(rows[0]!.n)
     }
     expect(await n('select count(*)::text as n from otp_codes where id = $1', [expiredOtpId])).toBe(0)
+    expect(await n('select count(*)::text as n from otp_codes where id = $1', [recentExpiredOtp])).toBe(1)
     expect(await n('select count(*)::text as n from idempotency_keys where key = $1', [oldKey])).toBe(0)
     // Живой код удалять нельзя: человек как раз вводит его в форму.
     expect(await n('select count(*)::text as n from otp_codes where phone = $1', [freshPhone])).toBe(1)

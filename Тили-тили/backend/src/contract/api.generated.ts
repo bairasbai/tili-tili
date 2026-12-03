@@ -11805,6 +11805,251 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/users/me/recovery/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Начать настройку или отключение резервного доступа
+         * @description SMS отправляется на текущий номер аккаунта. До подтверждённого изменения действует прежняя привязка.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        email: string;
+                    } | {
+                        /** @enum {boolean} */
+                        disable: true;
+                    };
+                };
+            };
+            responses: {
+                /** @description Код для настройки отправлен */
+                201: {
+                    headers: {
+                        "Cache-Control"?: "no-store";
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            attemptId: string;
+                            expiresIn: number;
+                            resendAfter: number;
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                /** @description Для отключения требуется действующий резервный адрес (recovery_not_set) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
+                429: components["responses"]["TooManyRequests"];
+                /** @description Нет подтверждения отправки SMS (sms_failed) */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                503: components["responses"]["RecoverySetupUnavailable"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/me/recovery/setup/{attemptId}/verify-phone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Подтвердить текущий номер для настройки или отключения
+         * @description Проверка доступна из исходной сессии. Лимит неправильных кодов распространяется на все попытки аккаунта.
+         *     При настройке в очередь ставится письмо с подтверждением. При отключении старая привязка и начатые попытки закрываются.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    attemptId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        code: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Номер подтверждён и письмо записано в очередь или резервный доступ отключён */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                422: components["responses"]["Validation"];
+                429: components["responses"]["TooManyRequests"];
+                503: components["responses"]["RecoverySetupUnavailable"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/me/recovery/setup/{attemptId}/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Подтвердить адрес и выдать резервный код для сохранения
+         * @description Ссылку подтверждает явное действие пользователя в исходной сессии. Повтор выдаёт новый черновой код.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    attemptId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        emailProof: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Код выдан для сохранения */
+                200: {
+                    headers: {
+                        "Cache-Control"?: "no-store";
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            issueId: string;
+                            recoveryKey: string;
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                422: components["responses"]["Validation"];
+                429: components["responses"]["TooManyRequests"];
+                503: components["responses"]["RecoverySetupUnavailable"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/me/recovery/setup/{attemptId}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Активировать адрес и сохранённый код
+         * @description Активируется только последняя выданная версия черновика в исходной сессии.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    attemptId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        issueId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Резервный адрес и код активированы */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                /** @description Укажите другой адрес (recovery_email_in_use) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
+                429: components["responses"]["TooManyRequests"];
+                503: components["responses"]["RecoverySetupUnavailable"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/users/me/consent": {
         parameters: {
             query?: never;
@@ -26358,6 +26603,17 @@ export interface components {
         };
         /** @description Слишком часто — см. Retry-After */
         TooManyRequests: {
+            headers: {
+                /** @description Количество секунд до повтора */
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Настройка недоступна (not_configured, db_unavailable) */
+        RecoverySetupUnavailable: {
             headers: {
                 [name: string]: unknown;
             };

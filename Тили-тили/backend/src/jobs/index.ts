@@ -16,6 +16,7 @@ import { releasePreparedDealResources } from '../resources/commitments.js'
 import { readCompletionReminderCandidates } from '../wedding/completion.js'
 import { createTelegramSender } from '../telegram/bot.js'
 import { cleanupTelegramGuestNotices, sendDueTelegramGuestNotices } from '../telegram/guest-notices.js'
+import { DELETE_OLD_SMS_RESERVATIONS } from '../auth/sms-budget.js'
 
 /**
  * Фоновые задачи — BullMQ на том же Redis (раздел 5 плана).
@@ -43,7 +44,7 @@ export async function cleanup(app: FastifyInstance): Promise<Record<string, numb
     const res = await db.query(sql)
     out[name] = res.rowCount ?? 0
   }
-  await drop('otp_codes', 'delete from otp_codes where expires_at < now()')
+  await drop('otp_codes', DELETE_OLD_SMS_RESERVATIONS)
   await drop('idempotency_keys', "delete from idempotency_keys where created_at < now() - interval '1 day'")
   // Account withdrawal and delivery can hold these rows. Expiry can wait for
   // the next pass. Use the tuple IDs only within the statement that locks them.

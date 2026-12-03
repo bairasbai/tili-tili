@@ -1,5 +1,4 @@
-import { isIP } from 'node:net'
-import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { FastifyInstance } from 'fastify'
 import { AppError, TooManyRequests, unauthorized } from '../errors.js'
 import { uuidv7 } from '../ids.js'
 import { consentState } from '../auth/consent.js'
@@ -8,13 +7,13 @@ import {
   MAX_ATTEMPTS,
   RESEND_AFTER_SECONDS,
   RESTORE_WINDOW_DAYS,
-  generateCode,
   hashCode,
   lockOtpPhone,
   maskPhone,
   normalizePhone,
 } from '../auth/otp.js'
 import { codeMessage } from '../auth/sms.js'
+import { DELETE_OLD_SMS_RESERVATIONS, reserveSmsCode } from '../auth/sms-budget.js'
 import { eraseUser } from '../jobs/index.js'
 import type { Queryable } from '../plugins/db.js'
 import {
@@ -26,6 +25,8 @@ import {
   signAccessToken,
 } from '../auth/tokens.js'
 
+export { clientIp, windowFreesIn } from '../auth/sms-budget.js'
+
 interface Tokens {
   accessToken: string
   refreshToken: string
@@ -34,45 +35,11 @@ interface Tokens {
 }
 
 /**
- * Адрес клиента — только если это адрес. При `TRUST_PROXY` больше числа прокси
- * Fastify берёт значение из `X-Forwarded-For` как есть, и мусор оттуда уходил
- * в `::inet` — 500 вместо ответа, а лимиты по адресу обходились подставным
- * адресом (ревью 015). Не адрес — считаем неизвестным: лимиты по номеру и общий
- * потолок остаются.
- */
-export function clientIp(request: FastifyRequest): string | null {
-  const ip = request.ip
-  if (!ip) return null
-  /* Зона интерфейса отрезается до проверки: `net.isIP` считает
-   * `fe80::1%eth0` валидным IPv6 (возвращает 6), а PostgreSQL тип `inet`
-   * такую строку не принимает и отвечает 22P02 — заголовок
-   * `X-Forwarded-For` с таким значением давал 500 на `POST /auth/otp` и
-   * на записи согласия (F-RL-1-01, ревью 016). Сам адрес без зоны —
-   * ровно то, что нужно для счётчика лимитов; остаток без адреса — не адрес. */
-  const zone = ip.indexOf('%')
-  const bare = zone === -1 ? ip : ip.slice(0, zone)
-  return isIP(bare) ? bare : null
-}
-
-/**
  * Сколько после обмена прежний refresh считается «второй вкладкой», а не
  * кражей. Вкладки одного браузера расходятся на миллисекунды; десяти секунд
  * хватает с запасом, а вору за это окно достаётся только 401.
  */
 export const REFRESH_GRACE_MS = 10_000
-
-/**
- * Через сколько секунд окно лимита освободится хотя бы на одну выдачу.
- *
- * `ages` — возраст выдач в окне в секундах, свежие первыми. Окно откроет
- * выход самой старой из «лишних» строк: при пределе `max` это `max`-я по
- * свежести. «Через час» наугад клиенту не годится: таймер на экране входа
- * читает заголовок и показывает человеку именно это число.
- */
-export function windowFreesIn(ages: number[], windowSeconds: number, max: number): number {
-  const blocking = ages[Math.max(0, Math.min(max, ages.length) - 1)] ?? 0
-  return Math.max(1, Math.ceil(windowSeconds - blocking))
-}
 
 export async function authRoutes(app: FastifyInstance): Promise<void> {
   const db = () => {
@@ -153,13 +120,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const phone = normalizePhone((request.body as { phone: string }).phone)
 
-      // Коды старше суток не нужны ни для проверки, ни для ограничения
-      // частоты (самое длинное окно — «номер за сутки»), а номер телефона —
-      // персональные данные: хранить их дольше нельзя.
-      // Уборка здесь, а не в кроне: таблица растёт только от этого запроса.
-      await db().query("delete from otp_codes where created_at < now() - interval '24 hours'")
+      // Предохранитель на случай недоступности фоновой уборки.
+      await db().query(DELETE_OLD_SMS_RESERVATIONS)
 
-      const ip = clientIp(request)
       /* Лимиты на номер (фича 005, В3): пара «номер + адрес» — 3 в час,
        * номер — 10 в час и 30 в сутки. Прежний «5 в час на номер» считал
        * всех вместе, и посторонний, знающий чужой номер, пятью запросами
@@ -175,102 +138,12 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
        * номер (ревью 016, R-271): иначе шесть параллельных запросов видят
        * одно и то же пустое окно и все шесть проходят до вставки — шесть
        * SMS и шесть живых кодов на один номер разом (счёт наш, а «неверных»
-       * попыток при проверке впятеро больше положенного). Общий потолок и
-       * потолок по адресу остаются мягкими проверками внутри той же
-       * транзакции: у разных номеров разные замки, поэтому бурст на разные
-       * номера с одного адреса их всё ещё может обойти — это сигнал массовой
-       * рассылки, а не защита конкретной жертвы, и здесь не расширяется.
+       * попыток при проверке впятеро больше положенного). Общие лимиты
+       * защищает второй короткий замок в reserveSmsCode.
        */
       const { code, codeId } = await db().tx(async (client) => {
         await lockOtpPhone(client, phone)
-        const { rows: [clock] } = await client.query<{ at: Date }>('select clock_timestamp() as at')
-        const issuedAt = clock!.at
-
-        const { rows: sends } = await client.query<{ age_s: string; same_ip: boolean | null }>(
-          `select extract(epoch from ($3::timestamptz - created_at))::text as age_s, (ip = $2::inet) as same_ip
-             from otp_codes
-            where phone = $1 and created_at > $3::timestamptz - interval '24 hours'
-            order by created_at desc`,
-          [phone, ip, issuedAt],
-        )
-        const ages = sends.map((r) => ({ age: Number(r.age_s), sameIp: r.same_ip === true }))
-
-        const newest = ages[0]
-        if (newest && newest.age < RESEND_AFTER_SECONDS) {
-          throw new TooManyRequests(Math.ceil(RESEND_AFTER_SECONDS - newest.age), 'Код уже отправлен. Подождите немного.')
-        }
-
-        const HOUR = 3600
-        const DAY = 24 * HOUR
-        const windows = [
-          {
-            seconds: HOUR,
-            max: app.appConfig.otpMaxPerPhoneIpHour,
-            ages: ages.filter((a) => a.sameIp && a.age < HOUR),
-            message: 'Слишком много запросов кода на этот номер с вашего адреса. Попробуйте позже.',
-          },
-          {
-            seconds: HOUR,
-            max: app.appConfig.otpMaxPerPhoneHour,
-            ages: ages.filter((a) => a.age < HOUR),
-            message: 'Слишком много запросов кода на этот номер. Попробуйте позже.',
-          },
-          {
-            seconds: DAY,
-            max: app.appConfig.otpMaxPerPhoneDay,
-            ages,
-            message: 'Слишком много запросов кода на этот номер за сутки. Попробуйте позже.',
-          },
-        ]
-        for (const w of windows) {
-          if (w.ages.length >= w.max) {
-            throw new TooManyRequests(
-              windowFreesIn(
-                w.ages.map((a) => a.age),
-                w.seconds,
-                w.max,
-              ),
-              w.message,
-            )
-          }
-        }
-
-        // Потолок на все отправки: лимиты на номер и на адрес обходятся списком
-        // номеров и ботнетом, а счёт за SMS приходит нам. Срабатывание — авария,
-        // а не обычный отказ: в норме до него не доходит.
-        const { rows: total } = await client.query<{ sends: string }>(
-          `select count(*)::text as sends from otp_codes where created_at > $1::timestamptz - interval '1 hour'`,
-          [issuedAt],
-        )
-        if (Number(total[0]?.sends ?? 0) >= app.appConfig.otpMaxPerHourTotal) {
-          request.log.error(
-            { sends: Number(total[0]!.sends), limit: app.appConfig.otpMaxPerHourTotal },
-            'достигнут часовой потолок отправки кодов — похоже на перебор номеров',
-          )
-          throw new TooManyRequests(3600, 'Сервис временно не отправляет коды. Попробуйте позже.')
-        }
-
-        if (ip) {
-          // Лимит на номер не мешает перебирать номера: по одному коду на тысячу
-          // чужих телефонов. Платим мы, а сообщения получают незнакомые люди.
-          const { rows: byIp } = await client.query<{ sends: string }>(
-            `select count(*)::text as sends from otp_codes
-              where ip = $1 and created_at > $2::timestamptz - interval '1 hour'`,
-            [ip, issuedAt],
-          )
-          if (Number(byIp[0]?.sends ?? 0) >= app.appConfig.otpMaxPerIpHour) {
-            throw new TooManyRequests(3600, 'Слишком много запросов кода. Попробуйте через час.')
-          }
-        }
-
-        const code = generateCode()
-        const codeId = uuidv7()
-        await client.query(
-          `insert into otp_codes (id, phone, code_hash, expires_at, ip, created_at)
-           values ($1, $2, $3, $6::timestamptz + make_interval(secs => $4::double precision), $5, $6)`,
-          [codeId, phone, hashCode(otpSecret(), phone, code), CODE_TTL_SECONDS, ip, issuedAt],
-        )
-        return { code, codeId }
+        return reserveSmsCode(client, request, phone, 'login', (code) => hashCode(otpSecret(), phone, code))
       })
 
       try {

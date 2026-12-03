@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.143.0).
- * Операций: 413. Путей: 330. */
+ * Операций: 417. Путей: 334. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -182,6 +182,10 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"DELETE","openapi":"/users/me/push-subscriptions","url":"/users/me/push-subscriptions","operationId":null,"summary":"Отписаться от push","tag":"notifications"},
   {"method":"GET","openapi":"/users/me/push-subscriptions","url":"/users/me/push-subscriptions","operationId":null,"summary":"Мои push-подписки","tag":"notifications"},
   {"method":"POST","openapi":"/users/me/push-subscriptions","url":"/users/me/push-subscriptions","operationId":null,"summary":"Зарегистрировать подписку Web Push","tag":"notifications"},
+  {"method":"POST","openapi":"/users/me/recovery/setup","url":"/users/me/recovery/setup","operationId":null,"summary":"Начать настройку или отключение резервного доступа","tag":"auth"},
+  {"method":"POST","openapi":"/users/me/recovery/setup/{attemptId}/activate","url":"/users/me/recovery/setup/:attemptId/activate","operationId":null,"summary":"Активировать адрес и сохранённый код","tag":"auth"},
+  {"method":"POST","openapi":"/users/me/recovery/setup/{attemptId}/prepare","url":"/users/me/recovery/setup/:attemptId/prepare","operationId":null,"summary":"Подтвердить адрес и выдать резервный код для сохранения","tag":"auth"},
+  {"method":"POST","openapi":"/users/me/recovery/setup/{attemptId}/verify-phone","url":"/users/me/recovery/setup/:attemptId/verify-phone","operationId":null,"summary":"Подтвердить текущий номер для настройки или отключения","tag":"auth"},
   {"method":"GET","openapi":"/users/me/referral","url":"/users/me/referral","operationId":null,"summary":"Мой реферальный код и начисления","tag":"auth"},
   {"method":"GET","openapi":"/users/me/service-plan-offers","url":"/users/me/service-plan-offers","operationId":null,"summary":"Посмотреть опубликованные тарифы сервиса","tag":"users"},
   {"method":"POST","openapi":"/users/me/service-plan-orders","url":"/users/me/service-plan-orders","operationId":null,"summary":"Открыть оплату тарифа сервиса","tag":"users"},
