@@ -2,6 +2,7 @@ import { prepareLegacyCalendarScope } from '../resources/legacy-calendar-scope.j
 import { Queue, Worker, type Job } from 'bullmq'
 import type { FastifyInstance } from 'fastify'
 import type { Queryable } from '../plugins/db.js'
+import { lockOtpPhone, RESTORE_WINDOW_DAYS } from '../auth/otp.js'
 import { sendDuePushes } from '../notify/push.js'
 import { sendTaskReminders } from '../notify/task-notifications.js'
 import { notify, notifyWedding } from '../notify/notify.js'
@@ -219,14 +220,28 @@ export async function purgeArchivedWeddings(app: FastifyInstance): Promise<numbe
  */
 export async function eraseDeletedUsers(app: FastifyInstance): Promise<number> {
   const db = app.db!
-  const { rows } = await db.query<{ id: string }>(
-    "select id from users where deleted_at is not null and deleted_at < now() - interval '30 days' order by deleted_at limit 100",
+  const { rows } = await db.query<{ id: string; phone: string }>(
+    `select id, phone from users
+      where deleted_at <= statement_timestamp() - make_interval(days => $1::int)
+      order by deleted_at limit 100`,
+    [RESTORE_WINDOW_DAYS],
   )
   let erased = 0
-  for (const { id } of rows) {
+  for (const { id, phone } of rows) {
     try {
-      await db.tx((client) => eraseUser(client, id))
-      erased += 1
+      const removed = await db.tx(async (client) => {
+        await lockOtpPhone(client, phone)
+        // Аккаунт мог восстановиться, пока уборка ждала завершения входа.
+        const current = await client.query(
+          `select 1 from users where id = $1 and phone = $2
+            and deleted_at <= clock_timestamp() - make_interval(days => $3::int)`,
+          [id, phone, RESTORE_WINDOW_DAYS],
+        )
+        if (!current.rowCount) return false
+        await eraseUser(client, id)
+        return true
+      })
+      if (removed) erased += 1
     } catch (err) {
       app.log.error({ err, userId: id }, 'не удалось стереть аккаунт')
     }
