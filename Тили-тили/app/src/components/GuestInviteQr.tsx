@@ -5,6 +5,7 @@ import { getGuests } from '@/lib/api/weddingData'
 import { listMyWeddings } from '@/lib/api/wedding'
 import { explainError } from '@/lib/api/useApi'
 import { t } from '@/lib/i18n'
+import { loadQrPngRenderer } from '@/lib/qrPng'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
 type Props = { weddingId: string; guestId: string; issuedUrl: string; guestName?: string; onRefresh?: () => void }
@@ -55,12 +56,10 @@ function InviteQrDialog({ weddingId, guestId, issuedUrl, guestName, onRefresh, s
     const action = begin()
     setWorking(true)
     try {
-      const { qrcode } = await import('bwip-js/browser')
+      const renderQr = await loadQrPngRenderer()
       action.assertCurrent()
       const url = await confirmUrl(action.assertCurrent)
-      const canvas = document.createElement('canvas')
-      qrcode(canvas, { bcid: 'qrcode', text: url, scale: 5, paddingwidth: 4, paddingheight: 4, backgroundcolor: 'FFFFFF' })
-      if (action.isCurrent()) setPicture(canvas.toDataURL('image/png'))
+      if (action.isCurrent()) setPicture(renderQr(url))
     } catch (e) {
       if (action.isCurrent()) setFailure(explainError(e))
     } finally {

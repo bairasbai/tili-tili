@@ -179,9 +179,9 @@ export function Auth() {
    * ВТОРУЮ свадьбу вернувшемуся на новом устройстве: настоящая, с гостями и
    * сделками, пропадала с экрана. Теперь сначала спрашиваем сервер.
    *
-   * Порядок: отложенный код приглашения → своя свадьба → выбор роли. Код
-   * важнее списка: помощника позвали в чужую свадьбу, и ему нужен приём,
-   * а не собственная главная.
+   * Отложенные приглашения имеют приоритет. После сверки свадеб можно
+   * вернуться к открытой по ссылке анкете. Обычный вход ведёт на главную
+   * своей свадьбы или к выбору роли.
    */
   const afterSignIn = async () => {
     setBusy(true); setErr(null)
@@ -203,12 +203,14 @@ export function Auth() {
          после выхода и повторного входа сверка висела бы в `idle` навсегда. */
       adoptWeddings(list)
       const mine = pickMyWedding(list)
-      if (mine) {
-        finishOnboarding()
-        nav('/home')
+      if (mine) finishOnboarding()
+      const vendorProfileId = (loc.state as { vendorProfileId?: unknown } | null)?.vendorProfileId
+      if (typeof vendorProfileId === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(vendorProfileId)) {
+        nav(`/vendor/${vendorProfileId}`, { replace: true })
         return
       }
-      setStep(2)
+      if (mine) nav('/home')
+      else setStep(2)
     } catch (e) {
       /* Список не пришёл — не гадаем, есть ли свадьба: показываем причину и
          «Продолжить». Код из SMS уже погашен, повторить можно только этот шаг.
