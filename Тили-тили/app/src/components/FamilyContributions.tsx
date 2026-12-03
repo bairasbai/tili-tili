@@ -8,7 +8,7 @@ import { fmt, parsePaymentRubles, paymentRubles } from '@/lib/money'
 import { useLegacyActionScope, type LegacyAction } from '@/lib/useLegacyActionScope'
 import { AsyncState, ready } from './AsyncState'
 
-type Draft = { id: string; version: number; label: string; side: FamilyContributionSide; promised: string; received: string }
+type Draft = { id: string; version: number; label: string; side?: FamilyContributionSide; promised: string; received: string }
 const input = 'block min-h-11 w-full rounded-xl bg-[var(--bg)] px-3 text-sm'
 const button = 'min-h-11 rounded-xl border border-[var(--line)] px-3 text-xs font-semibold disabled:opacity-50'
 const sideLabels = { couple: 'Пара', bride_family: 'Семья невесты', groom_family: 'Семья жениха',
@@ -17,7 +17,7 @@ type Group = keyof typeof sideLabels
 const sides = ['couple', 'bride_family', 'groom_family', 'other'] as const
 const groupOrder = [...sides, 'unassigned'] as const
 const edit = (record: FamilyContribution): Draft => ({
-  id: record.id, version: record.version, label: record.label, side: record.side ?? null,
+  id: record.id, version: record.version, label: record.label,
   promised: record.promised.amount ? paymentRubles(record.promised.amount) : '',
   received: record.received.amount ? paymentRubles(record.received.amount) : '',
 })
@@ -53,6 +53,10 @@ function FamilyContributionList({ weddingId, checkingAccess }: { weddingId: stri
   const checkingStatus = useRef<HTMLParagraphElement>(null)
   const previousFocus = useRef<HTMLElement | null>(null)
   const verifying = checkingAccess || q.refreshing
+  const supportsSide = q.data?.supportsSide === true
+  const savedRecord = draft ? q.data?.items.find(record => record.id === draft.id && record.version === draft.version) : undefined
+  const savedSide = savedRecord?.side ?? null
+  const groupUnavailable = !supportsSide && draft?.side !== undefined
   const refresh = useCallback(() => {
     const focused = document.activeElement
     if (focused instanceof HTMLElement && privateContent.current?.contains(focused)) previousFocus.current = focused
@@ -113,6 +117,8 @@ function FamilyContributionList({ weddingId, checkingAccess }: { weddingId: stri
       } else if (cause instanceof ApiError && [401, 403, 404, 410].includes(cause.status)) {
         start(null)
         q.reload()
+      } else if (cause instanceof ApiError && cause.status === 422 && body.side !== undefined) {
+        refresh()
       }
       setError(explainError(cause))
     } finally {
@@ -126,14 +132,14 @@ function FamilyContributionList({ weddingId, checkingAccess }: { weddingId: stri
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!draft) return
+    if (!draft || groupUnavailable) return
     const promised = draft.promised.trim() ? parsePaymentRubles(draft.promised, true) : 0
     const received = draft.received.trim() ? parsePaymentRubles(draft.received, true) : 0
     if (!draft.label.trim() || promised === null || received === null || (promised === 0 && received === 0)) {
       setError(t('Введите название и хотя бы одну сумму вклада.'))
       return
     }
-    void write(draft.id, { version: draft.version, label: draft.label.trim(), side: draft.side,
+    void write(draft.id, { version: draft.version, label: draft.label.trim(), ...(draft.side !== undefined ? { side: draft.side } : {}),
       promised: { amount: promised, currency: 'RUB' }, received: { amount: received, currency: 'RUB' }, archived: false })
   }
 
@@ -143,6 +149,7 @@ function FamilyContributionList({ weddingId, checkingAccess }: { weddingId: stri
   }
 
   const blocked = busy || q.refreshing
+  const formError = groupUnavailable ? t('Сервер не подтвердил группу вклада. Обновите список.') : error
   return <>
     <p ref={checkingStatus} tabIndex={-1} hidden={!verifying} className="mt-3 text-sm" role="status">{t('Проверяем доступ…')}</p>
     {!verifying && <AsyncState q={q} forbiddenText={q.forbiddenText} />}
@@ -151,22 +158,23 @@ function FamilyContributionList({ weddingId, checkingAccess }: { weddingId: stri
       <div><dt>{t('Получено от семьи')}</dt><dd className="tabular font-semibold">{fmt(q.data.received.amount)}</dd></div>
       <div><dt>{t('Ещё обещано')}</dt><dd className="tabular font-semibold">{fmt(q.data.outstanding.amount)}</dd></div>
     </dl>
-    <FamilyContributionGroups items={q.data.items} />
-    {error && <p role="alert" className="text-xs text-[var(--rose-ink)]">{error}</p>}
+    {supportsSide && <FamilyContributionGroups items={q.data.items} />}
+    {formError && <p role="alert" className="text-xs text-[var(--rose-ink)]">{formError}</p>}
     {draft ? <form onSubmit={submit} className="space-y-2">
-      <fieldset disabled={blocked || stale} className="grid gap-2 sm:grid-cols-2">
+      <fieldset disabled={blocked || stale || groupUnavailable} className="grid gap-2 sm:grid-cols-2">
         <label className="text-xs sm:col-span-2">{t('Название записи')}
           <input className={input} maxLength={120} value={draft.label}
             onChange={event => setDraft({ ...draft, label: event.target.value })} />
         </label>
-        <label className="text-xs sm:col-span-2">{t('Группа вклада')}
-          <select className={input} value={draft.side ?? ''} onChange={event => {
-            setDraft({ ...draft, side: sides.find(side => side === event.target.value) ?? null })
+        {supportsSide && <label className="text-xs sm:col-span-2">{t('Группа вклада')}
+          <select className={input} value={(draft.side === undefined ? savedSide : draft.side) ?? ''} onChange={event => {
+            const side = sides.find(value => value === event.target.value) ?? null
+            setDraft({ ...draft, side: side === savedSide ? undefined : side })
           }}>
             <option value="">{t(sideLabels.unassigned)}</option>
             {sides.map(side => <option key={side} value={side}>{t(sideLabels[side])}</option>)}
           </select>
-        </label>
+        </label>}
         <label className="text-xs">{t('Обещанная сумма, ₽')}
           <input className={input} inputMode="decimal" value={draft.promised}
             onChange={event => setDraft({ ...draft, promised: event.target.value })} />
@@ -179,11 +187,11 @@ function FamilyContributionList({ weddingId, checkingAccess }: { weddingId: stri
       </fieldset>
       <button type="button" className={button} disabled={busy} onClick={() => start(null)}>{t('Отмена')}</button>
     </form> : <button type="button" className={button} disabled={blocked} onClick={() => start({
-      id: newIdempotencyKey(), version: 0, label: '', side: null, promised: '', received: '',
+      id: newIdempotencyKey(), version: 0, label: '', promised: '', received: '',
     })}>{t('Добавить вклад')}</button>}
     {q.data.items.map(record => <div key={record.id} className="space-y-2 border-t border-[var(--line)] pt-2 text-xs">
       <p className="font-semibold">{record.label}</p>
-      <p className="text-[var(--soft)]">{t(sideLabels[record.side ?? 'unassigned'])}</p>
+      {supportsSide && <p className="text-[var(--soft)]">{t(sideLabels[record.side ?? 'unassigned'])}</p>}
       {record.archived && <p className="text-[var(--soft)]">{t('Запись в архиве')}</p>}
       <ContributionAmounts record={record} />
       <div className="flex flex-wrap gap-2">
@@ -198,7 +206,7 @@ function FamilyContributionList({ weddingId, checkingAccess }: { weddingId: stri
         <button type="button" className={button} disabled={blocked || stale} onClick={() => setArchived(record, true)}>{t('Убрать в архив')}</button>
         <button type="button" className={button} disabled={busy} onClick={() => start(null)}>{t('Отмена')}</button>
       </div>}
-      {record.version > 1 && <ContributionHistory key={record.version} weddingId={weddingId} id={record.id} />}
+      {record.version > 1 && <ContributionHistory key={record.version} weddingId={weddingId} id={record.id} supportsSide={supportsSide} />}
     </div>)}
     </div>}
   </>
@@ -242,15 +250,15 @@ function ContributionAmounts({ record }: { record: FamilyContribution }) {
   </dl>
 }
 
-function ContributionHistory({ weddingId, id }: { weddingId: string; id: string }) {
+function ContributionHistory({ weddingId, id, supportsSide }: { weddingId: string; id: string; supportsSide: boolean }) {
   const [open, setOpen] = useState(false)
   return <details onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer font-semibold">{t('История вклада')}</summary>
-    {open && <ContributionVersions weddingId={weddingId} id={id} />}
+    {open && <ContributionVersions key={String(supportsSide)} weddingId={weddingId} id={id} supportsSide={supportsSide} />}
   </details>
 }
 
-function ContributionVersions({ weddingId, id }: { weddingId: string; id: string }) {
+function ContributionVersions({ weddingId, id, supportsSide }: { weddingId: string; id: string; supportsSide: boolean }) {
   const capture = useLegacyActionScope(id, weddingId)
   const q = useApi(() => getFamilyContributionHistory(weddingId, id, capture().assertCurrent), [weddingId, id, capture])
   const time = new Intl.DateTimeFormat(getI18nLang(), { dateStyle: 'short', timeStyle: 'short' })
@@ -258,7 +266,7 @@ function ContributionVersions({ weddingId, id }: { weddingId: string; id: string
   return <ul className="mt-2 space-y-2">
     {q.data.items.map(record => <li key={record.version}>
       <p className="text-[var(--soft)]">{time.format(new Date(record.recordedAt))} · {record.label}</p>
-      <p>{t(sideLabels[record.side ?? 'unassigned'])}</p>
+      {supportsSide && <p>{t(sideLabels[record.side ?? 'unassigned'])}</p>}
       <ContributionAmounts record={record} />
       {record.archived && <p>{t('Запись в архиве')}</p>}
     </li>)}

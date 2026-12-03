@@ -22079,6 +22079,8 @@ export interface components {
             archived: boolean;
         };
         FamilyContributionSummary: {
+            /** @description Сервер принимает группу вклада. В прежних версиях API поле отсутствует. */
+            supportsSide?: boolean;
             items: components["schemas"]["FamilyContribution"][];
             /** @description Сумма неполученных обещаний по активным записям. */
             outstanding: components["schemas"]["Money"];

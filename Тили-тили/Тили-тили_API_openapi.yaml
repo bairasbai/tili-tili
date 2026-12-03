@@ -19339,6 +19339,9 @@ components:
       additionalProperties: false
       required: [items, outstanding, received]
       properties:
+        supportsSide:
+          type: boolean
+          description: Сервер принимает группу вклада. В прежних версиях API поле отсутствует.
         items:
           type: array
           items:

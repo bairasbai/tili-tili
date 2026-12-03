@@ -3221,6 +3221,10 @@ export const CONTRACT_SCHEMAS = {
               "received"
           ],
           "properties": {
+              "supportsSide": {
+                  "type": "boolean",
+                  "description": "Сервер принимает группу вклада. В прежних версиях API поле отсутствует."
+              },
               "items": {
                   "type": "array",
                   "items": {
