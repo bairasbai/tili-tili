@@ -23,7 +23,7 @@
 
 ## Состояние переноса из архива v8
 
-Сверено с первой родительской цепочкой `main` до [5f8393a6](https://github.com/bairasbai/tili-tili/commit/5f8393a64aac256dfe2200620c38b3b6e9a2a6df) включительно. В этом срезе 19 слияний.
+Срез первой родительской цепочки `main` от `16057a4b` до [b6c462ac](https://github.com/bairasbai/tili-tili/commit/b6c462ac342889c0820748eb558b7fda8191f219) включает 27 слияний. Команда для воспроизведения счёта — `git rev-list --count --first-parent 16057a4b..b6c462ac`.
 
 | Результат в `main` | PR |
 |---|---|
@@ -44,33 +44,46 @@
 | Свадьбы сезона в кабинете координатора | [#405](https://github.com/bairasbai/tili-tili/pull/405) |
 | Просмотр видео-портфолио | [#406](https://github.com/bairasbai/tili-tili/pull/406) |
 | Фильтр старых видео со служебными ключами | [#407](https://github.com/bairasbai/tili-tili/pull/407) |
-| Памятка ведущему и экспорт PDF/TXT | [#410](https://github.com/bairasbai/tili-tili/pull/410) |
-| Интерактивная схема зала | [#411](https://github.com/bairasbai/tili-tili/pull/411) |
-
-| Итерация на проверке | PR |
-|---|---|
 | Утренний тайминг и печать | [#408](https://github.com/bairasbai/tili-tili/pull/408) |
 | Смета площадки и проверка условий договора | [#409](https://github.com/bairasbai/tili-tili/pull/409) |
+| Памятка ведущему и экспорт PDF/TXT | [#410](https://github.com/bairasbai/tili-tili/pull/410) |
+| Интерактивная схема зала | [#411](https://github.com/bairasbai/tili-tili/pull/411) |
 | Печать схемы зала в A3 | [#412](https://github.com/bairasbai/tili-tili/pull/412) |
 | Доска референсов | [#413](https://github.com/bairasbai/tili-tili/pull/413) |
-| Медовый месяц и капсула времени | [#414](https://github.com/bairasbai/tili-tili/pull/414), [#415](https://github.com/bairasbai/tili-tili/pull/415) |
 | Самостоятельный выход помощника или координатора | [#416](https://github.com/bairasbai/tili-tili/pull/416) |
-| Управление видео в кабинете | [#417](https://github.com/bairasbai/tili-tili/pull/417) |
+| Реестр переноса v8 | [#418](https://github.com/bairasbai/tili-tili/pull/418) |
 | Режим чтения команды для родителей | [#419](https://github.com/bairasbai/tili-tili/pull/419) |
+| Сводка предложений по городам для администратора | [#423](https://github.com/bairasbai/tili-tili/pull/423) |
+
+| Итерация вне указанного среза `main` | PR |
+|---|---|
+| Медовый месяц | [#414](https://github.com/bairasbai/tili-tili/pull/414) |
+| Капсула времени | [#415](https://github.com/bairasbai/tili-tili/pull/415) |
+| Управление видео в кабинете подрядчика | [#417](https://github.com/bairasbai/tili-tili/pull/417) |
 | Личный список документов после свадьбы | [#420](https://github.com/bairasbai/tili-tili/pull/420) |
 | Вкладки инструментов Дня X | [#421](https://github.com/bairasbai/tili-tili/pull/421) |
+| Кнопка и QR для профиля подрядчика | [#422](https://github.com/bairasbai/tili-tili/pull/422) |
+| Публичный мини-сайт свадьбы | [#424](https://github.com/bairasbai/tili-tili/pull/424) |
+| Группы инструментов банкета и рассадки | [#425](https://github.com/bairasbai/tili-tili/pull/425) |
+| Отправка предложения артисту из каталога | [#426](https://github.com/bairasbai/tili-tili/pull/426) |
+| Профиль артиста, жанры и райдер | [#427](https://github.com/bairasbai/tili-tili/pull/427) |
+| PDF по остаткам оплаты Дня X | [#428](https://github.com/bairasbai/tili-tili/pull/428) |
+| Приватный учёт полученных подарков | [#429](https://github.com/bairasbai/tili-tili/pull/429) |
+| Стороны семейных вкладов | [#430](https://github.com/bairasbai/tili-tili/pull/430) |
+| Общая карточка предпросмотра приложения | [#431](https://github.com/bairasbai/tili-tili/pull/431) |
+| Подписка гостя на изменения в Telegram | [#432](https://github.com/bairasbai/tili-tili/pull/432) |
+| Клавиатурный фокус, размеры кнопок и уменьшение движения | [#434](https://github.com/bairasbai/tili-tili/pull/434) |
 
-### Открытые задачи переноса
+### Решения по оставшимся сценариям
 
-- [ ] Сверить сворачиваемые группы инструментов рассадки и оставшиеся архивные изменения навигации и доступности.
-- [ ] Спроектировать опубликованный мини-сайт и Open Graph с явным выбором видимых данных и отзывом ссылки.
-- [ ] Сверить учёт конвертов и полученных подарков с правами на суммы и имеющейся рассылкой благодарностей.
-- [ ] Сверить инструменты роста подрядчика и сводку администратора с действующими API и метриками.
-- [ ] Сверить архивные жанры, райдер и приглашения артистов с действующей категорией `show` и оформлением заказа.
-- [ ] Проверить архивные сценарии Telegram, email OTP и входящего календаря на соответствие действующей авторизации, правам и данным.
-- [ ] Возобновить ЮKassa, мультивалютность и QR СБП после решения владельца по отложенному платному сценарию.
+- Публичный мини-сайт ждёт разрешения владельца на публикацию выбранных данных по общей ссылке. Конфигурация Nginx из PR проверена локально на синтетическом API. [#424](https://github.com/bairasbai/tili-tili/pull/424)
+- Сценарий Telegram проверен с подменой Bot API в браузере и локальной БД. Для проверки реальной доставки нужны настроенный бот и тестовый чат. [#432](https://github.com/bairasbai/tili-tili/pull/432)
+- Рекомендуемый резервный доступ начинается с проверки email в существующем аккаунте. Для восстановления нужен ещё один способ подтверждения, например заранее сохранённый одноразовый код восстановления. Вход по телефону описан в [коде входа](../Тили-тили/backend/src/routes/auth.ts). [Рекомендации NIST по восстановлению](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
+- Архивный iCal описывает исходящую подписку на занятость. Она есть через [#396](https://github.com/bairasbai/tili-tili/pull/396). Входящий импорт файла уже реализован в [API календаря подрядчика](../Тили-тили/backend/src/routes/vendor.ts).
+- Для общей печатной карточки альбома предстоит выбрать правила доступа после сканирования. Действующий приватный альбом использует личное приглашение. [Код гостевого альбома](../Тили-тили/app/src/pages/GuestAlbum.tsx)
+- ЮKassa, мультивалютность и QR СБП отложены до решения о платном сценарии.
 
-В действующем коде уже есть [вклад семьи](../Тили-тили/app/src/components/FamilyContributions.tsx) и [структура заказа для категории `show`](../Тили-тили/backend/src/orders/catalog.ts). Статус выпуска отслеживается в [списке для выпуска](../RELEASE-BLOCKERS.md).
+Условия выпуска отслеживаются в [списке для выпуска](../RELEASE-BLOCKERS.md).
 
 ## Перенос из архива v8 · сводка для ресторана
 
