@@ -430,6 +430,72 @@ describe.skipIf(!DB)('018-B: лимиты, резерв и приватные п
      await app.db!.query('delete from users where id=any($1::uuid[])',[[w.owner.id,other.owner.id,helper.id]])
    }
  })
+ it('сохраняет сторону вклада при старом запросе, архиве и записи старым сервером', async () => {
+   const w = await setup()
+   const id = randomUUID(), path = `/weddings/${w.id}/budget/family-contributions`
+   const write = (body: object, contributionId = id) =>
+     app.inject({ method: 'PUT', url: path + '/' + contributionId, headers: headers(w), payload: body })
+   const read = (suffix = '') => app.inject({ url: path + suffix, headers: headers(w) })
+   const base = { label: 'Синтетическая семья', promised: money(100001), received: money(0), archived: false }
+   try {
+     const initial = await write({ ...base, version: 0 })
+     expect(initial.statusCode, initial.body).toBe(200)
+     expect(initial.json()).toMatchObject({ version: 1, side: null })
+     for (const side of ['', 0, false, 'somebody_else']) {
+       expect((await write({ ...base, version: 1, side })).statusCode).toBe(422)
+     }
+     const assigned = await write({ ...base, version: 1, side: 'bride_family' })
+     expect(assigned.statusCode, assigned.body).toBe(200)
+     expect(assigned.json()).toMatchObject({ version: 2, side: 'bride_family' })
+     expect((await write({ ...base, version: 1, received: money(100) })).statusCode).toBe(409)
+     const oldArchive = { ...base, version: 2, archived: true }
+     const archived = await write(oldArchive)
+     expect(archived.statusCode, archived.body).toBe(200)
+     expect(archived.json()).toMatchObject({ version: 3, side: 'bride_family', archived: true })
+     expect((await write(oldArchive)).json()).toEqual(archived.json())
+     expect((await read()).json().outstanding).toEqual(money(0))
+     const restored = await write({ ...base, version: 3 })
+     expect(restored.json()).toMatchObject({ version: 4, side: 'bride_family', archived: false })
+     await app.db!.query(`insert into budget_family_contribution_versions
+       (wedding_id,id,version,label,promised_amount,received_amount,archived)
+       values($1,$2,5,$3,100001,1,false)`, [w.id,id,base.label])
+     expect((await read()).json().items[0]).toMatchObject({ version: 5, side: 'bride_family', received: money(1) })
+     const clear = { ...base, version: 5, side: null, received: money(1) }
+     const cleared = await write(clear)
+     expect(cleared.statusCode, cleared.body).toBe(200)
+     expect(cleared.json()).toMatchObject({ version: 6, side: null })
+     expect((await write(clear)).json()).toEqual(cleared.json())
+     expect((await read('/' + id + '/history')).json().items.map((entry: { side: string | null }) => entry.side))
+       .toEqual([null, 'bride_family', 'bride_family', 'bride_family', 'bride_family', null])
+     const exported = await app.inject({ url: '/users/me/export', headers: headers(w) })
+     expect(exported.statusCode, exported.body).toBe(200)
+     expect(exported.json().familyContributions.map((entry: { side: string | null }) => entry.side))
+       .toEqual([null, 'bride_family', 'bride_family', 'bride_family', 'bride_family', null])
+   } finally {
+     await app.db!.query('delete from weddings where id=$1', [w.id])
+     await app.db!.query('delete from users where id=$1', [w.owner.id])
+   }
+ })
+ it('читает старый набор, где совокупное обещанное превышает предел отдельной суммы', async () => {
+   const w = await setup()
+   const path = `/weddings/${w.id}/budget/family-contributions`, limit = money(Number.MAX_SAFE_INTEGER)
+   const base = { version: 0, label: 'Синтетические суммы', promised: limit, archived: false }
+   try {
+     for (const received of [limit, money(0)]) {
+       const result = await app.inject({ method: 'PUT', url: path + '/' + randomUUID(), headers: headers(w),
+         payload: { ...base, received } })
+       expect(result.statusCode, result.body).toBe(200)
+     }
+     const list = await app.inject({ url: path, headers: headers(w) })
+     expect(list.statusCode, list.body).toBe(200)
+     expect(list.json()).toMatchObject({ received: limit, outstanding: limit, items: [
+       { promised: limit, side: null }, { promised: limit, side: null },
+     ] })
+   } finally {
+     await app.db!.query('delete from weddings where id=$1', [w.id])
+     await app.db!.query('delete from users where id=$1', [w.owner.id])
+   }
+ })
  it('FR016 разделяет известные суммы и активные сделки без цены по категориям',async()=>{
    const w=await setup()
    try {

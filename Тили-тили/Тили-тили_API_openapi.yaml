@@ -2835,7 +2835,10 @@ paths:
       tags: [budget]
       operationId: saveFamilyContribution
       summary: Сохранить запись о вкладе семьи
-      description: Первая запись использует версию 0 и UUID клиента. Правка добавляет версию. Повтор того же тела возвращает сохранённую запись.
+      description: |
+        Первая запись использует версию 0 и UUID клиента. Правка добавляет версию.
+        Повтор той же записи возвращает сохранённую версию. Если поле side
+        отсутствует, предыдущая группа сохраняется. Явный null снимает группу.
       security:
         - bearerAuth: []
       parameters:
@@ -19180,6 +19183,11 @@ components:
             `DELETE …/slots/{slotId}/prebooked`. Счётчики готовности и подсказки
             Тиля (`GET …/tips`) считают такой слот забронированным, а `tileState`
             остаётся производной от сделки — `empty`.
+    FamilyContributionSide:
+      type: string
+      nullable: true
+      enum: [couple, bride_family, groom_family, other, null]
+      description: Сторона, которую указала пара. Null означает, что группа не выбрана.
     FamilyContribution:
       type: object
       additionalProperties: false
@@ -19188,6 +19196,7 @@ components:
         id: { type: string, format: uuid }
         version: { type: integer, minimum: 1, maximum: 2147483647 }
         label: { type: string, minLength: 1, maxLength: 120 }
+        side: { $ref: '#/components/schemas/FamilyContributionSide' }
         promised:
           $ref: '#/components/schemas/Money'
         received:
@@ -19201,6 +19210,7 @@ components:
       properties:
         version: { type: integer, minimum: 0, maximum: 2147483647 }
         label: { type: string, minLength: 1, maxLength: 120 }
+        side: { $ref: '#/components/schemas/FamilyContributionSide' }
         promised:
           $ref: '#/components/schemas/Money'
         received:

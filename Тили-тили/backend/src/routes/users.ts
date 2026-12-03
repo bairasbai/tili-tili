@@ -756,7 +756,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         from guest_thanks_batches b join wedding_members m on m.wedding_id=b.wedding_id
         where b.wedding_id=any($2::uuid[]) and b.actor_id=$1 and m.user_id=$1 and m.role='couple'
         order by b.sent_at,b.id for share of m`, [userId, weddings.map(wedding => wedding.id)])
-      const { rows: familyContributions } = await client.query(`select f.wedding_id,f.id,f.version,f.label,
+      const { rows: familyContributions } = await client.query(`select f.wedding_id,f.id,f.version,f.label,f.side,
         f.promised_amount::text,f.received_amount::text,'RUB' as currency,f.archived,f.recorded_at
         from budget_family_contribution_versions f join wedding_members m on m.wedding_id=f.wedding_id
         where f.wedding_id=any($2::uuid[]) and m.user_id=$1 and m.role='couple'

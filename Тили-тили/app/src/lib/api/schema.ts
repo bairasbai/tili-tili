@@ -3732,7 +3732,9 @@ export interface paths {
         get?: never;
         /**
          * Сохранить запись о вкладе семьи
-         * @description Первая запись использует версию 0 и UUID клиента. Правка добавляет версию. Повтор того же тела возвращает сохранённую запись.
+         * @description Первая запись использует версию 0 и UUID клиента. Правка добавляет версию.
+         *     Повтор той же записи возвращает сохранённую версию. Если поле side
+         *     отсутствует, предыдущая группа сохраняется. Явный null снимает группу.
          */
         put: operations["saveFamilyContribution"];
         post?: never;
@@ -21878,11 +21880,17 @@ export interface components {
              */
             readonly prebooked: boolean;
         };
+        /**
+         * @description Сторона, которую указала пара. Null означает, что группа не выбрана.
+         * @enum {string|null}
+         */
+        FamilyContributionSide: "couple" | "bride_family" | "groom_family" | "other" | null;
         FamilyContribution: {
             /** Format: uuid */
             id: string;
             version: number;
             label: string;
+            side?: components["schemas"]["FamilyContributionSide"];
             promised: components["schemas"]["Money"];
             received: components["schemas"]["Money"];
             archived: boolean;
@@ -21892,6 +21900,7 @@ export interface components {
         FamilyContributionWrite: {
             version: number;
             label: string;
+            side?: components["schemas"]["FamilyContributionSide"];
             promised: components["schemas"]["Money"];
             received: components["schemas"]["Money"];
             archived: boolean;

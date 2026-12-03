@@ -84,7 +84,14 @@ export async function budgetRoutes(app: FastifyInstance): Promise<void> {
       return result
     })
   })
-  app.put(familyPath + '/:contributionId', { schema: { params: familyParams, body: ref('FamilyContributionWrite'),
+  app.put(familyPath + '/:contributionId', {
+    preValidation: async request => {
+      const side = (request.body as { side?: unknown } | null)?.side
+      if (side !== undefined && side !== null && (typeof side !== 'string' || side.length === 0)) {
+        throw validationFailed({ side: 'Выберите сторону вклада' })
+      }
+    },
+    schema: { params: familyParams, body: ref('FamilyContributionWrite'),
     response: { 200: ref('FamilyContribution') } } }, async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
     const { contributionId } = request.params as { contributionId: string }

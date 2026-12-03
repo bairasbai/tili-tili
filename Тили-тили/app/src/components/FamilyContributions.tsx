@@ -1,22 +1,28 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ApiError, beginLocalSessionAction, newIdempotencyKey, onSessionChanged, onSessionExpired } from '@/lib/api/client'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { ApiError, newIdempotencyKey, onSessionChanged, onSessionExpired } from '@/lib/api/client'
 import { getFamilyContributionHistory, listFamilyContributions, saveFamilyContribution,
-  type FamilyContribution, type FamilyContributionWrite } from '@/lib/api/familyContributions'
+  type FamilyContribution, type FamilyContributionSide, type FamilyContributionWrite } from '@/lib/api/familyContributions'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { getI18nLang, t } from '@/lib/i18n'
 import { fmt, parsePaymentRubles, paymentRubles } from '@/lib/money'
+import { useLegacyActionScope, type LegacyAction } from '@/lib/useLegacyActionScope'
 import { AsyncState, ready } from './AsyncState'
 
-type Draft = { id: string; version: number; label: string; promised: string; received: string }
+type Draft = { id: string; version: number; label: string; side: FamilyContributionSide; promised: string; received: string }
 const input = 'block min-h-11 w-full rounded-xl bg-[var(--bg)] px-3 text-sm'
 const button = 'min-h-11 rounded-xl border border-[var(--line)] px-3 text-xs font-semibold disabled:opacity-50'
+const sideLabels = { couple: 'Пара', bride_family: 'Семья невесты', groom_family: 'Семья жениха',
+  other: 'Другой источник', unassigned: 'Без группы' } as const
+type Group = keyof typeof sideLabels
+const sides = ['couple', 'bride_family', 'groom_family', 'other'] as const
+const groupOrder = [...sides, 'unassigned'] as const
 const edit = (record: FamilyContribution): Draft => ({
-  id: record.id, version: record.version, label: record.label,
+  id: record.id, version: record.version, label: record.label, side: record.side ?? null,
   promised: record.promised.amount ? paymentRubles(record.promised.amount) : '',
   received: record.received.amount ? paymentRubles(record.received.amount) : '',
 })
 
-export function FamilyContributions({ weddingId }: { weddingId: string }) {
+export function FamilyContributions({ weddingId, checkingAccess = false }: { weddingId: string; checkingAccess?: boolean }) {
   const [open, setOpen] = useState(false)
   const [expired, setExpired] = useState(false)
   useEffect(() => {
@@ -28,19 +34,57 @@ export function FamilyContributions({ weddingId }: { weddingId: string }) {
     <summary className="cursor-pointer font-semibold">{t('Вклад семьи')}</summary>
     {open && (expired
       ? <p role="alert" className="mt-3 text-sm">{t('Сессия изменилась — откройте бюджет заново.')}</p>
-      : <FamilyContributionList weddingId={weddingId} />)}
+      : <FamilyContributionList weddingId={weddingId} checkingAccess={checkingAccess} />)}
   </details>
 }
 
-function FamilyContributionList({ weddingId }: { weddingId: string }) {
-  const q = useApi(() => listFamilyContributions(weddingId), [weddingId])
+function FamilyContributionList({ weddingId, checkingAccess }: { weddingId: string; checkingAccess: boolean }) {
+  const capture = useLegacyActionScope(JSON.stringify([weddingId, checkingAccess]), weddingId)
+  const q = useApi(() => checkingAccess ? Promise.resolve(null) : listFamilyContributions(weddingId, capture().assertCurrent),
+    [weddingId, checkingAccess, capture])
+  const { reload } = q
   const [draft, setDraft] = useState<Draft | null>(null)
   const [archive, setArchive] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [stale, setStale] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const pending = useRef<ReturnType<typeof beginLocalSessionAction> | null>(null)
-  useEffect(() => () => { pending.current?.close(); pending.current = null }, [])
+  const pending = useRef<LegacyAction | null>(null)
+  const privateContent = useRef<HTMLDivElement>(null)
+  const checkingStatus = useRef<HTMLParagraphElement>(null)
+  const previousFocus = useRef<HTMLElement | null>(null)
+  const verifying = checkingAccess || q.refreshing
+  const refresh = useCallback(() => {
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && privateContent.current?.contains(focused)) previousFocus.current = focused
+    reload()
+  }, [reload])
+
+  useLayoutEffect(() => {
+    const focused = previousFocus.current
+    if (!focused) return
+    if (verifying) {
+      if (document.activeElement === focused || document.activeElement === document.body) checkingStatus.current?.focus()
+    } else {
+      previousFocus.current = null
+      if (focused.isConnected && (document.activeElement === checkingStatus.current || document.activeElement === document.body)) focused.focus()
+    }
+  }, [verifying])
+
+  useEffect(() => {
+    const refreshVisible = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) refresh()
+    }
+    window.addEventListener('focus', refreshVisible)
+    window.addEventListener('online', refreshVisible)
+    window.addEventListener('offline', refresh)
+    document.addEventListener('visibilitychange', refreshVisible)
+    return () => {
+      window.removeEventListener('focus', refreshVisible)
+      window.removeEventListener('online', refreshVisible)
+      window.removeEventListener('offline', refresh)
+      document.removeEventListener('visibilitychange', refreshVisible)
+    }
+  }, [refresh])
 
   function start(next: Draft | null) {
     setDraft(next)
@@ -50,29 +94,32 @@ function FamilyContributionList({ weddingId }: { weddingId: string }) {
   }
 
   async function write(id: string, body: FamilyContributionWrite) {
-    if (pending.current || q.refreshing || stale) return
-    const request = beginLocalSessionAction()
+    if (pending.current || checkingAccess || q.refreshing || stale) return
+    const request = capture()
     pending.current = request
     setBusy(true)
     setError(null)
     try {
       await saveFamilyContribution(weddingId, id, body, request.assertCurrent)
       request.assertCurrent()
-      if (pending.current !== request) return
+      if (pending.current !== request || !request.isCurrent()) return
       start(null)
       q.reload()
     } catch (cause) {
-      if (pending.current !== request) return
-      if (cause instanceof ApiError && cause.code === 'stale_family_contribution') {
+      if (pending.current !== request || !request.isCurrent()) return
+      if (cause instanceof ApiError && ['stale_family_contribution', 'family_side_not_confirmed'].includes(cause.code)) {
         setStale(Boolean(draft || archive))
+        q.reload()
+      } else if (cause instanceof ApiError && [401, 403, 404, 410].includes(cause.status)) {
+        start(null)
         q.reload()
       }
       setError(explainError(cause))
     } finally {
       if (pending.current === request) {
-        request.close()
         pending.current = null
         setBusy(false)
+        if (!request.isCurrent()) q.reload()
       }
     }
   }
@@ -86,7 +133,7 @@ function FamilyContributionList({ weddingId }: { weddingId: string }) {
       setError(t('Введите название и хотя бы одну сумму вклада.'))
       return
     }
-    void write(draft.id, { version: draft.version, label: draft.label.trim(),
+    void write(draft.id, { version: draft.version, label: draft.label.trim(), side: draft.side,
       promised: { amount: promised, currency: 'RUB' }, received: { amount: received, currency: 'RUB' }, archived: false })
   }
 
@@ -96,18 +143,29 @@ function FamilyContributionList({ weddingId }: { weddingId: string }) {
   }
 
   const blocked = busy || q.refreshing
-  if (!ready(q) || !q.data) return <AsyncState q={q} />
-  return <div className="mt-3 space-y-3">
+  return <>
+    <p ref={checkingStatus} tabIndex={-1} hidden={!verifying} className="mt-3 text-sm" role="status">{t('Проверяем доступ…')}</p>
+    {!verifying && <AsyncState q={q} forbiddenText={q.forbiddenText} />}
+    {ready(q) && q.data && <div ref={privateContent} hidden={verifying} inert={verifying} className="mt-3 space-y-3">
     <dl className="grid grid-cols-2 gap-2 text-xs">
       <div><dt>{t('Получено от семьи')}</dt><dd className="tabular font-semibold">{fmt(q.data.received.amount)}</dd></div>
       <div><dt>{t('Ещё обещано')}</dt><dd className="tabular font-semibold">{fmt(q.data.outstanding.amount)}</dd></div>
     </dl>
+    <FamilyContributionGroups items={q.data.items} />
     {error && <p role="alert" className="text-xs text-[var(--rose-ink)]">{error}</p>}
     {draft ? <form onSubmit={submit} className="space-y-2">
       <fieldset disabled={blocked || stale} className="grid gap-2 sm:grid-cols-2">
         <label className="text-xs sm:col-span-2">{t('Название записи')}
           <input className={input} maxLength={120} value={draft.label}
             onChange={event => setDraft({ ...draft, label: event.target.value })} />
+        </label>
+        <label className="text-xs sm:col-span-2">{t('Группа вклада')}
+          <select className={input} value={draft.side ?? ''} onChange={event => {
+            setDraft({ ...draft, side: sides.find(side => side === event.target.value) ?? null })
+          }}>
+            <option value="">{t(sideLabels.unassigned)}</option>
+            {sides.map(side => <option key={side} value={side}>{t(sideLabels[side])}</option>)}
+          </select>
         </label>
         <label className="text-xs">{t('Обещанная сумма, ₽')}
           <input className={input} inputMode="decimal" value={draft.promised}
@@ -121,10 +179,11 @@ function FamilyContributionList({ weddingId }: { weddingId: string }) {
       </fieldset>
       <button type="button" className={button} disabled={busy} onClick={() => start(null)}>{t('Отмена')}</button>
     </form> : <button type="button" className={button} disabled={blocked} onClick={() => start({
-      id: newIdempotencyKey(), version: 0, label: '', promised: '', received: '',
+      id: newIdempotencyKey(), version: 0, label: '', side: null, promised: '', received: '',
     })}>{t('Добавить вклад')}</button>}
     {q.data.items.map(record => <div key={record.id} className="space-y-2 border-t border-[var(--line)] pt-2 text-xs">
       <p className="font-semibold">{record.label}</p>
+      <p className="text-[var(--soft)]">{t(sideLabels[record.side ?? 'unassigned'])}</p>
       {record.archived && <p className="text-[var(--soft)]">{t('Запись в архиве')}</p>}
       <ContributionAmounts record={record} />
       <div className="flex flex-wrap gap-2">
@@ -141,7 +200,39 @@ function FamilyContributionList({ weddingId }: { weddingId: string }) {
       </div>}
       {record.version > 1 && <ContributionHistory key={record.version} weddingId={weddingId} id={record.id} />}
     </div>)}
-  </div>
+    </div>}
+  </>
+}
+
+function FamilyContributionGroups({ items }: { items: FamilyContribution[] }) {
+  const groups = new Map<Group, { promised: bigint; received: bigint }>()
+  let totalPromised = 0n
+  for (const item of items) {
+    if (item.archived) continue
+    const group = item.side ?? 'unassigned'
+    const totals = groups.get(group) ?? { promised: 0n, received: 0n }
+    const promised = BigInt(item.promised.amount)
+    totals.promised += promised
+    totals.received += BigInt(item.received.amount)
+    totalPromised += promised
+    groups.set(group, totals)
+  }
+  if (!groups.size) return null
+  return <section className="space-y-2" aria-label={t('Сводка по группам вкладов')}>
+    <h3 className="font-semibold text-sm">{t('Сводка по группам вкладов')}</h3>
+    <dl className="grid gap-2 sm:grid-cols-2 text-xs">
+      {groupOrder.map(group => {
+        const totals = groups.get(group)
+        if (!totals) return null
+        const share = totalPromised > 0n ? (totals.promised * 200n + totalPromised) / (2n * totalPromised) : null
+        return <div key={group} className="rounded-xl bg-[var(--bg)] p-2.5">
+          <dt className="font-semibold">{t(sideLabels[group])}</dt>
+          <dd>{t('Обещано')} {fmt(totals.promised)}{share === null ? '' : ' · ' + share + '%'}</dd>
+          <dd>{t('Получено')} {fmt(totals.received)}</dd>
+        </div>
+      })}
+    </dl>
+  </section>
 }
 
 function ContributionAmounts({ record }: { record: FamilyContribution }) {
@@ -160,12 +251,14 @@ function ContributionHistory({ weddingId, id }: { weddingId: string; id: string 
 }
 
 function ContributionVersions({ weddingId, id }: { weddingId: string; id: string }) {
-  const q = useApi(() => getFamilyContributionHistory(weddingId, id), [weddingId, id])
+  const capture = useLegacyActionScope(id, weddingId)
+  const q = useApi(() => getFamilyContributionHistory(weddingId, id, capture().assertCurrent), [weddingId, id, capture])
   const time = new Intl.DateTimeFormat(getI18nLang(), { dateStyle: 'short', timeStyle: 'short' })
   if (!ready(q) || !q.data) return <AsyncState q={q} />
   return <ul className="mt-2 space-y-2">
     {q.data.items.map(record => <li key={record.version}>
       <p className="text-[var(--soft)]">{time.format(new Date(record.recordedAt))} · {record.label}</p>
+      <p>{t(sideLabels[record.side ?? 'unassigned'])}</p>
       <ContributionAmounts record={record} />
       {record.archived && <p>{t('Запись в архиве')}</p>}
     </li>)}

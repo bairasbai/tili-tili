@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 360. */
+ * Схем: 361. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -3180,6 +3180,9 @@ export const CONTRACT_SCHEMAS = {
                   "minLength": 1,
                   "maxLength": 120
               },
+              "side": {
+                  "$ref": "contract#/definitions/FamilyContributionSide"
+              },
               "promised": {
                   "$ref": "contract#/definitions/Money"
               },
@@ -3194,6 +3197,20 @@ export const CONTRACT_SCHEMAS = {
                   "format": "date-time"
               }
           }
+      },
+      "FamilyContributionSide": {
+          "type": [
+              "string",
+              "null"
+          ],
+          "enum": [
+              "couple",
+              "bride_family",
+              "groom_family",
+              "other",
+              null
+          ],
+          "description": "Сторона, которую указала пара. Null означает, что группа не выбрана."
       },
       "FamilyContributionSummary": {
           "type": "object",
@@ -3248,6 +3265,9 @@ export const CONTRACT_SCHEMAS = {
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 120
+              },
+              "side": {
+                  "$ref": "contract#/definitions/FamilyContributionSide"
               },
               "promised": {
                   "$ref": "contract#/definitions/Money"
@@ -18010,6 +18030,7 @@ export type ContractSchemaName =
   | "ExternalCalendarDates"
   | "ExternalCalendarWriteResult"
   | "FamilyContribution"
+  | "FamilyContributionSide"
   | "FamilyContributionSummary"
   | "FamilyContributionWrite"
   | "FinancialBalance"
