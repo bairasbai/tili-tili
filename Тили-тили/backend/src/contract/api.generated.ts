@@ -861,9 +861,10 @@ export interface paths {
         put?: never;
         /**
          * Обновление access-token
-         * @description Refresh одноразовый: при обмене старый гасится, выдаётся новый.
-         *     Повторное предъявление уже погашенного — 401 `refresh_superseded`,
-         *     признак кражи, и тогда гасятся ВСЕ сессии пользователя.
+         * @description При обмене приложение выдаёт новый refresh-токен.
+         *     Предыдущий токен действующей сессии в течение 10 секунд получает 401 `refresh_superseded`.
+         *     Его повтор после этого окна завершает все сессии пользователя.
+         *     Токены завершённой сессии получают 401 `unauthorized` без отзыва других сессий.
          */
         post: {
             parameters: {
@@ -21941,7 +21942,7 @@ export interface components {
         VendorUpsert: {
             name: string;
             categoryId: string;
-            artistGenre?: components["schemas"]["ArtistGenre"] | null;
+            artistGenre?: components["schemas"]["ArtistGenre"] | (null);
             artistSetDuration?: string | null;
             artistRider?: string | null;
             /**

@@ -247,7 +247,7 @@
 
 html { -webkit-tap-highlight-color: transparent; scroll-behavior: smooth; overflow-x: clip; }
 ::selection { background: rgba(201,138,138,.28); }
-:focus-visible { outline: 2px solid rgba(181,113,113,.55); outline-offset: 2px; border-radius: 8px; }
+:focus-visible { outline: 2px solid var(--rose-deep); outline-offset: 2px; border-radius: 8px; }
 
 /* Амбиентные «орбы» за колонкой приложения (премиум-фон) */
 body::before, body::after {
@@ -407,9 +407,12 @@ input[type="range"] { accent-color: var(--rose-deep); }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .press { transition: none; }
+  .press:active, .press.onboarding-press:active { transform: none; }
   .rv, .rv-scale, .rv-left, .rv-right { opacity: 1; transform: none; transition: none; }
   .floaty, .floaty-slow, .shimmer-text, .grad-anim, .sheen::after, .halo::before, .skeleton,
-  .fade-up, .fade-in, .pop { animation: none; }
+  .fade-up, .fade-in, .pop, .tab-dot { animation: none; }
   .sheen::after, .halo::before { display: none; }
 }
 

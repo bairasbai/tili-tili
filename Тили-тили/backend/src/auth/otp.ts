@@ -1,5 +1,6 @@
 import { createHmac, randomInt } from 'node:crypto'
 import { AppError } from '../errors.js'
+import type { Queryable } from '../plugins/db.js'
 
 /**
  * Код из SMS. Четыре цифры — так на экране входа во фронте.
@@ -13,6 +14,18 @@ export const CODE_TTL_SECONDS = 5 * 60
 export const RESEND_AFTER_SECONDS = 60
 export const MAX_ATTEMPTS = 5
 export const MAX_SENDS_PER_HOUR = 5
+
+/** Срок возврата аккаунта после мягкого удаления (План §19.1). */
+export const RESTORE_WINDOW_DAYS = 30
+
+/** Выдача SMS, вход и окончательное удаление сериализуются по номеру.
+ * Двухключевой advisory lock работает и до появления строки пользователя
+ * и не пересекается с одноключевыми блокировками PostgreSQL. */
+const OTP_PHONE_LOCK = 4_210_002
+
+export async function lockOtpPhone(client: Queryable, phone: string): Promise<void> {
+  await client.query('select pg_advisory_xact_lock($1::int, hashtext($2))', [OTP_PHONE_LOCK, phone])
+}
 /**
  * Второй лимит — на источник запроса: лимит на номер не мешает перебирать
  * номера, шлём по одному коду на тысячу чужих телефонов, платим мы.

@@ -51,7 +51,7 @@ export async function receivedGiftRoutes(app: FastifyInstance) {
   } }, request => db().tx(async client => {
     const weddingId = await authorize(client, request, true)
     const { giftId } = request.params as { giftId: string }
-    const result = await saveReceivedWeddingGift(client, weddingId, giftId, request.caller!.userId,
+    const result = await saveReceivedWeddingGift(client, weddingId, giftId.toLowerCase(), request.caller!.userId,
       request.body as components['schemas']['ReceivedWeddingGiftWrite'])
     await assertSeatingToken(request)
     return result

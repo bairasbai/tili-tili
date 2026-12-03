@@ -119,6 +119,19 @@ describe.skipIf(!databaseUrl)('received gifts with real PostgreSQL', () => {
     expect(retry.json().version).toBe(2)
   })
 
+  it('retries the same gift regardless of UUID letter case', async () => {
+    const w = await fixture()
+    const upperCaseId = 'A11B222C-333D-444E-855F-666A777B888C'
+    const payload = gift()
+    const first = await w.save(upperCaseId, payload)
+    expect(first.statusCode, first.body).toBe(200)
+    for (const id of [upperCaseId, upperCaseId.toLowerCase()]) {
+      const retry = await w.save(id, payload)
+      expect(retry.statusCode, retry.body).toBe(200)
+      expect(retry.json()).toEqual(first.json())
+    }
+  })
+
   it('rejects other roles and closes reads, writes and retries if the program or role changes', async () => {
     const w = await fixture(), id = randomUUID(), body = gift()
     expect((await app.inject({ url: w.url })).statusCode).toBe(401)

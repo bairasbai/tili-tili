@@ -15632,18 +15632,19 @@ export const CONTRACT_SCHEMAS = {
                   "type": "string"
               },
               "artistGenre": {
-                  "allOf": [
+                  "anyOf": [
                       {
                           "$ref": "contract#/definitions/ArtistGenre"
+                      },
+                      {
+                          "type": [
+                              "string",
+                              "null"
+                          ],
+                          "enum": [
+                              null
+                          ]
                       }
-                  ],
-                  "type": [
-                      "object",
-                      "array",
-                      "string",
-                      "number",
-                      "boolean",
-                      "null"
                   ]
               },
               "artistSetDuration": {
