@@ -10,6 +10,7 @@ import { fmt } from '@/lib/money'
 import { plural } from '@/lib/utils'
 import { useEscape } from '@/lib/useEscape'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { AdminCitySupply } from '@/components/AdminCitySupply'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { getCategories, getVendor } from '@/lib/api/catalog'
 import { getMe } from '@/lib/api/auth'
@@ -78,10 +79,14 @@ function fmtDateTime(iso: string | null | undefined): string {
  * незамеченной (R-178). Ноль ПОСЛЕ ответа — это ноль, его и показываем.
  */
 export function AdminHome() {
+  const scope = useLegacySessionKey('admin-metrics')
+  return <AdminHomeContent key={scope} />
+}
+
+function AdminHomeContent() {
   const nav = useNavigate()
   const q = useApi(() => getAdminMetrics(), [])
   const m = q.data
-  const cities = m?.cities ?? []
 
   /* Постороннему — отказ и ничего больше: ни показателей, ни ссылок на
      разделы, которые ему всё равно не откроются (FR-001). */
@@ -188,29 +193,7 @@ export function AdminHome() {
 
         {/* Города — только по ответу сервера: пустой список без ответа читался
             бы как «платформы нет ни в одном городе». */}
-        {ready(q) && (
-          <>
-            <span className="text-[10px] tracking-[.16em] uppercase text-[var(--soft)] font-semibold px-1 block mt-4 mb-2">{t('Города')}</span>
-            <div className="card px-4 py-1.5">
-              {cities.length === 0 && (
-                <p className="text-[12.5px] text-[var(--soft)] py-3">{t('Городов с анкетами пока нет')}</p>
-              )}
-              {cities.map(c => (
-                <div key={c.city} className="flex items-center gap-2.5 py-3 border-b border-[var(--track)] last:border-none">
-                  <b className="flex-1 text-[13px] font-medium truncate">{c.city}</b>
-                  {c.launchReady && (
-                    <span className="text-[9px] font-bold px-2 py-1 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)]">{t('готов к запуску')}</span>
-                  )}
-                  {c.vendors != null && (
-                    <span className="text-[10.5px] text-[var(--soft2)] tabular shrink-0">
-                      {c.vendors} {plural(c.vendors, t('анкета'), t('анкеты'), t('анкет'))}
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
-          </>
-        )}
+        {ready(q) && <AdminCitySupply cities={m?.cities} />}
 
         {/* Разделы панели. Порядок — по частоте разбора: очереди сверху,
             справочник и поддержка ниже. */}

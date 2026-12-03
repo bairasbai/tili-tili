@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { ChevronLeft, CloudRain, Zap, Heart, RefreshCw } from 'lucide-react'
 
@@ -7,7 +7,11 @@ import { TopBar, AiTip, Bar } from '@/components/chrome'
 import { explainError, noWedding, useApi } from '@/lib/api/useApi'
 import { AsyncState, num, ready } from '@/components/AsyncState'
 import { GuestThanks } from '@/components/GuestThanks'
+import { HoneymoonPlanner } from '@/components/HoneymoonPlanner'
+import { PostWeddingDocsChecklist } from '@/components/PostWeddingDocsChecklist'
+import { TimeCapsule } from '@/components/TimeCapsule'
 import { AccountDataExport } from '@/components/AccountDataExport'
+import { MorningPreparation } from '@/components/MorningPreparation'
 import { getGuests, getPlanB, getSlots, getTimelineSnapshot, getWedding, getWeddingCompletion, getWeddingEvents, getWeddingEventsSnapshot } from '@/lib/api/weddingData'
 import { instant, programTime, programZone, timelineNow } from '@/lib/timelineClock'
 import { getAlbum } from '@/lib/api/gifts'
@@ -610,6 +614,8 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
   const unavailable = states.some(state => state.failure?.isDown)
   const offlineMode = !online || connectionLost || unavailable
   const role = w.data?.members?.find(member => member.user?.id === scope?.userId)?.role
+  const morningRole = role === 'couple' || role === 'coordinator' || role === 'helper'
+  const morningAccessRevoked = [w, q].some(({ failure }) => failure && [401, 403, 404, 410].includes(failure.status))
   const canPrepareSeating = ready(w) && !w.refreshing && !!role && role !== 'vendor'
   const hostNotesAccessRevoked = [w, q].some(({ failure }) => failure && [401, 403, 404, 410].includes(failure.status))
   const showHostNotes = !hostNotesAccessRevoked && (!w.data || role === 'couple')
@@ -953,6 +959,8 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
           <Zap size={16} /> {chatBusy === 'chat:team' ? t('Открываем чат…') : t('Написать всей команде')}
         </button>
         {chatErrAt('team')}
+        {weddingId && scope && !morningAccessRevoked && (!w.data || morningRole) &&
+          <MorningPreparation weddingId={weddingId} checking={checkingAccess || offlineMode || cacheDenied || !w.data || !q.data} />}
       </div>
     </div>
   )
@@ -990,11 +998,22 @@ function AfterPage({ weddingId }: { weddingId: string | null }) {
   const q = useApi(() => weddingId ? getWeddingCompletion(weddingId, { assertCurrent: capture().assertCurrent }) : noWedding(),
     [weddingId, capture])
   const { reload } = q
-  const online = useProgramOnline(reload)
+  const pageHeading = useRef<HTMLDivElement>(null)
+  const availableActions = useRef<HTMLDivElement>(null)
+  const lastControl = useRef<HTMLElement | null>(null)
+  const checkAccess = useCallback(() => {
+    const active = document.activeElement
+    if (active instanceof HTMLElement && availableActions.current?.contains(active)) {
+      lastControl.current = active
+      pageHeading.current?.focus()
+    }
+    reload()
+  }, [reload])
+  const online = useProgramOnline(checkAccess)
   const tracking = !!q.data && q.data.state !== 'cancelled'
   useEffect(() => {
     const refreshVisible = () => {
-      if (document.visibilityState === 'visible' && navigator.onLine) reload()
+      if (document.visibilityState === 'visible' && navigator.onLine) checkAccess()
     }
     window.addEventListener('focus', refreshVisible)
     document.addEventListener('visibilitychange', refreshVisible)
@@ -1004,10 +1023,16 @@ function AfterPage({ weddingId }: { weddingId: string | null }) {
       document.removeEventListener('visibilitychange', refreshVisible)
       if (timer !== undefined) window.clearInterval(timer)
     }
-  }, [reload, tracking])
+  }, [checkAccess, tracking])
 
   const phase = online && ready(q) ? q.data : null
   const checkingAccess = online && q.refreshing
+  useLayoutEffect(() => {
+    if (checkingAccess || !lastControl.current) return
+    const control = lastControl.current
+    lastControl.current = null
+    if (phase && control.isConnected && document.activeElement === pageHeading.current) control.focus()
+  }, [checkingAccess, phase])
   const planned = programTime(phase?.completionAt, phase?.timeZone ?? null, getI18nLang())
   const stateText = phase?.state === 'ready' ? 'Поздравляем! Ваша свадьба состоялась'
     : phase?.state === 'schedule_incomplete' ? 'Уточните даты, часовые пояса и время окончания программы.'
@@ -1015,11 +1040,13 @@ function AfterPage({ weddingId }: { weddingId: string | null }) {
         : 'Итоги откроются после последнего мероприятия.'
   return (
     <div className="pb-28">
-      <TopBar back title={t('После свадьбы')} sub={checkingAccess ? undefined : formatWeddingDate(phase?.lastEventDate ?? null) || undefined} />
+      <div ref={pageHeading} tabIndex={-1} aria-label={t('После свадьбы')}>
+        <TopBar back title={t('После свадьбы')} sub={checkingAccess ? undefined : formatWeddingDate(phase?.lastEventDate ?? null) || undefined} />
+      </div>
       {online ? <AsyncState q={q} forbiddenText={q.forbiddenText} /> : <p role="status" className="px-5 mt-3 text-sm">{t('Нет связи с сервером')}</p>}
       {checkingAccess && <p role="status" className="px-5 mt-3 text-sm">{t('Проверяем доступ…')}</p>}
       {phase && (
-        <div className="px-5 mt-3" hidden={checkingAccess} inert={checkingAccess}>
+        <div ref={availableActions} className="px-5 mt-3" hidden={checkingAccess} inert={checkingAccess}>
           <div className="grad rounded-[32px] p-7 text-[var(--on-grad)] text-center relative overflow-hidden fade-up">
             <Heart size={26} className="mx-auto opacity-90" />
             <h2 className="font-serif-d text-[26px] mt-3">{phase.title}</h2>
@@ -1029,14 +1056,17 @@ function AfterPage({ weddingId }: { weddingId: string | null }) {
           {(phase.state === 'waiting' || phase.state === 'schedule_incomplete') && (
             <Link className="press card-s block mt-3 p-4 text-sm font-semibold" to="/wedding/events">{t('Открыть мероприятия')}</Link>
           )}
-          {phase.state === 'ready' && weddingId && <AfterReady weddingId={weddingId} canManage={phase.canManage} />}
+          {phase.state === 'ready' && weddingId && <AfterReady weddingId={weddingId} canManage={phase.canManage} checkingAccess={checkingAccess}
+            lastEventDate={phase.lastEventDate} timeZone={phase.timeZone} onAccessChanged={checkAccess} />}
         </div>
       )}
     </div>
   )
 }
 
-function AfterReady({ weddingId, canManage }: { weddingId: string; canManage: boolean }) {
+function AfterReady({ weddingId, canManage, checkingAccess, lastEventDate, timeZone, onAccessChanged }: {
+  weddingId: string; canManage: boolean; checkingAccess: boolean; lastEventDate: string | null; timeZone: string | null; onAccessChanged: () => void
+}) {
   const guests = useApi(() => getGuests(weddingId), [weddingId])
   const album = useApi(() => getAlbum(weddingId), [weddingId])
   const reviews = useApi(() => canManage ? getGuestReviews(weddingId) : Promise.resolve(null), [weddingId, canManage])
@@ -1079,6 +1109,9 @@ function AfterReady({ weddingId, canManage }: { weddingId: string; canManage: bo
           <Link className="press card-s p-4 font-semibold" to="/support">{t('Поддержка')}</Link>
         </div>
         {canManage && <GuestThanks weddingId={weddingId} />}
+        {canManage && <TimeCapsule weddingId={weddingId} day={lastEventDate} zone={timeZone} checking={checkingAccess} onAccessChanged={onAccessChanged} />}
+        {canManage && <HoneymoonPlanner weddingId={weddingId} checking={checkingAccess} />}
+        {canManage && <PostWeddingDocsChecklist weddingId={weddingId} checking={checkingAccess} />}
         {canManage && (
           <div className="mt-4">
             <SectionHeadSm title={t('Материалы и правки по сделкам')} />

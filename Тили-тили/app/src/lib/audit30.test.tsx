@@ -74,7 +74,10 @@ function serve(routes: Routes): Call[] {
         init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')))
       })
     }
-    if (isDelayed(reply)) return new Promise<Response>(resolve => setTimeout(() => resolve(json(reply.body)), reply.__delay))
+    if (isDelayed(reply)) return new Promise<Response>(resolve => setTimeout(() => {
+      const body = reply.body
+      resolve(isStatus(body) ? json(body.body, body.__status, body.headers) : json(body))
+    }, reply.__delay))
     if (isStatus(reply)) return Promise.resolve(json(reply.body, reply.__status, reply.headers))
     return Promise.resolve(json(reply))
   }))
@@ -271,6 +274,99 @@ describe('RF-03: экран команды говорит, что список �
     await waitFor(() => expect(screen.getByText('Мама')).toBeTruthy(), { timeout: 4000 })
     expect(screen.getByText('Загружаем…'), 'роль не пришла, а на экране ни слова').toBeTruthy()
     expect(screen.queryByText('Пригласить')).toBeNull()
+  })
+
+  it.each([204, 404])('после отказа от своей роли (%s) перечитывает доступные свадьбы', async status => {
+    const endpoint = '/weddings/w1/my-membership'
+    let member = true
+    const calls = serve(teamRoutes({
+      '/weddings': () => [...(member ? [{ ...WEDDING, role: 'coordinator' }] : []), { ...WEDDING, id: 'w2', role: 'helper' }],
+      [endpoint]: () => { member = false; return withStatus(status, 'not_found', 'Участие уже завершено') },
+    }))
+    renderAt('/us/team', <><Route path="/us/team" element={<Team />} /><Route path="/home" element={<p>Маршрут после выхода</p>} /></>)
+    const trigger = await screen.findByRole('button', { name: 'Выйти из свадьбы' })
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: 'Остаться в команде' }))
+    expect(calls.filter(call => call.path === endpoint)).toHaveLength(0)
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: 'Подтвердить выход' }))
+    await screen.findByText('Маршрут после выхода')
+    await waitFor(() => expect(localStorage.getItem('tt_wedding_id')).toBe(JSON.stringify('w2')))
+    expect(calls.filter(call => call.path === endpoint).map(call => call.method)).toEqual(['DELETE'])
+    expect(storedTokens()).toEqual(TOKENS)
+  })
+
+  it('пара не видит действие помощника или координатора', async () => {
+    serve(teamRoutes())
+    renderAt('/us/team', <Route path="/us/team" element={<Team />} />)
+    await screen.findByRole('heading', { name: 'Пригласить' })
+    expect(screen.queryByRole('button', { name: 'Выйти из свадьбы' })).toBeNull()
+  })
+
+  it('enlarges the names and roles in the real team list, keeping the preference by wedding', async () => {
+    serve(teamRoutes())
+    const routes = <Route path="/us/team" element={<Team />} />
+    const first = renderAt('/us/team', routes)
+    const control = await screen.findByRole('button', { name: 'Крупный шрифт' })
+    expect(screen.getByText('Участников в команде · 2')).toBeTruthy()
+    expect(control.getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByText('Мама').className).toContain('text-[13px]')
+    fireEvent.click(control)
+    expect(control.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByText('Мама').className).toContain('text-[17px]')
+    first.unmount()
+    renderAt('/us/team', routes)
+    expect((await screen.findByRole('button', { name: 'Крупный шрифт' })).getAttribute('aria-pressed')).toBe('true')
+    expect(localStorage.getItem('tt_family_team_text:w2')).toBeNull()
+  })
+
+  it('keeps the text toggle but hides the count when a refreshed member response has no body', async () => {
+    let missing = false
+    serve(teamRoutes({ '/weddings/w1/members': () => missing ? withStatus(204, '', '')
+      : [teamMember('u1', 'Аня', 'couple'), teamMember('u2', 'Мама', 'helper')] }))
+    renderAt('/us/team', <Route path="/us/team" element={<Team />} />)
+    await screen.findByText('Участников в команде · 2')
+    missing = true
+    fireEvent.focus(window)
+    await waitFor(() => expect(screen.queryByText(/Участников в команде/)).toBeNull())
+    expect(screen.getByRole('button', { name: 'Крупный шрифт' })).toBeTruthy()
+    await screen.findByRole('alert')
+    missing = false
+    fireEvent.focus(window)
+    await screen.findByText('Участников в команде · 2')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('поздний ответ после ухода со страницы обновляет свадьбу без смены открытого маршрута', async () => {
+    let left = false
+    const endpoint = '/weddings/w1/my-membership'
+    const calls = serve(teamRoutes({
+      '/weddings': () => [...(left ? [] : [{ ...WEDDING, role: 'helper' }]), { ...WEDDING, id: 'w2', role: 'helper' }],
+      [endpoint]: () => { left = true; return delayed(300, withStatus(204, '', '')) },
+    }))
+    renderAt('/us/team', <><Route path="/us/team" element={<Team />} /><Route path="/us" element={<p>Другой экран</p>} /></>, true)
+    fireEvent.click(await screen.findByRole('button', { name: 'Выйти из свадьбы' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Подтвердить выход' }))
+    await waitFor(() => expect(calls.filter(call => call.path === endpoint)).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: 'ПРОБА: на /us' }))
+    await screen.findByText('Другой экран')
+    await waitFor(() => expect(localStorage.getItem('tt_wedding_id')).toBe(JSON.stringify('w2')))
+    expect(screen.getByText('Другой экран')).toBeTruthy()
+  })
+
+  it('после 404 пустой ответ вместо списка не подтверждает выход', async () => {
+    let checking = false
+    const endpoint = '/weddings/w1/my-membership'
+    const calls = serve(teamRoutes({
+      '/weddings': () => checking ? withStatus(204, '', '') : [{ ...WEDDING, role: 'helper' }],
+      [endpoint]: () => { checking = true; return withStatus(404, 'not_found', 'Участие не найдено') },
+    }))
+    renderAt('/us/team', <Route path="/us/team" element={<Team />} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Выйти из свадьбы' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Подтвердить выход' }))
+    await waitFor(() => expect(calls.filter(call => call.path === '/weddings').length).toBeGreaterThanOrEqual(3))
+    expect(localStorage.getItem('tt_wedding_id')).toBe(JSON.stringify('w1'))
+    expect(screen.getByRole('heading', { name: 'Наша команда' })).toBeTruthy()
   })
 })
 

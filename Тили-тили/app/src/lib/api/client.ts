@@ -1,5 +1,6 @@
 import type { paths } from './schema'
-import { AUTH_CHANGED_EVENT, externalProgramNamespace, forgetOfflineDay, forgetOfflinePrograms, forgetOfflineSeating, offlineScope, sameOfflineScope } from '../offlineAccess'
+import { AUTH_CHANGED_EVENT, externalProgramNamespace, forgetOfflineDay, forgetOfflinePrograms, forgetOfflineSeating, offlineScope, registeredProgramNamespace, sameOfflineScope } from '../offlineAccess'
+import { forgetReferenceDraft, forgetReferenceDrafts, referenceStorageKey } from '../weddingMoodboard'
 
 /*
  * Слой запросов к API. Единственное место во фронте, которое ходит в сеть.
@@ -46,6 +47,7 @@ export function saveTokens(t: Tokens | null): void {
     forgetOfflineDay()
     forgetOfflineSeating()
     forgetOfflinePrograms(t ? { registeredOnly: true } : undefined)
+    forgetReferenceDrafts()
   }
   try {
     if (t) localStorage.setItem(TOKENS_KEY, JSON.stringify(t))
@@ -595,6 +597,11 @@ async function ownedRequest<T>(method: Method, path: string, body: unknown, opts
       if (opts?.auth !== false && method === 'GET' && path === '/weddings') forgetOfflineSeating(undefined, responseError)
       const seatingPath = /^\/weddings\/([^/?]+)(?:\/(?:guests|tables|members)(?:\/[^/?]+)?)?\/?$/.exec(path)
       if (opts?.auth !== false && seatingPath) forgetOfflineSeating(decodeURIComponent(seatingPath[1]!), responseError)
+      const notesPath = /^\/weddings\/([^/?]+)\/notes\/?$/.exec(path)
+      if (opts?.auth !== false && method === 'GET' && notesPath && responseError.code !== 'consent_outdated') {
+        const namespace = registeredProgramNamespace(offlineScope(tokens?.accessToken ?? null))
+        if (namespace) forgetReferenceDraft(referenceStorageKey(namespace, decodeURIComponent(notesPath[1]!)))
+      }
       const vendorProgram = /^\/vendor\/weddings\/([^/?]+)\/timeline(?:\/ack)?\/?$/.exec(path)
       if (vendorProgram) forgetOfflinePrograms({ registeredOnly: true, weddingId: decodeURIComponent(vendorProgram[1]!) }, responseError)
       else if (method === 'GET' && /^\/vendor\/programs(?:\?|$)/.test(path)) forgetOfflinePrograms({ registeredOnly: true }, responseError)

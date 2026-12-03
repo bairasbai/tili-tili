@@ -399,6 +399,62 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
 
   /* ── команда свадьбы ──────────────────────────────────────────────── */
 
+  it.each(['helper', 'coordinator'] as const)('%s can leave only their own membership and loses access to the wedding', async (role) => {
+    const owner = await newUser()
+    const weddingId = await newWedding(owner.token)
+    const participant = await join(owner, weddingId, role)
+    const other = await join(owner, weddingId, 'helper')
+    const otherOwner = await newUser()
+    const otherWeddingId = await newWedding(otherOwner.token)
+    const code = await invite(otherOwner, otherWeddingId, 'helper')
+    const accepted = await app.inject({ method: 'POST', url: `/invites/${code}/accept`, headers: auth(participant.token) })
+    expect(accepted.statusCode).toBe(200)
+    const url = `/weddings/${weddingId}/my-membership`
+
+    expect((await app.inject({ method: 'DELETE', url, headers: auth(owner.token) })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'DELETE', url, headers: auth(otherOwner.token) })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'DELETE', url: `/weddings/${weddingId}/members/${other.userId}`, headers: auth(participant.token) })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'DELETE', url, headers: auth(participant.token) })).statusCode).toBe(204)
+    expect((await app.inject({ method: 'DELETE', url, headers: auth(participant.token) })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'GET', url: `/weddings/${weddingId}/members`, headers: auth(participant.token) })).statusCode).toBe(404)
+    const accessible = await app.inject({ method: 'GET', url: '/weddings', headers: auth(participant.token) })
+    expect(accessible.statusCode).toBe(200)
+    expect(accessible.json().map((wedding: { id: string }) => wedding.id)).toEqual([otherWeddingId])
+    expect(await memberRole(weddingId, owner.userId)).toBe('couple')
+    expect(await memberRole(weddingId, other.userId)).toBe('helper')
+  })
+
+  it('serializes self-removal with promotion and never removes a couple member', async () => {
+    const owner = await newUser()
+    const weddingId = await newWedding(owner.token)
+    const helper = await join(owner, weddingId, 'helper')
+    const [promotion, leaving] = await Promise.all([
+      app.inject({ method: 'PATCH', url: `/weddings/${weddingId}/members/${helper.userId}`,
+        headers: auth(owner.token), payload: { role: 'couple' } }),
+      app.inject({ method: 'DELETE', url: `/weddings/${weddingId}/my-membership`, headers: auth(helper.token) }),
+    ])
+    if (promotion.statusCode === 200) {
+      expect([403, 409]).toContain(leaving.statusCode)
+      expect(await memberRole(weddingId, helper.userId)).toBe('couple')
+    } else {
+      expect([404, 409]).toContain(promotion.statusCode)
+      expect(leaving.statusCode).toBe(204)
+      expect(await memberRole(weddingId, helper.userId)).toBeNull()
+    }
+    expect(await memberRole(weddingId, owner.userId)).toBe('couple')
+  })
+
+  it('allows leaving a legacy cancelled wedding that remains in the membership list', async () => {
+    const owner = await newUser()
+    const weddingId = await newWedding(owner.token)
+    const helper = await join(owner, weddingId, 'helper')
+    await app.db!.query('update weddings set cancelled_at=now() where id=$1', [weddingId])
+    const left = await app.inject({ method: 'DELETE', url: `/weddings/${weddingId}/my-membership`, headers: auth(helper.token) })
+    expect(left.statusCode).toBe(204)
+    expect(await memberRole(weddingId, helper.userId)).toBeNull()
+    expect(await memberRole(weddingId, owner.userId)).toBe('couple')
+  })
+
   it('D1-09: понижение себя до helper при мягко удалённом партнёре — 409 last_couple', async () => {
     const owner = await newUser()
     const weddingId = await newWedding(owner.token)
