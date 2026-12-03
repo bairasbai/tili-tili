@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import * as Sentry from '@sentry/node'
 import { buildApp } from '../src/app.js'
 import { withTerminalDayFixture } from './helpers/dayFixture.js'
-import { hashCode } from '../src/auth/otp.js'
+import { hashCode, MAX_ATTEMPTS } from '../src/auth/otp.js'
 import { signAccessToken } from '../src/auth/tokens.js'
 import { uuidv7 } from '../src/ids.js'
 import { createDb } from '../src/plugins/db.js'
@@ -306,6 +306,86 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
       payload: { refreshToken: won[0]!.json().refreshToken as string },
     })
     expect(next.statusCode).toBe(200)
+  })
+
+  it.each([false, true])('keeps a valid SMS usable after a session write fails (restoring=%s)', async (restoring) => {
+    const phone = nextPhone()
+    const previous = restoring ? await signIn(phone) : null
+    if (previous) {
+      await consent(previous.accessToken)
+      const removed = await app.inject({ method: 'DELETE', url: '/users/me/consent', headers: auth(previous.accessToken) })
+      expect(removed.statusCode).toBe(204)
+      await pretendMinutePassed(phone)
+    }
+    const sent = await app.inject({ method: 'POST', url: '/auth/otp', payload: { phone }, remoteAddress: IP })
+    expect(sent.statusCode).toBe(200)
+    await app.db!.query('update otp_codes set attempts = $2 where phone = $1 and consumed_at is null', [phone, MAX_ATTEMPTS - 1])
+    const device = `audit28-atomic-${RUN}`
+    const payload = { phone, code: await readCode(phone), device }
+    const verify = () => app.inject({ method: 'POST', url: '/auth/otp/verify', payload })
+
+    await withTrigger('sessions', 'insert', `if new.device = '${device}' then raise exception 'fixture session write failed'; end if;`, async () => {
+      expect((await verify()).statusCode).toBe(500)
+    })
+
+    const code = await app.db!.query('select attempts from otp_codes where phone = $1 and consumed_at is null', [phone])
+    expect(code.rows).toEqual([{ attempts: MAX_ATTEMPTS - 1 }])
+    const account = await app.db!.query<{ id: string; deleted_at: Date | null }>('select id, deleted_at from users where phone = $1', [phone])
+    if (previous) {
+      expect(account.rows).toEqual([{ id: previous.user.id, deleted_at: expect.any(Date) }])
+      const audit = await app.db!.query(`select action from audit_log
+        where actor_id = $1 and action in ('auth.login', 'user.restored')`, [previous.user.id])
+      expect(audit.rows).toEqual([{ action: 'auth.login' }])
+    } else {
+      expect(account.rows).toEqual([])
+    }
+
+    const replies = await Promise.all([verify(), verify()])
+    expect(replies.map(reply => reply.statusCode).sort()).toEqual([200, 401])
+    const result = replies.find(reply => reply.statusCode === 200)!.json() as { user: { id: string }; consentRequired: boolean }
+    expect(result.consentRequired).toBe(true)
+    const userId = result.user.id
+    if (previous) expect(userId).toBe(previous.user.id)
+    const sessions = await app.db!.query('select id from sessions where user_id = $1 and revoked_at is null', [userId])
+    const logins = await app.db!.query("select 1 from audit_log where actor_id = $1 and action = 'auth.login'", [userId])
+    expect(sessions.rowCount).toBe(1)
+    expect(logins.rowCount).toBe(previous ? 2 : 1)
+  })
+
+  it('keeps an account restored by SMS after cleanup has selected the old record', async () => {
+    const phone = nextPhone()
+    const original = await signIn(phone)
+    await consent(original.accessToken)
+    const removed = await app.inject({ method: 'DELETE', url: '/users/me/consent', headers: auth(original.accessToken) })
+    expect(removed.statusCode).toBe(204)
+    const db = app.db!
+    await db.query("update users set deleted_at = now() - interval '31 days' where id = $1", [original.user.id])
+    const query = db.query
+    let restored: Awaited<ReturnType<typeof signIn>> | undefined
+
+    const selected = vi.spyOn(db, 'query').mockImplementation(async (sql, values) => {
+      const result = await query(sql, values)
+      if (sql.includes('order by deleted_at limit 100')) {
+        selected.mockRestore()
+        expect(result.rows.some((row) => row.id === original.user.id)).toBe(true)
+        // At selection the job saw the old row. Let a valid login complete before it acquires the lock.
+        await db.query("update users set deleted_at = now() - interval '1 day' where id = $1", [original.user.id])
+        await pretendMinutePassed(phone)
+        restored = await signIn(phone)
+      }
+      return result
+    })
+    try {
+      await eraseDeletedUsers(app)
+    } finally {
+      selected.mockRestore()
+    }
+
+    expect(restored?.user.id).toBe(original.user.id)
+    const account = await db.query('select deleted_at from users where id = $1', [original.user.id])
+    expect(account.rows).toEqual([{ deleted_at: null }])
+    const sessions = await db.query('select id from sessions where user_id = $1 and revoked_at is null', [original.user.id])
+    expect(sessions.rowCount).toBe(1)
   })
 
   it('D1-07: восемь параллельных неверных кодов — только 401 и 429, без 500; попыток ровно пять', async () => {
