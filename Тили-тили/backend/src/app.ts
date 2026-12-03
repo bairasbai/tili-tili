@@ -360,7 +360,7 @@ export async function buildApp(
   })
 
   app.setNotFoundHandler((request, reply) =>
-    reply.code(404).send(toErrorBody('not_found', `Нет такого адреса: ${request.method} ${request.url}`)),
+    reply.code(404).send(toErrorBody('not_found', `Нет такого адреса: ${request.method} ${maskUrl(request.url)}`)),
   )
 
   // Занятые маршруты собираются хуком, а не списком в коде: список пришлось бы

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Тили-тили API
-  version: 0.141.0
+  version: 0.142.0
   description: >
     Контракт бэкенда для PWA «Тили-тили» (tili-tili.ru) — свадебный планировщик.
 
@@ -4826,6 +4826,115 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '422':
           $ref: '#/components/responses/Validation'
+  /vendor/calendar/feed:
+    get:
+      tags: [vendor]
+      summary: Получить состояние календарной подписки
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Состояние подписки владельца. Секрет не возвращается.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [revision, enabled]
+                properties:
+                  revision: { type: string, format: uuid, nullable: true }
+                  enabled: { type: boolean }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    put:
+      tags: [vendor]
+      summary: Создать или заменить календарную подписку
+      description: >-
+        Секрет выдаётся в ответе на создание или замену. Прежняя ссылка после замены отключается.
+        Код `calendar_feed_changed` означает, что клиент должен перечитать ревизию подписки.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedRevision]
+              properties:
+                expectedRevision: { type: string, format: uuid, nullable: true }
+      responses:
+        '200':
+          description: Созданная ревизия и одноразовая выдача секрета.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [revision, token]
+                properties:
+                  revision: { type: string, format: uuid }
+                  token: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+  /vendor/calendar/feed/{revision}:
+    delete:
+      tags: [vendor]
+      summary: Отозвать календарную подписку
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: revision
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Подписка отключена. Для новой ссылки нужна актуальная ревизия состояния.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+  /calendar-feed/{token}/availability.ics:
+    get:
+      tags: [vendor]
+      summary: Получить интервалы занятости по ссылке подписки
+      description: |
+        Владелец выдаёт ссылку без персональных полей и внутренних идентификаторов.
+        Выдаются 12 месяцев с начала текущего месяца UTC. При превышении 500
+        объединённых интервалов календарь целиком отклоняется. Отозванная ссылка,
+        блокировка или отсутствие актуального согласия дают 404.
+      security: []
+      parameters:
+        - in: path
+          name: token
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Календарь ICS с занятыми интервалами.
+          content:
+            text/calendar:
+              schema: { type: string }
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
   /vendor/calendar/import:
     put:
       x-service-plan-access: conditional

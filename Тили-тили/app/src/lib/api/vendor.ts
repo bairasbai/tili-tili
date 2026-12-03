@@ -1,4 +1,4 @@
-import { api, url } from './client'
+import { absoluteApiUrl, api, url } from './client'
 import type { components } from './schema'
 
 /*
@@ -102,6 +102,18 @@ export const importVendorCalendar = (calendar: string, timeZone: string, options
 
 export const downloadVendorCalendar = (month: string, options?: { assertCurrent?: () => void }) =>
   api.getBlob(`/vendor/calendar/export?month=${encodeURIComponent(month)}` as '/vendor/calendar/export', options)
+
+type ScopedRequest = { assertCurrent: () => void }
+
+export const getCalendarFeedStatus = (options: ScopedRequest) => api.get('/vendor/calendar/feed', options)
+
+export const issueCalendarFeed = (expectedRevision: string | null, options: ScopedRequest) =>
+  api.put('/vendor/calendar/feed', { expectedRevision }, options)
+
+export const revokeCalendarFeed = (revision: string, options: ScopedRequest) =>
+  api.delete(url('/vendor/calendar/feed/{revision}', { revision }), options)
+
+export const calendarFeedUrl = (token: string) => absoluteApiUrl(url('/calendar-feed/{token}/availability.ics', { token }))
 
 export const addVendorExternalCalendar = (periods: { start: string; end: string }[], timeZone: string) =>
   api.post('/vendor/calendar/external', { periods, timeZone })

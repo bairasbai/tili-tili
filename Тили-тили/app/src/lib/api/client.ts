@@ -739,3 +739,7 @@ export function url<P extends keyof paths>(template: P, params: Record<string, s
     return encodeURIComponent(String(v))
   }) as P
 }
+
+export function absoluteApiUrl(path: keyof paths): URL {
+  return new URL(BASE + path, window.location.origin)
+}
