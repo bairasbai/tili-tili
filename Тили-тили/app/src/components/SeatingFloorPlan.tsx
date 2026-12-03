@@ -1,25 +1,28 @@
 import { useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { key, t } from '@/lib/i18n'
-import { FLOOR_STEP, FLOOR_WIDTH, floorHeight, floorNodes, floorShapes, parseFloorPositions, snapFloor, type FloorNode, type FloorPlacement, type FloorTable } from '@/lib/seatingFloor'
+import { FLOOR_STEP, FLOOR_WIDTH, floorHeight, floorNodes, floorShapeSize, floorShapes, parseFloorPositions, snapFloor, type FloorNode, type FloorPlacement, type FloorTable } from '@/lib/seatingFloor'
 import { useRegisteredProgramNamespace } from '@/lib/offlineProgramHooks'
+import { SeatingFloorPrint } from './SeatingFloorPrint'
 
 const shapes = {
-  round: { label: key('Круглый стол'), width: 88, height: 88, radius: '50%' },
-  rect: { label: key('Прямоугольный стол'), width: 112, height: 64, radius: 8 },
-  long: { label: key('Длинный стол'), width: 144, height: 64, radius: 8 },
+  round: key('Круглый стол'),
+  rect: key('Прямоугольный стол'),
+  long: key('Длинный стол'),
 }
 const arrows: Readonly<Record<string, readonly [number, number]>> = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
 }
 type Drag = { id: string; pointer: number; dx: number; dy: number; position: FloorPlacement; moved: boolean }
 
-export function SeatingFloorPlan({ weddingId, tables }: { weddingId: string; tables: readonly FloorTable[] }) {
+type SeatingFloorProps = { weddingId: string; generation: number; tables: readonly FloorTable[]; reload: () => void }
+
+export function SeatingFloorPlan({ weddingId, generation, tables, reload }: SeatingFloorProps) {
   const namespace = useRegisteredProgramNamespace()
   const storageKey = namespace ? `tt_seating_floor_v1:${JSON.stringify([namespace, weddingId])}` : null
-  return <FloorEditor key={storageKey ?? weddingId} storageKey={storageKey} tables={tables} />
+  return <FloorEditor key={storageKey ?? weddingId} storageKey={storageKey} weddingId={weddingId} generation={generation} tables={tables} reload={reload} />
 }
 
-function FloorEditor({ storageKey, tables }: { storageKey: string | null; tables: readonly FloorTable[] }) {
+function FloorEditor({ storageKey, tables, weddingId, generation, reload }: SeatingFloorProps & { storageKey: string | null }) {
   const help = useId()
   const board = useRef<HTMLDivElement>(null)
   const drag = useRef<Drag | null>(null)
@@ -97,7 +100,7 @@ function FloorEditor({ storageKey, tables }: { storageKey: string | null; tables
           <div className="absolute left-1/2 top-4 -translate-x-1/2 rounded-md border border-[var(--line)] bg-[var(--card)] px-4 py-1 text-xs">{t('Сторона сцены')}</div>
           {nodes.map(node => {
             const current = preview?.id === node.id ? preview.position : node
-            const style = shapes[current.shape]
+            const style = floorShapeSize[current.shape]
             return <button key={node.id} id={`${help}-table-${node.id}`} type="button" aria-pressed={active.id === node.id} aria-describedby={help}
               aria-label={`${node.name} · ${node.seated}/${node.capacity}`}
               className="absolute flex touch-none cursor-grab flex-col items-center justify-center gap-0.5 border-2 border-[var(--line)] bg-[var(--card)] p-1 text-xs aria-pressed:border-[var(--rose-deep)] focus-visible:outline-2 focus-visible:outline-offset-2"
@@ -119,6 +122,8 @@ function FloorEditor({ storageKey, tables }: { storageKey: string | null; tables
           })}
         </div>
       </div>
+      <SeatingFloorPrint weddingId={weddingId} generation={generation} nodes={nodes} reload={reload}
+        layoutUnchanged={() => !drag.current && positionsRef.current === state.positions} />
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
         <label className="flex min-w-0 items-center gap-2 text-xs">{t('Стол на схеме')}
           <select className="min-h-11 min-w-0 max-w-full rounded-md border border-[var(--line)] bg-[var(--card)] px-2" value={active.id}
@@ -135,7 +140,7 @@ function FloorEditor({ storageKey, tables }: { storageKey: string | null; tables
               const shape = floorShapes.find(value => value === e.target.value)
               if (shape) save(active.id, { x: active.x, y: active.y, shape })
             }}>
-            {floorShapes.map(shape => <option key={shape} value={shape}>{t(shapes[shape].label)}</option>)}
+            {floorShapes.map(shape => <option key={shape} value={shape}>{t(shapes[shape])}</option>)}
           </select>
         </label>
       </div>

@@ -1,6 +1,7 @@
 import type { Template } from '@pdfme/common';
 import { appRoot } from './i18n';
 import type { PlaceCard } from './placeCardsPdf';
+import type { FloorNode } from './seatingFloor';
 
 export type PdfPageSize = 'A4' | 'A3';
 
@@ -62,6 +63,13 @@ async function downloadPdf(options: PdfDownload, render: (font: Uint8Array) => P
 
 export function downloadTextPdf(options: PdfDownload & { title: string; body: string; pageSize?: PdfPageSize }): Promise<boolean> {
   return downloadPdf(options, font => createTextPdf(options.title, options.body, font, options.pageSize));
+}
+
+export function downloadSeatingFloorPdf(options: PdfDownload & { nodes: readonly FloorNode[] }): Promise<boolean> {
+  return downloadPdf(options, async font => {
+    const { createSeatingFloorPdf } = await import('./seatingFloorPdf');
+    return options.isCurrent() ? createSeatingFloorPdf(options.nodes, font) : null;
+  });
 }
 
 export function downloadPlaceCardsPdf(options: PdfDownload & { cards: readonly PlaceCard[] }): Promise<boolean> {

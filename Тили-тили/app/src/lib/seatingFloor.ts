@@ -2,6 +2,11 @@ export const FLOOR_WIDTH = 720
 export const FLOOR_STEP = 20
 export const floorShapes = ['round', 'rect', 'long'] as const
 export type FloorShape = typeof floorShapes[number]
+export const floorShapeSize = {
+  round: { width: 88, height: 88, radius: 44 },
+  rect: { width: 112, height: 64, radius: 8 },
+  long: { width: 144, height: 64, radius: 8 },
+} as const
 export type FloorPlacement = { x: number; y: number; shape: FloorShape }
 export type FloorTable = { id: string; name: string; capacity: number; seated: number }
 export type FloorNode = FloorTable & FloorPlacement
@@ -16,10 +21,32 @@ export function snapFloor(x: number, y: number, height: number) {
 
 export function floorNodes(tables: readonly FloorTable[], positions: FloorPositions): FloorNode[] {
   const height = floorHeight(tables.length)
-  return tables.map((table, index) => {
-    const point = positions.get(table.id)
-    return { ...table, ...snapFloor(point?.x ?? 120 + index % 3 * 240, point?.y ?? 120 + Math.floor(index / 3) * 120, height), shape: point?.shape ?? 'round' }
+  return tables.map(({ id, name, capacity, seated }, index) => {
+    const point = positions.get(id)
+    return { id, name, capacity, seated, ...snapFloor(point?.x ?? 120 + index % 3 * 240, point?.y ?? 120 + Math.floor(index / 3) * 120, height), shape: point?.shape ?? 'round' }
   })
+}
+
+function tablesIntersect(a: FloorNode, b: FloorNode): boolean {
+  const first = floorShapeSize[a.shape], second = floorShapeSize[b.shape]
+  const dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y)
+  const radius = first.radius + second.radius
+  // Each outline is an inner rectangle expanded by its corner radius.
+  const innerX = (first.width + second.width) / 2 - radius
+  const innerY = (first.height + second.height) / 2 - radius
+  return Math.hypot(Math.max(0, dx - innerX), Math.max(0, dy - innerY)) < radius
+}
+
+export function findFloorOverlap(nodes: readonly FloorNode[]): readonly [FloorNode, FloorNode] | null {
+  const ordered = [...nodes].sort((a, b) => a.x - b.x)
+  for (const [index, a] of ordered.entries()) {
+    for (let next = index + 1; next < ordered.length; next++) {
+      const b = ordered[next]!
+      if (b.x - a.x >= floorShapeSize.long.width) break
+      if (tablesIntersect(a, b)) return [a, b]
+    }
+  }
+  return null
 }
 
 export function parseFloorPositions(raw: string | null): Map<string, FloorPlacement> {
