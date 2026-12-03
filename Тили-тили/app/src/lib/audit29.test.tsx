@@ -438,6 +438,49 @@ describe('после свадьбы: форма отзыва только в о�
     '/weddings/w1/completion': completion,
   })
 
+  it('keeps honeymoon plans private to the confirmed couple and persists packing changes locally', async () => {
+    const token = `e30.${btoa(JSON.stringify({ sub: 'owner', sid: 'trip-session', exp: 1999999999 }))}.fixture`
+    localStorage.setItem('tt_auth', JSON.stringify({ accessToken: token, refreshToken: 'r' }))
+    let permission = false
+    let pending: Promise<void> | null = null
+    const calls = serve({ ...afterRoutes(null), '/weddings/w1/completion': async () => {
+      await pending
+      return { ...completion, canManage: permission }
+    } })
+    const mounted = await open('/after', 'План завершения')
+    expect(screen.queryByText('Медовый месяц', { exact: true })).toBeNull()
+    permission = true
+    act(() => window.dispatchEvent(new Event('focus')))
+    const summary = await screen.findByText('Медовый месяц', { exact: true })
+    act(() => { summary.parentElement!.setAttribute('open', '') })
+    fireEvent.change(screen.getByLabelText('Куда поедете'), { target: { value: 'Казань' } })
+    fireEvent.change(screen.getByLabelText('Дата отъезда'), { target: { value: '2027-06-19' } })
+    fireEvent.change(screen.getByLabelText('Бюджет поездки, ₽'), { target: { value: '-100' } })
+    expect(screen.getByLabelText('Бюджет поездки, ₽').getAttribute('aria-invalid')).toBe('true')
+    fireEvent.change(screen.getByLabelText('Бюджет поездки, ₽'), { target: { value: '15 000' } })
+    expect(screen.getByLabelText('Бюджет поездки, ₽').getAttribute('aria-invalid')).toBe('false')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Зарядки и переходники' }))
+    expect(screen.getByText('Вещей собрано 1 / 8')).toBeTruthy()
+    expect(calls.some(call => call.method !== 'GET')).toBe(false)
+    let complete!: () => void
+    pending = new Promise<void>(resolve => { complete = resolve })
+    const destination = screen.getByLabelText('Куда поедете')
+    destination.focus()
+    act(() => window.dispatchEvent(new Event('focus')))
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('После свадьбы')
+    expect(summary.closest('[inert]')).not.toBeNull()
+    await act(async () => complete())
+    await waitFor(() => expect(document.activeElement).toBe(destination))
+    mounted.unmount()
+    await open('/after', 'Медовый месяц')
+    expect((screen.getByLabelText('Куда поедете') as HTMLInputElement).value).toBe('Казань')
+    expect((screen.getByLabelText('Дата отъезда') as HTMLInputElement).value).toBe('2027-06-19')
+    expect((screen.getByLabelText('Зарядки и переходники') as HTMLInputElement).checked).toBe(true)
+    permission = false
+    act(() => window.dispatchEvent(new Event('focus')))
+    await waitFor(() => expect(screen.queryByText('Медовый месяц', { exact: true })).toBeNull())
+  })
+
   it('waits for the server to finish the final event before opening the wrap-up plan', async () => {
     let ready = false
     const calls = serve({
