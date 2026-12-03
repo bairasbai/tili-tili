@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { AppError, conflict, notFound, forbidden, validationFailed } from '../errors.js'
-import { uuidv7 } from '../ids.js'
+import { UUID_ID, uuidv7 } from '../ids.js'
 import type { Queryable } from '../plugins/db.js'
 import { holdDatesOf } from '../catalog/holds.js'
 import { exportVendorCalendar } from '../catalog/calendar-export.js'
@@ -8,7 +8,7 @@ import { issueVendorCalendarFeed, readVendorCalendarFeed, revokeVendorCalendarFe
 import { CalendarImportError, EXTERNAL_CALENDAR_FILE_LIMIT, EXTERNAL_CALENDAR_MAX_DAYS, readCalendarImport } from '../catalog/calendar-import.js'
 import { assertCalendarZone, externalBusyDates, freshCalendarConfirmationSql, writeExternalCalendar } from '../catalog/external-calendar.js'
 import { assertRealDate } from '../wedding/dates.js'
-import { VENDOR_DETAIL_COLUMNS, loadDetail, type VendorRow } from '../catalog/vendors.js'
+import { PUBLIC_VENDOR_VIDEO_ROW, VENDOR_DETAIL_COLUMNS, loadDetail, type VendorRow } from '../catalog/vendors.js'
 import { profileCompleteness } from '../vendor/completeness.js'
 import { ARTIST_CATEGORY_ID, artistProfilePatch, artistProfileProperties, assertArtistProfileTypes, type ArtistProfilePatch } from '../vendor/artist-profile.js'
 import { lockResourceScope } from '../resources/model.js'
@@ -16,11 +16,14 @@ import { assertServicePlanAccess } from '../service-plans/access.js'
 import { assertLegacyDateBookingAllowed } from '../resources/booking-boundary.js'
 import { lockVendorProfileWrite } from '../vendor/profile-locks.js'
 import { replacePortfolio } from '../media/portfolio.js'
+import { isPortfolioVideoAddress, legacyVideoAddress } from '../media/vendor-video.js'
 import { assertSeatingToken } from '../wedding/access.js'
 import { lockOrderPrincipal } from '../orders/context.js'
 
 const MONEY_MAX = Number.MAX_SAFE_INTEGER
 export const MAX_VIDEO_SECONDS = 180
+const PORTFOLIO_VIDEO_LIMIT = 60
+type VideoRow = { id: string; url: string; durationS: number }
 
 /**
  * Ссылка из анкеты подставляется в галерею на странице у пары. `javascript:`
@@ -148,6 +151,63 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
     const id = await myVendorId(request.caller!.userId)
     if (!id) throw notFound('Анкета ещё не создана')
     return loadMine(id)
+  })
+
+  app.get('/vendor/profile/videos', { preHandler: app.requireConsent }, async (request) => {
+    const id = await requireVendorId(request.caller!.userId)
+    const { rows } = await db().query<VideoRow>(`select id,url,duration_s as "durationS" from vendor_media
+      where vendor_id=$1 and kind='video' order by sort,id`, [id])
+    return rows
+  })
+
+  app.post('/vendor/profile/videos', {
+    preHandler: app.requireConsent,
+    schema: { body: { type: 'object', required: ['url', 'durationS'], additionalProperties: false, properties: {
+      url: { type: 'string', maxLength: 500 },
+      durationS: { type: 'integer', minimum: 1, maximum: MAX_VIDEO_SECONDS },
+    } } },
+  }, async request => {
+    const input = request.body as Pick<VideoRow, 'url' | 'durationS'>
+    if (!isPortfolioVideoAddress(input.url)) throw validationFailed({ url: 'Нужна ссылка поддерживаемой видеоплощадки без ключа доступа' })
+    return db().tx(async client => {
+      const vendorId = await lockVendorProfileWrite(client, { ...request.caller!, policyVersion: app.appConfig.policyVersion }, undefined)
+      if (!vendorId) throw forbidden('Кабинет доступен только подрядчику с анкетой')
+      const permissions = (await client.query<{ blocked: boolean; confirmed: boolean }>(`select blocked_at is not null as blocked,
+        media_rights_at is not null as confirmed from vendors where id=$1`, [vendorId])).rows[0]!
+      if (permissions.blocked) throw conflict('vendor_blocked', 'Анкета заблокирована модерацией — публикация закрыта')
+      if (!permissions.confirmed) throw forbidden('Сначала подтвердите права на портфолио')
+      const videos = (await client.query<VideoRow & { visible: boolean }>(`select m.id,m.url,m.duration_s as "durationS",
+        (${PUBLIC_VENDOR_VIDEO_ROW}) as visible from vendor_media m where m.vendor_id=$1 and m.kind='video' order by m.sort,m.id`, [vendorId])).rows
+      const existing = videos.find(video => video.visible && legacyVideoAddress(video.url) === input.url)
+      if (existing) {
+        if (existing.durationS !== input.durationS) throw conflict('video_already_saved', 'Это видео уже добавлено с другой длительностью')
+        await assertSeatingToken(request)
+        return { id: existing.id, url: existing.url, durationS: existing.durationS }
+      }
+      if (videos.length >= PORTFOLIO_VIDEO_LIMIT) throw conflict('portfolio_limit', 'В портфолио может быть до 60 видео')
+      const position = (await client.query<{ next: number }>(`select coalesce(max(sort),-1)+1 as next from vendor_media
+        where vendor_id=$1`, [vendorId])).rows[0]!
+      const saved = (await client.query<VideoRow>(`insert into vendor_media(id,vendor_id,kind,url,duration_s,sort)
+        values($1,$2,'video',$3,$4,$5) returning id,url,duration_s as "durationS"`,
+      [uuidv7(), vendorId, input.url, input.durationS, position.next])).rows[0]!
+      await assertSeatingToken(request)
+      return saved
+    })
+  })
+
+  app.delete('/vendor/profile/videos/:videoId', {
+    preHandler: app.requireConsent,
+    schema: { params: { type: 'object', required: ['videoId'], properties: { videoId: UUID_ID } } },
+  }, async (request, reply) => {
+    const { videoId } = request.params as { videoId: string }
+    await db().tx(async client => {
+      const vendorId = await lockVendorProfileWrite(client, { ...request.caller!, policyVersion: app.appConfig.policyVersion }, undefined)
+      if (!vendorId) throw forbidden('Кабинет доступен только подрядчику с анкетой')
+      const removed = await client.query(`delete from vendor_media where id=$1 and vendor_id=$2 and kind='video'`, [videoId, vendorId])
+      if (!removed.rowCount) throw notFound('Видео не найдено в вашей анкете')
+      await assertSeatingToken(request)
+    })
+    return reply.code(204).send()
   })
 
   app.put(

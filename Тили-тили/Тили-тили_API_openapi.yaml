@@ -4896,6 +4896,85 @@ paths:
                 $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/Validation'
+  /vendor/profile/videos:
+    get:
+      tags:
+        - vendor
+      summary: Видео в моей анкете подрядчика
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Видео текущего владельца
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/VendorProfileVideo'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+        - vendor
+      summary: Добавить видео в свою анкету
+      description: Принимает нормализованную HTTPS-ссылку YouTube, RUTUBE, VK Видео или Kinescope. Повтор того же адреса и длительности возвращает сохранённую работу.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [url, durationS]
+              properties:
+                url:
+                  type: string
+                  maxLength: 500
+                durationS:
+                  type: integer
+                  minimum: 1
+                  maximum: 180
+      responses:
+        '200':
+          description: Сохранённая работа
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VendorProfileVideo'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: '`vendor_blocked` — анкета заблокирована. `portfolio_limit` — достигнут лимит видео. `video_already_saved` — этот адрес уже добавлен с другой длительностью.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Validation'
+  /vendor/profile/videos/{videoId}:
+    delete:
+      tags:
+        - vendor
+      summary: Удалить видео из своей анкеты
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: videoId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Работа удалена из анкеты
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /vendor/profile/publish:
     post:
       tags:
@@ -18169,6 +18248,19 @@ components:
         nextCursor:
           type: string
           nullable: true
+    VendorProfileVideo:
+      type: object
+      required: [id, url, durationS]
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+        durationS:
+          type: integer
+          minimum: 1
+          maximum: 180
     VendorDetail:
       allOf:
         - $ref: '#/components/schemas/Vendor'
