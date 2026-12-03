@@ -31,7 +31,9 @@ function draftOf(gift?: ReceivedGift): Draft {
   }
 }
 
-export function ReceivedGifts({ weddingId, checkingAccess }: { weddingId: string; checkingAccess: boolean }) {
+type JournalProps = { weddingId: string; checkingAccess: boolean; onAccessReady?: (section: HTMLElement) => void }
+
+export function ReceivedGifts({ weddingId, checkingAccess, onAccessReady }: JournalProps) {
   const id = useId()
   const [disclosure, setDisclosure] = useState<'initial' | 'open' | 'closed'>('initial')
   const open = disclosure === 'open'
@@ -42,13 +44,14 @@ export function ReceivedGifts({ weddingId, checkingAccess }: { weddingId: string
         {t('Полученные подарки')}
       </button>
       <div id={id} hidden={!open || checkingAccess}>
-        {disclosure !== 'initial' && <GiftJournal weddingId={weddingId} checkingAccess={checkingAccess} />}
+        {disclosure !== 'initial' && <GiftJournal weddingId={weddingId} checkingAccess={checkingAccess} onAccessReady={open ? onAccessReady : undefined} />}
       </div>
     </section>
   )
 }
 
-function GiftJournal({ weddingId, checkingAccess }: { weddingId: string; checkingAccess: boolean }) {
+function GiftJournal({ weddingId, checkingAccess, onAccessReady }: JournalProps) {
+  const fieldId = useId()
   const capture = useLegacyActionScope(JSON.stringify([weddingId, checkingAccess]), weddingId)
   const q = useApi(() => checkingAccess ? Promise.resolve(null) : getReceivedGifts(weddingId, capture()), [weddingId, capture, checkingAccess])
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -63,6 +66,11 @@ function GiftJournal({ weddingId, checkingAccess }: { weddingId: string; checkin
   const focusAfterSave = useRef(false)
   const data = ready(q) ? q.data : null
   const disabled = busy || checkingAccess || q.refreshing || !data
+  const show = !checkingAccess && !!data && !q.refreshing
+
+  useLayoutEffect(() => {
+    if (show && journal.current) onAccessReady?.(journal.current)
+  }, [show, onAccessReady])
 
   useLayoutEffect(() => {
     if (!status || !focusAfterSave.current) return
@@ -151,7 +159,6 @@ function GiftJournal({ weddingId, checkingAccess }: { weddingId: string; checkin
   if (checkingAccess) return null
   const latestDraft = draft && data?.items.find(item => item.id === draft.id)
   const staleDraft = !!draft && draft.version > 0 && latestDraft?.version !== draft.version
-  const show = !!data && !q.refreshing
 
   function renderGift(gift: ReceivedGift) {
     return <li key={gift.id} className="border-t border-[var(--line)] py-3">
@@ -180,13 +187,13 @@ function GiftJournal({ weddingId, checkingAccess }: { weddingId: string; checkin
       </dl>
       {draft ? (
         <form className="grid gap-2" onSubmit={event => { event.preventDefault(); if (!staleDraft) save(draft) }}>
-          <label>{t('От кого подарок')}<input ref={giverInput} className={inputClass} required maxLength={120} value={draft.giverName} disabled={disabled}
+          <label>{t('От кого подарок')}<input id={fieldId + '-giver'} ref={giverInput} className={inputClass} required maxLength={120} value={draft.giverName} disabled={disabled}
             onChange={event => setDraft({ ...draft, giverName: event.target.value })} /></label>
-          <label>{t('Что подарили')}<input className={inputClass} maxLength={200} value={draft.giftName} disabled={disabled}
+          <label>{t('Что подарили')}<input id={fieldId + '-gift'} className={inputClass} maxLength={200} value={draft.giftName} disabled={disabled}
             onChange={event => setDraft({ ...draft, giftName: event.target.value })} /></label>
-          <label>{t('Сумма конверта в рублях')}<input className={inputClass} inputMode="decimal" maxLength={26} value={draft.rubles} disabled={disabled}
+          <label>{t('Сумма конверта в рублях')}<input id={fieldId + '-sum'} className={inputClass} inputMode="decimal" maxLength={26} value={draft.rubles} disabled={disabled}
             onChange={event => setDraft({ ...draft, rubles: event.target.value })} /></label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={draft.thanked} disabled={disabled}
+          <label className="flex items-center gap-2"><input id={fieldId + '-thanked'} type="checkbox" checked={draft.thanked} disabled={disabled}
             onChange={event => setDraft({ ...draft, thanked: event.target.checked })} />{t('Уже поблагодарили')}</label>
           {staleDraft && <p role="alert">{t('Запись о подарке изменилась. Выберите её снова.')}</p>}
           <div className="flex flex-wrap gap-2">
