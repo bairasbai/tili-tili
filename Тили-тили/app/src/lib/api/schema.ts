@@ -15002,7 +15002,10 @@ export interface paths {
         /** Список одобренных кадров по приглашению */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Метка печатной карточки. Альбом открывается по действующему приглашению на ту же свадьбу. */
+                    card?: string;
+                };
                 header?: never;
                 path: {
                     /**
@@ -15048,6 +15051,8 @@ export interface paths {
                     };
                 };
                 401: components["responses"]["Unauthorized"];
+                404: components["responses"]["NotFound"];
+                422: components["responses"]["Validation"];
                 429: components["responses"]["TooManyRequests"];
             };
         };
@@ -15584,6 +15589,52 @@ export interface paths {
                 403: components["responses"]["Forbidden"];
             };
         };
+        trace?: never;
+    };
+    "/weddings/{weddingId}/album/card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Получить метку для печатной карточки альбома
+         * @description Доступно паре. Метка сверяет свадьбу и сама по себе не открывает альбом.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Метка альбома */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            card: string;
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/weddings/{weddingId}/album/{photoId}": {

@@ -520,6 +520,47 @@ describe.skipIf(!DB)('managed portfolio through registered authenticated APIs', 
         .toEqual([{ action: 'contract.agreed' }, { action: 'contract.agreed' }, { action: 'wedding.purged' }])
     } finally { await app.db!.query('delete from weddings where id=$1', [weddingId]) }
   })
+  it('checks the exact wedding invitation before opening an album from a printed card', async () => {
+    const [couple, other, helper] = await Promise.all([owner(false, false), owner(false, false), owner(false, false)])
+    const weddings: string[] = []
+    async function create(actor: Actor) {
+      const response = await app.inject({ ...command(actor, 'POST', '/weddings'),
+        payload: { partnerName: 'Album card fixture', city: { name: 'Уфа', region: 'Башкортостан' }, date: '2027-06-14' } })
+      expect(response.statusCode, response.body).toBe(201)
+      const id = response.json().id as string
+      weddings.push(id)
+      return id
+    }
+    try {
+      const weddingId = await create(couple), otherId = await create(other)
+      await app.db!.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'helper')", [weddingId, helper.id])
+      const cardPath = `/weddings/${weddingId}/album/card`
+      expect((await app.inject({ url: cardPath })).statusCode).toBe(401)
+      expect((await app.inject(command(helper, 'GET', cardPath))).statusCode).toBe(403)
+      expect((await app.inject(command(other, 'GET', cardPath))).statusCode).toBe(404)
+      const receipt = await app.inject(command(couple, 'GET', cardPath))
+      expect(receipt.statusCode, receipt.body).toBe(200)
+      expect(receipt.headers['cache-control']).toBe('no-store')
+      const { card } = receipt.json<{ card: string }>()
+      expect(card).toMatch(/^[A-Za-z0-9_-]{43}$/)
+      expect(receipt.body).not.toContain(weddingId)
+      const invite = await guestAlbumFor(couple, weddingId), foreign = await guestAlbumFor(other, otherId)
+      const scoped = `${invite.path}?card=${card}`
+      expect((await app.inject({ url: scoped })).json()).toEqual({ uploadEnabled: true, photos: [] })
+      const mismatch = await app.inject({ url: `${foreign.path}?card=${card}` })
+      expect(mismatch.statusCode, mismatch.body).toBe(404)
+      expect(mismatch.json().error.code).toBe('album_card_mismatch')
+      expect((await app.inject({ url: `${invite.path}?card=invalid` })).statusCode).toBe(422)
+      expect((await app.inject({ url: `/join/${card}/album?card=${card}` })).statusCode).not.toBe(200)
+      expect((await app.inject({ url: foreign.path })).statusCode).toBe(200)
+      await app.db!.query('update guest_parties set invite_token=$2 where invite_token=$1',
+        [decodeURIComponent(invite.token), randomUUID()])
+      expect((await app.inject({ url: scoped })).statusCode).not.toBe(200)
+    } finally {
+      if (weddings.length) await app.db!.query('delete from weddings where id=any($1::uuid[])', [weddings])
+    }
+  })
+
   it.each([false, true])('T005: a guest submits a verified photo, the couple approves and removes it (local unbounded: %s)', async useLocal => {
     const runtime = useLocal ? await unboundedApp() : app
     const couple = await owner(false, false)

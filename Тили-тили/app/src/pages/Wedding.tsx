@@ -12,6 +12,7 @@ import { FamilyContributions } from '@/components/FamilyContributions'
 import { getBudget, getDocuments, getGuests, getMembers, getSlots, getTasks, getTimelineSnapshot, getTips, getWedding, getWeddingEvents, getWeddingEventsSnapshot } from '@/lib/api/weddingData'
 import { getAlbum, removeAlbumPhoto, setAlbumApproved, setPhotoApproved } from '@/lib/api/gifts'
 import { getTeamAlbumImage } from '@/lib/api/album'
+import { AlbumTableCardButton } from '@/components/AlbumTableCardButton'
 import { AlbumPhotoImage } from '@/components/AlbumPhotoImage'
 import { ContractAttachments } from '@/components/ContractAttachments'
 import { VenueCostAudit } from '@/components/VenueCostAudit'
@@ -2378,6 +2379,7 @@ function AlbumContent({ weddingId, scope }: { weddingId: string | null; scope: s
         : <AsyncState q={q} forbiddenText={q.forbiddenText} />}
       <div className="px-5 mt-3 space-y-3">
         {fresh && err && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{err}</p>}
+        {canRemove && weddingId && <AlbumTableCardButton weddingId={weddingId} scope={scope} />}
         {pending > 0 && (
           <div className="card p-3.5 flex items-center justify-between">
             <p className="text-[12px] font-medium">{t('Новых на модерации:')} {pending}</p>

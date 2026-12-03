@@ -11338,6 +11338,10 @@ paths:
       security: []
       parameters:
         - $ref: '#/components/parameters/GuestToken'
+        - in: query
+          name: card
+          schema: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+          description: Метка печатной карточки. Альбом открывается по действующему приглашению на ту же свадьбу.
       responses:
         '200':
           description: Одобренные кадры этой свадьбы
@@ -11350,6 +11354,8 @@ paths:
                   photos: {type: array, items: {$ref: '#/components/schemas/AlbumPhoto'}}
                   uploadEnabled: {type: boolean}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
   /join/{guestToken}/album/uploads:
     post:
@@ -11570,6 +11576,26 @@ paths:
                     type: integer
         '403':
           $ref: '#/components/responses/Forbidden'
+  /weddings/{weddingId}/album/card:
+    get:
+      tags: [album]
+      summary: Получить метку для печатной карточки альбома
+      description: Доступно паре. Метка сверяет свадьбу и сама по себе не открывает альбом.
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+      responses:
+        '200':
+          description: Метка альбома
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [card]
+                properties:
+                  card: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /weddings/{weddingId}/album/{photoId}:
     delete:
       tags:

@@ -7,7 +7,7 @@ import { UUID_ID, uuidv7, isUuid } from '../ids.js'
 import { buildPage, encodeCursor, parsePageQuery } from '../pagination.js'
 import { withIdempotency } from '../deals/idempotency.js'
 import { guestByToken, lockGuestInvitation, lockGuestInvitationForPartyWrite, readGuestToken, type GuestCaller } from '../guests/access.js'
-import { albumPhotoDto } from '../media/service.js'
+import { albumCardScope, albumPhotoDto } from '../media/service.js'
 import { assertServicePlanAccess } from '../service-plans/access.js'
 import { personCount } from './guests.js'
 import { messagePage, notifyOthers, toMessage } from './chats.js'
@@ -1575,6 +1575,14 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
   )
 
   /* ── альбом ───────────────────────────────────────────────────────── */
+  app.get('/weddings/:weddingId/album/card', async request => {
+    if (!request.member || request.guest) throw unauthorized('Нужен доступ пары')
+    return db().tx(async client => {
+      await lockSeatingAccess(client, request)
+      return { card: albumCardScope(request.member!.weddingId) }
+    })
+  })
+
   app.get('/weddings/:weddingId/album', async (request, reply) => {
     reply.header('Cache-Control', 'private, no-store')
     if (request.guest) {

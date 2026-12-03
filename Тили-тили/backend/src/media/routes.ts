@@ -65,9 +65,12 @@ export async function mediaRoutes(app: FastifyInstance) {
     const photo = await service().deliver(request, (request.params as { uploadId: string }).uploadId)
     return sendManagedFile(request, reply, photo, 'portfolio.webp')
   })
-  app.get('/join/:guestToken/album', { schema: { params: guestParams } }, async (request, reply) => {
+  app.get<{ Querystring: { card?: string } }>('/join/:guestToken/album', { schema: {
+    params: guestParams,
+    querystring: { type: 'object', properties: { card: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$' } } },
+  } }, async (request, reply) => {
     const { guestToken } = request.params as { guestToken: string }
-    return reply.header('Cache-Control', noStore).send(await service().guestAlbum(guestToken, app.appConfig.env))
+    return reply.header('Cache-Control', noStore).send(await service().guestAlbum(guestToken, app.appConfig.env, request.query.card))
   })
   app.post('/join/:guestToken/album/uploads', { schema: { params: guestParams, body: {
     type: 'object', required: ['contentType', 'sizeBytes', 'consent'], additionalProperties: false,

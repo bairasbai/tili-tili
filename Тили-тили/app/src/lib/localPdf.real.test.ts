@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import { expect, it } from 'vitest'
 import { createTextPdf } from './localPdf'
 import { createPlaceCardsPdf } from './placeCardsPdf'
+import { createAlbumCardPdf } from './albumCardPdf'
 import { banquetPdfSections, buildBanquetSummary } from './banquetSummary'
 import { seatingPdfBody } from './seatingPdf'
 import { setI18nLang, t } from './i18n'
@@ -44,6 +45,17 @@ it('generates place cards and a table sign with the project font', async () => {
   const font = new Uint8Array(readFileSync(resolve('public/fonts/pdf/ProjectSans.ttf')))
   const cards = Array.from({ length: 8 }, (_, i) => ({ title: `${i + 1}. Әлиә Ғәлиева`, subtitle: 'Семья' }))
   const bytes = await createPlaceCardsPdf([...cards, { title: 'Семья' }], font)
+  expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe('%PDF')
+}, 30_000)
+
+it.each(['ru', 'en'] as const)('generates the actual printable album QR card in %s', async language => {
+  setI18nLang(language)
+  const font = new Uint8Array(readFileSync(resolve('public/fonts/pdf/ProjectSans.ttf')))
+  const bytes = await createAlbumCardPdf({
+    title: t('Свадебный фотоальбом'),
+    instructions: t('Откройте личное приглашение в этом браузере и отсканируйте код ещё раз.'),
+    qrValue: `https://wedding-preview.example/invite/album#album=${'a'.repeat(43)}`,
+  }, font)
   expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe('%PDF')
 }, 30_000)
 
