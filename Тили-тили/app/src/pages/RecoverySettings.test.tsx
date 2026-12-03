@@ -33,7 +33,7 @@ afterEach(() => {
 describe('recovery settings', () => {
   it('asks the current session for its SMS and waits for the emailed link', async () => {
     const { post } = renderSettings()
-    post.mockResolvedValueOnce({ attemptId }).mockResolvedValueOnce(undefined)
+    post.mockResolvedValueOnce({ attemptId, expiresIn: 300, resendAfter: 60 }).mockResolvedValueOnce(undefined)
     const field = await screen.findByLabelText('Резервная почта')
     fireEvent.change(field, { target: { value: email } })
     fireEvent.click(screen.getByRole('button', { name: 'Подтвердить текущий номер' }))
@@ -78,16 +78,17 @@ describe('recovery settings', () => {
     const copy = await screen.findByRole('button', { name: 'Скопировать код' })
     const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
     const operation = Object.getOwnPropertyDescriptor(document, 'execCommand')
-    const writing = Promise.withResolvers<void>()
+    let rejectWriting!: (reason: Error) => void
+    const writing = new Promise<void>((_resolve, reject) => { rejectWriting = reject })
     const fallback = vi.fn()
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => writing.promise } })
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => writing } })
     Object.defineProperty(document, 'execCommand', { configurable: true, value: fallback })
     try {
       fireEvent.click(copy)
       await act(async () => {
         if (action === 'switch account') signIn('fixture-b')
         else fireEvent.click(screen.getByRole('button', { name: 'Начать заново' }))
-        writing.reject(new Error('synthetic clipboard failure'))
+        rejectWriting(new Error('synthetic clipboard failure'))
       })
       expect(screen.queryByText(recoveryKey)).toBeNull()
       expect(fallback).not.toHaveBeenCalled()
