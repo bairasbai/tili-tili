@@ -1800,7 +1800,6 @@ Object.assign(EN, {
   'Документы и проверка правил поездки': 'Documents and travel requirements check',
   'Билеты, бронь и страховка': 'Tickets, bookings and insurance',
   'Карты и деньги на дорогу': 'Cards and travel money',
-  'Личные лекарства и аптечка': 'Personal medication and first-aid kit',
   'Зарядки и переходники': 'Chargers and adapters',
   'Одежда и удобная обувь': 'Clothes and comfortable shoes',
   'Вещи по погоде': 'Weather-appropriate items',
