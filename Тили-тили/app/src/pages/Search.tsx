@@ -7,6 +7,7 @@ import { getAvailability, getCategories, getVendors, getVendor, requestConcierge
 import { useApi, explainError } from '@/lib/api/useApi'
 import { formatWeddingDate, monthGrid, monthTitle } from '@/lib/weddingDate'
 import { ShortlistReplaceDialog, TopBar, VendorCard } from '@/components/chrome'
+import { VendorPortfolioVideos } from '@/components/VendorPortfolioVideos'
 import { AsyncState, ErrorState, ready } from '@/components/AsyncState'
 import { ComplaintSheet } from '@/components/ComplaintSheet'
 import { getVendorReviews } from '@/lib/api/reviews'
@@ -1043,8 +1044,8 @@ function VendorDetailView({ id }: { id: string | undefined }) {
             <div key={k} className={cn('relative w-[200px] h-[250px] rounded-[22px] shrink-0', CATEGORY_TILE[v.categoryId ?? ''] ?? DEFAULT_TILE)} style={{ boxShadow: 'var(--shadow)' }}>
               <div className="absolute inset-0 rounded-[22px]" style={{ background: `radial-gradient(circle at ${30 + k * 15}% ${25 + k * 10}%, rgba(255,255,255,.7), transparent 60%)` }} />
               <span className="absolute inset-0 flex items-center justify-center text-[44px]">{cat?.icon}</span>
-              {/* Длительность ролика сервер не отдаёт — «1:40» стояло у всех
-                  одинаковым. Значок говорит только то, что известно: видео есть. */}
+              {/* Отметка в галерее использует признак из каталога. Длительность
+                  конкретного ролика показана рядом с его плеером. */}
               {k === 0 && v.hasVideo && (
                 <span className="absolute bottom-3 left-3 flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1.5 rounded-full bg-black/50 text-white"><Play size={10} /> {t('видео')}</span>
               )}
@@ -1059,6 +1060,8 @@ function VendorDetailView({ id }: { id: string | undefined }) {
             : t('Фото появятся, когда подрядчик их загрузит')}
         </p>
       </div>
+
+      {!v.blocked && <VendorPortfolioVideos media={v.media} />}
 
       <div className="px-5 mt-3">
         <div className="flex items-start justify-between gap-2">

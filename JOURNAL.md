@@ -6450,6 +6450,12 @@ Feedback для обоих проектов — отдельный инстру�
 
 Текущая матрица22, RED и независимые source review находятся в C:/Тили-тили/.unlazy/fix-full-audit22-20261104. Окончательные runtime/CI/main и уборка обязательны отдельно; статус этой итерации — в session-handoff.md.
 
+## Архив v8 · видео в карточке подрядчика
+
+Карточка `/vendor/:id` использует видеозаписи из списка `media`, возвращаемого каталогом. В один момент открыт один плеер. Он подключается после нажатия, исходная ссылка приводится к адресу публичного видео, а длительность показывается из ответа API. [Плеер](Тили-тили/app/src/components/VendorPortfolioVideos.tsx) · [Преобразование ссылок](Тили-тили/app/src/lib/vendorVideo.ts)
+
+Форматы встраивания сверены с документацией площадок. [YouTube](https://support.google.com/youtube/answer/171780) · [RUTUBE](https://rutube.ru/info/embed/) · [Kinescope](https://docs.kinescope.ru/dokumentaciya-pleera/vstraivanie/prostoe-vstraivanie-iframe/)
+
 ## 5 ноября 2026 · 032-B: управляемое портфолио, приёмка в работе
 
 06.11 полный PR90/head8e904665:4914=4882PASS+32FAIL/0skip,199 физических файлов. Изолированные30+19 и оба frontend3210/159,3browser/38scenarios приняты; media API39PASS и Linux backpressure8queued responses/ninth503 реально исполнены. Полный preserving/lint/build после failed full не запускались. Все raw/FAILED сохранены в E; универсального CI/merge GO нет.
