@@ -8001,6 +8001,7 @@ paths:
                 properties:
                   ok: {type: boolean, enum: [true]}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/Validation'}
         '501': {description: telegram_not_configured — канал недоступен}
   /join/{guestToken}/shuttle/seats/{busId}/{guestId}:
     delete:

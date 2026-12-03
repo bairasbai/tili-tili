@@ -10351,6 +10351,7 @@ export interface paths {
                     };
                 };
                 401: components["responses"]["Unauthorized"];
+                422: components["responses"]["Validation"];
                 /** @description telegram_not_configured — канал недоступен */
                 501: {
                     headers: {

@@ -56,6 +56,7 @@ export async function guestTelegramRoutes(app: FastifyInstance) {
 
   app.post('/integrations/telegram/webhook', {
     bodyLimit: 8192,
+    schema: { body: { type: 'object', additionalProperties: true } },
     onRequest: async request => {
       const { config } = bot()
       if (!telegramWebhookAuthorized(request.headers['x-telegram-bot-api-secret-token'], config.webhookSecret)) {
