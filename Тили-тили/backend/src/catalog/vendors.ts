@@ -78,7 +78,7 @@ export function escapeLike(s: string): string {
 /** Historical video URLs may carry access keys. Share the filter across
  * catalog pagination and media reads. Opaque ASCII escapes in the path
  * can conceal access markers, while escaped spaces and UTF-8 names are fine. */
-const PUBLIC_VENDOR_VIDEO_ROW = String.raw`m.kind = 'video'
+export const PUBLIC_VENDOR_VIDEO_ROW = String.raw`m.kind = 'video'
   and m.url ~* '^https?://[^/@%?#\\[:space:][:cntrl:]]+(/[^\\[:space:][:cntrl:]]*)?$'
   and split_part(m.url, '#', 1) !~* '/(private|protected)([/?;]|$)'
   and m.url !~* '^[^?#]*%(25|2[3f]|3[bf]|5c|[46][1-9a-f]|[57][0-9a])'

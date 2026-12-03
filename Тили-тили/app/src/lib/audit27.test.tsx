@@ -326,7 +326,7 @@ describe('D6-06: восстановление адреса в main.tsx', () => {
 const MY_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone
 
 /** Вход: сеть по таблице, затем экран `/auth` с заглушками мест, куда он ведёт. */
-async function openAuth(routes: Routes, initial = '/auth') {
+async function openAuth(routes: Routes, initial: { pathname: string; state?: unknown } | string = '/auth') {
   const calls = serve(routes)
   const r = render(
     <MemoryRouter initialEntries={[initial]}>
@@ -336,6 +336,7 @@ async function openAuth(routes: Routes, initial = '/auth') {
           <Route path="/home" element={<p>ГЛАВНАЯ</p>} />
           <Route path="/quiz" element={<p>КВИЗ</p>} />
           <Route path="/join/:code" element={<JoinProbe />} />
+          <Route path="/vendor/:id" element={<VendorProfileProbe />} />
         </Routes>
       </StoreProvider>
     </MemoryRouter>,
@@ -346,6 +347,11 @@ async function openAuth(routes: Routes, initial = '/auth') {
 function JoinProbe() {
   const { code } = useParams()
   return <p>ПРИЁМ ПРИГЛАШЕНИЯ {code}</p>
+}
+
+function VendorProfileProbe() {
+  const { id } = useParams()
+  return <p>АНКЕТА {id}</p>
 }
 
 const checkbox = () => screen.getByRole('checkbox', { name: /обработку персональных данных/ })
@@ -441,6 +447,20 @@ describe('D1-03 / D4-04: после входа — своя свадьба, а �
     await signInThrough()
     await waitFor(() => expect(container.textContent).toContain('Кто вы?'), { timeout: 4000 })
     expect(container.textContent).not.toContain('ГЛАВНАЯ')
+  })
+
+  it('после входа возвращает к анкете по валидному UUID, даже когда свадьбы ещё нет', async () => {
+    const vendorProfileId = '53064ed4-ab9b-4c28-95b6-d4ce0b47569f'
+    await openAuth(authRoutes([]), { pathname: '/auth', state: { vendorProfileId } })
+    await signInThrough()
+    expect(await screen.findByText(`АНКЕТА ${vendorProfileId}`)).toBeTruthy()
+    expect(localStorage.getItem('tt_onboarded')).toBeNull()
+  })
+
+  it('игнорирует адрес вместо идентификатора анкеты и оставляет обычный сценарий входа', async () => {
+    await openAuth(authRoutes([]), { pathname: '/auth', state: { vendorProfileId: 'https://example.invalid/' } })
+    await signInThrough()
+    expect(await screen.findByText('Кто вы?')).toBeTruthy()
   })
 
   it('список свадеб не пришёл — не квиз и не «Кто вы?», а ошибка словами и «Продолжить»', async () => {

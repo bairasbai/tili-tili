@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.142.0).
- * Операций: 400. Путей: 321. */
+ * Операций: 403. Путей: 323. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -225,6 +225,9 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/vendor/profile","url":"/vendor/profile","operationId":null,"summary":"Моя анкета подрядчика","tag":"vendor"},
   {"method":"PUT","openapi":"/vendor/profile","url":"/vendor/profile","operationId":null,"summary":"Создать/обновить анкету (мастер: категория → пакеты → город → публикация)","tag":"vendor"},
   {"method":"POST","openapi":"/vendor/profile/publish","url":"/vendor/profile/publish","operationId":null,"summary":"Опубликовать анкету (модерация → live)","tag":"vendor"},
+  {"method":"GET","openapi":"/vendor/profile/videos","url":"/vendor/profile/videos","operationId":null,"summary":"Видео в моей анкете подрядчика","tag":"vendor"},
+  {"method":"POST","openapi":"/vendor/profile/videos","url":"/vendor/profile/videos","operationId":null,"summary":"Добавить видео в свою анкету","tag":"vendor"},
+  {"method":"DELETE","openapi":"/vendor/profile/videos/{videoId}","url":"/vendor/profile/videos/:videoId","operationId":null,"summary":"Удалить видео из своей анкеты","tag":"vendor"},
   {"method":"GET","openapi":"/vendor/programs","url":"/vendor/programs","operationId":null,"summary":"Программы моих действующих заказов","tag":"vendor"},
   {"method":"GET","openapi":"/vendor/reviews","url":"/vendor/reviews","operationId":null,"summary":"Отзывы на меня","tag":"vendor"},
   {"method":"POST","openapi":"/vendor/reviews/{reviewId}/reply","url":"/vendor/reviews/:reviewId/reply","operationId":null,"summary":"Ответить на отзыв","tag":"vendor"},
