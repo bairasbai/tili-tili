@@ -1535,7 +1535,6 @@ Object.assign(EN, {
   'Скопировано': 'Copied',
   'Ссылка на анкету и ответы парам': 'Profile link and replies to couples',
   'Ссылка на опубликованную анкету': 'Published profile link',
-  'Войдите, чтобы открыть анкету': 'Sign in to open the profile',
   'QR опубликованной анкеты': 'Published profile QR code',
   'Скрыть QR': 'Hide QR',
   'Обновить статус анкеты': 'Refresh profile status',
