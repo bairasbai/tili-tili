@@ -21810,7 +21810,7 @@ export interface components {
         VendorUpsert: {
             name: string;
             categoryId: string;
-            artistGenre?: components["schemas"]["ArtistGenre"] | null;
+            artistGenre?: components["schemas"]["ArtistGenre"] | (null);
             artistSetDuration?: string | null;
             artistRider?: string | null;
             /**

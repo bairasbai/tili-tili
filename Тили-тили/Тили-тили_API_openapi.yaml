@@ -19025,9 +19025,11 @@ components:
         categoryId:
           type: string
         artistGenre:
-          allOf:
+          anyOf:
             - $ref: '#/components/schemas/ArtistGenre'
-          nullable: true
+            - type: string
+              nullable: true
+              enum: [null]
         artistSetDuration:
           type: string
           maxLength: 80

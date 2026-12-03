@@ -4426,6 +4426,8 @@ Full-v2 дал2192front+3277back PASS и1FAILaudit55: строгая ожида�
 
 Первый allOf+nullable отклонил настоящий amount:null в AJV; следующий direct nullable $ref прошёл runtime, но openapi-typescript отбросил nullable sibling и TypeScript фронта отказал null. Итоговый контракт использует anyOf(reference, typed nullable enum[null]); штатные4generators дают реальный null на обеих сторонах без hand-edit/cast.
 
+3 декабря 2026, PR №427. `allOf` снова отклонил явный `artistGenre: null`. Схема записи жанра теперь использует `anyOf`. Проверка Fastify по сгенерированной схеме принимает отсутствие поля, допустимый жанр и `null` для очистки, а неизвестный жанр отклоняет.
+
 Прежний source review смотрел bootstrap и ошибочно допускал non-RUB legacy. Реальный USD fixture получил23514 payments_currency_rub: ограничения добавлены176090. Не отключать CHECK ради фиктивных исходных данных; currency erratum сохранён в frozen BACKEND-REVIEW-v1.
 
 Native drill-v1 дошёл до39новых refusals/down2/empty-cycle, но удаление actor f.vendorOwner упёрлось в реальный deals_vendor_id_fkey. Actor fixture заменён на независимого coordinator; failingtarget22 сохранён, новаяtarget23/native-v2 прошла. Lint затем выявил4unused bindings в исключении actor/session из tuple; только aliases переименованы в _actorId/_sessionId, exact semantic inverse подтверждён независимо.
