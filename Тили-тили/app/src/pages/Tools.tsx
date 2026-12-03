@@ -975,7 +975,7 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
       {/* Столы — второй запрос со своими состояниями: раньше его отказ
           выглядел как «столов пока нет». */}
       {ready(guestsQ) && <AsyncState q={tablesQ} />}
-      {!!tables.length && <div className="mx-5 mt-3"><SeatingFloorPlan weddingId={weddingId} tables={tables} /></div>}
+      {q.data && !!tables.length && <div className="mx-5 mt-3"><SeatingFloorPlan weddingId={weddingId} generation={q.data.generation} tables={tables} reload={q.reload} /></div>}
       <div className="px-5 mt-3">
         <div className="px-1 py-3 flex flex-wrap items-center gap-2 border-b border-[var(--line)]">
           <h2 id="seating-unassigned" tabIndex={-1} className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold shrink-0 focus-visible:outline-2">{t('Без стола:')}</h2>
