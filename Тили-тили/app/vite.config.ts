@@ -1,11 +1,12 @@
 import path from "path"
 import react from "@vitejs/plugin-react"
-import { defineConfig, type Plugin } from "vite"
+import { defineConfig, loadEnv, type Plugin } from "vite"
 import { inspectAttr } from 'kimi-plugin-inspect-react'
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { criticalAssets } from './build/criticalAssets'
 import { COMPILED_SHELL_MARKER, SHELL_ENTRY_MARKER, shellEntryAssets } from './build/shellEntryAssets'
+import { sharePreviewImageTags } from './build/sharePreviewImage'
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
@@ -23,6 +24,12 @@ export default defineConfig(({ mode }) => ({
         if (!context.bundle) throw new Error('Shell entry actual bundle missing')
         return shellEntryAssets(html, context.bundle)
       },
+    },
+  } satisfies Plugin, {
+    name: 'share-preview-image',
+    transformIndexHtml(html) {
+      const { VITE_PUBLIC_WEB_ORIGIN } = loadEnv(mode, __dirname, 'VITE_PUBLIC_WEB_ORIGIN')
+      return html.replace('<!-- SHARE_PREVIEW_IMAGE -->', sharePreviewImageTags(VITE_PUBLIC_WEB_ORIGIN))
     },
   } satisfies Plugin, {
     name: 'critical-offline-assets',

@@ -129,6 +129,34 @@ beforeEach(signedIn)
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); setI18nLang('ru') })
 
 describe('offers019 · запрос пары', () => {
+  it('показывает дату выступления и отправляет приглашение ровно одному выбранному артисту после подтверждения', async () => {
+    const artist = { ...PROFILE, name: 'Анна и ансамбль', categoryId: 'show', published: undefined, blocked: undefined }
+    const candidate = { ...E1, vendor: { ...E1.vendor, name: artist.name, categoryId: 'show' } }
+    const endpoint = '/weddings/w1/slots/s1/offer-requests'
+    let requested = false
+    const view = mount('/vendor/v1?slotId=s1', {
+      '/catalog/vendors/v1': artist,
+      '/weddings/w1/slots': [{ ...SLOT, categoryId: 'show' }],
+      '/weddings/w1/slots/s1/shortlist': () => [requested ? { ...candidate, request: REQUEST } : candidate],
+      ['POST ' + endpoint]: () => {
+        requested = true
+        return { results: [{ entryId: 'e1', status: 'sent', requestId: 'r1' }] }
+      },
+    })
+    const sends = () => view.calls.filter(call => call.method === 'POST' && call.path === endpoint)
+    fireEvent.click(await screen.findByRole('button', { name: 'Пригласить артиста' }))
+    expect(screen.getByText(/^Дата выступления · 14 июня 2027/)).toBeTruthy()
+    expect(sends()).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    expect(sends()).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Пригласить артиста' }))
+    fireEvent.change(screen.getByPlaceholderText('Пожелания к предложению (необязательно)'), { target: { value: 'Два сета после ужина' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить запрос' }))
+    expect(await screen.findByText('Ждём ответ')).toBeTruthy()
+    expect(sends()).toHaveLength(1)
+    expect(sends()[0]).toMatchObject({ body: { entryIds: ['e1'], wishes: 'Два сета после ужина' }, key: expect.any(String) })
+  })
+
   it('T1: один batch даёт итог по каждому кандидату, пустой бюджет не подставляется', async () => {
     const current = [E1, E2]
     const view = mount('/wedding/slot/s1', {
