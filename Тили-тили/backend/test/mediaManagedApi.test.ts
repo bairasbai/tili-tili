@@ -582,9 +582,13 @@ describe.skipIf(!DB)('managed portfolio through registered authenticated APIs', 
       const token = invite.json().guestToken as string
       const guestAlbum = `/join/${token}/album`
       const list = () => runtime.inject({ method: 'GET', url: guestAlbum })
+      const card = await runtime.inject({ method: 'GET', url: `${album}/card`, headers })
+      expect(card.statusCode, card.body).toBe(200)
+      const scannedAlbum = () => runtime.inject({ method: 'GET', url: `${guestAlbum}?card=${card.json<{ card: string }>().card}` })
       const requestUpload = (consent: boolean, key = randomUUID()) => runtime.inject({ method: 'POST', url: `${guestAlbum}/uploads`,
         headers: { 'idempotency-key': key }, payload: { contentType: 'image/png', sizeBytes: png.length, consent } })
       expect((await list()).json()).toEqual({ uploadEnabled: true, photos: [] })
+      expect((await scannedAlbum()).json()).toEqual({ uploadEnabled: true, photos: [] })
       expect((await requestUpload(false)).json().error.code).toBe('consent_required')
       const oldWrite = await runtime.inject({ method: 'POST', url: `${album}?guestToken=${token}`,
         payload: { fileUrl: 'https://example.com/old.jpg', consent: true } })
@@ -620,6 +624,7 @@ describe.skipIf(!DB)('managed portfolio through registered authenticated APIs', 
       const approved = await runtime.inject({ method: 'PATCH', url: `${album}/${grant.uploadId}`, headers, payload: { approved: true } })
       expect(approved.statusCode, approved.body).toBe(200)
       expect((await list()).json().photos).toMatchObject([{ id: grant.uploadId, approved: true, managed: true }])
+      expect((await scannedAlbum()).json().photos).toMatchObject([{ id: grant.uploadId, approved: true, managed: true }])
       const image = await runtime.inject({ method: 'GET', url: guestContent })
       expect(image.statusCode, image.body).toBe(200)
       expect(image.headers['cache-control']).toBe('private, no-store')
@@ -661,6 +666,7 @@ describe.skipIf(!DB)('managed portfolio through registered authenticated APIs', 
         headers: { authorization: helper.authorization } })
       expect(removedGuest.statusCode, removedGuest.body).toBe(204)
       expect((await list()).statusCode).toBe(401)
+      expect((await scannedAlbum()).statusCode).toBe(401)
       const remainingPhoto = await runtime.inject({ method: 'GET', url: `${album}/${grant.uploadId}/content`, headers })
       expect(remainingPhoto.rawPayload).toEqual(image.rawPayload)
       const detached = await app.db!.query('select state,album_party_id,album_guest_id from media_uploads where id=any($1::uuid[]) order by state',
