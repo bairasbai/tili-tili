@@ -1,8 +1,8 @@
-import { createHmac } from 'node:crypto'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { CODE_TTL_SECONDS, MAX_ATTEMPTS, RECOVERY_PHONE_CODE_LENGTH, RESEND_AFTER_SECONDS, lockOtpPhone, maskPhone } from '../auth/otp.js'
 import { reserveSmsCode } from '../auth/sms-budget.js'
 import { lockProfileMutation } from '../auth/profile-access.js'
+import { setupEmailProof, setupHash } from '../auth/recovery-proofs.js'
 import { SmsDeliveryError } from '../auth/sms.js'
 import { createRefreshToken, hashRefreshToken, safeEqual } from '../auth/tokens.js'
 import { AppError, TooManyRequests, conflict, unauthorized, validationFailed } from '../errors.js'
@@ -29,16 +29,6 @@ interface SetupAttempt {
   key_issue_id: string | null
   draft_key_hash: string | null
   previous_email: string | null
-}
-
-function setupHash(secret: string, scope: string, value: string): string {
-  return createHmac('sha256', secret).update(`tili/recovery/setup/1/${scope}\0${value}`).digest('hex')
-}
-
-/** The mail worker can reconstruct the proof from the attempt and its server
- * key. Neither the queue nor the attempt stores the proof itself. */
-export function setupEmailProof(secret: string, attemptId: string): string {
-  return setupHash(secret, 'email-link', attemptId)
 }
 
 function invalidAttempt() {

@@ -5,12 +5,14 @@ import { buildApp } from '../src/app.js'
 import { SmsDeliveryError } from '../src/auth/sms.js'
 import type { Config } from '../src/config.js'
 import { signAccessToken } from '../src/auth/tokens.js'
+import { sendDueRecoveryMail, type RecoveryMessage } from '../src/jobs/recovery-mail.js'
 
 const DATABASE = process.env.TEST_DATABASE_URL
 const ACCESS_SECRET = 'synthetic-recovery-access'.repeat(3)
 const SETUP_SECRET = 'synthetic-recovery-setup'.repeat(3)
 const SETUP_PATH = '/users/me/recovery/setup'
 const POLICY = '2026-09-02'
+const PUBLIC_ORIGIN = 'https://tili.example.invalid'
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
 const settings: Partial<Config> = {
   env: 'test', databaseUrl: DATABASE ?? null, redisUrl: null, sentryDsn: null, policyVersion: POLICY,
@@ -21,6 +23,7 @@ const settings: Partial<Config> = {
 describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
   let app: FastifyInstance
   const deliveries: { phone: string; code: string }[] = []
+  const owners: string[] = []
   let deliveryFailure: SmsDeliveryError | undefined
 
   beforeAll(async () => {
@@ -35,7 +38,11 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
   })
   afterAll(async () => {
     vi.restoreAllMocks()
-    await app?.close()
+    try {
+      if (app?.db) await app.db.query('delete from account_recovery_settings where user_id = any($1::uuid[])', [owners])
+    } finally {
+      await app?.close()
+    }
   })
 
   async function session(userId: string) {
@@ -46,6 +53,7 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
 
   async function owner() {
     const userId = randomUUID()
+    owners.push(userId)
     const phone = `+79${randomInt(100_000_000, 1_000_000_000)}`
     await app.db!.query('insert into users (id,phone) values ($1,$2)', [userId, phone])
     const headers = await session(userId)
@@ -92,7 +100,36 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
     const queued = await app.db!.query('select recipient, kind from account_recovery_mail where challenge_id=$1', [attemptId])
     expect(queued.rows).toEqual([{ recipient: nextEmail, kind: 'challenge_link' }])
 
-    const emailProof = createHmac('sha256', SETUP_SECRET).update(`tili/recovery/setup/1/email-link\0${attemptId}`).digest('hex')
+    const messages: RecoveryMessage[] = []
+    const mailConfig = {
+      secret: SETUP_SECRET,
+      publicWebOrigin: PUBLIC_ORIGIN,
+      send: async (email: RecoveryMessage) => { messages.push(email) },
+    }
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const firstTick = sendDueRecoveryMail(app.db!, { ...mailConfig, send: async (email) => {
+      started.resolve()
+      await release.promise
+      await mailConfig.send(email)
+    } })
+    try {
+      await Promise.race([started.promise, firstTick.then(() => { throw new Error('Dispatcher did not claim the test mail') })])
+      expect(await sendDueRecoveryMail(app.db!, mailConfig)).toEqual({ sent: 0, retry: 0, discarded: 0 })
+    } finally {
+      release.resolve()
+      await firstTick
+    }
+    expect((await firstTick).sent).toBe(1)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ to: nextEmail })
+    const link = new URL(messages[0]!.text.split(' ').at(-1)!)
+    expect({ origin: link.origin, path: link.pathname, query: link.search })
+      .toEqual({ origin: PUBLIC_ORIGIN, path: '/', query: '' })
+    const fragment = new URLSearchParams(link.hash.slice(1))
+    expect(fragment.get('recoverySetup')).toBe(attemptId)
+    const emailProof = fragment.get('proof')
+    expect(emailProof).toBe(createHmac('sha256', SETUP_SECRET).update(`tili/recovery/setup/1/email-link\0${attemptId}`).digest('hex'))
     expect((await post(`${path}/prepare`, otherSession, { emailProof })).statusCode).toBe(401)
     expect((await post(`${path}/prepare`, headers, { emailProof: '0'.repeat(64) })).statusCode).toBe(401)
     const first = await post(`${path}/prepare`, headers, { emailProof })
@@ -115,6 +152,46 @@ describe.skipIf(!DATABASE)('account recovery setup on PostgreSQL', () => {
     expect((await app.db!.query('select id from account_recovery_challenges where user_id=$1', [userId])).rowCount).toBe(0)
     expect((await app.db!.query('select recipient,kind from account_recovery_mail where user_id=$1', [userId])).rows)
       .toEqual([{ recipient: oldEmail, kind: 'address_changed' }])
+    expect(await sendDueRecoveryMail(app.db!, mailConfig)).toEqual({ sent: 1, retry: 0, discarded: 0 })
+    expect(messages[1]).toMatchObject({ to: oldEmail })
+    expect(messages[1]!.text).not.toContain(nextEmail)
+    expect(messages[1]!.text).not.toContain(recoveryKey)
+    expect(await sendDueRecoveryMail(app.db!, mailConfig)).toEqual({ sent: 0, retry: 0, discarded: 0 })
+  })
+
+  it('retries an ambiguous mail outcome under the same delivery ID and skips a revoked setup', async () => {
+    const { userId, headers } = await owner()
+    const begun = await post(SETUP_PATH, headers, { email: `${userId}@example.invalid` })
+    expect(begun.statusCode, begun.body).toBe(201)
+    const { attemptId } = begun.json() as { attemptId: string }
+    const verified = await post(`${SETUP_PATH}/${attemptId}/verify-phone`, headers, { code: deliveries.at(-1)!.code })
+    expect(verified.statusCode, verified.body).toBe(204)
+
+    const calls: string[] = []
+    const mailbox = new Map<string, RecoveryMessage>()
+    const mailConfig = { secret: SETUP_SECRET, publicWebOrigin: PUBLIC_ORIGIN, send: async (email: RecoveryMessage) => {
+      calls.push(email.deliveryId)
+      if (mailbox.has(email.deliveryId)) return
+      mailbox.set(email.deliveryId, email)
+      throw new Error('Synthetic loss of provider acknowledgment')
+    } }
+    expect(await sendDueRecoveryMail(app.db!, mailConfig)).toEqual({ sent: 0, retry: 1, discarded: 0 })
+    expect(await sendDueRecoveryMail(app.db!, mailConfig)).toEqual({ sent: 0, retry: 0, discarded: 0 })
+    await app.db!.query('update account_recovery_mail set available_at = statement_timestamp() where challenge_id = $1', [attemptId])
+    expect(await sendDueRecoveryMail(app.db!, mailConfig)).toEqual({ sent: 1, retry: 0, discarded: 0 })
+    expect(calls).toEqual([calls[0], calls[0]])
+    expect(mailbox.size).toBe(1)
+
+    const revoked = await owner()
+    const another = await post(SETUP_PATH, revoked.headers, { email: `${revoked.userId}@example.invalid` })
+    expect(another.statusCode, another.body).toBe(201)
+    const revokedAttempt = another.json().attemptId as string
+    expect((await post(`${SETUP_PATH}/${revokedAttempt}/verify-phone`, revoked.headers, {
+      code: deliveries.at(-1)!.code,
+    })).statusCode).toBe(204)
+    await app.db!.query('update sessions set revoked_at = statement_timestamp() where user_id = $1', [revoked.userId])
+    expect(await sendDueRecoveryMail(app.db!, mailConfig)).toEqual({ sent: 0, retry: 0, discarded: 1 })
+    expect(calls).toHaveLength(2)
   })
 
   it('counts wrong SMS codes across attempts and clears its reservation when delivery fails', async () => {
