@@ -3,6 +3,7 @@ import { appRoot } from './i18n';
 import type { PlaceCard } from './placeCardsPdf';
 import type { FloorNode } from './seatingFloor';
 import type { AlbumCardPdf } from './albumCardPdf';
+import type { StationeryThemeId } from './stationeryThemes';
 
 export type PdfPageSize = 'A4' | 'A3';
 export type PdfText = string | readonly string[];
@@ -79,11 +80,11 @@ export function downloadSeatingFloorPdf(options: PdfDownload & { nodes: readonly
   });
 }
 
-export function downloadPlaceCardsPdf(options: PdfDownload & { cards: readonly PlaceCard[] }): Promise<boolean> {
+export function downloadPlaceCardsPdf(options: PdfDownload & { cards: readonly PlaceCard[]; theme?: StationeryThemeId }): Promise<boolean> {
   return downloadPdf(options, async font => {
     const { createPlaceCardsPdf } = await import('./placeCardsPdf');
     if (!options.isCurrent()) return null;
-    return createPlaceCardsPdf(options.cards, font);
+    return createPlaceCardsPdf(options.cards, font, options.theme);
   });
 }
 

@@ -13,6 +13,7 @@ import { assertPlanBImpact, assertPlanBRecipientsCurrent, assertPlanBRevision, a
   verifyPlanBPreview } from '../planb/preview.js'
 import { planBSaveSchema, readPlanBScenario, savePlanBScenario, scenarioSchema, type PlanBSave, type PlanBScenario } from '../planb/scenarios.js'
 import { dayXCoordinationRoutes } from './dayxCoordination.js'
+import { queueTelegramGuestNotice } from '../telegram/guest-notices.js'
 
 const ACTIVATE_PLAN_B = '/weddings/:weddingId/planb/activate'
 const PLAN_B_DETAILS = '/weddings/:weddingId/planb/scenarios/:scenario'
@@ -44,12 +45,8 @@ async function planBDelivery(client: Queryable, weddingId: string, pushChannel: 
 }
 
 /*
- * Ответ сдвига и плана Б (`DayXBroadcast`) говорит, кого это КАСАЕТСЯ —
- * `guestsAffected`, ответившие «да»: команда сообщает им сама. Поля «скольким
- * гостям ушло» (`notifiedGuests`) больше нет: канала до гостей нет (ни SMS,
- * ни почты — «Хвосты»), и оно всегда было нулём — числом, которое ничего не
- * сообщает (D4-18, R-174). Контракт снял его в v0.30.0; появится канал —
- * появится и настоящий счётчик, а не ноль под старым именем.
+ * guestsAffected считает людей. Telegram при активации сообщает число
+ * поставленных в очередь приглашений с действующей подпиской.
  */
 
 /**
@@ -165,7 +162,7 @@ export async function dayxRoutes(app: FastifyInstance): Promise<void> {
     const impact = await readPlanBImpact(client, origin)
     const preview = await issuePlanBPreview(client, origin, impact, previewSecret())
     await assertSeatingToken(request)
-    return { ...preview, pushChannel: pushChannel() }
+    return { ...preview, pushChannel: pushChannel(), ...(app.appConfig.telegramGuest ? { telegramGuestNotices: true } : {}) }
   }))
 
   app.post<{ Body: { activationId: string; visible: boolean } }>('/weddings/:weddingId/planb/guest-address', {
@@ -245,6 +242,9 @@ export async function dayxRoutes(app: FastifyInstance): Promise<void> {
            values($1,$2,$3,$4,true,$5,$6,$7)`,
           [activationId, weddingId, action, guestsAffected, impact.planRevision, urgent?.id ?? null, urgent?.version ?? null],
         )
+        const telegramQueued = app.appConfig.telegramGuest
+          ? await queueTelegramGuestNotice(client, weddingId, impact.guests.map(guest => guest.id), 'planb', activationId)
+          : undefined
         const now = new Date()
         for (const recipient of recipients) {
           await emissions.emit(client, {
@@ -256,7 +256,7 @@ export async function dayxRoutes(app: FastifyInstance): Promise<void> {
             link: '/dayx',
           }, now, impact.timeZone)
         }
-        return { status: 200, body: { scenario, activationId, guestsAffected } }
+        return { status: 200, body: { scenario, activationId, guestsAffected, ...(telegramQueued === undefined ? {} : { telegramQueued }) } }
       }), { afterReceipt: finishEnrolledFanoutAfterReceipt }), true, async client => {
         await lockSeatingAccess(client, request)
       })

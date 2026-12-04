@@ -25,8 +25,6 @@ const DATE = `${YEAR}-06-14`
 describe.skipIf(!DB)('structured draft integration with real legacy HTTP booking', () => {
   let app: FastifyInstance
   const weddings: string[] = [], users: string[] = [], resources: string[] = []
-  const phonePrefix = String(randomInt(100_000, 999_999))
-  let seq = 0
   beforeAll(async () => {
     const target = new URL(DB!)
     assert(['postgres:', 'postgresql:'].includes(target.protocol))
@@ -53,9 +51,22 @@ describe.skipIf(!DB)('structured draft integration with real legacy HTTP booking
       for (const id of users) await app.db!.query('delete from users where id=$1', [id])
     } finally { await app?.close() }
   })
-  async function actor() {
-    const userId = randomUUID(), sessionId = randomUUID(); users.push(userId)
-    await app.db!.query("insert into users(id,phone,name) values($1,$2,'Integration person')", [userId, `+79${phonePrefix}${String(++seq).padStart(3, '0')}`])
+  async function actor(firstPhone?: string) {
+    const userId = randomUUID(), sessionId = randomUUID()
+    let allocated = false
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const phone = (attempt === 0 ? firstPhone : undefined) ?? `+79${randomInt(100_000_000, 1_000_000_000)}`
+      const inserted = await app.db!.query(
+        "insert into users(id,phone,name) values($1,$2,'Integration person') on conflict(phone) do nothing returning id",
+        [userId, phone],
+      )
+      if (inserted.rowCount === 1) {
+        allocated = true
+        break
+      }
+    }
+    assert(allocated, 'Unable to allocate a unique synthetic booking phone')
+    users.push(userId)
     await app.db!.query('insert into sessions(id,user_id,refresh_hash) values($1,$2,$3)', [sessionId, userId, randomUUID()])
     await app.db!.query('insert into consents(id,user_id,policy_version,adult) values($1,$2,$3,true)', [randomUUID(), userId, POLICY])
     const principal: OrderActor = { userId, sessionId, policyVersion: POLICY }
@@ -208,6 +219,15 @@ describe.skipIf(!DB)('structured draft integration with real legacy HTTP booking
       error(response, 'event_context_required', 428)
       expect(after).toEqual(before); expect(attemptedReceipt).toEqual([])
     })
+  it('allocates a new test actor without taking over an occupied phone', async () => {
+    const existing = await actor()
+    const { rows: [occupied] } = await app.db!.query<{ phone: string }>('select phone from users where id=$1', [existing.userId])
+    const replacement = await actor(occupied!.phone)
+    const { rows: [owner] } = await app.db!.query<{ id: string }>('select id from users where phone=$1', [occupied!.phone])
+    expect(replacement.userId).not.toBe(existing.userId)
+    expect(owner?.id).toBe(existing.userId)
+  })
+
   it('T009 first-COMMITTED without event context rejects combined price and state without writes and permits identical same-key refusal retry', async () => {
     const w = await fixture(), prepared = await prepareThenDowngrade(w, true), key = randomUUID()
     const before = await firstCommittedSnapshot(w, prepared.dealId)
