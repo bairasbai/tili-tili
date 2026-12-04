@@ -4,10 +4,11 @@ import { t } from '@/lib/i18n'
 import type { PdfPageSize, PdfText } from '@/lib/localPdf'
 import type { PlaceCard } from '@/lib/placeCardsPdf'
 import type { AlbumCardPdf } from '@/lib/albumCardPdf'
+import type { StationeryThemeId } from '@/lib/stationeryThemes'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
 type PdfDocument = { filename: string } & (
-  { title: string; body: PdfText; pageSize?: PdfPageSize } | { cards: readonly PlaceCard[] } | AlbumCardPdf
+  { title: string; body: PdfText; pageSize?: PdfPageSize } | { cards: readonly PlaceCard[]; theme?: StationeryThemeId } | AlbumCardPdf
 )
 
 type TextDocument = { filename: string; text: string }
