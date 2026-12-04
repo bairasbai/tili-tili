@@ -22,6 +22,7 @@ import { TimelineShiftControl } from '@/components/TimelineShift'
 import { PlanBScenarioEditor } from '@/components/PlanBScenarioEditor'
 import { PlanBPreviewDetails, PlanBPushStatus } from '@/components/PlanBPreviewDetails'
 import { DayXCoordination } from '@/components/DayXCoordination'
+import { GuestArrivalsBoard } from '@/components/GuestArrivalsBoard'
 import { HostNotes } from '@/components/HostNotes'
 import { GoldenHourCalculator } from '@/components/GoldenHourCalculator'
 import { ToolTabs } from '@/components/ToolTabs'
@@ -617,6 +618,8 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
   const role = w.data?.members?.find(member => member.user?.id === scope?.userId)?.role
   const morningRole = role === 'couple' || role === 'coordinator' || role === 'helper'
   const morningAccessRevoked = [w, q].some(({ failure }) => failure && [401, 403, 404, 410].includes(failure.status))
+  const arrivalsAccessRevoked = morningAccessRevoked || (ready(w) && !w.refreshing && !!w.data && role !== 'couple' && role !== 'coordinator')
+  const showArrivals = !arrivalsAccessRevoked && !offlineMode && !checkingAccess && !cacheDenied && !accessDenied && pb.data?.canActivate === true
   const canPrepareSeating = ready(w) && !w.refreshing && !!role && role !== 'vendor'
   const hostNotesAccessRevoked = [w, q].some(({ failure }) => failure && [401, 403, 404, 410].includes(failure.status))
   const showHostNotes = !hostNotesAccessRevoked && (!w.data || role === 'couple')
@@ -902,6 +905,7 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
 
         {!offlineMode && !checkingAccess && !cacheDenied && !accessDenied && weddingId && pb.data?.canActivate === true &&
           <DayXCoordination weddingId={weddingId} />}
+        {weddingId && !arrivalsAccessRevoked && <GuestArrivalsBoard weddingId={weddingId} active={showArrivals} />}
 
         {weddingId && (
           <ToolTabs title={t('Инструменты дня X')} tabs={[

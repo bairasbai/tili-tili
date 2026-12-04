@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.143.0).
- * Операций: 411. Путей: 329. */
+ * Операций: 414. Путей: 331. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -283,6 +283,9 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/weddings/{weddingId}/completion","url":"/weddings/:weddingId/completion","operationId":null,"summary":"Состояние завершения программы","tag":"weddings"},
   {"method":"GET","openapi":"/weddings/{weddingId}/dayx/coordination","url":"/weddings/:weddingId/dayx/coordination","operationId":null,"summary":"Сводка координатора на день свадьбы","tag":"timeline"},
   {"method":"PATCH","openapi":"/weddings/{weddingId}/dayx/coordination/{dealId}","url":"/weddings/:weddingId/dayx/coordination/:dealId","operationId":null,"summary":"Записать время приезда или наблюдение координатора","tag":"timeline"},
+  {"method":"GET","openapi":"/weddings/{weddingId}/dayx/guest-arrivals","url":"/weddings/:weddingId/dayx/guest-arrivals","operationId":null,"summary":"Табло встреч гостей","tag":"timeline"},
+  {"method":"POST","openapi":"/weddings/{weddingId}/dayx/guest-arrivals","url":"/weddings/:weddingId/dayx/guest-arrivals","operationId":null,"summary":"Записать встречу гостя или семьи","tag":"timeline"},
+  {"method":"DELETE","openapi":"/weddings/{weddingId}/dayx/guest-arrivals/{arrivalId}","url":"/weddings/:weddingId/dayx/guest-arrivals/:arrivalId","operationId":null,"summary":"Удалить встречу из табло","tag":"timeline"},
   {"method":"GET","openapi":"/weddings/{weddingId}/deals/{dealId}/legacy-calendar","url":"/weddings/:weddingId/deals/:dealId/legacy-calendar","operationId":"getOwnLegacyCalendarSources","summary":"Источники своей брони без read-token","tag":"orders"},
   {"method":"GET","openapi":"/weddings/{weddingId}/deals/{dealId}/legacy-calendar/{sourceId}","url":"/weddings/:weddingId/deals/:dealId/legacy-calendar/:sourceId","operationId":"readOwnLegacyCalendarBounds","summary":"Явно прочитать границы своей брони","tag":"orders"},
   {"method":"POST","openapi":"/weddings/{weddingId}/deals/{dealId}/legacy-calendar/{sourceId}/accept","url":"/weddings/:weddingId/deals/:dealId/legacy-calendar/:sourceId/accept","operationId":"acceptOwnLegacyCalendarBounds","summary":"Принять точную прочитанную версию своей брони","tag":"orders"},
