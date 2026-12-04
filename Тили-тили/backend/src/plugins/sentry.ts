@@ -4,6 +4,11 @@ import type { Config } from '../config.js'
 import { AppError } from '../errors.js'
 import { maskUrl } from '../redact.js'
 
+const telegramProviderUrl = (value: string) => URL.parse(value)?.hostname === 'api.telegram.org'
+const telegramBreadcrumb = ({ data, message }: Sentry.Breadcrumb) => [data?.url, message].some(value =>
+  typeof value === 'string' && (telegramProviderUrl(value) || /\/bot\d+:[a-zA-Z0-9_-]+\//.test(value)))
+const sensitiveHeaders = new Set(['authorization', 'cookie', 'x-telegram-bot-api-secret-token'])
+
 /**
  * Отправка ошибок в Sentry.
  *
@@ -27,15 +32,22 @@ export function registerSentry(app: FastifyInstance, config: Config): void {
     // Трассировку не включаем: она стоит денег и объёма, а для разбора
     // падений хватает самой ошибки с идентификатором запроса.
     tracesSampleRate: 0,
+    integrations: defaults => [
+      ...defaults.filter(integration => integration.name !== 'NodeFetch'),
+      Sentry.nativeNodeFetchIntegration({ ignoreOutgoingRequests: telegramProviderUrl }),
+    ],
+    beforeBreadcrumb: breadcrumb => telegramBreadcrumb(breadcrumb) ? null : breadcrumb,
     /* Секреты не должны уехать в чужой сервис вместе с отчётом. Адрес
      * маскируется тем же кодом, что и в логе (ERR-0050): гостевой токен
      * стоит в пути, а токен живого канала — в строке запроса. */
     beforeSend(event) {
       if (event.request?.url) event.request.url = maskUrl(event.request.url)
       if (event.request?.headers) {
-        delete event.request.headers.authorization
-        delete event.request.headers.cookie
+        for (const header of Object.keys(event.request.headers)) {
+          if (sensitiveHeaders.has(header.toLowerCase())) delete event.request.headers[header]
+        }
       }
+      if (event.breadcrumbs) event.breadcrumbs = event.breadcrumbs.filter(breadcrumb => !telegramBreadcrumb(breadcrumb))
       if (event.request?.query_string) event.request.query_string = '***'
       /* Тело запроса — тоже секрет: у `/auth/otp/verify` там номер и код, у
        * `/auth/refresh` — refresh-токен, у любого пути — персональные данные.
