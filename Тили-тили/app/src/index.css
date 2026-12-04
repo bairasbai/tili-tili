@@ -406,8 +406,20 @@ input[type="range"] { accent-color: var(--rose-deep); }
   animation: shimmer 4s linear infinite;
 }
 
+.invite-arch::before {
+  position: absolute;
+  inset: 0;
+  border: 1px solid currentColor;
+  border-radius: 50% 50% .8rem .8rem / 4rem 4rem .8rem .8rem;
+  content: '';
+  opacity: .28;
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
+  .invite-opening, .invite-opening *, .invite-story { transition: none !important; }
+  .invite-depth { transform: none !important; }
   .press { transition: none; }
   .press:active, .press.onboarding-press:active { transform: none; }
   .rv, .rv-scale, .rv-left, .rv-right { opacity: 1; transform: none; transition: none; }
