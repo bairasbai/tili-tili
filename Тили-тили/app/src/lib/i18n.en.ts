@@ -813,6 +813,8 @@ export const EN: Record<string, string> = {
   'Изображение не загрузилось. Можно открыть исходную ссылку.': 'The image could not load. You can open the original link.',
   'Перенос заметок уже идёт.': 'Notes are already being transferred.',
   'Осмотр площадок': 'Venue visits',
+  'Рейтинг площадок': 'Venue ranking',
+  'Подтверждено {count} из {total}': '{count} of {total} confirmed',
   'Вариант': 'Option',
   'Название площадки': 'Venue name',
   'Комментарий к цене': 'Price note',
