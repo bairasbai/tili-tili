@@ -603,7 +603,7 @@ function InviteView({
                 <span className="w-10 h-[1px]" style={{ background: T.soft }} />
               </div>
             )}
-            {opened && <InvitationCountdown key={w.date} date={w.date} timeZone={w.tz} />}
+            {opened && <InvitationCountdown key={w.date} date={w.date} timeZone={w.tz} headingRef={invitationHeading} />}
             {opened && <div className="mt-4"><InvitationAudio /></div>}
           </div>
         </div>

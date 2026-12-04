@@ -1,3 +1,4 @@
+import { createRef } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { InvitationAudio, InvitationCountdown, InvitationMonogram } from './InvitationAtmosphere'
@@ -13,6 +14,10 @@ afterEach(() => {
 it('displays Cyrillic initials as a decorative monogram', () => {
   const { rerender } = render(<InvitationMonogram title="Әлиә и Тимур" />)
   expect(screen.getByText('Ә & Т').closest('[aria-hidden="true"]')).toBeTruthy()
+  rerender(<InvitationMonogram title="Анна&Борис" />)
+  expect(screen.getByText('А & Б')).toBeTruthy()
+  rerender(<InvitationMonogram title="Анна и Борис и Галина" />)
+  expect(screen.getByText('♥')).toBeTruthy()
   rerender(<InvitationMonogram title="Весна" />)
   expect(screen.getByText('♥')).toBeTruthy()
 })
@@ -21,7 +26,7 @@ it('counts down to midnight in the wedding zone and stops at the boundary', () =
   setI18nLang('ru')
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2027-06-19T20:59:58.000Z'))
-  render(<InvitationCountdown date="2027-06-20" timeZone="Europe/Moscow" />)
+  render(<InvitationCountdown date="2027-06-20" timeZone="Europe/Moscow" headingRef={createRef<HTMLHeadingElement>()} />)
   expect(screen.getByText('сек.').nextElementSibling?.textContent).toBe('02')
   act(() => vi.advanceTimersByTime(1000))
   expect(screen.getByText('сек.').nextElementSibling?.textContent).toBe('01')
@@ -34,21 +39,57 @@ it('falls back to calendar days and allows disabling the clock', () => {
   setI18nLang('ru')
   vi.useFakeTimers()
   vi.setSystemTime(new Date(2027, 5, 18, 12))
-  render(<InvitationCountdown date="2027-06-20" />)
+  render(<InvitationCountdown date="2027-06-20" headingRef={createRef<HTMLHeadingElement>()} />)
   expect(screen.getByText('дн.').nextElementSibling?.textContent).toBe('2')
   expect(screen.queryByText('сек.')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Скрыть отсчёт' }))
   expect(screen.queryByText('дн.')).toBeNull()
-  expect(vi.getTimerCount()).toBe(0)
+  expect(vi.getTimerCount()).toBe(1)
   fireEvent.click(screen.getByRole('button', { name: 'Показать отсчёт' }))
   expect(screen.getByText('дн.').nextElementSibling?.textContent).toBe('2')
+})
+
+it.each([false, true])('expires at midnight and restores focus when hidden is %s', hidden => {
+  setI18nLang('ru')
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2027-06-19T20:59:58.000Z'))
+  const headingRef = createRef<HTMLHeadingElement>()
+  render(<>
+    <h1 tabIndex={-1} ref={headingRef}>Анна и Борис</h1>
+    <InvitationCountdown date="2027-06-20" timeZone="Europe/Moscow" headingRef={headingRef} />
+  </>)
+  const toggle = screen.getByRole('button', { name: 'Скрыть отсчёт' })
+  toggle.focus()
+  if (hidden) fireEvent.click(toggle)
+  act(() => vi.advanceTimersByTime(2000))
+  expect(screen.queryByRole('region', { name: 'До свадебного дня' })).toBeNull()
+  expect(document.activeElement).toBe(headingRef.current)
+})
+
+it('keeps focus elsewhere when a hidden calendar countdown expires', () => {
+  setI18nLang('ru')
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(2027, 5, 19, 23, 59, 58))
+  const headingRef = createRef<HTMLHeadingElement>()
+  render(<>
+    <h1 tabIndex={-1} ref={headingRef}>Анна и Борис</h1>
+    <InvitationCountdown date="2027-06-20" headingRef={headingRef} />
+    <button>Ответить</button>
+  </>)
+  fireEvent.click(screen.getByRole('button', { name: 'Скрыть отсчёт' }))
+  const answer = screen.getByRole('button', { name: 'Ответить' })
+  answer.focus()
+  act(() => vi.advanceTimersByTime(2000))
+  expect(screen.queryByRole('region', { name: 'До свадебного дня' })).toBeNull()
+  expect(document.activeElement).toBe(answer)
+  expect(vi.getTimerCount()).toBe(0)
 })
 
 it('reaches the first valid moment when local midnight is skipped', () => {
   setI18nLang('ru')
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2027-04-29T21:59:58.000Z'))
-  render(<InvitationCountdown date="2027-04-30" timeZone="Africa/Cairo" />)
+  render(<InvitationCountdown date="2027-04-30" timeZone="Africa/Cairo" headingRef={createRef<HTMLHeadingElement>()} />)
   expect(screen.getByText('сек.').nextElementSibling?.textContent).toBe('02')
   act(() => vi.advanceTimersByTime(2000))
   expect(screen.queryByRole('region', { name: 'До свадебного дня' })).toBeNull()

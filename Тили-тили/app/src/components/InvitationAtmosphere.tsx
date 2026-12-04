@@ -1,41 +1,67 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Volume2, VolumeX } from 'lucide-react'
 import { t } from '@/lib/i18n'
 import { firstInstantOfLocalDate } from '@/lib/orderTime'
-import { daysUntil } from '@/lib/weddingDate'
+import { daysUntil, isoToDate, isRealIso } from '@/lib/weddingDate'
 
 export function InvitationMonogram({ title }: { title?: string }) {
-  const names = title?.trim().split(/\s+(?:и|and|&|\+|—|–)\s+/iu) ?? []
-  const first = names[0]?.match(/^\p{L}/u)?.[0]?.toLocaleUpperCase()
-  const second = names[1]?.match(/^\p{L}/u)?.[0]?.toLocaleUpperCase()
+  const parts = title?.trim().split(/\s+(?:и|and|—|–)\s+|\s*[&+]\s*/iu) ?? []
+  const initials = parts.map(part => part.match(/^\p{L}/u)?.[0]?.toLocaleUpperCase())
   return <div className="mx-auto grid size-[4.25rem] shrink-0 place-items-center rounded-full border border-current p-1" aria-hidden="true">
     <span className="grid h-full w-full place-items-center rounded-full border border-current font-serif-d text-xl">
-      {first && second ? `${first} & ${second}` : '♥'}
+      {initials.length === 2 && initials.every(Boolean) ? initials.join(' & ') : '♥'}
     </span>
   </div>
 }
 
 const secondsPerDay = 86_400
+const maxTimeout = 2_147_483_647
 
-export function InvitationCountdown({ date, timeZone }: { date?: string | null; timeZone?: string }) {
+export function InvitationCountdown({ date, timeZone, headingRef }: {
+  date?: string | null
+  timeZone?: string
+  headingRef: RefObject<HTMLHeadingElement | null>
+}) {
   const [now, setNow] = useState(Date.now)
   const [hidden, setHidden] = useState(false)
-  const target = useMemo(() => date && timeZone ? firstInstantOfLocalDate(date, timeZone) : null, [date, timeZone])
-  const seconds = target === null ? daysUntil(date ?? null, new Date(now)) * secondsPerDay : Math.ceil((target - now) / 1000)
-  const future = seconds > 0
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  const deadline = useMemo(() => {
+    if (!date || !isRealIso(date)) return null
+    const weddingMidnight = timeZone ? firstInstantOfLocalDate(date, timeZone) : null
+    return { at: weddingMidnight ?? isoToDate(date).setHours(0, 0, 0, 0), showSeconds: weddingMidnight !== null }
+  }, [date, timeZone])
+  const future = deadline !== null && now < deadline.at
+
+  const updateTime = useCallback((current: number) => {
+    if (deadline && current >= deadline.at && toggleRef.current === document.activeElement) {
+      headingRef.current?.focus({ preventScroll: true })
+    }
+    setNow(current)
+  }, [deadline, headingRef])
 
   useEffect(() => {
-    if (!future || hidden) return
-    const tick = () => setNow(Date.now())
-    const id = window.setInterval(tick, target === null ? 60_000 : 1000)
+    if (!deadline || !future) return
+    const { at, showSeconds } = deadline
+    const cadence = hidden ? maxTimeout : showSeconds ? 1000 : 60_000
+    let timer = window.setTimeout(tick, Math.max(0, Math.min(at - Date.now(), cadence)))
+
+    function tick() {
+      window.clearTimeout(timer)
+      const current = Date.now()
+      const remaining = at - current
+      updateTime(current)
+      if (remaining > 0) timer = window.setTimeout(tick, Math.min(remaining, cadence))
+    }
+
     document.addEventListener('visibilitychange', tick)
     return () => {
       document.removeEventListener('visibilitychange', tick)
-      window.clearInterval(id)
+      window.clearTimeout(timer)
     }
-  }, [target, future, hidden])
+  }, [deadline, future, hidden, updateTime])
 
-  if (!future) return null
+  if (!deadline || !future) return null
+  const seconds = deadline.showSeconds ? Math.ceil((deadline.at - now) / 1000) : daysUntil(date ?? null, new Date(now)) * secondsPerDay
   const days = Math.floor(seconds / secondsPerDay)
   const units = [
     { label: t('дн.'), value: String(days) },
@@ -47,16 +73,16 @@ export function InvitationCountdown({ date, timeZone }: { date?: string | null; 
   return <section aria-label={t('До свадебного дня')} className="mx-auto mt-8 max-w-sm border-y border-current/20 py-3">
     {!hidden && <>
       <p className="text-[13px]">{t('До свадебного дня')}</p>
-      <dl aria-live="off" className={target === null ? 'mt-2' : 'mt-2 grid grid-cols-4 divide-x divide-current/20'}>
-        {(target === null ? units.slice(0, 1) : units).map(({ label, value }) =>
+      <dl aria-live="off" className={deadline.showSeconds ? 'mt-2 grid grid-cols-4 divide-x divide-current/20' : 'mt-2'}>
+        {(deadline.showSeconds ? units : units.slice(0, 1)).map(({ label, value }) =>
           <div key={label} className="flex flex-col-reverse items-center px-1">
             <dt className="text-[11px]">{label}</dt>
             <dd className="font-serif-d text-xl tabular-nums">{value}</dd>
           </div>)}
       </dl>
     </>}
-    <button type="button" className="press min-h-11 px-3 text-[12px] underline underline-offset-4"
-      onClick={() => { setNow(Date.now()); setHidden(value => !value) }}>
+    <button ref={toggleRef} type="button" className="press min-h-11 px-3 text-[12px] underline underline-offset-4"
+      onClick={() => { updateTime(Date.now()); setHidden(value => !value) }}>
       {t(hidden ? 'Показать отсчёт' : 'Скрыть отсчёт')}
     </button>
   </section>
