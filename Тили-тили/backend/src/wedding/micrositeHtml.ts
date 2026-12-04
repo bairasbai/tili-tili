@@ -10,14 +10,18 @@ export interface MicrositeFields {
 const heading = 'Сайт свадьбы · Тили-тили'
 const description = 'Свадебная страница, опубликованная парой в «Тили-тили».'
 const stylesheet = `
-    :root { color-scheme: light; --bg: #fbf6f1; --card: #fff; --ink: #2a2421; --line: #d8cfc5; --soft: #5e554f; }
-    body { margin: 0; padding: clamp(1rem, 8vw, 5rem) 1rem; background: var(--bg); color: var(--ink); font-family: system-ui, sans-serif; }
-    main { max-width: 36rem; margin: auto; padding: clamp(1.5rem, 5vw, 3rem); border: 1px solid var(--line); border-radius: 1.5rem; background: var(--card); }
-    h1 { margin-top: 0; font: 600 clamp(2rem, 6vw, 3.5rem)/1.15 Georgia, serif; }
+    :root { color-scheme: light; --bg: #f5f2ec; --card: #faf8f4; --ink: #171513; --line: #d8d1c7; --soft: #5c5248; }
+    body { margin: 0; padding: clamp(1.25rem, 7vw, 4.5rem) 1rem; background: var(--bg); color: var(--ink); font-family: system-ui, sans-serif; }
+    main { box-sizing: border-box; max-width: 42rem; margin: auto; padding: clamp(1.5rem, 6vw, 4rem); border: 1px solid var(--line); background: var(--card); }
+    .publication { border-radius: 50% 50% .75rem .75rem / 5rem 5rem .75rem .75rem; padding-top: clamp(4.5rem, 15vw, 7.5rem); }
+    header { text-align: center; }
+    header::after { content: ''; display: block; width: 3rem; margin: 1.75rem auto 0; border-top: 1px solid var(--soft); }
+    h1 { margin: 0; font: 400 clamp(2rem, 7vw, 4rem)/1.1 Georgia, 'Times New Roman', serif; }
     h1, p { overflow-wrap: anywhere; }
     p { line-height: 1.6; }
-    .story { white-space: pre-wrap; }
-    .note { margin: 2rem 0 0; padding-top: 1rem; border-top: 1px solid var(--line); font-size: .95rem; color: var(--soft); }
+    .details { display: flex; flex-wrap: wrap; justify-content: center; gap: .25rem 1rem; margin: 1rem 0 0; color: var(--soft); }
+    .story { max-width: 42ch; margin: 1.75rem auto 0; white-space: pre-wrap; font: 1.125rem/1.65 Georgia, 'Times New Roman', serif; }
+    .note { max-width: 48ch; margin: 1.75rem auto 0; font-size: .95rem; color: var(--soft); text-align: center; }
   `
 const styleDigest = createHash('sha256').update(stylesheet).digest('base64')
 export const micrositeContentSecurityPolicy = `default-src 'none'; style-src 'sha256-${styleDigest}'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`
@@ -30,10 +34,16 @@ function escapeHtml(value: string): string {
 export function weddingMicrositeHtml(origin: string, page?: { fields: MicrositeFields; url: string }): string {
   const image = escapeHtml(new URL('/icon-512.png', origin).href)
   const fields = page?.fields
+  const date = fields?.date
+  const city = fields?.city
   const body = fields ? `
-      <h1>${escapeHtml(fields.title)}</h1>
-      ${fields.date ? `<p><time datetime="${escapeHtml(fields.date)}">${escapeHtml(fields.date.split('-').reverse().join('.'))}</time></p>` : ''}
-      ${fields.city ? `<p>${escapeHtml(fields.city)}</p>` : ''}
+      <header>
+        <h1>${escapeHtml(fields.title)}</h1>
+        ${date || city ? `<p class="details">
+          ${date ? `<time datetime="${escapeHtml(date)}">${escapeHtml(date.split('-').reverse().join('.'))}</time>` : ''}
+          ${city ? `<span>${escapeHtml(city)}</span>` : ''}
+        </p>` : ''}
+      </header>
       ${fields.story ? `<p class="story">${escapeHtml(fields.story)}</p>` : ''}
       <p class="note">Если нужно подтвердить участие, откройте личное приглашение от пары.</p>`
     : '<h1>Страница недоступна</h1><p>Если вы получили ссылку от пары, уточните у неё действующий адрес.</p>'
@@ -58,6 +68,6 @@ export function weddingMicrositeHtml(origin: string, page?: { fields: MicrositeF
   <meta name="twitter:image" content="${image}">
   <style>${stylesheet}</style>
 </head>
-<body><main>${body}</main></body>
+<body><main${fields ? ' class="publication"' : ''}>${body}</main></body>
 </html>`
 }
