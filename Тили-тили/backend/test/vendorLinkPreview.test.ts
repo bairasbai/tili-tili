@@ -79,6 +79,10 @@ describe.skipIf(!databaseUrl)('optional vendor previews with PostgreSQL', () => 
     expect(image.headers['content-type']).toBe('image/png')
     expect(image.headers['cache-control']).toBe('no-store')
     expect(await sharp(image.rawPayload).metadata()).toMatchObject({ format: 'png', width: 1200, height: 630 })
+    const pixel = (left: number, top: number) =>
+      sharp(image.rawPayload).extract({ left, top, width: 1, height: 1 }).removeAlpha().raw().toBuffer()
+    expect(await pixel(18, 18)).toEqual(Buffer.from([245, 242, 236]))
+    expect(await pixel(70, 70)).toEqual(Buffer.from([250, 248, 244]))
   })
 
   it('denies drafts and invalidates both endpoints when a published profile becomes unavailable', async () => {

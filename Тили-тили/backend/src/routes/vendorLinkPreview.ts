@@ -44,15 +44,30 @@ async function previewPng(profile: Preview): Promise<Buffer> {
   const firstLine = escapeMarkup(characters.slice(0, 24).join('').trimEnd())
   const secondLine = escapeMarkup(clip(characters.slice(24).join('').trimStart(), 24))
   const city = escapeMarkup(clip(profile.city ?? '', 38))
+  const palette = { background: '#f5f2ec', paper: '#faf8f4', ink: '#171513', caption: '#6e675f' }
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
-  <rect width="1200" height="630" fill="#f5e8e0"/>
-  <rect x="52" y="52" width="1096" height="526" rx="30" fill="#fffaf7"/>
-  <g font-family="DejaVu Sans, Arial, sans-serif" fill="#37252c">
-    <text x="112" y="167" font-size="26" fill="#845466">Тили-тили · Каталог подрядчиков</text>
-    <text x="112" y="290" font-size="44" font-weight="bold">${firstLine}</text>
-    <text x="112" y="351" font-size="44" font-weight="bold">${secondLine}</text>
-    <text x="112" y="450" font-size="32" fill="#845466">${city}</text>
-  </g></svg>`
+  <rect width="1200" height="630" fill="${palette.background}"/>
+  <rect x="44" y="44" width="1112" height="542" fill="${palette.paper}" stroke="${palette.ink}" stroke-opacity="0.16"/>
+  <rect x="58" y="58" width="1084" height="514" fill="none" stroke="${palette.ink}" stroke-opacity="0.08"/>
+  <g fill="none" stroke="${palette.ink}">
+    <circle cx="1012" cy="160" r="56" stroke-opacity="0.65"/>
+    <circle cx="1012" cy="160" r="47" stroke-opacity="0.22"/>
+    <path d="M116 379h94 M116 468h968" stroke-opacity="0.22"/>
+  </g>
+  <text x="1012" y="171" text-anchor="middle" font-family="DejaVu Serif, Georgia, serif"
+    font-size="32" letter-spacing="2" fill="${palette.ink}">ТТ</text>
+  <g font-family="DejaVu Sans, Arial, sans-serif" fill="${palette.caption}">
+    <text x="116" y="145" font-size="19" letter-spacing="3">КАТАЛОГ ПОДРЯДЧИКОВ</text>
+    <text x="116" y="526" font-size="18" letter-spacing="3">ТИЛИ-ТИЛИ</text>
+  </g>
+  <svg x="116" y="225" width="968" height="225" overflow="hidden">
+    <g font-family="DejaVu Serif, Georgia, serif" font-size="39" fill="${palette.ink}">
+      <text x="0" y="57">${firstLine}</text>
+      <text x="0" y="116">${secondLine}</text>
+    </g>
+    <text x="0" y="200" font-family="DejaVu Sans, Arial, sans-serif" font-size="26" fill="${palette.caption}">${city}</text>
+  </svg>
+</svg>`
   return sharp(Buffer.from(svg)).png().toBuffer()
 }
 
