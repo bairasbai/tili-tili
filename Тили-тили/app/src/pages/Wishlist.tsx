@@ -11,6 +11,7 @@ import { getGuestTeam, guestToken, sendGuestReview } from '@/lib/api/guest'
 import { ApiError } from '@/lib/api/client'
 import { guestDayGeneration, guestDayIsCurrent, subscribeGuestDayChanges } from '@/lib/guestDayOffline'
 import { useStore } from '@/lib/store'
+import { WishlistSbpAccess } from '@/components/WishlistSbpQr'
 import { cn, goBack, pct } from '@/lib/utils'
 import { t } from '@/lib/i18n'
 import { beginGiftContribution, finishGiftContribution, readGiftContribution } from '@/lib/giftContributionAttempt'
@@ -38,6 +39,7 @@ export function WishlistManage() {
   const [err, setErr] = useState<string | null>(null)
 
   const q = useApi(() => weddingId ? getWishlist(weddingId) : noWedding(), [weddingId])
+  const sbpEnabled = import.meta.env.VITE_WISHLIST_SBP_ENABLED === 'true'
   const gifts = q.data?.gifts ?? []
   const funds = q.data?.funds ?? []
   const anti = q.data?.antiGifts ?? []
@@ -115,6 +117,8 @@ export function WishlistManage() {
       </div>
 
       <FundsManage weddingId={weddingId} funds={funds} busyId={busyId} write={write} />
+      {sbpEnabled && weddingId && ready(q) && !q.refreshing &&
+        <div className="px-5 mt-3"><WishlistSbpAccess weddingId={weddingId} /></div>}
       {/* Пока список перечитывается, анти-вишлист закрыт: PUT из прежнего
           списка откатил бы только что принятую правку (ревью R3-02). */}
       <AntiManage weddingId={weddingId} anti={anti} shown={q.data} busy={busyId === 'anti' || q.refreshing} write={write} />

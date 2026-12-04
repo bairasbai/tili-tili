@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.143.0).
- * Операций: 408. Путей: 326. */
+ * Операций: 411. Путей: 329. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -51,6 +51,8 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/catalog/vendors","url":"/catalog/vendors","operationId":null,"summary":"Каталог подрядчиков с фильтрами","tag":"catalog"},
   {"method":"GET","openapi":"/catalog/vendors/{vendorId}","url":"/catalog/vendors/:vendorId","operationId":null,"summary":"Анкета подрядчика","tag":"catalog"},
   {"method":"GET","openapi":"/catalog/vendors/{vendorId}/availability","url":"/catalog/vendors/:vendorId/availability","operationId":null,"summary":"Занятость дат (для выбора даты брони)","tag":"catalog"},
+  {"method":"GET","openapi":"/catalog/vendors/{vendorId}/link-preview","url":"/catalog/vendors/:vendorId/link-preview","operationId":null,"summary":"HTML для предпросмотра ссылки на опубликованную анкету","tag":"catalog"},
+  {"method":"GET","openapi":"/catalog/vendors/{vendorId}/link-preview/image","url":"/catalog/vendors/:vendorId/link-preview/image","operationId":null,"summary":"PNG опубликованной анкеты для предпросмотра ссылки","tag":"catalog"},
   {"method":"GET","openapi":"/catalog/vendors/{vendorId}/occupancy","url":"/catalog/vendors/:vendorId/occupancy","operationId":"getVendorCalendarOccupancy","summary":"Безопасная агрегированная занятость компании","tag":"catalog"},
   {"method":"GET","openapi":"/catalog/vendors/{vendorId}/reviews","url":"/catalog/vendors/:vendorId/reviews","operationId":null,"summary":"Отзывы о подрядчике","tag":"catalog"},
   {"method":"POST","openapi":"/catalog/vendors/{vendorId}/reviews","url":"/catalog/vendors/:vendorId/reviews","operationId":null,"summary":"Оставить отзыв (только после завершённой сделки)","tag":"catalog"},
@@ -263,6 +265,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"DELETE","openapi":"/weddings/{weddingId}/album/{photoId}","url":"/weddings/:weddingId/album/:photoId","operationId":null,"summary":"Удалить кадр из альбома свадьбы","tag":"album"},
   {"method":"PATCH","openapi":"/weddings/{weddingId}/album/{photoId}","url":"/weddings/:weddingId/album/:photoId","operationId":null,"summary":"Одобрить или скрыть кадр","tag":"album","servicePlanAccess":"conditional"},
   {"method":"GET","openapi":"/weddings/{weddingId}/album/{photoId}/content","url":"/weddings/:weddingId/album/:photoId/content","operationId":null,"summary":"Получить проверенный кадр для команды свадьбы","tag":"album"},
+  {"method":"GET","openapi":"/weddings/{weddingId}/album/card","url":"/weddings/:weddingId/album/card","operationId":null,"summary":"Получить метку для печатной карточки альбома","tag":"album"},
   {"method":"PUT","openapi":"/weddings/{weddingId}/anti-gifts","url":"/weddings/:weddingId/anti-gifts","operationId":null,"summary":"Список «просим не дарить»","tag":"wishlist","servicePlanAccess":"wedding"},
   {"method":"GET","openapi":"/weddings/{weddingId}/attention","url":"/weddings/:weddingId/attention","operationId":null,"summary":"Режим внимания и действующий координатор","tag":"weddings"},
   {"method":"PATCH","openapi":"/weddings/{weddingId}/attention","url":"/weddings/:weddingId/attention","operationId":null,"summary":"Изменить режим внимания; только пара","tag":"weddings"},
