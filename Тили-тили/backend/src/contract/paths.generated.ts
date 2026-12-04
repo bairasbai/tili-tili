@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.143.0).
- * Операций: 425. Путей: 341. */
+ * Операций: 426. Путей: 342. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -283,6 +283,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"PUT","openapi":"/weddings/{weddingId}/anti-gifts","url":"/weddings/:weddingId/anti-gifts","operationId":null,"summary":"Список «просим не дарить»","tag":"wishlist","servicePlanAccess":"wedding"},
   {"method":"GET","openapi":"/weddings/{weddingId}/attention","url":"/weddings/:weddingId/attention","operationId":null,"summary":"Режим внимания и действующий координатор","tag":"weddings"},
   {"method":"PATCH","openapi":"/weddings/{weddingId}/attention","url":"/weddings/:weddingId/attention","operationId":null,"summary":"Изменить режим внимания; только пара","tag":"weddings"},
+  {"method":"GET","openapi":"/weddings/{weddingId}/banquet-menu-summary","url":"/weddings/:weddingId/banquet-menu-summary","operationId":null,"summary":"Порции по блюдам для пары","tag":"catering"},
   {"method":"GET","openapi":"/weddings/{weddingId}/budget","url":"/weddings/:weddingId/budget","operationId":null,"summary":"Бюджет (статьи + автосуммы из слотов)","tag":"budget"},
   {"method":"PATCH","openapi":"/weddings/{weddingId}/budget/categories/{categoryId}/limit","url":"/weddings/:weddingId/budget/categories/:categoryId/limit","operationId":null,"summary":"Вернуть автоматический лимит категории с проверкой версии","tag":"budget","servicePlanAccess":"wedding"},
   {"method":"PUT","openapi":"/weddings/{weddingId}/budget/categories/{categoryId}/limit","url":"/weddings/:weddingId/budget/categories/:categoryId/limit","operationId":null,"summary":"Задать пользовательский лимит категории","tag":"budget","servicePlanAccess":"wedding"},

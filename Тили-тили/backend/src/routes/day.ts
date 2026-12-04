@@ -812,6 +812,39 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
   })
 
   /* ── меню ─────────────────────────────────────────────────────────── */
+  app.get('/weddings/:weddingId/banquet-menu-summary', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    return db().tx(async client => {
+      await lockGuestReadAccess(client, request)
+      const { rows: [summary] } = await client.query<{
+        confirmedGuests: number
+        guestsWithDietaryNotes: number
+        dishes: { id: string; name: string; portions: number }[]
+      }>(
+        `with attending as (
+           select id, diet is not null or coalesce(diet_note ~ '[^[:space:]]', false) as special
+             from guests where wedding_id = $1 and rsvp = 'yes'
+         ), dishes as (
+           select o.id, o.name, o.sort, count(a.id)::int as portions
+             from menu_options o
+             left join menu_votes v on v.option_id = o.id
+             left join attending a on a.id = v.guest_id
+            where o.wedding_id = $1
+            group by o.id, o.name, o.sort
+         )
+         select (select count(*)::int from attending) as "confirmedGuests",
+                (select count(*)::int from attending where special) as "guestsWithDietaryNotes",
+                (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'portions', portions)
+                   order by sort, name, id), '[]'::jsonb) from dishes) as dishes`,
+        [request.member!.weddingId],
+      )
+      await assertSeatingToken(request)
+      const { confirmedGuests, guestsWithDietaryNotes, dishes } = summary!
+      const selected = dishes.reduce((total, dish) => total + dish.portions, 0)
+      return { confirmedGuests, guestsWithDietaryNotes, unselectedGuests: confirmedGuests - selected, dishes }
+    })
+  })
+
   app.get('/weddings/:weddingId/menu-poll', async (request) => {
     const weddingId = request.member!.weddingId
     const { rows: poll } = await db().query<{ question: string; sent_at: Date | null }>(

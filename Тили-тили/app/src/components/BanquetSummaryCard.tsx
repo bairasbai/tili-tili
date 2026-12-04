@@ -1,10 +1,10 @@
 import { useId, useState } from 'react'
-import { AsyncState } from '@/components/AsyncState'
+import { AsyncState, ready } from '@/components/AsyncState'
 import { OwnedPdfButton } from '@/components/OwnedPdfButton'
 import { ApiError } from '@/lib/api/client'
 import { useApi } from '@/lib/api/useApi'
 import { listMyWeddings } from '@/lib/api/wedding'
-import { getGuests } from '@/lib/api/weddingData'
+import { getBanquetMenuSummary, getGuests } from '@/lib/api/weddingData'
 import { getTables } from '@/lib/api/weddingWrite'
 import { banquetCounts, banquetPdfSections, buildBanquetSummary } from '@/lib/banquetSummary'
 import { t } from '@/lib/i18n'
@@ -26,7 +26,10 @@ function SummaryDisclosure({ weddingId }: { weddingId: string }) {
         className="press w-full min-h-11 text-left text-[13.5px] font-semibold">{t('Сводка для ресторана')}</button>
     </h2>
     <div id={`${id}-report`} hidden={!open}>
-      {open && <BanquetReport weddingId={weddingId} />}
+      {open && <>
+        <BanquetPortions weddingId={weddingId} />
+        <BanquetReport weddingId={weddingId} />
+      </>}
     </div>
   </section>
 }
@@ -73,13 +76,13 @@ function BanquetReport({ weddingId }: { weddingId: string }) {
     throw new Error('Banquet summary changed or access was revoked')
   }
 
-  const counts = banquetCounts(summary)
+  const estimates = banquetCounts(summary).slice(2)
   return <div className="space-y-3">
     {changed && <p role="status" className="text-[12px] text-[var(--soft)]">
       {t('Данные изменились. Проверьте сводку и скачайте PDF снова.')}
     </p>}
     <dl className="grid grid-cols-2 gap-2">
-      {counts.map(({ label, value }) => <div key={label} className="rounded-xl bg-[var(--bg)] p-2.5">
+      {estimates.map(({ label, value }) => <div key={label} className="rounded-xl bg-[var(--bg)] p-2.5">
         <dt className="text-[10.5px] text-[var(--soft)]">{label}</dt>
         <dd className="text-[12.5px] font-semibold">{value}</dd>
       </div>)}
@@ -91,4 +94,34 @@ function BanquetReport({ weddingId }: { weddingId: string }) {
       className="press w-full min-h-11 card-s text-[12px] font-semibold flex items-center justify-center gap-2" />
     <p className="text-[11px] text-[var(--soft)]">{t('В PDF входят имена, столы и отметки о питании. Передайте его ответственному за меню.')}</p>
   </div>
+}
+
+function BanquetPortions({ weddingId }: { weddingId: string }) {
+  const capture = useLegacyActionScope(weddingId, weddingId)
+  const q = useApi(() => getBanquetMenuSummary(weddingId, capture()), [weddingId, capture])
+  const online = useLiveAccess(q.reload)
+  if (!online || q.forbidden) return null
+  return <section className="mb-3 space-y-2 text-sm">
+    <h3 className="font-semibold">{t('Порции по блюдам')}</h3>
+    <AsyncState q={q} />
+    {ready(q) && q.data && !q.refreshing && <>
+      <dl className="grid grid-cols-2 gap-2">
+        <div className="rounded-xl bg-[var(--bg)] p-2.5">
+          <dt className="text-[var(--soft)]">{t('Подтвердили участие')}</dt>
+          <dd className="font-semibold tabular-nums">{q.data.confirmedGuests}</dd>
+        </div>
+        <div className="rounded-xl bg-[var(--bg)] p-2.5">
+          <dt className="text-[var(--soft)]">{t('Есть отметки о питании')}</dt>
+          <dd className="font-semibold tabular-nums">{q.data.guestsWithDietaryNotes}</dd>
+        </div>
+      </dl>
+      {q.data.dishes.length ? <dl className="space-y-1">
+        {q.data.dishes.map(dish => <div key={dish.id} className="flex justify-between gap-3">
+          <dt className="min-w-0 break-words">{dish.name}</dt>
+          <dd className="tabular-nums">{dish.portions}</dd>
+        </div>)}
+      </dl> : <p>{t('Блюда пока не добавлены')}</p>}
+      <p className="text-[var(--soft)]">{t('Гостей без выбранного блюда')}{' · '}{q.data.unselectedGuests}</p>
+    </>}
+  </section>
 }

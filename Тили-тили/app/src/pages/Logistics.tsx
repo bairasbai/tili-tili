@@ -621,7 +621,7 @@ export function Catering() {
         )}
         {options.length > 0 && (
           <div className="card p-4">
-            <b className="text-[13px]">{t('Сводка для кейтеринга')}</b>
+            <b className="text-[13px]">{t('Голоса в опросе')}</b>
             <div className="mt-2.5 space-y-1.5 text-[12px] text-[var(--soft)]">
               {options.map(o => <p key={o.id}>{o.icon} {o.name} — <b className="text-[var(--ink)]">{o.votes ?? 0}</b></p>)}
               {/* Строка «Аллергии — 2 (орехи, лактоза)» убрана: числа стояли
@@ -633,7 +633,7 @@ export function Catering() {
             {/* Порции — то, что нужно кейтерингу: гость с «+1» это две тарелки.
                 Считает их сервер, здесь только показ. */}
             <p className="text-[12px] mt-2.5">{t('Готовить на')} <b>{portions}</b> {plural(portions, t('персону'), t('персоны'), t('персон'))}</p>
-            <p className="text-[10.5px] text-[var(--soft2)] mt-3 leading-relaxed">{t('Цифры обновляются по ответам гостей — передайте их кейтерингу сами.')}</p>
+            <p className="text-[10.5px] text-[var(--soft2)] mt-3 leading-relaxed">{t('Порции по ответам подтвердивших гостей доступны паре в сводке для ресторана.')}</p>
           </div>
         )}
         {weddingId && <BanquetSummaryCard weddingId={weddingId} />}

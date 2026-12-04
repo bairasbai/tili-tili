@@ -11766,6 +11766,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/weddings/{weddingId}/banquet-menu-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Порции по блюдам для пары
+         * @description Сводные числа из ответов подтвердивших гостей.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Сводка порций */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BanquetMenuSummary"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/weddings/{weddingId}/menu-poll": {
         parameters: {
             query?: never;
@@ -24762,11 +24806,22 @@ export interface components {
             /** @description Число входящих, которые отметили прочитанными. */
             read: number;
         } | null;
+        BanquetMenuSummary: {
+            confirmedGuests: number;
+            guestsWithDietaryNotes: number;
+            unselectedGuests: number;
+            dishes: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                portions: number;
+            }[];
+        };
         MenuPoll: {
             question?: string;
             /**
              * Format: date-time
-             * @description когда сводка ушла кейтерингу (POST …/menu-poll/remind); null — ещё не уходила
+             * @description Когда команда записала напоминание о меню. До первого напоминания значение null.
              */
             readonly sentAt?: string | null;
             /**
