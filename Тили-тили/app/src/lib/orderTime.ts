@@ -59,3 +59,27 @@ export function parseOrderLocal(local: string, zone: string | null, offsetMinute
   }
   return candidates.length === 1 ? { status: 'valid', candidate: candidates[0]! } : { status: 'ambiguous', candidates }
 }
+
+/** Early member of a repeated midnight, or the first instant after a gap. */
+export function firstInstantOfLocalDate(date: string, zone: string): number | null {
+  const result = parseOrderLocal(`${date}T00:00`, zone)
+  if (result.status === 'valid') return Date.parse(result.candidate.instant)
+  if (result.status === 'ambiguous') return Date.parse(result.candidates[0].instant)
+  if (result.status !== 'gap') return null
+
+  const anchor = Date.parse(`${date}T00:00Z`) / 1000
+  const format = formatter(zone)
+  const dayKey = (instant: number) => {
+    const [year, month, day] = fields(format, instant * 1000)
+    return year! * 10_000 + month! * 100 + day!
+  }
+  const wantedDay = Number(date.replaceAll('-', ''))
+  let before = anchor - 86_400
+  let after = anchor + 86_400
+  while (after - before > 1) {
+    const middle = Math.floor((before + after) / 2)
+    if (dayKey(middle) < wantedDay) before = middle
+    else after = middle
+  }
+  return dayKey(after) === wantedDay ? after * 1000 : null
+}
