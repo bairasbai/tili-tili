@@ -197,6 +197,64 @@ describe.skipIf(!DB)('WP10/A13: actual PostgreSQL Plan B initialization and curr
     return body
   }
 
+  it('keeps guest arrivals scoped, independent and safe to retry', async () => {
+    const current = await fixture('coordinator'), other = await fixture('helper')
+    const helper = await actor()
+    await rawDb.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'helper')", [current.weddingId, helper.userId])
+    const guest = async (f: Fixture) => (await rawDb.query<{ party_id: string }>(
+      "insert into guests(id,wedding_id,name,rsvp,rsvp_token) values($1,$2,'Synthetic family','yes',$3) returning party_id",
+      [randomUUID(), f.weddingId, randomUUID()])).rows[0]!.party_id
+    const partyId = await guest(current), otherParty = await guest(other)
+    const path = (f: Fixture) => `/weddings/${f.weddingId}/dayx/guest-arrivals`
+    const read = (f: Fixture, token = f.owner.token) => app.inject({ url: path(f), headers: auth(token) })
+    const expectedArrival = { partyId, transport: 'A123', greeter: 'Synthetic host' }
+    const payload = { ...expectedArrival, timeZone: 'Europe/Moscow', arrivesAt: '2027-06-14T08:30:00Z' }
+    const add = (token: string, key: string = randomUUID(), changes: Partial<typeof payload> = {}) => app.inject({
+      method: 'POST', url: path(current), headers: { ...auth(token), 'idempotency-key': key }, payload: { ...payload, ...changes },
+    })
+    const remove = (f: Fixture, arrivalId: string) => app.inject({
+      method: 'DELETE', url: `${path(f)}/${arrivalId}`, headers: auth(f.owner.token),
+    })
+    expect((await read(current, helper.token)).statusCode).toBe(403)
+    expect((await add(helper.token)).statusCode).toBe(403)
+    expect((await add(current.owner.token, randomUUID(), { partyId: otherParty })).statusCode).toBe(404)
+    expect((await add(current.owner.token, randomUUID(), { timeZone: 'Asia/Yekaterinburg' })).statusCode).toBe(409)
+    const key = randomUUID()
+    const [first, second, concurrentRetry] = await Promise.all([
+      add(current.requester.token, key), add(current.owner.token, randomUUID(), { arrivesAt: '2027-06-14T06:00:00Z' }), add(current.requester.token, key),
+    ])
+    const saved = [first, concurrentRetry].find(result => result.statusCode === 201)!
+    expect(saved).toBeDefined()
+    expect([201, 409]).toContain(concurrentRetry.statusCode)
+    expect([201, 409]).toContain(first.statusCode)
+    expect(second.statusCode, second.body).toBe(201)
+    const repeated = await add(current.requester.token, key)
+    expect(repeated.statusCode, repeated.body).toBe(201)
+    expect(repeated.json()).toEqual(saved.json())
+    const readResult = await read(current)
+    expect(readResult.headers['cache-control']).toBe('no-store')
+    expect(readResult.json()).toEqual({
+      timeZone: 'Europe/Moscow', parties: [{ id: partyId, label: 'Synthetic family' }],
+      items: [
+        { ...expectedArrival, id: second.json().id, arrivesAt: '2027-06-14T06:00:00.000Z' },
+        { ...expectedArrival, id: saved.json().id, arrivesAt: '2027-06-14T08:30:00.000Z' },
+      ],
+    })
+    expect((await remove(other, saved.json().id)).statusCode).toBe(204)
+    expect((await read(current)).json().items).toHaveLength(2)
+    expect((await remove(current, saved.json().id)).statusCode).toBe(204)
+    expect((await remove(current, saved.json().id)).statusCode).toBe(204)
+    expect((await read(current)).json().items).toHaveLength(1)
+    await rawDb.query('delete from guest_parties where id=$1', [partyId])
+    expect((await read(current)).json().items).toEqual([])
+    await rawDb.query('delete from wedding_members where wedding_id=$1 and user_id=$2', [current.weddingId, current.requester.userId])
+    expect((await read(current, current.requester.token)).statusCode).toBe(404)
+    expect((await add(current.requester.token, key)).statusCode).toBe(404)
+    await rawDb.query('update weddings set cancelled_at=now() where id=$1', [current.weddingId])
+    expect((await read(current)).statusCode).toBe(404)
+    expect((await add(current.owner.token)).statusCode).toBe(404)
+  })
+
   it('only the previewed event can bypass quiet hours for current opted-in recipients', async () => {
     const today = (await rawDb.query<{ date: string }>("select (clock_timestamp() at time zone 'Europe/Moscow')::date::text as date")).rows[0]!.date
     const f = await fixture('coordinator', today), normal = await actor(), changedContext = await actor()

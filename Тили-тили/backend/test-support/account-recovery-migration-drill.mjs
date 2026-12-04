@@ -18,7 +18,7 @@ export async function runAccountRecoveryCycle({ snapshot, migrate, assertJournal
       : installed.data[table]
     assert.deepEqual(after, rows, 'Account recovery changed prior data in ' + table)
   }
-  await assertJournal(manifest.map(row => row.name).filter(name => name !== ACCOUNT_RECOVERY_QUEUE_MIGRATION))
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= ACCOUNT_RECOVERY_LATEST).map(row => row.name))
   await migrate('up', ACCOUNT_RECOVERY_LATEST)
   assert.deepEqual(await snapshot(), installed)
   await migrate('down', ACCOUNT_RECOVERY_MIGRATION, undefined, true)
@@ -92,7 +92,7 @@ export async function runAccountRecoveryQueueCycle({ snapshot, migrate, assertJo
     }
     assert.deepEqual(after, rows, 'Recovery request queue changed prior data in ' + table)
   }
-  await assertJournal(manifest.map(row => row.name))
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= ACCOUNT_RECOVERY_QUEUE_LATEST).map(row => row.name))
   await migrate('up', ACCOUNT_RECOVERY_QUEUE_LATEST)
   assert.deepEqual(await snapshot(), installed)
   await migrate('down', ACCOUNT_RECOVERY_QUEUE_MIGRATION, undefined, true)

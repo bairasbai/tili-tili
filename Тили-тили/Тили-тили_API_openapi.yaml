@@ -11670,6 +11670,142 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /weddings/{weddingId}/dayx/guest-arrivals:
+    get:
+      tags: [timeline]
+      summary: Табло встреч гостей
+      description: Доступно паре и координатору действующей свадьбы. Список семей содержит только идентификатор и название.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+      responses:
+        '200':
+          description: Семьи без контактных данных и записи прибытия по времени
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [parties, items, timeZone]
+                properties:
+                  timeZone: {type: string, nullable: true}
+                  parties:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, label]
+                      properties:
+                        id: {type: string, format: uuid}
+                        label: {type: string}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, partyId, arrivesAt, transport, greeter]
+                      properties:
+                        id: {type: string, format: uuid}
+                        partyId: {type: string, format: uuid}
+                        arrivesAt: {type: string, format: date-time}
+                        transport: {type: string, nullable: true}
+                        greeter: {type: string, nullable: true}
+        '403':
+          description: Недостаточно прав
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Свадьба недоступна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      tags: [timeline]
+      summary: Записать встречу гостя или семьи
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 200}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [partyId, arrivesAt, timeZone]
+              properties:
+                partyId: {type: string, format: uuid}
+                arrivesAt: {type: string, format: date-time, maxLength: 35}
+                timeZone: {type: string, minLength: 1, maxLength: 100}
+                transport: {type: string, maxLength: 80}
+                greeter: {type: string, maxLength: 120}
+      responses:
+        '201':
+          description: Встреча сохранена
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: {type: string, format: uuid}
+        '400':
+          description: Отсутствует или неверно указан ключ повтора
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Недостаточно прав
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Свадьба или семья недоступны
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: >-
+            `wedding_time_zone_changed` — часовой пояс в запросе отличается от текущего пояса свадьбы
+            или не поддерживается. `idempotency_key_reused` — ключ использован с другими параметрами.
+            `idempotency_in_progress` — запрос с этим ключом ещё выполняется.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Неверный формат
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /weddings/{weddingId}/dayx/guest-arrivals/{arrivalId}:
+    delete:
+      tags: [timeline]
+      summary: Удалить встречу из табло
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+        - {name: arrivalId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '204':
+          description: Записи больше нет в табло этой свадьбы
+        '403':
+          description: Недостаточно прав
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Свадьба недоступна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /weddings/{weddingId}/planb/guest-address:
     post:
       tags: [timeline]
