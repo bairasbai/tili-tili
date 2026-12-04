@@ -198,6 +198,13 @@ function touchesSharedState(rawText: string): boolean {
   if (/from\s*['"]\.\.\/src\/reviews\/rating\.(?:js|ts)['"]/.test(code) && /\brecomputeAllRatings\b/.test(code)) return true
   if (/from\s*['"]\.\.\/src\/notify\/push\.(?:js|ts)['"]/.test(code) && /\bsendDuePushes\b/.test(code)) return true
   if (/from\s*['"]\.\.\/src\/notify\/task-notifications\.(?:js|ts)['"]/.test(code) && /\b(sendTaskReminders|pruneTaskNotifications)\b/.test(code)) return true
+  for (const [job, module] of [
+    ['processRecoveryRequests', '../src/jobs/recovery-requests'],
+    ['sendDueRecoveryMail', '../src/jobs/recovery-mail'],
+  ] as const) {
+    const names = importedFixtureNames(code, job, module)
+    if (names.some((name) => new RegExp(`(?<![\\w$])${regexEscape(name)}\\s*\\(`).test(outline))) return true
+  }
   if (code.includes('/admin/categories')) return true
   // Lock witnesses inspect the database-wide wait graph. Keep their schedules
   // serial so another suite cannot become an extra waiter in that witness.
@@ -291,6 +298,16 @@ describe('audit53: устройство серийной группы держи
     expect(touchesSharedState('db.query(`select pid from pg_stat_activity where $1=any(pg_blocking_pids(pid))`, [holder])')).toBe(true)
     expect(touchesSharedState('db.query(`select pg_backend_pid()` )')).toBe(false)
     expect(touchesSharedState('// pg_stat_activity pg_blocking_pids(pid)')).toBe(false)
+  })
+
+  it.each([
+    ['processRecoveryRequests', '../src/jobs/recovery-requests.js'],
+    ['sendDueRecoveryMail', '../src/jobs/recovery-mail.js'],
+  ])('puts the shared recovery job %s in the serial group', (name, path) => {
+    const declaration = `import { ${name} as tick } from '${path}'`
+    expect(touchesSharedState(`${declaration}; await tick(db)`)).toBe(true)
+    expect(touchesSharedState(`${declaration}; // await tick(db)`)).toBe(false)
+    expect(touchesSharedState('await tick(db)')).toBe(false)
   })
 
   it.each([

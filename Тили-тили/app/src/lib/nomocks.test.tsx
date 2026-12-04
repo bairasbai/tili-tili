@@ -26,12 +26,12 @@ import { projectFile } from '@/test/projectFiles'
    (сервер хранит только отметки «нравится»). Список сверяется с App.tsx
    ниже: новый маршрут без проверки здесь — красный тест. */
 const ROUTES = [
-  '/', '/quiz', '/auth', '/invite', '/i/c1', '/join/c1',
+  '/', '/quiz', '/auth', '/auth/recovery', '/invite', '/i/c1', '/join/c1',
   /* Фича 009: чат дня X глазами гостя — по токену, без аккаунта. */
   '/invite/day-chat', '/invite/album',
   /* SB-01 / ERR-0272 (review-016): гость-подрядчик — по токену, без аккаунта. */
   '/guest-vendor/tok1',
-  '/home', '/notifications', '/settings', '/support', '/support/cases/c1', '/support/complaints',
+  '/home', '/notifications', '/settings', '/settings/recovery', '/support', '/support/cases/c1', '/support/complaints',
   '/archived-contracts', '/vendor-app/archived-contracts',
   '/support/complaints/c1/appeal', '/support/moderation', '/legal/offer', '/legal/privacy',
   '/search', '/search/photo', '/vendor/v1',
@@ -88,6 +88,8 @@ const MOCK_TRACES = [
  * Здесь перечислено то, чего на экране без сервера быть не должно.
  */
 const FORBIDDEN_WHEN_DOWN: Record<string, string[]> = {
+  '/auth/recovery': ['Запросить письмо', 'Номер изменён'],
+  '/settings/recovery': ['Подтвердить текущий номер', 'Резервный доступ включён.'],
   '/invite/album': ['Кадров пока нет', 'Выбрать фото для альбома', 'Загрузка фото пока не подключена'],
   '/home': ['0%', '0/0', ' подтвердили', 'ждут ответа', 'Добавьте гостей', 'Все задачи закрыты', 'Чек-лист пуст', 'Пока никто не забронирован'],
   '/wedding': ['0 забронировано', '0 из 0'],

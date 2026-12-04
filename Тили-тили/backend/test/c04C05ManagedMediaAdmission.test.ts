@@ -40,13 +40,13 @@ const lodging = reviewedMigrationPins(129)
 const staff = reviewedMigrationPins(130)
 const supportScope = reviewedMigrationPins(131), agreementScope = reviewedMigrationPins(132), availabilityScope = reviewedMigrationPins(133), externalScope = reviewedMigrationPins(134)
 const weddingDateScope = reviewedMigrationPins(135), priceScope = reviewedMigrationPins(136)
-const currentScope = reviewedMigrationPins(145), currentNames = currentScope.map(p => p.name)
+const currentScope = reviewedMigrationPins(146), currentNames = currentScope.map(p => p.name)
 const media = { name: '1764830000000_managed_portfolio_media', sha256: '2FCDAA78A7350E8A2C01649B6F500C1FC8A727A3616E440B62BED9C2522F059C' }
 const album = { name: '1764840000000_managed_guest_album', sha256: '7C6BC9569EFFA42992D23F3EF680D5FDFAB17F56DAE9B954A26B9DC8F8E89700' }
 const paths = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: repo, encoding: 'utf8' }).split('\0').filter(Boolean)
 const contract = { name: '1764850000000_managed_contract_attachment', sha256: '870F039C20CFB231536BE7F6A51C2AFB431F419A58317144956E7646474EE2C3' }
 const batch = { name: '1764860000000_planb_notification_batches', sha256: 'A741850B56DF5A289675C5F1B57544CF253747F426C96FAAE1ABCEA3024366AA' }
-const source = { kind: 'c04_c05_current_source145_v1' as const, backend, repo, files: paths.map(path => ({ path, sha256: fileSHA(join(repo, path)) })) }
+const source = { kind: 'c04_c05_current_source146_v1' as const, backend, repo, files: paths.map(path => ({ path, sha256: fileSHA(join(repo, path)) })) }
 const required = [
   'test-support/c04-c05-managed-media-migrations.json', 'test-support/managed-media-migration-drill.mjs', 'test/c04C05ManagedMediaAdmission.test.ts',
   'migrations/1764830000000_managed_portfolio_media.cjs', 'src/media/config.ts', 'src/media/storage.ts', 'src/media/scanner.ts', 'src/media/photo.ts',
@@ -108,6 +108,7 @@ const required = [
   'migrations/1765670000000_budget_family_contribution_sides.cjs',
   'migrations/1765680000000_telegram_guest_notices.cjs',
   'migrations/1765690000000_account_recovery.cjs',
+  'migrations/1765720000000_account_recovery_request_queue.cjs',
   'src/routes/servicePlanBilling.ts',
   'src/service-plans/manualOrders.ts',
   'test/servicePlanBilling.test.ts',
@@ -227,7 +228,11 @@ describe('independently pinned managed-media admissions', () => {
     expect(verifySource(source)).toEqual(currentNames)
     expect(() => assertJournal(planBNames, planBNames)).not.toThrow()
     expect(() => verifyMigrationDirectory(directory, reviewedMigrationPins(98))).toThrow()
-    expect(reviewedMigrationPins(141)).toEqual(currentScope.slice(0, 141)); expect(reviewedMigrationPins(142)).toEqual(currentScope.slice(0, 142)); expect(reviewedMigrationPins(143)).toEqual(currentScope.slice(0, 143)); expect(reviewedMigrationPins(144)).toEqual(currentScope.slice(0, 144)); expect(() => reviewedMigrationPins(146)).toThrow(); expect(() => reviewedMigrationPins(84)).toThrow()
+    for (const count of [141, 142, 143, 144, 145, 146]) {
+      expect(reviewedMigrationPins(count)).toEqual(currentScope.slice(0, count))
+    }
+    expect(() => reviewedMigrationPins(147)).toThrow()
+    expect(() => reviewedMigrationPins(84)).toThrow()
   })
   it.each([98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140] as const)(
     'refuses to admit current physical SQL as schema %i', count => {

@@ -12,7 +12,7 @@ import { useStore } from '@/lib/store'
 import { Check } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { getI18nLang, t, reloadToRoot } from '@/lib/i18n'
-import { api, ApiError, beginLocalSessionAction, isAuthorized, onSessionChanged, onSessionExpired, saveTokens, SESSION_EXPIRED } from '@/lib/api/client'
+import { api, ApiError, beginLocalSessionAction, clearConsentOutdated, isAuthorized, onSessionChanged, onSessionExpired, saveTokens, SESSION_EXPIRED } from '@/lib/api/client'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { getPolicy } from '@/lib/api/legal'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
@@ -64,6 +64,7 @@ export function Auth() {
   const nav = useNavigate()
   const loc = useLocation()
   const { adoptWeddings, finishOnboarding } = useStore()
+  const recovery = useApi(() => api.get('/auth/recovery/availability', { auth: false }), [])
   const [step, setStep] = useState<0 | 1 | 2>(0)
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState(['', '', '', ''])
@@ -250,6 +251,7 @@ export function Auth() {
       if (consent) {
         try {
           await api.post('/users/me/consent', { policyVersion: LEGAL_TEXT_VERSION, adult })
+          if (loc.state?.recoveryLogin === true) clearConsentOutdated()
         } catch (e) {
           saveTokens(null)
           throw e
@@ -437,6 +439,11 @@ export function Auth() {
       )}
 
       <div className="px-7 pb-[max(28px,env(safe-area-inset-bottom))]">
+        {step === 0 && !signedIn && recovery.data?.enabled && (
+          <Link to="/auth/recovery" className="press mb-4 block text-center text-sm font-semibold text-[var(--rose-ink)] underline underline-offset-2">
+            {t('Потеряли доступ к номеру?')}
+          </Link>
+        )}
         {err && step < 2 && (
           <p role="alert" className="text-[12px] text-[var(--rose-ink)] text-center mb-3 leading-relaxed">{err}</p>
         )}
@@ -843,6 +850,7 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
   const options = { assertCurrent: assertOrigin }
   const me = useApi(() => getMe(options), [])
   const sessions = useApi(() => getSessions(options), [])
+  const recovery = useApi(() => api.get('/auth/recovery/availability', { auth: false }), [])
   /* Своя анкета — только в кабинете и только ради ссылки «глазами пары»:
      404 здесь — «анкеты ещё нет», ссылки не будет; остальные отказы тоже
      не роняют настройки — они не про анкету. */
@@ -1218,6 +1226,13 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
           ? ready(profile) && !profile.refreshing ? profile.data?.id : null
           : ready(wedding) && ready(me) && !wedding.refreshing && iAmCouple && wedding.data?.id === weddingId
             ? weddingId : null} />
+        {ready(me) && recovery.data?.enabled && (
+          <Link to="/settings/recovery" className="press card flex items-center gap-3 px-4 py-3.5 text-[13px] font-medium">
+            <Shield size={16} aria-hidden="true" />
+            <span className="flex-1">{t('Резервная почта и восстановление')}</span>
+            <ChevronRight size={16} aria-hidden="true" />
+          </Link>
+        )}
         <div className="card px-4 py-1.5">
           <AsyncState q={sessions} />
           {/* Раньше здесь всегда стояли «iPhone · Safari» и «Android · Chrome ·

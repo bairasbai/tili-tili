@@ -8,6 +8,7 @@ import { loadManualTransfer, type ManualTransfer } from './service-plans/manualT
 import type { SberSandboxConfig } from './service-plans/sberSandbox.js'
 import type { YooKassaSandboxConfig } from './service-plans/yooKassaSandbox.js'
 import type { TelegramGuestConfig } from './telegram/bot.js'
+import type { RecoveryMailGateway } from './jobs/recovery-mail-gateway.js'
 
 export const ENVS = ['development', 'test', 'production'] as const
 export type Env = (typeof ENVS)[number]
@@ -41,6 +42,7 @@ export interface Config {
   host: string
   corsOrigins: string[]
   publicWebOrigin: string
+  accountRecovery: { secret: string; mailGateway: RecoveryMailGateway } | null
   vendorLinkPreviewEnabled: boolean
   databaseUrl: string | null
   redisUrl: string | null
@@ -286,6 +288,29 @@ function parseSberSandbox(source: NodeJS.ProcessEnv, env: Env): SberSandboxConfi
   return { userName, password, returnOrigin }
 }
 
+function parseAccountRecovery(source: NodeJS.ProcessEnv, env: Env): Config['accountRecovery'] {
+  const enabled = envText(source.ACCOUNT_RECOVERY_ENABLED)
+  if (enabled === null || enabled === 'false') return null
+  if (enabled !== 'true') throw new ConfigError('ACCOUNT_RECOVERY_ENABLED: ожидается true или false')
+  const secret = envText(source.ACCOUNT_RECOVERY_SECRET)
+  const token = envText(source.ACCOUNT_RECOVERY_MAIL_TOKEN)
+  const rawUrl = envText(source.ACCOUNT_RECOVERY_MAIL_URL)
+  const url = rawUrl ? URL.parse(rawUrl) : null
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new ConfigError('ACCOUNT_RECOVERY_MAIL_URL: нужен HTTPS-адрес шлюза без реквизитов, параметров и фрагмента')
+  }
+  const authSecrets = [source.JWT_ACCESS_SECRET, source.JWT_REFRESH_SECRET]
+  if (!token || !/^[A-Za-z0-9._~+/=-]{32,}$/.test(token) || !secret || secret.length < 32 ||
+      token === secret || authSecrets.includes(secret) || authSecrets.includes(token)) {
+    throw new ConfigError('ACCOUNT_RECOVERY: нужны отдельный ключ восстановления и токен шлюза')
+  }
+  if (env === 'test' || !envText(source.DATABASE_URL) || !envText(source.REDIS_URL) ||
+      envText(source.SMS_PROVIDER) !== 'smsaero') {
+    throw new ConfigError('ACCOUNT_RECOVERY: нужны PostgreSQL, Redis и рабочий SMS-провайдер')
+  }
+  return { secret, mailGateway: { url: url.href, token } }
+}
+
 function parseYooKassaSandbox(source: NodeJS.ProcessEnv, env: Env): YooKassaSandboxConfig | null {
   const enabled = envText(source.SERVICE_PLAN_YOOKASSA_SANDBOX_ENABLED)
   if (enabled === null || enabled === 'false') return null
@@ -355,6 +380,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     host: envText(source.HOST) ?? '0.0.0.0',
     corsOrigins,
     publicWebOrigin: parsePublicWebOrigin(source.PUBLIC_WEB_ORIGIN, production),
+    accountRecovery: parseAccountRecovery(source, env),
     vendorLinkPreviewEnabled: envText(source.VENDOR_LINK_PREVIEW_ENABLED) === 'true',
     // В production подключения обязательны: сервер без базы поднимется и будет
     // отдавать 200 на /health, притворяясь живым. Лучше не стартовать вовсе.
