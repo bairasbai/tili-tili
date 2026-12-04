@@ -36,8 +36,11 @@ export function validateRental(rental: Rental, previous: Rental | null): Rental 
   if (disputedAmount > paidAmount - refundedAmount) throw validationFailed({ 'rental.disputedAmount': 'Спорная сумма превышает остаток залога' })
   const returnTime = rental.returnTime === undefined ? previous?.returnTime : rental.returnTime
   const returnAddress = rental.returnAddress === undefined ? previous?.returnAddress : rental.returnAddress?.trim()
-  if (returnAddress && [...returnAddress].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) {
-    throw validationFailed({ 'rental.returnAddress': 'Укажите значение без управляющих символов' })
+  if (returnAddress && [...returnAddress].some(character => {
+    const code = character.codePointAt(0)!
+    return code < 32 || code === 127 || (code >= 0xd800 && code <= 0xdfff)
+  })) {
+    throw validationFailed({ 'rental.returnAddress': 'Укажите корректный адрес возврата' })
   }
   return { pickupOn, returnOn, depositAmount, paidAmount, refundedAmount, disputedAmount,
     ...(returnTime ? { returnTime } : {}), ...(returnAddress ? { returnAddress } : {}) }

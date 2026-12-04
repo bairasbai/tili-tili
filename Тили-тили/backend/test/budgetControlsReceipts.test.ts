@@ -171,8 +171,8 @@ describe.skipIf(!DB)('018-B: лимиты, резерв и приватные п
      const body={version:0,title:'Аренда коробок',quantity:'2',unit:'шт.',categoryId:'b2',status:'needed'}
      const save=(payload:object)=>app.inject({method:'PUT',url:item,headers:headers(w),payload})
      const read=(url:string)=>app.inject({method:'GET',url,headers:headers(w)})
-     const withDetails={...rental,returnTime:'09:15',returnAddress:'Тестовая улица, 5'}
-     for (const invalid of [{returnTime:'24:00'},{returnTime:'09:15:30'},{returnAddress:'a\tb'},{returnAddress:'a'.repeat(241)}]){
+     const withDetails={...rental,returnTime:'09:15',returnAddress:'Тестовая улица, 5 📍'}
+     for (const invalid of [{returnTime:'24:00'},{returnTime:'09:15:30'},{returnAddress:'a\tb'},{returnAddress:'a\ud800'},{returnAddress:'a'.repeat(241)}]){
        expect((await save({...body,rental:{...rental,...invalid}})).statusCode).toBe(422)
      }
      const created=await save({...body,rental:{...withDetails,returnAddress:'  '+withDetails.returnAddress+'  '}})
@@ -188,7 +188,7 @@ describe.skipIf(!DB)('018-B: лимиты, резерв и приватные п
      const exported=await read('/users/me/export')
      expect(exported.statusCode,exported.body).toBe(200)
      expect(exported.json().purchases).toEqual(expect.arrayContaining([expect.objectContaining({
-       id,version:2,rental_return_time:'09:15',rental_return_address:'Тестовая улица, 5',
+       id,version:2,rental_return_time:'09:15',rental_return_address:'Тестовая улица, 5 📍',
      })]))
      const cleared=await save({...oldClientEdit,version:2,rental:{...rental,returnTime:null,returnAddress:null}})
      expect(cleared.statusCode,cleared.body).toBe(200)

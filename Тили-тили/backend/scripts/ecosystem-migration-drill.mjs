@@ -413,10 +413,20 @@ async function runRentalReturnDetailsCycle(fixture) {
   await migrate('up', RENTAL_RETURN_DETAILS_LATEST)
   await write(`update wedding_purchase_versions set rental_return_time='09:15',
     rental_return_address='Synthetic return address' where wedding_id=$1 and id=$2 and version=1`, [fixture.wedding, id])
+  await write(`insert into wedding_purchase_versions
+    (wedding_id,id,version,title,quantity,unit,category_id,status,status_changed,actor_id,
+      rental_pickup_on,rental_return_on,deposit_expected,deposit_paid,deposit_refunded,deposit_disputed,rental_changed)
+    select wedding_id,id,2,title,quantity,unit,category_id,'ordered',true,actor_id,
+      rental_pickup_on,rental_return_on,deposit_expected,deposit_paid,deposit_refunded,deposit_disputed,true
+    from wedding_purchase_versions where wedding_id=$1 and id=$2 and version=1`, [fixture.wedding, id])
   const populated = await snapshot()
-  const rental = populated.data.wedding_purchase_versions.find(row => row.id === id)
-  assert.equal(rental.rental_return_time, '09:15:00')
-  assert.equal(rental.rental_return_address, 'Synthetic return address')
+  const history = populated.data.wedding_purchase_versions.filter(row => row.id === id)
+  const first = history.find(row => row.version === 1)
+  const current = history.find(row => row.version === 2)
+  assert.equal(first.rental_return_time, '09:15:00')
+  assert.equal(first.rental_return_address, 'Synthetic return address')
+  assert.equal(current.rental_return_time, null)
+  assert.equal(current.rental_return_address, null)
   await migrate('down', RENTAL_RETURN_DETAILS_MIGRATION, 'wedding_rental_return_details_must_be_preserved', true)
   assert.deepEqual(await snapshot(), populated)
 }
