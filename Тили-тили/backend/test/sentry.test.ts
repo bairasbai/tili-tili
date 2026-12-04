@@ -9,6 +9,7 @@ vi.mock('@sentry/node', () => ({
   init: vi.fn(),
   flush: vi.fn(async () => true),
   captureException: vi.fn(() => 'id'),
+  nativeNodeFetchIntegration: vi.fn((options: object) => ({ name: 'NodeFetch', options })),
   withScope: vi.fn((fn: (scope: { setTag: () => void }) => void) => fn({ setTag: () => undefined })),
 }))
 
@@ -93,5 +94,32 @@ describe('отправка ошибок', () => {
     expect(maskUrl('/chats/c1/ws?token=eyJhbGciOi')).toBe('/chats/c1/ws?token=***')
     expect(maskUrl('/admin/weddings/w1/deals?caseId=c1&reason=synthetic-private')).toBe('/admin/weddings/w1/deals?caseId=***&reason=***')
     expect(maskUrl('https://example.test/api/admin/weddings/w1?%72eason=synthetic-private&caseId=c1')).toBe('https://example.test/api/admin/weddings/w1?%72eason=***&caseId=***')
+  })
+
+  it('не включает телеграм-секреты в исходящие телеметрические события', async () => {
+    const app = await buildApp({ ...base, sentryDsn: 'https://key@sentry.example/1' })
+    await app.ready()
+    try {
+      const options = vi.mocked(Sentry.init).mock.lastCall![0]!
+      const fakeToken = '123:synthetic-bot-token'
+      const url = 'https://api.telegram.org/bot' + fakeToken + '/sendMessage'
+      const breadcrumb = { category: 'http', data: { url } }
+      const innocent = { category: 'http', data: { url: 'https://example.com/status' } }
+      expect(options.beforeBreadcrumb?.(breadcrumb, {})).toBeNull()
+      expect(options.beforeBreadcrumb?.(innocent, {})).toEqual(innocent)
+      const resolved = typeof options.integrations === 'function' ? options.integrations([{ name: 'NodeFetch' }]) : []
+      expect(resolved.map(integration => integration.name)).toEqual(['NodeFetch'])
+      const ignored = vi.mocked(Sentry.nativeNodeFetchIntegration).mock.lastCall![0]!.ignoreOutgoingRequests!
+      expect(ignored(url)).toBe(true)
+      expect(ignored('https://api.telegram.org.example.com/' + fakeToken)).toBe(false)
+      const event = await options.beforeSend?.({
+        request: { headers: { 'X-Telegram-Bot-Api-Secret-Token': 'synthetic-secret', other: 'keep' } },
+        breadcrumbs: [breadcrumb, { message: '/bot' + fakeToken + '/sendMessage' }, innocent],
+      }, {})
+      expect(event?.request?.headers).toEqual({ other: 'keep' })
+      expect(event?.breadcrumbs).toEqual([innocent])
+    } finally {
+      await app.close()
+    }
   })
 })

@@ -109,6 +109,8 @@ const RECEIVED_GIFT_LATEST = 1765660000000
 const RECEIVED_GIFT_MIGRATION = '1765660000000_received_wedding_gifts'
 const FAMILY_SIDE_LATEST = 1765670000000
 const FAMILY_SIDE_MIGRATION = '1765670000000_budget_family_contribution_sides'
+const TELEGRAM_GUEST_LATEST = 1765680000000
+const TELEGRAM_GUEST_MIGRATION = '1765680000000_telegram_guest_notices'
 
 async function runServicePlanManualCycle(fixture) {
   const before = await snapshot()
@@ -307,7 +309,7 @@ async function runFamilyContributionSideCycle(fixture) {
       }) : installed.data[table]
     assert.deepEqual(after, rows, 'Family contribution sides changed prior data in ' + table)
   }
-  await assertJournal(manifest.map(row => row.name))
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= FAMILY_SIDE_LATEST).map(row => row.name))
   await migrate('up', FAMILY_SIDE_LATEST)
   assert.deepEqual(await snapshot(), installed)
   await migrate('down', FAMILY_SIDE_MIGRATION, undefined, true)
@@ -321,6 +323,33 @@ async function runFamilyContributionSideCycle(fixture) {
   assert.deepEqual(rows.map(row => row.side), [null, 'bride_family', 'bride_family', null])
   const populated = await snapshot()
   await migrate('down', FAMILY_SIDE_MIGRATION, 'family contribution sides exist', true)
+  assert.deepEqual(await snapshot(), populated)
+}
+
+async function runTelegramGuestCycle(fixture) {
+  const before = await snapshot()
+  await migrate('up', TELEGRAM_GUEST_LATEST)
+  const installed = await snapshot()
+  for (const table of ['telegram_guest_link_attempts', 'telegram_guest_subscriptions', 'telegram_guest_notifications', 'telegram_guest_hook_receipts']) {
+    assert.deepEqual(installed.data[table], [])
+  }
+  for (const [table, rows] of Object.entries(before.data)) {
+    const after = table === 'pgmigrations' ? installed.data.pgmigrations.filter(row => row.name !== TELEGRAM_GUEST_MIGRATION) : installed.data[table]
+    assert.deepEqual(after, rows, 'Guest Telegram changed prior data in ' + table)
+  }
+  await assertJournal(manifest.map(row => row.name))
+  await migrate('up', TELEGRAM_GUEST_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', TELEGRAM_GUEST_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', TELEGRAM_GUEST_LATEST)
+  const { rows: [person] } = await db.query('select party_id from guests where id=$1', [fixture.guestYes])
+  const subscription = randomUUID()
+  await write(`insert into telegram_guest_subscriptions(id,party_id,invite_hash,chat_id)
+    select $1,id,encode(sha256(convert_to(invite_token,'UTF8')),'hex'),123005 from guest_parties where id=$2`, [subscription, person.party_id])
+  await write("insert into telegram_guest_notifications(subscription_id,kind,source_id) values($1,'planb',$2)", [subscription, randomUUID()])
+  const populated = await snapshot()
+  await migrate('down', TELEGRAM_GUEST_MIGRATION, 'telegram guest state exists', true)
   assert.deepEqual(await snapshot(), populated)
 }
 
@@ -451,6 +480,7 @@ const expectedOwn = [
   ARTIST_PROFILE_MIGRATION,
   RECEIVED_GIFT_MIGRATION,
   FAMILY_SIDE_MIGRATION,
+  TELEGRAM_GUEST_MIGRATION,
 ]
 function validateUrl(raw) {
   assert(raw, 'Both explicit database URLs are required')
@@ -1005,6 +1035,7 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765650000000_vendor_artist_profile.cjs","kind":"migration","sha256":"28327468756bc3f35673ac7a72edc31f4bcd87baee7550d511c045a389a8cf6c"},
   {"name":"1765660000000_received_wedding_gifts.cjs","kind":"migration","sha256":"78c466e38d2f02035159b82c339847fe8ee4e6c5b77a7b9924f7b72b9e22cc68"},
   {"name":"1765670000000_budget_family_contribution_sides.cjs","kind":"migration","sha256":"6027be9662740f8c2fec1f21987ec7019c7ad59bb710d5c6af5eb514cc88ccee"},
+  {"name":"1765680000000_telegram_guest_notices.cjs","kind":"migration","sha256":"e5ad82e29d604e00bc8f80dda402f180a84b8bdb44d2e33508cfe537bf207b80"},
   {
     "name": "data/categories.json",
     "kind": "data",
@@ -1017,12 +1048,12 @@ const APPROVED_MIGRATION_INPUTS = [
   }
 ]
 function assertMigrationInventory(entries, approved) {
-  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 143 regular CJS files and data/ with exactly two pinned regular JSON inputs')
-  assert.equal(entries.filter(row => row.kind === 'migration').length, 143)
+  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 144 regular CJS files and data/ with exactly two pinned regular JSON inputs')
+  assert.equal(entries.filter(row => row.kind === 'migration').length, 144)
   assert.equal(entries.filter(row => row.kind === 'data').length, 2)
   const files = entries.filter(row => row.kind === 'migration')
-  assert.equal(files.at(-1).name, `${FAMILY_SIDE_MIGRATION}.cjs`)
-  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= FAMILY_SIDE_LATEST))
+  assert.equal(files.at(-1).name, `${TELEGRAM_GUEST_MIGRATION}.cjs`)
+  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= TELEGRAM_GUEST_LATEST))
 }
 function migrationManifest() {
   assert(lstatSync(migrationsDir).isDirectory() && !lstatSync(migrationsDir).isSymbolicLink())
@@ -3988,6 +4019,7 @@ try {
   await runArtistProfileCycle()
   await runReceivedGiftCycle(f)
   await runFamilyContributionSideCycle(f)
+  await runTelegramGuestCycle(f)
   // Current application erasure requires the complete schema.
   await eraseCurrentVendorFixture()
   assert.equal((await db.query(`${totalSql} and deal_id=$1`, [f.deal])).rows[0].paid, '24000000', 'Original 20m + 7m - 3m remains intact after the additional erasure fixture')
@@ -4000,7 +4032,7 @@ try {
   console.log(`Resource-plan checks passed: ${planNegativeCount} actual SQL refusals including deferred orphan COMMIT; immutable bytes, safe projection, scoped heads/schema2 terms, no inferred/reserved capacity and rollback-contained whole-wedding cascade`)
   console.log(`Resource-commitment checks passed: ${commitmentNegativeCount} actual SQL refusals; distinct synthetic historical proof, immutable origin/replacement/member/allocation facts, inherited baseline/shared whole-window counters, one-way matching release, foreign conflict and rollback-contained complete wedding cascade; no real human or public booking acceptance claim`)
   console.log(`Guarded-down checks passed: ${atomicDownCount} actual CLI failures with exact guard messages and complete row/journal/schema preservation`)
-  console.log(`Verified ${expectedOwn.length} own migrations through ${FAMILY_SIDE_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
+  console.log(`Verified ${expectedOwn.length} own migrations through ${TELEGRAM_GUEST_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
   console.log(`Evidence source SHA-256: ${createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex')}; migration manifest SHA-256: ${createHash('sha256').update(JSON.stringify(manifest)).digest('hex')}`)
   console.log('Snapshot covers public rows/journal and relation/column/type/constraint/index/trigger/function/sequence-definition metadata, extension ownership/members/operator classes/families/operators, ACLs and comments; runtime sequence counters are nontransactional and excluded')
   console.log('ECOSYSTEM_MIGRATION_DRILL_PASSED')

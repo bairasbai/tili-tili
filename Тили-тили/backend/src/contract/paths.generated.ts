@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.143.0).
- * Операций: 411. Путей: 329. */
+ * Операций: 416. Путей: 333. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -124,6 +124,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/inspiration/likes","url":"/inspiration/likes","operationId":null,"summary":"Избранные истории","tag":"catalog"},
   {"method":"DELETE","openapi":"/inspiration/likes/{storyId}","url":"/inspiration/likes/:storyId","operationId":null,"summary":"Снять отметку","tag":"catalog"},
   {"method":"PUT","openapi":"/inspiration/likes/{storyId}","url":"/inspiration/likes/:storyId","operationId":null,"summary":"Отметить историю","tag":"catalog"},
+  {"method":"POST","openapi":"/integrations/telegram/webhook","url":"/integrations/telegram/webhook","operationId":null,"summary":"Подписанный секретным заголовком входящий запрос Telegram","tag":"guests"},
   {"method":"GET","openapi":"/invite/{shareCode}","url":"/invite/:shareCode","operationId":null,"summary":"Обменять одноразовый код на персональный токен гостя","tag":"guests"},
   {"method":"DELETE","openapi":"/invites/{code}","url":"/invites/:code","operationId":null,"summary":"Отозвать приглашение","tag":"invites"},
   {"method":"GET","openapi":"/invites/{code}","url":"/invites/:code","operationId":null,"summary":"Просмотр приглашения (экран /join/:code)","tag":"invites"},
@@ -145,6 +146,10 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"PUT","openapi":"/join/{guestToken}/shuttle/requests/{requestId}","url":"/join/:guestToken/shuttle/requests/:requestId","operationId":null,"summary":"Запросить перенос места после дедлайна","tag":"logistics-guest"},
   {"method":"DELETE","openapi":"/join/{guestToken}/shuttle/seats/{busId}/{guestId}","url":"/join/:guestToken/shuttle/seats/:busId/:guestId","operationId":null,"summary":"Отказаться от своего места в рейсе","tag":"logistics-guest"},
   {"method":"GET","openapi":"/join/{guestToken}/team","url":"/join/:guestToken/team","operationId":null,"summary":"Кто работал на свадьбе — глазами гостя","tag":"logistics-guest"},
+  {"method":"DELETE","openapi":"/join/{guestToken}/telegram","url":"/join/:guestToken/telegram","operationId":null,"summary":"Отключить Telegram для текущего приглашения","tag":"guests"},
+  {"method":"GET","openapi":"/join/{guestToken}/telegram","url":"/join/:guestToken/telegram","operationId":null,"summary":"Состояние Telegram для текущего приглашения","tag":"guests"},
+  {"method":"POST","openapi":"/join/{guestToken}/telegram/confirm","url":"/join/:guestToken/telegram/confirm","operationId":null,"summary":"Подключить уведомления кодом из личного чата бота","tag":"guests"},
+  {"method":"POST","openapi":"/join/{guestToken}/telegram/link","url":"/join/:guestToken/telegram/link","operationId":null,"summary":"Выдать одноразовую ссылку бота после согласия гостя","tag":"guests"},
   {"method":"GET","openapi":"/legal/policy","url":"/legal/policy","operationId":null,"summary":"Действующая редакция оферты и политики","tag":"legal"},
   {"method":"GET","openapi":"/me/favorites","url":"/me/favorites","operationId":null,"summary":"Избранное пользователя","tag":"catalog"},
   {"method":"DELETE","openapi":"/me/favorites/{vendorId}","url":"/me/favorites/:vendorId","operationId":null,"summary":"Убрать из избранного","tag":"catalog"},

@@ -7,6 +7,7 @@ import { isUuid } from './ids.js'
 import { loadManualTransfer, type ManualTransfer } from './service-plans/manualTransfer.js'
 import type { SberSandboxConfig } from './service-plans/sberSandbox.js'
 import type { YooKassaSandboxConfig } from './service-plans/yooKassaSandbox.js'
+import type { TelegramGuestConfig } from './telegram/bot.js'
 
 export const ENVS = ['development', 'test', 'production'] as const
 export type Env = (typeof ENVS)[number]
@@ -102,6 +103,7 @@ export interface Config {
   vapidPrivateKey: string | null
   /** Контакт отправителя: спецификация Web Push требует mailto: или адрес сайта. */
   vapidSubject: string
+  telegramGuest: TelegramGuestConfig | null
   smsProvider: string | null
   smsAeroEmail: string | null
   smsAeroKey: string | null
@@ -170,6 +172,21 @@ function envNumber(raw: string | undefined, fallback: number): number {
 /** Строка из окружения: пустая тоже значит «не задано». */
 function envText(raw: string | undefined): string | null {
   return raw === undefined || raw.trim() === '' ? null : raw
+}
+
+function parseTelegramGuestConfig(source: NodeJS.ProcessEnv): TelegramGuestConfig | null {
+  if (source.TELEGRAM_GUEST_ENABLED !== 'true') return null
+  const username = source.TELEGRAM_BOT_USERNAME?.trim()
+  const botToken = source.TELEGRAM_BOT_TOKEN?.trim()
+  const webhookSecret = source.TELEGRAM_WEBHOOK_SECRET?.trim()
+  const linkSecret = source.TELEGRAM_LINK_SECRET?.trim()
+  if (!username || !/^[a-z0-9_]{2,29}bot$/i.test(username)
+    || !botToken || !/^\d+:[a-z0-9_-]{20,64}$/i.test(botToken)
+    || !webhookSecret || !/^[a-z0-9_-]{32,128}$/i.test(webhookSecret)
+    || !linkSecret || linkSecret.length < 32 || linkSecret === webhookSecret) {
+    throw new ConfigError('Для гостевого Telegram нужны имя бота, токен и два разных секрета')
+  }
+  return { username, botToken, webhookSecret, linkSecret }
 }
 
 function parsePublicWebOrigin(raw: string | undefined, production: boolean): string {
@@ -377,6 +394,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     vapidPublicKey: envText(source.VAPID_PUBLIC_KEY),
     vapidPrivateKey: envText(source.VAPID_PRIVATE_KEY),
     vapidSubject: envText(source.VAPID_SUBJECT) ?? 'mailto:support@tili-tili.ru',
+    telegramGuest: parseTelegramGuestConfig(source),
     smsProvider: envText(source.SMS_PROVIDER),
     smsAeroEmail: envText(source.SMSAERO_EMAIL),
     smsAeroKey: envText(source.SMSAERO_KEY),
