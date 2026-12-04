@@ -20,6 +20,7 @@ import { getGuestReviews, sendCoupleReview } from '@/lib/api/reviews'
 import { activatePlanB, previewPlanB, setPlanBGuestAddress, setTaskDone, type DayXBroadcast, type PlanBPreview, type PlanBScenario } from '@/lib/api/weddingWrite'
 import { TimelineShiftControl } from '@/components/TimelineShift'
 import { PlanBScenarioEditor } from '@/components/PlanBScenarioEditor'
+import { UrgentReplacementSearch } from '@/components/UrgentReplacementSearch'
 import { PlanBPreviewDetails, PlanBPushStatus } from '@/components/PlanBPreviewDetails'
 import { DayXCoordination } from '@/components/DayXCoordination'
 import { HostNotes } from '@/components/HostNotes'
@@ -1273,7 +1274,7 @@ const planBRisks: { icon: string; title: string; how: string; action?: 'search';
     /* Про эскроу и автоматический возврат аванса здесь было написано зря:
        платёжного провайдера нет, деньги идут напрямую подрядчику по договору,
        и возвращает их он. Штрафа рейтинга за отмену в коде тоже нет. */
-    how: key('«Горячая замена»: каталог показывает только свободных на вашу дату. Аванс возвращает подрядчик по договору — потому договор и нужен; шаблон есть в разделе «Документы».'),
+    how: key('Укажите категорию, город и дату. Каталог исключит отмеченные занятые дни. Условия предложения можно обсудить с выбранным подрядчиком.'),
     action: 'search',
     scenario: 'vendor_missing',
   },
@@ -1353,7 +1354,7 @@ function PlanBScenarioControls(props: PlanBActivationProps & { authorized: boole
 }
 
 function PlanBContent({ weddingId }: { weddingId: ReturnType<typeof useStore>['weddingId'] }) {
-  const nav = useNavigate()
+  const { city, weddingDate } = useStore()
   const capture = useLegacyActionScope('planb-checklist', weddingId)
   const [open, setOpen] = useState<number | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -1472,7 +1473,7 @@ function PlanBContent({ weddingId }: { weddingId: ReturnType<typeof useStore>['w
                 <div className="px-4 pb-4 -mt-1 fade-in">
                   <p className="text-[11.5px] text-[var(--soft)] leading-relaxed">{t(r.how)}</p>
                   {r.action === 'search' && (
-                    <button onClick={() => nav('/search')} className="press mt-3 h-10 px-5 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Найти горячую замену →')}</button>
+                    <UrgentReplacementSearch initialCity={city} initialDate={weddingDate} />
                   )}
                   {r.scenario && weddingId && online && (canActivate || checkingPlanBAccess) && (
                     <PlanBScenarioControls authorized={canActivate} weddingId={weddingId}
