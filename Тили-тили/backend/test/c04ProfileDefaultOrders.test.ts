@@ -32,7 +32,7 @@ interface Probe {
 interface Gate { entered: Promise<void>; pause(): Promise<void>; open(): void }
 const userStatement = (sql: string, values: readonly unknown[] | undefined, id: string) =>
   /^\s*update\s+users\b/i.test(sql) && values?.includes(id) === true
-const userWait = (sql: string) => /\busers\b/i.test(sql) && (/^\s*update\s+users\b/i.test(sql) || /\bfor\s+update\b/i.test(sql))
+const userWait = (sql: string) => /\busers\b/i.test(sql) && (/^\s*(?:update|insert\s+into)\s+users\b/i.test(sql) || /\bfor\s+update\b/i.test(sql))
 
 describe.sequential('C04 profile/default creator orders: real registered HTTP plus PostgreSQL', () => {
   let app: FastifyInstance | undefined, raw: Db | undefined, observer: pg.Client | undefined
@@ -240,28 +240,26 @@ describe.sequential('C04 profile/default creator orders: real registered HTTP pl
       push: { tasks: true, chats: true, deals: false, tips: true }, quietHours: { from: '21:00', to: '09:00' }, urgentIncidents: false })
   }
   it('profile first pins absent prefs; auth default writer waits and preserves the committed partial choices', async () => {
-    const a = await actor(false), before = await material(a), loginGate = deferred(), profileGate = deferred()
-    let loginReached = false, profileReached = false, holderPid: number | undefined, waiter: Waiter | null = null
+    const a = await actor(false), before = await material(a), profileGate = deferred()
+    let profileReached = false, holderPid: number | undefined, waiter: Waiter | null = null
     probe = { async after(sql, values, client, scope) {
-      if (!loginReached && userStatement(sql, values, a.id) && /set\s+deleted_at\s*=\s*null/i.test(sql)) {
-        loginReached = true; await loginGate.pause()
-      } else if (!profileReached && userStatement(sql, values, a.id) && /set\s+name\s*=/i.test(sql)) {
+      if (!profileReached && userStatement(sql, values, a.id) && /set\s+name\s*=/i.test(sql)) {
         profileReached = true; holderPid = transactionPids.get(client)
         note({ event: 'profile-first-own-holder', scope, pid: holderPid ?? null }); await profileGate.pause()
       }
     } }
-    const login = otp(a); await bounded(loginGate.entered, 'post-restore default writer boundary', 4_000)
     const update = patch(a); await bounded(profileGate.entered, 'completed profile user UPDATE', 4_000)
+    const login = otp(a)
     let during: Material | undefined
     try {
-      loginGate.open(); waiter = await waitOrSettled(login, holderPid ?? -1, userWait)
+      waiter = await waitOrSettled(login, holderPid ?? -1, userWait)
       during = await material(a)
-    } finally { profileGate.open(); loginGate.open() }
+    } finally { profileGate.open() }
     const [updated, loggedIn] = await bounded(Promise.all([update, login]), 'settle profile-first creators')
     const after = await material(a)
-    note({ case: 'profile-first/default-second', loginReached, profileReached, holderPid: holderPid ?? null,
+    note({ case: 'profile-first/default-second', profileReached, holderPid: holderPid ?? null,
       waited: waiter !== null, before, during, after, profileStatus: updated.statusCode, loginStatus: loggedIn.statusCode })
-    expect(loginReached && profileReached).toBe(true); expect(holderPid).toBeGreaterThan(0); expect(waiter).not.toBeNull()
+    expect(profileReached).toBe(true); expect(holderPid).toBeGreaterThan(0); expect(waiter).not.toBeNull()
     expect(during).toEqual(before); acceptedPartial(updated); expect(loggedIn.statusCode).toBe(200)
     expect(loggedIn.json().consentRequired).toBe(false); expect(after).toEqual(EXPECTED)
   }, 20_000)

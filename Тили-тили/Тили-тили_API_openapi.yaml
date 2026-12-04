@@ -660,9 +660,10 @@ paths:
       security: []
       summary: Обновление access-token
       description: |
-        Refresh одноразовый: при обмене старый гасится, выдаётся новый.
-        Повторное предъявление уже погашенного — 401 `refresh_superseded`,
-        признак кражи, и тогда гасятся ВСЕ сессии пользователя.
+        При обмене приложение выдаёт новый refresh-токен.
+        Предыдущий токен действующей сессии в течение 10 секунд получает 401 `refresh_superseded`.
+        Его повтор после этого окна завершает все сессии пользователя.
+        Токены завершённой сессии получают 401 `unauthorized` без отзыва других сессий.
       requestBody:
         required: true
         content:
@@ -1723,6 +1724,45 @@ paths:
                 $ref: '#/components/schemas/VendorDetail'
         '404':
           $ref: '#/components/responses/NotFound'
+  /catalog/vendors/{vendorId}/link-preview:
+    get:
+      tags: [catalog]
+      summary: HTML для предпросмотра ссылки на опубликованную анкету
+      description: Доступен при явном включении функции. Содержит только название и город опубликованной анкеты.
+      security: []
+      parameters:
+        - name: vendorId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Обложка для предпросмотра
+          content:
+            text/html:
+              schema: {type: string}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /catalog/vendors/{vendorId}/link-preview/image:
+    get:
+      tags: [catalog]
+      summary: PNG опубликованной анкеты для предпросмотра ссылки
+      security: []
+      parameters:
+        - name: vendorId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Карточка 1200 × 630 пикселей
+          content:
+            image/png:
+              schema: {type: string, format: binary}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /catalog/vendors/{vendorId}/availability:
     get:
       tags:
@@ -9206,7 +9246,9 @@ paths:
       summary: Посмотреть статус своего заказа тарифа
       description: >
         Серверная сверка может вернуть service_order_unknown, service_payment_mismatch
-        или service_payment_state_conflict.
+        или service_payment_state_conflict. Тестовый адаптер ЮKassa сообщает о
+        неподтверждённых данных кодом yookassa_sandbox_invalid, а о недоступности
+        шлюза кодом yookassa_sandbox_unavailable.
       security:
         - bearerAuth: []
       parameters:
@@ -9227,6 +9269,11 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '502':
+          description: Тестовый платёжный шлюз не подтвердил состояние заказа
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /users/me:
     get:
       tags:
@@ -11677,9 +11724,15 @@ paths:
     get:
       tags: [album]
       summary: Список одобренных кадров по приглашению
+      description: |
+        Если метка карточки относится к другой свадьбе, сервер возвращает 404 `album_card_mismatch`.
       security: []
       parameters:
         - $ref: '#/components/parameters/GuestToken'
+        - in: query
+          name: card
+          schema: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+          description: Метка печатной карточки. Альбом открывается по действующему приглашению на ту же свадьбу.
       responses:
         '200':
           description: Одобренные кадры этой свадьбы
@@ -11692,6 +11745,8 @@ paths:
                   photos: {type: array, items: {$ref: '#/components/schemas/AlbumPhoto'}}
                   uploadEnabled: {type: boolean}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
   /join/{guestToken}/album/uploads:
     post:
@@ -11912,6 +11967,26 @@ paths:
                     type: integer
         '403':
           $ref: '#/components/responses/Forbidden'
+  /weddings/{weddingId}/album/card:
+    get:
+      tags: [album]
+      summary: Получить метку для печатной карточки альбома
+      description: Доступно паре. Метка сверяет свадьбу и сама по себе не открывает альбом.
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+      responses:
+        '200':
+          description: Метка альбома
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [card]
+                properties:
+                  card: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /weddings/{weddingId}/album/{photoId}:
     delete:
       tags:
@@ -19187,9 +19262,11 @@ components:
         categoryId:
           type: string
         artistGenre:
-          allOf:
+          anyOf:
             - $ref: '#/components/schemas/ArtistGenre'
-          nullable: true
+            - type: string
+              nullable: true
+              enum: [null]
         artistSetDuration:
           type: string
           maxLength: 80
@@ -19455,6 +19532,9 @@ components:
       additionalProperties: false
       required: [items, outstanding, received]
       properties:
+        supportsSide:
+          type: boolean
+          description: Сервер принимает группу вклада. В прежних версиях API поле отсутствует.
         items:
           type: array
           items:

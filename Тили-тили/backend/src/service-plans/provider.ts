@@ -12,6 +12,7 @@ export type ServicePaymentRequest = {
 export type ServicePaymentLookup = {
   amount: number
   createdAt: Date
+  paymentId?: string | null
 }
 
 export type ServicePaymentStatus = VerifiedPayment | { orderId: string; state: 'not_registered' }
@@ -19,6 +20,7 @@ export type ServicePaymentStatus = VerifiedPayment | { orderId: string; state: '
 export type ServicePaymentRegistration = ServicePaymentRequest & {
   createdAt: Date
   firstAttempt: boolean
+  paymentId?: string | null
   claimRetry: () => Promise<boolean>
 }
 

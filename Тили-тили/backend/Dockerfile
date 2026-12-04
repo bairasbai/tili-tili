@@ -30,6 +30,7 @@ CMD ["./node_modules/.bin/node-pg-migrate", "-m", "migrations", "up"]
 
 FROM base AS runtime
 ENV NODE_ENV=production
+RUN apk add --no-cache font-dejavu
 COPY package.json pnpm-lock.yaml ./
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --prod --frozen-lockfile --node-linker=hoisted

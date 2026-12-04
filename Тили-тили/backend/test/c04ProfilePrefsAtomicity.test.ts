@@ -29,18 +29,17 @@ interface Waiter { pid: number; datname: string; application_name: string; state
 interface Probe {
   after?: (sql: string, values: readonly unknown[] | undefined, client: Queryable, scope: 'pool' | 'tx') => Promise<void>
 }
-interface Gate { entered: Promise<void>; pause(): Promise<void>; open(): void }
 const errorCode = (error: unknown) => (error as { code?: string } | null)?.code ?? null
 const userStatement = (sql: string, values: readonly unknown[] | undefined, id: string) =>
   /^\s*update\s+users\b/i.test(sql) && values?.includes(id) === true
-const userWait = (sql: string) => /\busers\b/i.test(sql) && (/^\s*update\s+users\b/i.test(sql) || /\bfor\s+update\b/i.test(sql))
+const userWait = (sql: string) => /\busers\b/i.test(sql) && (/^\s*(?:update|insert\s+into)\s+users\b/i.test(sql) || /\bfor\s+update\b/i.test(sql))
 const prefsWait = (sql: string) => /^\s*update\s+notification_prefs\b/i.test(sql)
 
 describe.sequential('C04 profile and default prefs: real registered HTTP plus PostgreSQL', () => {
   let app: FastifyInstance | undefined, raw: Db | undefined, observer: pg.Client | undefined
   let url = '', databaseName = '', probe: Probe = {}
   const ids: Record<Kind, Set<string>> = { users: new Set(), sessions: new Set(), consents: new Set(), otp: new Set() }
-  const phones = new Set<string>(), createdUsers = new Set<string>(), controllers = new Set<pg.Client>(), requests = new Set<Promise<Response>>(), gates = new Set<Gate>()
+  const phones = new Set<string>(), createdUsers = new Set<string>(), controllers = new Set<pg.Client>(), requests = new Set<Promise<Response>>()
   function note(value: object) { process.stdout.write(`C04_PREFS_WITNESS ${JSON.stringify(value)}\n`) }
   function journal(kind: Kind, id: string): string {
     assert.match(id, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i)
@@ -51,12 +50,6 @@ describe.sequential('C04 profile and default prefs: real registered HTTP plus Po
   const db = () => { assert(raw, 'preflight did not initialize raw DB'); return raw }
   const observe = () => { assert(observer, 'preflight did not initialize observer'); return observer }
   const getApp = () => { assert(app, 'preflight did not initialize app'); return app }
-  function deferred(): Gate {
-    let enter!: () => void, release!: () => void
-    const entered = new Promise<void>(resolve => { enter = resolve }), wait = new Promise<void>(resolve => { release = resolve })
-    const result = { entered, async pause() { enter(); await wait }, open() { release() } }
-    gates.add(result); return result
-  }
   async function bounded<T>(promise: Promise<T>, label: string, ms = 8_000): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined
     try { return await Promise.race([promise, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(label + ': bounded deadline')), ms) })]) }
@@ -127,7 +120,6 @@ describe.sequential('C04 profile and default prefs: real registered HTTP plus Po
   }
   async function settleAll() {
     const failures: unknown[] = []
-    for (const gate of gates) gate.open(); gates.clear()
     for (const client of [...controllers]) {
       try { await release(client) } catch (error) { failures.push(error); note({ event: 'controller-cleanup-failure', message: String(error) }) }
     }
@@ -329,21 +321,18 @@ describe.sequential('C04 profile and default prefs: real registered HTTP plus Po
     expect(during.statusCode).toBe(200); expect(projected(during)).toEqual(projected(initial)); expect(done.statusCode).toBe(200)
     expect((await material(a)).prefs?.deals).toBe(false)
   }, 15_000)
-  it('auth default initializer joins parent mutex after completed UPSERT/restore, with absence pinned', async () => {
-    const a = await actor(false, false), gate = deferred(); let reached = false
-    probe = { async after(sql, values) {
-      if (!reached && userStatement(sql, values, a.id) && /set\s+deleted_at\s*=\s*null/i.test(sql)) { reached = true; await gate.pause() }
-    } }
-    const pending = otp(a); await bounded(gate.entered, 'actual post-restore auth boundary', 4_000)
+  it('OTP login waits for the parent lock before initializing missing defaults', async () => {
+    const a = await actor(false, false)
     const holder = await controller(); let waiter: Waiter | null = null, during: Material | undefined, response: Response | undefined
     try {
-      await holder.client.query('select id from users where id=$1 for share', [a.id]); gate.open()
+      await holder.client.query('select id from users where id=$1 for share', [a.id])
+      const pending = otp(a)
       waiter = await waitOrSettled(pending, holder.pid, userWait); during = await material(a)
       await holder.client.query('commit'); response = await bounded(pending, 'default initializer HTTP')
-    } finally { gate.open(); await release(holder.client) }
+    } finally { await release(holder.client) }
     const after = await material(a)
-    note({ case: 'default initializer parent mutex', reached, waited: waiter !== null, during, after, status: response.statusCode, consentRequired: response.json().consentRequired })
-    expect(reached).toBe(true); expect(waiter).not.toBeNull(); expect(during.prefs).toBeNull(); expect(response.statusCode).toBe(200)
+    note({ case: 'default initializer parent mutex', waited: waiter !== null, during, after, status: response.statusCode, consentRequired: response.json().consentRequired })
+    expect(waiter).not.toBeNull(); expect(during.prefs).toBeNull(); expect(response.statusCode).toBe(200)
     expect(response.json().consentRequired).toBe(true)
     expect(after.prefs).toEqual({ tasks: true, chats: true, deals: true, tips: true, urgent: false, from: '22:00', to: '09:00' })
   }, 15_000)

@@ -4,8 +4,14 @@ import type { components } from './schema'
 
 export type AlbumPhoto = components['schemas']['AlbumPhoto']
 
-export const getGuestAlbum = (guestToken: string, options: MediaActionOptions) =>
-  api.get(url('/join/{guestToken}/album', { guestToken }), { ...options, auth: false })
+export function getGuestAlbum(guestToken: string, options: MediaActionOptions, card?: string) {
+  const path = url('/join/{guestToken}/album', { guestToken })
+  const scoped = card === undefined ? path : `${path}?${new URLSearchParams({ card })}` as typeof path
+  return api.get(scoped, { ...options, auth: false })
+}
+
+export const getAlbumCard = (weddingId: string, assertCurrent: () => void) =>
+  api.get(url('/weddings/{weddingId}/album/card', { weddingId }), { assertCurrent })
 
 export const getGuestAlbumImage = (guestToken: string, photoId: string, options: MediaActionOptions) =>
   api.getBlob(url('/join/{guestToken}/album/{photoId}/content', { guestToken, photoId }), { ...options, auth: false })
