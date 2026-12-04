@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
- * Источник: Тили-тили_API_openapi.yaml (версия 0.144.0).
- * Операций: 433. Путей: 347. */
+ * Источник: Тили-тили_API_openapi.yaml (версия 0.145.0).
+ * Операций: 434. Путей: 348. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -423,6 +423,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/weddings/{weddingId}/tables","url":"/weddings/:weddingId/tables","operationId":null,"summary":"Добавить стол","tag":"guests","servicePlanAccess":"wedding"},
   {"method":"DELETE","openapi":"/weddings/{weddingId}/tables/{tableId}","url":"/weddings/:weddingId/tables/:tableId","operationId":null,"summary":"Удалить стол","tag":"guests","servicePlanAccess":"wedding"},
   {"method":"PATCH","openapi":"/weddings/{weddingId}/tables/{tableId}","url":"/weddings/:weddingId/tables/:tableId","operationId":null,"summary":"Переименовать стол или изменить вместимость","tag":"guests","servicePlanAccess":"wedding"},
+  {"method":"POST","openapi":"/weddings/{weddingId}/tables/import-hall-plan","url":"/weddings/:weddingId/tables/import-hall-plan","operationId":null,"summary":"Перенести опубликованную схему зала в пустую рассадку","tag":"guests","servicePlanAccess":"wedding"},
   {"method":"GET","openapi":"/weddings/{weddingId}/task-delegations","url":"/weddings/:weddingId/task-delegations","operationId":null,"summary":"Поручения и задачи выбранной свадьбы","tag":"tasks"},
   {"method":"POST","openapi":"/weddings/{weddingId}/task-delegations","url":"/weddings/:weddingId/task-delegations","operationId":null,"summary":"Создать одноразовое приглашение к одной задаче","tag":"tasks","servicePlanAccess":"wedding"},
   {"method":"DELETE","openapi":"/weddings/{weddingId}/task-delegations/{delegationId}","url":"/weddings/:weddingId/task-delegations/:delegationId","operationId":null,"summary":"Отозвать доступ к поручению","tag":"tasks"},

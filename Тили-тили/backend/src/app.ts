@@ -26,6 +26,7 @@ import { dayRoutes } from './routes/day.js'
 import { dealRoutes } from './routes/deals.js'
 import { documentRoutes } from './routes/documents.js'
 import { guestRoutes } from './routes/guests.js'
+import { seatingHallImportRoutes } from './routes/seatingHallImport.js'
 import { guestThanksRoutes } from './routes/thanks.js'
 import { receivedGiftRoutes } from './routes/receivedGifts.js'
 import { guestTelegramRoutes } from './routes/guestTelegram.js'
@@ -439,6 +440,7 @@ export async function buildApp(
   await app.register(documentRoutes)
   await app.register(weddingLifecycleRoutes)
   await app.register(guestRoutes)
+  await app.register(seatingHallImportRoutes)
   await app.register(guestThanksRoutes)
   await app.register(receivedGiftRoutes)
   await app.register(guestTelegramRoutes)

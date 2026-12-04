@@ -5086,6 +5086,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/weddings/{weddingId}/tables/import-hall-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Перенести опубликованную схему зала в пустую рассадку
+         * @description Сервер сохраняет столы, вместимость и начальное расположение в одной транзакции. В течение суток повтор с тем же Idempotency-Key возвращает результат первой записи.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "Idempotency-Key": string;
+                };
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SeatingHallImport"];
+                };
+            };
+            responses: {
+                /** @description Перенос выполнен */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SeatingHallImportReceipt"];
+                    };
+                };
+                /** @description `idempotency_key_required` — отсутствует ключ. `idempotency_key_too_long` — ключ длиннее 200 символов. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+                /** @description Свадьба недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `seating_not_empty` — столы уже есть. `stale_hall_plan` — изменилась версия схемы. `hall_plan_unavailable` — площадка или опубликованная схема недоступна. `idempotency_key_reused` — ключ использован с другим запросом. `idempotency_in_progress` — повтор поступил до завершения. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/weddings/{weddingId}/tables/{tableId}": {
         parameters: {
             query?: never;
@@ -23167,9 +23243,9 @@ export interface components {
             name: string;
             preset: components["schemas"]["VenueHallPreset"];
             tables: components["schemas"]["VenueHallTable"][];
+            version: number;
         };
         VenueHallPlan: components["schemas"]["PublicVenueHallPlan"] & {
-            version: number;
             published: boolean;
         };
         VenueHallPlanWorkspace: {
@@ -24065,6 +24141,25 @@ export interface components {
             /** @default 8 */
             capacity: number;
             guestIds?: string[];
+            initialPlacement?: components["schemas"]["SeatingTablePlacement"];
+        };
+        SeatingHallImport: {
+            /** Format: uuid */
+            vendorId: string;
+            /** Format: uuid */
+            hallId: string;
+            version: number;
+        };
+        SeatingHallImportReceipt: {
+            tableCount: number;
+        };
+        SeatingTablePlacement: {
+            x: number;
+            y: number;
+            /** @enum {string} */
+            shape: "round" | "rect" | "long";
+            /** @enum {integer} */
+            rotation: 0 | 90;
         };
         TaskCreate: {
             title: string;
