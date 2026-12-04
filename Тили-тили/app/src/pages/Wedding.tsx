@@ -1018,9 +1018,9 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
           </div>
         </div>
         )}
-        {weddingId && ready(q) && <FamilyContributions key={weddingId} weddingId={weddingId} />}
+        {weddingId && ready(q) && <FamilyContributions key={weddingId} weddingId={weddingId} checkingAccess={q.refreshing || membership.refreshing} />}
         {import.meta.env.VITE_BUDGET_CURRENCY_ESTIMATE_ENABLED === 'true' && weddingId && ready(q) && !q.refreshing &&
-          <BudgetCurrencyEstimate key={weddingId} />}
+          <BudgetCurrencyEstimate />}
         {/* Подсказка строится из настоящих чисел, а не вписана в разметку.
             Здесь стояло «Площадка и кейтеринг на 86% лимита. Зафиксируйте меню
             до 1 марта» — текст с процентом и датой, не связанными ни с чем.
