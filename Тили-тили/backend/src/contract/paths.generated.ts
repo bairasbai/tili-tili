@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.143.0).
- * Операций: 428. Путей: 343. */
+ * Операций: 430. Путей: 344. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -391,6 +391,8 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/weddings/{weddingId}/planb/preview","url":"/weddings/:weddingId/planb/preview","operationId":null,"summary":"Предпросмотр Плана Б и получателей","tag":"timeline"},
   {"method":"GET","openapi":"/weddings/{weddingId}/planb/scenarios/{scenario}","url":"/weddings/:weddingId/planb/scenarios/:scenario","operationId":null,"summary":"Открыть настройки сценария Плана Б","tag":"timeline"},
   {"method":"PUT","openapi":"/weddings/{weddingId}/planb/scenarios/{scenario}","url":"/weddings/:weddingId/planb/scenarios/:scenario","operationId":null,"summary":"Сохранить сценарий Плана Б","tag":"timeline","servicePlanAccess":"wedding"},
+  {"method":"GET","openapi":"/weddings/{weddingId}/pre-party","url":"/weddings/:weddingId/pre-party","operationId":null,"summary":"Открыть свой личный план вечеринки","tag":"weddings"},
+  {"method":"PUT","openapi":"/weddings/{weddingId}/pre-party","url":"/weddings/:weddingId/pre-party","operationId":null,"summary":"Сохранить свой личный план вечеринки","tag":"weddings"},
   {"method":"GET","openapi":"/weddings/{weddingId}/purchases","url":"/weddings/:weddingId/purchases","operationId":null,"summary":"Покупки пары и справочники для редактирования","tag":"budget"},
   {"method":"PUT","openapi":"/weddings/{weddingId}/purchases/{purchaseId}","url":"/weddings/:weddingId/purchases/:purchaseId","operationId":null,"summary":"Создать или сохранить покупку","tag":"budget","servicePlanAccess":"wedding"},
   {"method":"GET","openapi":"/weddings/{weddingId}/purchases/{purchaseId}/history","url":"/weddings/:weddingId/purchases/:purchaseId/history","operationId":null,"summary":"История редакций покупки или аренды","tag":"budget"},

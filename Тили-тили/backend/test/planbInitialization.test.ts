@@ -255,6 +255,61 @@ describe.skipIf(!DB)('WP10/A13: actual PostgreSQL Plan B initialization and curr
     expect((await add(current.owner.token)).statusCode).toBe(404)
   })
 
+  it('isolates each account’s pre-party plan and rejects stale membership or revisions', async () => {
+    const current = await fixture('helper'), foreign = await fixture()
+    const partner = await actor()
+    await rawDb.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'couple')", [current.weddingId, partner.userId])
+    const url = `/weddings/${current.weddingId}/pre-party`
+    const read = (token: string, path = url) => app.inject({ url: path, headers: auth(token) })
+    const venue = 'Synthetic private room'
+    const data = { kind: 'bachelorette', date: '2028-02-29', venue, budgetAmount: 1000, participants: 3 }
+    const save = (token: string, revision: string, plan = data) => app.inject({ method: 'PUT', url, headers: auth(token), payload: { revision, plan } })
+    const initial = await read(current.owner.token), partnerInitial = await read(partner.token)
+    expect(initial.statusCode, initial.body).toBe(200)
+    expect(initial.headers['cache-control']).toBe('no-store')
+    const digest = expect.stringMatching(/^[0-9a-f]{64}$/)
+    expect(initial.json()).toEqual({ revision: digest, membershipRevision: digest, plan: null })
+    expect(partnerInitial.json()).toEqual({ revision: digest, membershipRevision: digest, plan: null })
+    expect((await read(current.requester.token)).statusCode).toBe(403)
+    expect((await save(current.requester.token, initial.json().revision)).statusCode).toBe(403)
+    expect((await read(foreign.owner.token)).statusCode).toBe(404)
+    expect((await read(current.owner.token, `/weddings/${foreign.weddingId}/pre-party`)).statusCode).toBe(404)
+    expect((await save(partner.token, initial.json().revision)).statusCode).toBe(409)
+    expect((await save(current.owner.token, initial.json().revision, { ...data, participants: 0 })).statusCode).toBe(422)
+    expect((await save(current.owner.token, initial.json().revision, { ...data, date: '2027-02-29' })).statusCode).toBe(422)
+    const simultaneous = await Promise.all([
+      save(current.owner.token, initial.json().revision), save(current.owner.token, initial.json().revision),
+    ])
+    expect(simultaneous.map(response => response.statusCode).sort(), simultaneous.map(response => response.body).join(' / ')).toEqual([200, 409])
+    const ownerSaved = simultaneous.find(response => response.statusCode === 200)!.json()
+    expect(ownerSaved).toEqual({ revision: digest, membershipRevision: initial.json().membershipRevision, plan: data })
+    expect((await read(partner.token)).json().plan).toBeNull()
+    const partnerData = { ...data, kind: 'bachelor', venue: 'Another synthetic room', budgetAmount: 0 }
+    const partnerSaved = await save(partner.token, partnerInitial.json().revision, partnerData)
+    expect(partnerSaved.statusCode, partnerSaved.body).toBe(200)
+    expect((await read(current.owner.token)).json().plan).toEqual(data)
+    expect((await read(partner.token)).json().plan).toEqual(partnerData)
+    for (const [token, plan] of [[current.owner.token, data], [partner.token, partnerData]] as const) {
+      const exported = await read(token, '/users/me/export')
+      expect(exported.statusCode, exported.body).toBe(200)
+      expect(exported.json().prePartyPlans).toEqual([{ weddingId: current.weddingId, plan }])
+    }
+
+    await rawDb.query('delete from wedding_members where wedding_id=$1 and user_id=$2', [current.weddingId, partner.userId])
+    expect((await read(partner.token)).statusCode).toBe(404)
+    expect((await rawDb.query('select 1 from wedding_pre_party_plans where wedding_id=$1 and user_id=$2', [current.weddingId, partner.userId])).rowCount).toBe(0)
+    await rawDb.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'couple')", [current.weddingId, partner.userId])
+    const readmitted = (await read(partner.token)).json()
+    expect(readmitted.plan).toBeNull()
+    expect(readmitted.membershipRevision).not.toBe(partnerInitial.json().membershipRevision)
+    expect((await save(partner.token, partnerSaved.json().revision, partnerData)).statusCode).toBe(409)
+    expect((await save(partner.token, partnerInitial.json().revision, partnerData)).statusCode).toBe(409)
+    expect((await save(partner.token, readmitted.revision, partnerData)).statusCode).toBe(200)
+    await rawDb.query('update users set deleted_at=now() where id=$1', [partner.userId])
+    expect((await read(partner.token)).statusCode).toBe(401)
+    expect((await read(current.owner.token)).json().plan).toEqual(data)
+  })
+
   it('only the previewed event can bypass quiet hours for current opted-in recipients', async () => {
     const today = (await rawDb.query<{ date: string }>("select (clock_timestamp() at time zone 'Europe/Moscow')::date::text as date")).rows[0]!.date
     const f = await fixture('coordinator', today), normal = await actor(), changedContext = await actor()
