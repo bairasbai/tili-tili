@@ -62,6 +62,7 @@ PostgreSQL. Перед созданием заказа API ЮKassa должен 
 | управляемые файлы | `MEDIA_S3_ENDPOINT`, `MEDIA_S3_REGION`, `MEDIA_S3_BUCKET`, `MEDIA_S3_ACCESS_KEY`, `MEDIA_S3_SECRET_KEY`, `MEDIA_DELIVERY_BASE_URL`, `MEDIA_SCAN_HOST`, `MEDIA_SCAN_PORT`, `MEDIA_S3_POST_MAX_SECONDS`. Приватный bucket, ClamD и проверка по [RUNBOOK §9](RUNBOOK.md#9-управляемые-файлы-включение-и-восстановление) | Новые загрузки портфолио, кадров альбома, PDF договора и файлов сдачи доступны после полной настройки и проверки прав для каждого сценария. При пустой конфигурации загрузки отключены, при частичной API откажется стартовать. Старые переменные `S3_*` используются отдельным адаптером |
 | чеки оплат | `RECEIPTS_STORAGE=db` (решение владельца, ревью 018 BB-01); квоты `RECEIPTS_MAX_PER_WEDDING`, `RECEIPTS_MAX_BYTES_PER_WEDDING` | загрузка подтверждения оплаты отвечает 501 `storage_not_configured`, экран говорит это словами; уже загруженные файлы читаются и удаляются |
 | push | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` ([генератор](Тили-тили/backend/scripts/gen-vapid.mjs)). Настройки приложения получают публичный ключ через `GET /notifications/channels` | подписка отвечает 501 `push_not_configured`, уведомления видны в приложении |
+| Telegram для гостей | `TELEGRAM_GUEST_ENABLED=true`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_LINK_SECRET` | приложение работает без Telegram, гостевое приглашение скрывает подключение |
 | Тиль | `TILLY_PROVIDER=openrouter` и `TILLY_API_KEY` либо провайдер `ollama` ([настройка](Тили-тили/backend/README.md#тиль-провайдеры-модели)) | Тиль работает в режиме без подключённой модели |
 | наблюдение | `SENTRY_DSN` | выгрузка ошибок в Sentry отключена |
 | пределы | `OTP_*`, `RATE_LIMIT_PER_SECOND`, `RATE_LIMIT_WINDOW_SECONDS` (окно, по умолчанию 10 с), `ALBUM_MAX_PER_GUEST`, `CONTRIBUTIONS_MAX_PER_GUEST`, `RESERVATIONS_MAX_PER_GUEST`, `COLD_OUTREACH_PER_DAY`, `WEDDING_ARCHIVE_DAYS` | значения по умолчанию из `.env.example` — менять только осознанно |
@@ -77,6 +78,14 @@ Redis включается вместе с составом и обязател�
 непустое имя и корректный email. Адрес отображается текстом. Редакция согласия
 и отметка о черновике сохраняются. Для локальной репетиции используйте
 синтетические реквизиты из T013.
+
+Для гостевого Telegram зарегистрируйте у бота HTTPS-адрес
+`/api/integrations/telegram/webhook` и задайте `secret_token`, одинаковый с
+`TELEGRAM_WEBHOOK_SECRET` в окружении API. `TELEGRAM_LINK_SECRET` используется
+для кодов подтверждения. Redis запускает доставку гостевых уведомлений.
+После миграции 144 проверьте подключение и отключение на тестовом приглашении,
+активацию Плана Б и изменение точки сбора на синтетических данных.
+Секреты остаются в серверном окружении.
 
 Для изображения в предпросмотре ссылок укажите `PUBLIC_WEB_ORIGIN` при
 сборке веб-образа. Нужен публичный HTTPS origin без пути. В карточке будут

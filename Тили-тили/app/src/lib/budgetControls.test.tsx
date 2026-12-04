@@ -8,7 +8,7 @@
  * повторялся по кругу со старой версией.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { Budget } from '@/pages/Wedding'
 import { setI18nLang } from './i18n'
@@ -25,8 +25,16 @@ let budgetReads = 0
 let staleOnce: string | null = null
 let family: Map<string, FamilyContribution[]>
 let familyReads: number
+let familyDenied: boolean
+let familySupportsSide: boolean
 let creationKeys: string[]
 const familyPath = '/weddings/w1/budget/family-contributions'
+const familyRecordForApi = (row: FamilyContribution) => {
+  if (familySupportsSide) return row
+  const legacy = { ...row }
+  delete legacy.side
+  return legacy
+}
 const json = (body: unknown, code = 200) => new Response(JSON.stringify(body), { status: code, headers: { 'content-type': 'application/json' } })
 beforeEach(() => {
   setI18nLang('ru'); localStorage.clear(); localStorage.setItem('tt_auth', JSON.stringify({ accessToken: 'a', refreshToken: 'r' }))
@@ -36,7 +44,7 @@ beforeEach(() => {
     { id: 'b3', title: 'Декор', planned: money(0), limitCustom: true, limitVersion: 2, fromSlots: 5_000_000, color: '#A8C0D9', live: null, items: [] },
   ] }
   writes = []; budgetReads = 0; staleOnce = null
-  family = new Map(); familyReads = 0; creationKeys = []
+  family = new Map(); familyReads = 0; familyDenied = false; familySupportsSide = true; creationKeys = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(/^\/api/, '')
     if (!init?.method || init.method === 'GET') {
@@ -45,15 +53,16 @@ beforeEach(() => {
       if (path === '/weddings/w1/tips') return json({ items: [] })
       if (path === familyPath) {
         familyReads++
-        const items = [...family.values()].map(history => history[0]!)
+        if (familyDenied) return json({ error: { code: 'forbidden', message: 'Доступ к вкладам закрыт' } }, 403)
+        const items = [...family.values()].map(history => familyRecordForApi(history[0]!))
         const active = items.filter(item => !item.archived)
-        return json({ items,
+        return json({ items, ...(familySupportsSide ? { supportsSide: true } : {}),
           received: money(active.reduce((sum, item) => sum + item.received.amount, 0)),
           outstanding: money(active.reduce((sum, item) => sum + Math.max(0, item.promised.amount - item.received.amount), 0)),
         })
       }
       if (path.startsWith(familyPath + '/') && path.endsWith('/history')) {
-        return json({ items: family.get(path.slice(familyPath.length + 1, -'/history'.length)) ?? [] })
+        return json({ items: (family.get(path.slice(familyPath.length + 1, -'/history'.length)) ?? []).map(familyRecordForApi) })
       }
       return json({ error: { code: 'not_found', message: 'нет' } }, 404)
     }
@@ -80,7 +89,12 @@ beforeEach(() => {
     if (init.method === 'PUT' && path.startsWith(familyPath + '/')) {
       const id = path.slice(familyPath.length + 1)
       const data = body as unknown as FamilyContributionWrite
-      const row: FamilyContribution = { ...data, id, version: data.version + 1, recordedAt: '2026-11-12T12:00:00Z' }
+      if (!familySupportsSide && Object.hasOwn(data, 'side')) {
+        return json({ error: { code: 'validation_failed', message: 'Проверьте поля', fields: { _: 'Неизвестное поле' } } }, 422)
+      }
+      const row: FamilyContribution = { ...data,
+        ...(familySupportsSide ? { side: Object.hasOwn(data, 'side') ? data.side : family.get(id)?.[0]?.side ?? null } : {}),
+        id, version: data.version + 1, recordedAt: '2026-11-12T12:00:00Z' }
       family.set(id, [row, ...(family.get(id) ?? [])])
       return json(row)
     }
@@ -234,13 +248,14 @@ describe('018-B: резерв и лимиты на экране бюджета (
     fireEvent.click(section)
     fireEvent.click(await screen.findByRole('button', { name: 'Добавить вклад' }))
     fireEvent.change(screen.getByLabelText('Название записи'), { target: { value: 'Родители' } })
+    fireEvent.change(screen.getByLabelText('Группа вклада'), { target: { value: 'bride_family' } })
     fireEvent.change(screen.getByLabelText('Обещанная сумма, ₽'), { target: { value: '1000,01' } })
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить вклад' }))
     const outstanding = () => screen.getByText('Ещё обещано').parentElement!.textContent!.replace(NBSP, ' ')
     const received = () => screen.getByText('Получено от семьи').parentElement!.textContent!.replace(NBSP, ' ')
     await waitFor(() => expect(outstanding()).toContain('1 000,01 ₽'))
     expect(received()).toContain('0 ₽')
-    expect(writes[0]?.body).toMatchObject({ version: 0, promised: money(100001), received: money(0) })
+    expect(writes[0]?.body).toMatchObject({ version: 0, side: 'bride_family', promised: money(100001), received: money(0) })
     fireEvent.click(screen.getByRole('button', { name: 'Исправить вклад' }))
     fireEvent.change(screen.getByLabelText('Полученная сумма, ₽'), { target: { value: '300,01' } })
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить вклад' }))
@@ -248,9 +263,129 @@ describe('018-B: резерв и лимиты на экране бюджета (
     expect(outstanding()).toContain('700 ₽')
     expect(writes[1]?.path).toBe(writes[0]?.path)
     expect(writes[1]?.body).toMatchObject({ version: 1, promised: money(100001), received: money(30001) })
+    expect(writes[1]?.body).not.toHaveProperty('side')
     fireEvent.click(await screen.findByText('История вклада'))
     await waitFor(() => expect(screen.getAllByText('Полученная сумма')).toHaveLength(3))
     expect(budget.spent).toEqual(money(5_000_000))
+  })
+
+  it('считает доли по копейкам и скрывает сводку и историю, если доступ отозван', async () => {
+    const record = (id: string, promised: number, side: FamilyContribution['side'], archived = false): FamilyContribution => ({
+      id, version: 2, label: 'Запись ' + id, side, promised: money(promised), received: money(0), archived,
+      recordedAt: '2026-11-12T12:00:00Z',
+    })
+    family.set('a', [record('a', 1, 'bride_family'), { ...record('a', 1, null), version: 1 }])
+    family.set('b', [record('b', 7, null)])
+    family.set('c', [record('c', 100, 'groom_family', true)])
+    open()
+    fireEvent.click(await screen.findByText('Вклад семьи'))
+    const groups = await screen.findByRole('region', { name: 'Сводка по группам вкладов' })
+    expect(within(groups).getByText('Обещано 0,01 ₽ · 13%')).toBeTruthy()
+    expect(within(groups).getByText('Обещано 0,07 ₽ · 88%')).toBeTruthy()
+    expect(within(groups).queryByText('Семья жениха')).toBeNull()
+    const row = screen.getByText('Запись a').parentElement!
+    fireEvent.click(within(row).getByText('История вклада'))
+    expect(await within(row).findByText('Без группы')).toBeTruthy()
+    familyDenied = true
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(screen.queryByText('Запись a')).toBeNull())
+    expect(screen.queryByRole('region', { name: 'Сводка по группам вкладов' })).toBeNull()
+    expect(screen.queryByText('История вклада')).toBeNull()
+  })
+
+  it('создаёт и исправляет обычный вклад на старом API без выбора группы', async () => {
+    familySupportsSide = false
+    open()
+    fireEvent.click(await screen.findByText('Вклад семьи'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Добавить вклад' }))
+    expect(screen.queryByLabelText('Группа вклада')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Название записи'), { target: { value: 'Вклад на старом API' } })
+    fireEvent.change(screen.getByLabelText('Обещанная сумма, ₽'), { target: { value: '500' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить вклад' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Исправить вклад' }))
+    fireEvent.change(screen.getByLabelText('Полученная сумма, ₽'), { target: { value: '100' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить вклад' }))
+    await screen.findByRole('button', { name: 'Исправить вклад' })
+    expect(writes.map(write => write.body)).toMatchObject([{ version: 0, promised: money(50000) }, { version: 1, received: money(10000) }])
+    for (const write of writes) expect(write.body).not.toHaveProperty('side')
+  })
+
+  it('перепроверяет поддержку группы после отката API и сохраняет черновик без повторной записи', async () => {
+    open()
+    fireEvent.click(await screen.findByText('Вклад семьи'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Добавить вклад' }))
+    fireEvent.change(screen.getByLabelText('Название записи'), { target: { value: 'Групповой черновик' } })
+    fireEvent.change(screen.getByLabelText('Группа вклада'), { target: { value: 'groom_family' } })
+    fireEvent.change(screen.getByLabelText('Обещанная сумма, ₽'), { target: { value: '500' } })
+    const readsBefore = familyReads
+    familySupportsSide = false
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить вклад' }))
+    await waitFor(() => expect(screen.queryByLabelText('Группа вклада')).toBeNull())
+    expect(familyReads).toBeGreaterThan(readsBefore)
+    expect(writes.map(write => write.body.side)).toEqual(['groom_family'])
+    expect(screen.getByLabelText<HTMLInputElement>('Название записи').value).toBe('Групповой черновик')
+    expect((screen.getByRole('button', { name: 'Сохранить вклад' }) as HTMLButtonElement).matches(':disabled')).toBe(true)
+  })
+
+  it('подтягивает сохранённые группы в открытую форму и историю после обновления API', async () => {
+    const record: FamilyContribution = { id: 'a', version: 2, label: 'Прежний семейный вклад', side: 'groom_family',
+      promised: money(50000), received: money(10000), archived: false, recordedAt: '2026-11-12T12:00:00Z' }
+    family.set('a', [record, { ...record, version: 1, label: 'Первая версия', side: 'bride_family' }])
+    familySupportsSide = false
+    open()
+    fireEvent.click(await screen.findByText('Вклад семьи'))
+    const history = (await screen.findByText('История вклада')).parentElement!
+    fireEvent.click(within(history).getByText('История вклада'))
+    await within(history).findByText(/Первая версия/)
+    expect(within(history).queryByText('Семья невесты')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Исправить вклад' }))
+    expect(screen.queryByLabelText('Группа вклада')).toBeNull()
+
+    familySupportsSide = true
+    fireEvent(window, new Event('focus'))
+    const group = await screen.findByLabelText<HTMLSelectElement>('Группа вклада')
+    expect(group.value).toBe('groom_family')
+    expect(await within(history).findByText('Семья невесты')).toBeTruthy()
+    fireEvent.change(group, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить вклад' }))
+    await waitFor(() => expect(writes[0]?.body).toMatchObject({ version: 2, side: null }))
+  })
+
+  it('показывает точную крупную сумму и не выводит долю при нулевом обещании', async () => {
+    const large = Number.MAX_SAFE_INTEGER
+    const base = { version: 1, label: 'Синтетическая запись', archived: false, recordedAt: '2026-11-12T12:00:00Z' }
+    family.set('a', [{ ...base, id: 'a', side: 'couple', promised: money(large), received: money(large) }])
+    family.set('b', [{ ...base, id: 'b', side: 'couple', promised: money(large), received: money(0) }])
+    open()
+    fireEvent.click(await screen.findByText('Вклад семьи'))
+    const groups = await screen.findByRole('region', { name: 'Сводка по группам вкладов' })
+    expect(groups.textContent!.replace(NBSP, ' ')).toContain('Обещано 180 143 985 094 819,82 ₽ · 100%')
+    family.set('a', [{ ...base, id: 'a', side: 'other', promised: money(0), received: money(25) }])
+    family.delete('b')
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Сводка по группам вкладов' }).textContent).toContain('Получено 0,25 ₽'))
+    expect(screen.getByRole('region', { name: 'Сводка по группам вкладов' }).textContent).not.toContain('%')
+  })
+
+  it('сохраняет состояние истории и фокус формы при успешной перепроверке', async () => {
+    const prior: FamilyContribution = { id: 'a', version: 1, label: 'Предыдущая запись', side: null,
+      promised: money(100), received: money(0), archived: false, recordedAt: '2026-11-12T12:00:00Z' }
+    family.set('a', [{ ...prior, version: 2, label: 'Новая запись' }, prior])
+    open()
+    fireEvent.click(await screen.findByText('Вклад семьи'))
+    fireEvent.click(await screen.findByText('История вклада'))
+    await screen.findByText(/Предыдущая запись/)
+    fireEvent.click(screen.getByRole('button', { name: 'Исправить вклад' }))
+    const input = screen.getByRole('textbox', { name: 'Название записи' })
+    input.focus()
+    fireEvent.change(input, { target: { value: 'Черновик' } })
+    const before = familyReads
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(familyReads).toBeGreaterThan(before))
+    await waitFor(() => expect(document.activeElement).toBe(input))
+    expect((input as HTMLInputElement).value).toBe('Черновик')
+    expect(screen.getByText('История вклада').closest('details')?.open).toBe(true)
+    expect(screen.getByText(/Предыдущая запись/)).toBeTruthy()
   })
 })
 

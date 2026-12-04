@@ -1200,6 +1200,7 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
       guestName: primary.name,
       status: primary.rsvp,
       ...(thanks.length ? { thanks } : {}),
+      ...(app.appConfig.telegramGuest ? { telegramGuestNotices: true } : {}),
       ...(await familyHasLodging(client, guest) ? { hasLodging: true } : {}),
       /* Transitional single-person fields stay until the frontend moves to
        * members[]. plusOne is derived from real people, never from the old

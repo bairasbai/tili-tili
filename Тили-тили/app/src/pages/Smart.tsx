@@ -192,6 +192,7 @@ function PlanBActivationAction({ weddingId, scenario, disabled, active, onAccept
         <section aria-label={t('Предпросмотр Плана Б')} className="space-y-2 rounded-2xl border border-[var(--line)] p-3 text-[12px]">
           <p className="font-semibold">{t(alreadyActive ? 'Эта версия уже включена' : 'Сценарий к включению')} · {t(PLAN_B_SCENARIOS.get(preview.scenario) ?? 'План Б')}</p>
           {current && !alreadyActive && <p>{t('Текущий сценарий')} · {t(PLAN_B_SCENARIOS.get(current) ?? current)}</p>}
+          {!alreadyActive && preview.telegramGuestNotices && <p>{t('После активации уведомления для гостей с подпиской попадут в очередь Telegram.')}</p>}
           <PlanBPreviewDetails preview={preview} selection={draft.selectedIds} urgent={draft.urgent} disabled={!!disabled || busy || draft.attempted}
             updateSelection={selectedIds => {
               if (!inFlight.current) setDraft(current => current && !current.attempted
@@ -215,7 +216,9 @@ function PlanBActivationAction({ weddingId, scenario, disabled, active, onAccept
       <div className="flex flex-wrap gap-2">
         {!alreadyActive && <button ref={actionButton} type="button" disabled={disabled || accepted} aria-disabled={busy || undefined} onClick={() => void submit()} className={actionClass}>
           {busy ? t(preview ? 'Включаем…' : 'Загружаем…')
-            : t(preview ? draft?.selectedIds?.length === 0 ? 'Включить без уведомлений' : 'Подтвердить'
+            : t(preview ? draft?.selectedIds?.length === 0
+              ? preview.telegramGuestNotices ? 'Включить без уведомлений команде' : 'Включить без уведомлений'
+              : 'Подтвердить'
               : active ? 'Проверить версию сценария' : 'Предпросмотр Плана Б')}
         </button>}
         {preview && <button type="button" disabled={busy} className={actionClass}
@@ -741,9 +744,12 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
     setPlanBAccessError(message)
     if (message) reloadPlanB()
   }
-  const planBAccepted = ({ guestsAffected, alreadyActive }: DayXBroadcast) => {
+  const planBAccepted = ({ guestsAffected, alreadyActive, telegramQueued }: DayXBroadcast) => {
+    const guestsMessage = telegramQueued
+      ? `${t('В очереди Telegram, приглашений:')} ${telegramQueued}. ${t('Остальным гостям сообщите сами.')}`
+      : t('сообщите им сами, приложение гостям не пишет')
     setOutcome(alreadyActive ? t('Эта версия уже включена. Новая рассылка не создана.') : typeof guestsAffected === 'number'
-      ? `${t('План Б включён')} · ${t('касается гостей:')} ${guestsAffected} — ${t('сообщите им сами, приложение гостям не пишет')}` : null)
+      ? `${t('План Б включён')} · ${t('касается гостей:')} ${guestsAffected} — ${guestsMessage}` : null)
     reloadTimeline(); reloadPlanB()
   }
   /*

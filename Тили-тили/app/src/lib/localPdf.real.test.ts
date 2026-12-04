@@ -5,6 +5,7 @@ import { expect, it } from 'vitest'
 import { createTextPdf } from './localPdf'
 import { createPlaceCardsPdf } from './placeCardsPdf'
 import { createAlbumCardPdf } from './albumCardPdf'
+import { stationeryThemes } from './stationeryThemes'
 import { banquetPdfSections, buildBanquetSummary } from './banquetSummary'
 import { seatingPdfBody } from './seatingPdf'
 import { setI18nLang, t } from './i18n'
@@ -57,6 +58,40 @@ it.each(['ru', 'en'] as const)('generates the actual printable album QR card in 
     qrValue: `https://wedding-preview.example/invite/album#album=${'a'.repeat(43)}`,
   }, font)
   expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe('%PDF')
+}, 30_000)
+
+it('generates both PDF formats with each stationery palette', async () => {
+  setI18nLang('ru')
+  const font = new Uint8Array(readFileSync(resolve('public/fonts/pdf/ProjectSans.ttf')))
+  const cards = [{ title: 'Әлиә Ғәлиева', subtitle: 'Стол «Семья»' }, { title: 'Стол «Семья»' }]
+  const album = {
+    title: t('Свадебный фотоальбом'),
+    instructions: t('Откройте личное приглашение в этом браузере и отсканируйте код ещё раз.'),
+    qrValue: `https://wedding-preview.example/invite/album#album=${'a'.repeat(43)}`,
+  }
+  const plainCards = await createPlaceCardsPdf(cards, font)
+  const plainAlbum = await createAlbumCardPdf(album, font)
+  const evidence = process.env.LOCAL_PDF_EVIDENCE_DIR
+
+  for (const { id } of stationeryThemes.slice(1)) {
+    const placeCards = await createPlaceCardsPdf(cards, font, id)
+    const albumCard = await createAlbumCardPdf({ ...album, theme: id }, font)
+    expect(new TextDecoder().decode(placeCards.slice(0, 4))).toBe('%PDF')
+    expect(new TextDecoder().decode(albumCard.slice(0, 4))).toBe('%PDF')
+    expect(placeCards.length).toBeGreaterThan(plainCards.length)
+    expect(albumCard.length).toBeGreaterThan(plainAlbum.length)
+    if (evidence) {
+      mkdirSync(evidence, { recursive: true })
+      writeFileSync(resolve(evidence, `place-cards-${id}.pdf`), placeCards)
+      writeFileSync(resolve(evidence, `album-card-${id}.pdf`), albumCard)
+    }
+  }
+  if (evidence) {
+    const shortQr = await createAlbumCardPdf({
+      ...album, theme: 'editorial', qrValue: `http://a/invite/album#album=${'a'.repeat(43)}`,
+    }, font)
+    writeFileSync(resolve(evidence, 'album-card-short.pdf'), shortQr)
+  }
 }, 30_000)
 
 it.each(['ru', 'en'] as const)('generates an actual multi-page A3 seating PDF in %s', async language => {
