@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Тили-тили API
-  version: 0.143.0
+  version: 0.144.0
   description: >
     Контракт бэкенда для PWA «Тили-тили» (tili-tili.ru) — свадебный планировщик.
 
@@ -1896,6 +1896,36 @@ paths:
                 $ref: '#/components/schemas/VendorDetail'
         '404':
           $ref: '#/components/responses/NotFound'
+  /catalog/vendors/{vendorId}/hall-plans:
+    get:
+      tags: [catalog]
+      summary: Опубликованные схемы залов в анкете площадки
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: vendorId
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Схемы опубликованной доступной площадки
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PublicVenueHallPlan'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Площадка недоступна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /catalog/vendors/{vendorId}/link-preview:
     get:
       tags: [catalog]
@@ -5193,6 +5223,70 @@ paths:
                 $ref: '#/components/schemas/VendorDetail'
         '404':
           description: категория или город не найдены в справочнике
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Validation'
+  /vendor/profile/hall-plans:
+    get:
+      tags: [vendor]
+      summary: Схемы залов моей площадки, включая черновики
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Схемы владельца площадки
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VenueHallPlanWorkspace'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Площадка недоступна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /vendor/profile/hall-plans/{hallId}:
+    put:
+      tags: [vendor]
+      summary: Сохранить, опубликовать или снять свою схему зала
+      description: Версия 0 создаёт новую схему с идентификатором из запроса. При правке отправляется версия последнего сохранения.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: hallId
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VenueHallPlanWrite'
+      responses:
+        '200':
+          description: Сохранённая схема с новой версией
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VenueHallPlan'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Площадка недоступна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: '`hall_profile_unpublished` — анкета площадки ещё не опубликована. `stale_hall_plan` — версия схемы изменилась. `hall_plan_limit` — достигнут лимит схем. `vendor_profile_scope_changed` — состояние анкеты изменилось.'
           content:
             application/json:
               schema:
@@ -9855,8 +9949,13 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
-                required: [guestThanks, prePartyPlans, supportCases, complaintAppeals, reviews, contractActions]
+                required: [guestThanks, prePartyPlans, venueHallPlans, supportCases, complaintAppeals, reviews, contractActions]
                 properties:
+                  venueHallPlans:
+                    type: array
+                    description: Схемы залов своей анкеты, включая черновики.
+                    items:
+                      $ref: '#/components/schemas/VenueHallPlan'
                   prePartyPlans:
                     type: array
                     description: Собственные личные планы при действующей роли пары.
@@ -19009,6 +19108,100 @@ components:
         nextCursor:
           type: string
           nullable: true
+    VenueHallPreset:
+      type: string
+      enum: [round, u_shape, l_shape, lines, tent]
+    VenueHallTable:
+      type: object
+      required: [x, y, seats, shape, head, rotation]
+      properties:
+        x:
+          type: integer
+          minimum: 80
+          maximum: 640
+        y:
+          type: integer
+          minimum: 100
+          maximum: 360
+        seats:
+          type: integer
+          minimum: 1
+          maximum: 100
+        shape:
+          type: string
+          enum: [round, long]
+        head:
+          type: boolean
+        rotation:
+          type: integer
+          enum: [0, 90]
+    PublicVenueHallPlan:
+      type: object
+      required: [id, name, preset, tables]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        preset:
+          $ref: '#/components/schemas/VenueHallPreset'
+        tables:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/VenueHallTable'
+    VenueHallPlan:
+      allOf:
+        - $ref: '#/components/schemas/PublicVenueHallPlan'
+        - type: object
+          required: [version, published]
+          properties:
+            version:
+              type: integer
+              minimum: 1
+            published:
+              type: boolean
+    VenueHallPlanWorkspace:
+      type: object
+      required: [plans, presets]
+      properties:
+        plans:
+          type: array
+          items:
+            $ref: '#/components/schemas/VenueHallPlan'
+        presets:
+          type: array
+          items:
+            type: object
+            required: [id, tables]
+            properties:
+              id:
+                $ref: '#/components/schemas/VenueHallPreset'
+              tables:
+                type: array
+                items:
+                  $ref: '#/components/schemas/VenueHallTable'
+    VenueHallPlanWrite:
+      type: object
+      additionalProperties: false
+      required: [name, preset, version, published]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        preset:
+          $ref: '#/components/schemas/VenueHallPreset'
+        version:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+        published:
+          type: boolean
     VendorProfileVideo:
       type: object
       required: [id, url, durationS]
