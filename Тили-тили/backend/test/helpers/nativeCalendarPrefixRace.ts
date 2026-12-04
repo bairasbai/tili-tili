@@ -126,13 +126,14 @@ interface HttpObservation {
 export async function runNativeCalendarHttpPrefixRace<T>(db: Db,
   scope: { weddingId: string; dealId?: string; caseName: string },
   lockBeforeWorker: (c: Queryable) => Promise<unknown>, invalidate: ((c: Queryable) => Promise<unknown>) | null,
-  commands: readonly { label: string; start: () => PromiseLike<T> }[],
+  commands: readonly { label: string; prepare?: () => Promise<void>; start: () => PromiseLike<T> }[],
   observe: (c: Queryable, holder: Identity, workers: readonly Identity[]) => Promise<NativeCalendarWaitRow[]>,
 ): Promise<{ replies: T[]; witnesses: HttpObservation[]; mutationCommitted: boolean }> {
   assert(commands.length === 1 || commands.length === 2)
   const original = db.tx, invoke: Db['tx'] = original.bind(db)
   const heldReady = deferred<Identity>(), decision = deferred<boolean>()
   const tasks: Promise<Outcome<T>>[] = [], ended: (Outcome<T> | undefined)[] = [], workers: Identity[] = [], witnesses: HttpObservation[] = []
+  const preparations: Promise<Outcome<void>>[] = []
   let holderEnded: Outcome<unknown> | undefined
   let decided = false, installed = false, mutationCompleted = false
   let armed: ReturnType<typeof deferred<Identity>> | undefined, captures = 0
@@ -162,6 +163,14 @@ export async function runNativeCalendarHttpPrefixRace<T>(db: Db,
       assert.equal(o.database, h.database); assert.equal(o.principal, h.principal)
       db.tx = delegate; installed = true
       for (const command of commands) {
+        if (command.prepare) {
+          assert(witnesses.length > 0, 'A preparation command requires a witnessed prefix wait')
+          db.tx = original
+          const preparation = reflect(Promise.resolve().then(command.prepare).finally(() => { db.tx = delegate }))
+          preparations.push(preparation)
+          const outcome = await ready(preparation, [holder, ...tasks], deadline)
+          if (outcome.status === 'rejected') throw outcome.reason
+        }
         const signal = deferred<Identity>(); armed = signal
         const index = tasks.length
         const task = reflect(Promise.resolve(command.start())).then(outcome => { ended[index] = outcome; return outcome }); tasks.push(task)
@@ -219,7 +228,7 @@ export async function runNativeCalendarHttpPrefixRace<T>(db: Db,
     result = observed.value
   } catch (error) { failure = { error } } finally {
     release(false)
-    const outcomes = await Promise.all([holder, ...(observer ? [observer] : []), ...tasks])
+    const outcomes = await Promise.all([holder, ...(observer ? [observer] : []), ...preparations, ...tasks])
     const secondary = outcomes.flatMap(x => x.status === 'rejected' && x.reason !== failure?.error ? [x.reason] : [])
     if (installed) {
       if (db.tx !== delegate) secondary.push(new Error('Owned HTTP Db.tx observation changed unexpectedly'))

@@ -8,7 +8,7 @@ import { SmsDeliveryError, type SmsSender } from '../auth/sms.js'
 import { createRefreshToken, hashRefreshToken, safeEqual } from '../auth/tokens.js'
 import { AppError, TooManyRequests, conflict, unauthorized } from '../errors.js'
 import { UUID_ID, uuidv7 } from '../ids.js'
-import type { Queryable } from '../plugins/db.js'
+import { isUniqueViolation, type Queryable } from '../plugins/db.js'
 
 const SETUP_LIFETIME_SECONDS = 15 * 60
 const VERIFY_WINDOW_MS = 15 * 60_000
@@ -41,20 +41,12 @@ async function applyBinding(
   attempt: SetupAttempt,
   binding: { email: string; verifiedAt: Date; keyHash: string } | null,
 ): Promise<void> {
-  try {
-    await client.query(
-      `update account_recovery_settings set revision = revision + 1, verified_email = $2,
-              verified_at = $3, recovery_key_hash = $4, binding_xid = pg_current_xact_id()
-        where user_id = $1`,
-      [attempt.user_id, binding?.email ?? null, binding?.verifiedAt ?? null, binding?.keyHash ?? null],
-    )
-  } catch (error) {
-    const postgres = error as { code?: string; constraint?: string }
-    if (postgres.code === '23505' && postgres.constraint === 'account_recovery_settings_verified_email_key') {
-      throw conflict('recovery_email_in_use', 'Укажите другой адрес резервной почты')
-    }
-    throw error
-  }
+  await client.query(
+    `update account_recovery_settings set revision = revision + 1, verified_email = $2,
+            verified_at = $3, recovery_key_hash = $4, binding_xid = pg_current_xact_id()
+      where user_id = $1`,
+    [attempt.user_id, binding?.email ?? null, binding?.verifiedAt ?? null, binding?.keyHash ?? null],
+  )
   await client.query('delete from account_recovery_challenges where user_id = $1', [attempt.user_id])
   if (attempt.previous_email) {
     await client.query(
@@ -323,9 +315,17 @@ export async function recoverySetupRoutes(app: FastifyInstance, options: {
       const { attempt } = await openAttempt(client, request)
       if (attempt.email === null || !attempt.email_verified_at ||
         issueId !== attempt.key_issue_id || !attempt.draft_key_hash) throw invalidAttempt()
-      await applyBinding(client, attempt, {
-        email: attempt.email, verifiedAt: attempt.email_verified_at, keyHash: attempt.draft_key_hash,
-      })
+      try {
+        await applyBinding(client, attempt, {
+          email: attempt.email, verifiedAt: attempt.email_verified_at, keyHash: attempt.draft_key_hash,
+        })
+      } catch (error) {
+        if (isUniqueViolation(error) &&
+            (error as { constraint?: string }).constraint === 'account_recovery_settings_verified_email_key') {
+          throw conflict('recovery_email_in_use', 'Укажите другой адрес резервной почты')
+        }
+        throw error
+      }
     })
     return reply.code(204).send()
   }))

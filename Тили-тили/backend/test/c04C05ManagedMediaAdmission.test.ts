@@ -228,7 +228,11 @@ describe('independently pinned managed-media admissions', () => {
     expect(verifySource(source)).toEqual(currentNames)
     expect(() => assertJournal(planBNames, planBNames)).not.toThrow()
     expect(() => verifyMigrationDirectory(directory, reviewedMigrationPins(98))).toThrow()
-    expect(reviewedMigrationPins(141)).toEqual(currentScope.slice(0, 141)); expect(reviewedMigrationPins(142)).toEqual(currentScope.slice(0, 142)); expect(reviewedMigrationPins(143)).toEqual(currentScope.slice(0, 143)); expect(reviewedMigrationPins(144)).toEqual(currentScope.slice(0, 144)); expect(() => reviewedMigrationPins(146)).toThrow(); expect(() => reviewedMigrationPins(84)).toThrow()
+    for (const count of [141, 142, 143, 144, 145, 146]) {
+      expect(reviewedMigrationPins(count)).toEqual(currentScope.slice(0, count))
+    }
+    expect(() => reviewedMigrationPins(147)).toThrow()
+    expect(() => reviewedMigrationPins(84)).toThrow()
   })
   it.each([98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140] as const)(
     'refuses to admit current physical SQL as schema %i', count => {
