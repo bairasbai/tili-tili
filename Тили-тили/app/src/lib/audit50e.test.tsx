@@ -82,14 +82,14 @@ const ROUTES: Routes = {
 const text = () => document.body.textContent ?? ''
 
 /** Язык — в хранилище: `StoreProvider` при монтировании читает `tt_lang` и перебивает модульный. */
-async function openEn(route: string, settled: string) {
+async function openEn(route: string, settled: string, routes = ROUTES) {
   localStorage.setItem('tt_onboarded', '1')
   localStorage.setItem('tt_auth', JSON.stringify({ accessToken: 'a', refreshToken: 'r' }))
   localStorage.setItem('tt_wedding_id', JSON.stringify('w1'))
   localStorage.setItem('tt_wedding_date', JSON.stringify('2027-06-14'))
   localStorage.setItem('tt_lang', 'en')
   setI18nLang('en')
-  serve(ROUTES)
+  serve(routes)
   const r = render(<MemoryRouter initialEntries={[route]}><App /></MemoryRouter>)
   await waitFor(() => expect(r.container.querySelector('[data-testid="route-loading"]')).toBeNull(), { timeout: 4000 })
   await waitFor(() => expect(text()).toContain(settled), { timeout: 4000 })
@@ -157,8 +157,44 @@ describe('R-257: английский интерфейс без русских �
       ['A vendor didn’t show up or cancelled at the last minute', 'Rain or bad weather at the outdoor ceremony', 'Rings or passports forgotten'])
 
     fireEvent.click(screen.getByRole('button', { name: /A vendor didn’t show up/ }))
-    await waitFor(() => expect(text()).toContain('"Hot swap": the catalogue shows only those free on your date.'), { timeout: 4000 })
+    await waitFor(() => expect(text()).toContain('The catalogue excludes vendors marked busy that day.'), { timeout: 4000 })
     expect(text()).not.toContain('Горячая замена')
+  })
+
+  it('План Б отправляет выбранные дату и город в каталог даже после смены сортировки', async () => {
+    const vendor = { ...VENDOR, id: 'v2', name: 'Studio Iris', city: 'Казань' }
+    await openEn('/wedding/planb', 'Plan B', {
+      ...ROUTES,
+      '/weddings/w1/slots': [{ id: 's-photo', categoryId: 'photo', label: 'Photographer', deal: null, tileState: 'empty' }],
+      '/weddings/w1/slots/s-photo/shortlist': [],
+      '/catalog/vendors': { items: [vendor], nextCursor: null },
+      '/catalog/vendors/v2': vendor,
+      '/catalog/vendors/v2/availability': { busyDates: [], holdDates: [] },
+      '/vendors/v2/booking-policy': { mode: 'legacy_day', revision: '1' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /A vendor didn’t show up/ }))
+    await screen.findByRole('option', { name: 'Photographer' })
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Category' }), { target: { value: 'photo' } })
+    fireEvent.click(screen.getByRole('button', { name: /^City ·/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Казань' }))
+    fireEvent.change(screen.getByLabelText('Replacement date'), { target: { value: '2027-07-16' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Find a replacement' }))
+    const queries = () => vi.mocked(fetch).mock.calls
+      .map(([url]) => new URL(String(url), 'http://fixture.invalid'))
+      .filter(url => url.pathname === '/api/catalog/vendors')
+      .map(url => Object.fromEntries(url.searchParams))
+    await waitFor(() => expect(queries()).toContainEqual(expect.objectContaining({
+      categoryId: 'photo', city: 'Казань', date: '2027-07-16',
+    })))
+    expect(await screen.findByText(/Confirm the time with the vendor before booking/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /under 100k/ }))
+    await waitFor(() => expect(queries()).toContainEqual(expect.objectContaining({
+      city: 'Казань', date: '2027-07-16', sort: 'price_asc',
+    })))
+    fireEvent.click(await screen.findByText('Studio Iris'))
+    expect(await screen.findByRole('button', { name: /Add to wedding.*14 June/ })).toBeTruthy()
+    expect(await screen.findByText('Confirm the time with the vendor before booking.')).toBeTruthy()
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/v2/availability?month=2027-07'))).toBe(true)
   })
 
   it('Мастер договора (contractTemplates): шаблоны, «Договор готов», заголовок PDF и DOCX переведены', async () => {
