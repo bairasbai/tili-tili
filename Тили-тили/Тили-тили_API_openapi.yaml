@@ -1724,6 +1724,45 @@ paths:
                 $ref: '#/components/schemas/VendorDetail'
         '404':
           $ref: '#/components/responses/NotFound'
+  /catalog/vendors/{vendorId}/link-preview:
+    get:
+      tags: [catalog]
+      summary: HTML для предпросмотра ссылки на опубликованную анкету
+      description: Доступен при явном включении функции. Содержит только название и город опубликованной анкеты.
+      security: []
+      parameters:
+        - name: vendorId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Обложка для предпросмотра
+          content:
+            text/html:
+              schema: {type: string}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /catalog/vendors/{vendorId}/link-preview/image:
+    get:
+      tags: [catalog]
+      summary: PNG опубликованной анкеты для предпросмотра ссылки
+      security: []
+      parameters:
+        - name: vendorId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Карточка 1200 × 630 пикселей
+          content:
+            image/png:
+              schema: {type: string, format: binary}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /catalog/vendors/{vendorId}/availability:
     get:
       tags:
@@ -9111,7 +9150,9 @@ paths:
       summary: Посмотреть статус своего заказа тарифа
       description: >
         Серверная сверка может вернуть service_order_unknown, service_payment_mismatch
-        или service_payment_state_conflict.
+        или service_payment_state_conflict. Тестовый адаптер ЮKassa сообщает о
+        неподтверждённых данных кодом yookassa_sandbox_invalid, а о недоступности
+        шлюза кодом yookassa_sandbox_unavailable.
       security:
         - bearerAuth: []
       parameters:
@@ -9132,6 +9173,11 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '502':
+          description: Тестовый платёжный шлюз не подтвердил состояние заказа
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /users/me:
     get:
       tags:

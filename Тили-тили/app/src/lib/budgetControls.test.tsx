@@ -95,11 +95,29 @@ beforeEach(() => {
     return json({ categoryId: 'b2', amount: body.amount, custom: true, version: 1 })
   }))
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 const open = () => render(<MemoryRouter><Budget /></MemoryRouter>)
 const NBSP = new RegExp('[' + String.fromCharCode(160, 8239) + ']', 'g')
 
 describe('018-B: резерв и лимиты на экране бюджета (ревью 018)', () => {
+  it('скрывает расчёт валюты по умолчанию', async () => {
+    vi.stubEnv('VITE_BUDGET_CURRENCY_ESTIMATE_ENABLED', '')
+    open()
+    await screen.findByLabelText('Резерв, %')
+    expect(screen.queryByText('Справочный расчёт валюты')).toBeNull()
+  })
+
+  it('показывает справочную сумму при включении без изменения бюджета', async () => {
+    vi.stubEnv('VITE_BUDGET_CURRENCY_ESTIMATE_ENABLED', 'true')
+    open()
+    fireEvent.click(await screen.findByText('Справочный расчёт валюты'))
+    fireEvent.change(screen.getByLabelText('Сумма в валюте'), { target: { value: '2,50' } })
+    fireEvent.change(screen.getByLabelText('Курс, ₽ за единицу'), { target: { value: '90' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Посчитать в рублях' }))
+    expect(screen.getByText(/Ориентир в рублях/).textContent).toContain('225')
+    expect(writes).toEqual([])
+  })
+
   it('BF-10: резерв «12,5» уходит 1250 б. п. с версией настроек; «0x10» — отказ без запроса', async () => {
     open()
     const input = await screen.findByLabelText('Резерв, %')

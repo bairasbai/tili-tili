@@ -2498,6 +2498,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/catalog/vendors/{vendorId}/link-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * HTML для предпросмотра ссылки на опубликованную анкету
+         * @description Доступен при явном включении функции. Содержит только название и город опубликованной анкеты.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    vendorId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Обложка для предпросмотра */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/html": string;
+                    };
+                };
+                404: components["responses"]["NotFound"];
+                422: components["responses"]["Validation"];
+                429: components["responses"]["TooManyRequests"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/vendors/{vendorId}/link-preview/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** PNG опубликованной анкеты для предпросмотра ссылки */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    vendorId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Карточка 1200 × 630 пикселей */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "image/png": string;
+                    };
+                };
+                404: components["responses"]["NotFound"];
+                422: components["responses"]["Validation"];
+                429: components["responses"]["TooManyRequests"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/catalog/vendors/{vendorId}/availability": {
         parameters: {
             query?: never;
@@ -11964,7 +12049,7 @@ export interface paths {
         };
         /**
          * Посмотреть статус своего заказа тарифа
-         * @description Серверная сверка может вернуть service_order_unknown, service_payment_mismatch или service_payment_state_conflict.
+         * @description Серверная сверка может вернуть service_order_unknown, service_payment_mismatch или service_payment_state_conflict. Тестовый адаптер ЮKassa сообщает о неподтверждённых данных кодом yookassa_sandbox_invalid, а о недоступности шлюза кодом yookassa_sandbox_unavailable.
          */
         get: {
             parameters: {
@@ -11989,6 +12074,15 @@ export interface paths {
                 401: components["responses"]["Unauthorized"];
                 403: components["responses"]["Forbidden"];
                 404: components["responses"]["NotFound"];
+                /** @description Тестовый платёжный шлюз не подтвердил состояние заказа */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         put?: never;
