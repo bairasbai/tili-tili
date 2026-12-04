@@ -1,6 +1,6 @@
 import { expect } from 'vitest'
 
-export const CURRENT_PUBLIC_TABLE_COUNT = 165
+export const CURRENT_PUBLIC_TABLE_COUNT = 169
 
 const CURRENT_PUBLIC_TABLE_WITNESSES = [
   'invitation_designs',
@@ -37,6 +37,10 @@ const CURRENT_PUBLIC_TABLE_WITNESSES = [
   'telegram_guest_subscriptions',
   'telegram_guest_notifications',
   'telegram_guest_hook_receipts',
+  'account_recovery_settings',
+  'account_recovery_challenges',
+  'account_recovery_limits',
+  'account_recovery_mail',
 ]
 
 export function expectCurrentPublicTableFrame(names: string[]) {
