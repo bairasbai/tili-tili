@@ -1,15 +1,23 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SeatingPdfButton } from '@/components/SeatingPdfButton'
+import { AlbumTableCardButton } from '@/components/AlbumTableCardButton'
+import type { AlbumCardPdf } from './albumCardPdf'
 import { seatingPdfBody, seatingPlaceCards } from './seatingPdf'
 import type { SeatingRead } from './useSeating'
 import type { PlaceCard } from './placeCardsPdf'
+import type { StationeryThemeId } from './stationeryThemes'
 import { setI18nLang } from './i18n'
 
 const state = vi.hoisted(() => ({ generation: 1, token: 'A', calls: [] as Array<{ isCurrent: () => boolean; body: string }>, downloads: 0,
-  cardCalls: [] as Array<{ isCurrent: () => boolean; cards: readonly PlaceCard[] }>, finish: null as (() => void) | null, fail: false }))
+  cardCalls: [] as Array<{ isCurrent: () => boolean; cards: readonly PlaceCard[]; theme?: StationeryThemeId }>,
+  albumCalls: [] as AlbumCardPdf[], albumMarker: 'a'.repeat(43), finish: null as (() => void) | null, fail: false }))
 vi.mock('./api/client', () => ({ accessTokenForWs: () => state.token }))
 vi.mock('./api/weddingData', () => ({ getGuests: async () => [] }))
+vi.mock('./api/album', () => ({ getAlbumCard: async () => ({ card: state.albumMarker }) }))
+vi.mock('./api/useApi', () => ({
+  useApi: () => ({ loading: false, refreshing: false, forbidden: false, error: null, data: { card: 'a'.repeat(43) } }),
+}))
 vi.mock('./useLegacyActionScope', () => ({
   useLegacySessionKey: () => state.token,
   useLegacyActionScope: () => () => { const token = state.token, generation = state.generation
@@ -24,11 +32,14 @@ vi.mock('./localPdf', () => ({ downloadTextPdf: async (options: { isCurrent: () 
   await new Promise<void>(resolve => { state.finish = resolve })
   if (options.isCurrent()) { state.downloads++; return true }
   return false
-}, downloadPlaceCardsPdf: async (options: { isCurrent: () => boolean; cards: readonly PlaceCard[] }) => {
+}, downloadPlaceCardsPdf: async (options: { isCurrent: () => boolean; cards: readonly PlaceCard[]; theme?: StationeryThemeId }) => {
   state.cardCalls.push(options)
   await new Promise<void>(resolve => { state.finish = resolve })
   if (!options.isCurrent()) return false
   state.downloads++
+  return true
+}, downloadAlbumCardPdf: async (options: AlbumCardPdf) => {
+  state.albumCalls.push(options)
   return true
 } }))
 
@@ -38,7 +49,10 @@ const data = () => ({ generation: 1, guests: [
   { id: 'g3', name: 'Отказался', status: 'no', tableId: 't1' },
 ], tables: [{ id: 't1', name: 'Семья', capacity: 8 }] } as unknown as SeatingRead)
 
-beforeEach(() => { state.generation = 1; state.token = 'A'; state.calls = []; state.cardCalls = []; state.downloads = 0; state.finish = null; state.fail = false; setI18nLang('ru') })
+beforeEach(() => {
+  state.generation = 1; state.token = 'A'; state.calls = []; state.cardCalls = []; state.albumCalls = []; state.albumMarker = 'a'.repeat(43)
+  state.downloads = 0; state.finish = null; state.fail = false; setI18nLang('ru')
+})
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('local seating PDF', () => {
@@ -131,9 +145,50 @@ describe('place cards PDF', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Карточки гостей и столов · PDF' }))
     await waitFor(() => expect(state.cardCalls).toHaveLength(1))
     expect(state.cardCalls[0].cards).toEqual(seatingPlaceCards(data()))
+    expect(state.cardCalls[0].theme).toBe('white')
     if (revoked) state.generation++
     state.finish?.()
     await waitFor(() => expect((screen.getByRole('button') as HTMLButtonElement).disabled).toBe(false))
     expect(state.downloads).toBe(revoked ? 0 : 1)
+  })
+
+  it('exports the selected palette and cancels a download when the choice changes', async () => {
+    setI18nLang('en')
+    render(<SeatingPdfButton placeCards weddingId="w1" data={data()} disabled={false} />)
+    const palette = screen.getByRole('combobox', { name: 'Print palette' })
+    expect(screen.getByRole('option', { name: 'Black silk' })).toBeTruthy()
+    fireEvent.change(palette, { target: { value: 'editorial' } })
+    const exportButton = screen.getByRole('button', { name: 'Guest and table cards · PDF' })
+    fireEvent.click(exportButton)
+    await waitFor(() => expect(state.cardCalls[0].theme).toBe('editorial'))
+
+    fireEvent.change(palette, { target: { value: 'sage' } })
+    state.finish?.()
+    await waitFor(() => expect((exportButton as HTMLButtonElement).disabled).toBe(false))
+    expect(state.downloads).toBe(0)
+
+    fireEvent.click(exportButton)
+    await waitFor(() => expect(state.cardCalls[1].theme).toBe('sage'))
+    state.finish?.()
+    await waitFor(() => expect(state.downloads).toBe(1))
+  })
+})
+
+describe('album table card PDF', () => {
+  it('passes the selected palette and uses only the checked album marker in the QR', async () => {
+    render(<AlbumTableCardButton scope="synthetic" weddingId="w1" />)
+    fireEvent.change(screen.getByRole('combobox', { name: 'Палитра для печати' }), { target: { value: 'rose' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Скачать QR-карточку альбома' }))
+    await waitFor(() => expect(state.albumCalls).toHaveLength(1))
+    expect(state.albumCalls[0].theme).toBe('rose')
+    const qr = new URL(state.albumCalls[0].qrValue)
+    expect(qr.pathname).toMatch(/\/invite\/album$/)
+    expect(qr.hash).toBe(`#album=${state.albumMarker}`)
+    expect(qr.search).toBe('')
+
+    state.albumMarker = 'b'.repeat(43)
+    fireEvent.click(await screen.findByRole('button', { name: 'Скачать QR-карточку альбома' }))
+    await screen.findByRole('alert')
+    expect(state.albumCalls).toHaveLength(1)
   })
 })
