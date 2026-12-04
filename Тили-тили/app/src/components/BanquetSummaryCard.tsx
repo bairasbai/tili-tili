@@ -121,7 +121,9 @@ function BanquetPortions({ weddingId }: { weddingId: string }) {
           <dd className="tabular-nums">{dish.portions}</dd>
         </div>)}
       </dl> : <p>{t('Блюда пока не добавлены')}</p>}
-      <p className="text-[var(--soft)]">{t('Гостей без выбранного блюда')}{' · '}{q.data.unselectedGuests}</p>
+      <p className="text-[var(--soft)]">
+        {`${t('Гостей без выбранного блюда')} · ${q.data.unselectedGuests}`}
+      </p>
     </>}
   </section>
 }
