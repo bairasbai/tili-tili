@@ -45,6 +45,7 @@ function ArrivalsReader({ weddingId, active }: { weddingId: string; active: bool
     : time?.status === 'ambiguous' ? time.candidates.find(c => String(c.offsetMinutes) === draft.offset) : undefined
   const selectedParty = data?.parties.some(party => party.id === draft.partyId)
   const labels = new Map(data?.parties.map(party => [party.id, party.label]))
+  const arrivalTimeLabel = t('Дата и время встречи')
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -121,7 +122,7 @@ function ArrivalsReader({ weddingId, active }: { weddingId: string; active: bool
               {data.parties.map(party => <option key={party.id} value={party.id}>{party.label}</option>)}
             </select>
           </label>
-          <label className="min-w-0 space-y-1">{t('Дата и время встречи')}{data.timeZone && ` · ${zoneLabel(data.timeZone)}`}
+          <label className="min-w-0 space-y-1">{data.timeZone ? `${arrivalTimeLabel} · ${zoneLabel(data.timeZone)}` : arrivalTimeLabel}
             <Input required type="datetime-local" value={draft.time} onChange={event => setDraft({ ...draft, time: event.target.value, offset: '' })} />
           </label>
           <label className="space-y-1">{t('Рейс или поезд')}
