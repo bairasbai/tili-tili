@@ -129,14 +129,14 @@ describe.skipIf(!DB)('actual resource management and consent withdrawal lock ord
     let beforeWithdrawal:Awaited<ReturnType<typeof principal>>|undefined,monitor:Promise<Outcome<Wait[]>>|undefined
     let failure:{error:unknown}|undefined,result:{resource:Reply;deletion:Reply;resourceWait:Wait;withdrawalWait:Wait;cycle:Wait[];beforeWithdrawal:Awaited<ReturnType<typeof principal>>;refreshedAccess:string|undefined}|undefined
     const resource=()=>{phaseDeadline=performance.now()+3500;return read(f).then(r=>{rDone=true;return r},error=>{rDone=true;throw error})}
-    const deletion=async()=>{
-      if(refresh){
-        // This real route uses db.query/rotateTokens on the SAME session, not db.tx.
-        // The first resource HTTP is already witnessed waiting at the earliest gate.
+    const refreshSession=async()=>{
+        // Refresh uses a separate real transaction on the same session while the
+        // resource request remains blocked at the witnessed calendar prefix.
         const rotated=await app.inject({method:'POST',url:'/auth/refresh',payload:{refreshToken:f.manager.refreshToken}})
         expect(rotated.statusCode,rotated.body).toBe(200);refreshedAccess=rotated.json().accessToken as string
         expect(refreshedAccess).toEqual(expect.any(String))
-      }
+    }
+    const deletion=async()=>{
       beforeWithdrawal=await principal(f);phaseDeadline=performance.now()+3500
       return withdraw(f).then(r=>{dDone=true;return r},error=>{dDone=true;throw error})
     }
@@ -153,7 +153,7 @@ describe.skipIf(!DB)('actual resource management and consent withdrawal lock ord
         }
         expect((await c.query('select id from weddings where id=$1 for update',[f.weddingId])).rows).toEqual([{id:f.weddingId}])
       },null,withdrawalFirst?[{label:'withdrawal',start:deletion},{label:'resource',start:resource}]
-        :[{label:'resource',start:resource},{label:'withdrawal',start:deletion}],async(c,holder,workers)=>{
+        :[{label:'resource',start:resource},{label:'withdrawal',start:deletion,...(refresh ? {prepare:refreshSession} : {})}],async(c,holder,workers)=>{
         assert(performance.now()<phaseDeadline,'Original consent3500ms phase observer deadline expired')
         const activity=(await c.query<Activity>(
           'select w.pid,w.backend_start::text backend_start,w.xact_start::text xact_start,w.backend_xid::text backend_xid,'

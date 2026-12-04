@@ -12,6 +12,10 @@ import { registerSentry } from './plugins/sentry.js'
 import { CONTRACT_SCHEMAS } from './contract/schemas.generated.js'
 import { registerAuth } from './plugins/auth.js'
 import { authRoutes } from './routes/auth.js'
+import { recoverySetupRoutes } from './routes/recoverySetup.js'
+import { recoveryRequestRoutes } from './routes/recoveryRequest.js'
+import { recoveryRestoreRoutes } from './routes/recoveryRestore.js'
+import type { SmsSender } from './auth/sms.js'
 import { paymentScheduleRoutes } from './routes/paymentSchedule.js'
 import { budgetRoutes } from './routes/budget.js'
 import { weddingItemSetRoutes } from './routes/weddingItemSets.js'
@@ -23,6 +27,7 @@ import { documentRoutes } from './routes/documents.js'
 import { guestRoutes } from './routes/guests.js'
 import { guestThanksRoutes } from './routes/thanks.js'
 import { receivedGiftRoutes } from './routes/receivedGifts.js'
+import { guestTelegramRoutes } from './routes/guestTelegram.js'
 import { invitationDesignRoutes } from './routes/invitationDesign.js'
 import { slotRoutes } from './routes/slots.js'
 import { shortlistRoutes } from './routes/shortlist.js'
@@ -86,6 +91,9 @@ import { tillyActionRoutes } from './tilly/actions.js'
 export interface AppServices {
   tillyModel?: TillyModel | null
   servicePayments?: ServicePaymentProvider
+  /** Injected only on the local test stand until live mail delivery is configured. */
+  recoverySetupSecret?: string
+  recoverySms?: Pick<SmsSender, 'send'>
 }
 
 /**
@@ -391,6 +399,13 @@ export async function buildApp(
   // Редакция политики — до входа: галочку согласия человек видит раньше токенов.
   await app.register(legalRoutes)
   await app.register(authRoutes)
+  const recoverySms = config.env === 'test' ? services.recoverySms : config.accountRecovery ? app.sms : undefined
+  const recoverySecret = recoverySms
+    ? (config.env === 'test' ? services.recoverySetupSecret : config.accountRecovery?.secret)
+    : undefined
+  await app.register(recoverySetupRoutes, { secret: recoverySecret, sms: recoverySms })
+  await app.register(recoveryRequestRoutes, { secret: recoverySecret })
+  await app.register(recoveryRestoreRoutes, { secret: recoverySecret, sms: recoverySms })
   await app.register(userRoutes)
   await app.register(servicePlanRoutes)
   await app.register(servicePlanBillingRoutes, { provider: servicePayments })
@@ -422,6 +437,7 @@ export async function buildApp(
   await app.register(guestRoutes)
   await app.register(guestThanksRoutes)
   await app.register(receivedGiftRoutes)
+  await app.register(guestTelegramRoutes)
   await app.register(invitationDesignRoutes)
   await app.register(dayRoutes)
   await app.register(giftRoutes)

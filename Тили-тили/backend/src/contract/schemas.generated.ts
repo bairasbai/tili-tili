@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 361. */
+ * Схем: 366. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -2009,7 +2009,12 @@ export const CONTRACT_SCHEMAS = {
               },
               "guestsAffected": {
                   "type": "integer",
-                  "description": "Скольких гостей (ответивших «да») касается — им сообщает команда.\nПоле `notifiedGuests` (всегда 0, канала до гостей нет) снято в v0.30.0.\n"
+                  "description": "Скольких гостей, ответивших «да», касается изменение."
+              },
+              "telegramQueued": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Количество приглашений, которым при этой активации поставлено уведомление в очередь Telegram."
               }
           }
       },
@@ -3180,6 +3185,9 @@ export const CONTRACT_SCHEMAS = {
                   "minLength": 1,
                   "maxLength": 120
               },
+              "side": {
+                  "$ref": "contract#/definitions/FamilyContributionSide"
+              },
               "promised": {
                   "$ref": "contract#/definitions/Money"
               },
@@ -3195,6 +3203,20 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "FamilyContributionSide": {
+          "type": [
+              "string",
+              "null"
+          ],
+          "enum": [
+              "couple",
+              "bride_family",
+              "groom_family",
+              "other",
+              null
+          ],
+          "description": "Сторона, которую указала пара. Null означает, что группа не выбрана."
+      },
       "FamilyContributionSummary": {
           "type": "object",
           "additionalProperties": false,
@@ -3204,6 +3226,10 @@ export const CONTRACT_SCHEMAS = {
               "received"
           ],
           "properties": {
+              "supportsSide": {
+                  "type": "boolean",
+                  "description": "Сервер принимает группу вклада. В прежних версиях API поле отсутствует."
+              },
               "items": {
                   "type": "array",
                   "items": {
@@ -3248,6 +3274,9 @@ export const CONTRACT_SCHEMAS = {
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 120
+              },
+              "side": {
+                  "$ref": "contract#/definitions/FamilyContributionSide"
               },
               "promised": {
                   "$ref": "contract#/definitions/Money"
@@ -3721,6 +3750,78 @@ export const CONTRACT_SCHEMAS = {
                   "items": {
                       "$ref": "contract#/definitions/EventRsvpPerson"
                   }
+              }
+          }
+      },
+      "GuestTelegramConfirm": {
+          "type": "object",
+          "required": [
+              "code"
+          ],
+          "additionalProperties": false,
+          "properties": {
+              "code": {
+                  "type": "string",
+                  "pattern": "^[0-9]{6}$"
+              }
+          }
+      },
+      "GuestTelegramLink": {
+          "type": "object",
+          "required": [
+              "url",
+              "expiresAt"
+          ],
+          "properties": {
+              "url": {
+                  "type": "string",
+                  "format": "uri"
+              },
+              "expiresAt": {
+                  "type": "string",
+                  "format": "date-time"
+              }
+          }
+      },
+      "GuestTelegramOptIn": {
+          "type": "object",
+          "required": [
+              "consent"
+          ],
+          "additionalProperties": false,
+          "properties": {
+              "consent": {
+                  "type": "boolean",
+                  "enum": [
+                      true
+                  ]
+              }
+          }
+      },
+      "GuestTelegramStatus": {
+          "type": "object",
+          "required": [
+              "available",
+              "connected",
+              "pendingUntil",
+              "canConfirm"
+          ],
+          "properties": {
+              "available": {
+                  "type": "boolean"
+              },
+              "connected": {
+                  "type": "boolean"
+              },
+              "pendingUntil": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date-time"
+              },
+              "canConfirm": {
+                  "type": "boolean"
               }
           }
       },
@@ -9893,6 +9994,10 @@ export const CONTRACT_SCHEMAS = {
               },
               "pushChannel": {
                   "$ref": "contract#/definitions/PlanBPushChannel"
+              },
+              "telegramGuestNotices": {
+                  "type": "boolean",
+                  "description": "Гости с активной подпиской смогут получить уведомление через Telegram."
               },
               "urgentEvent": {
                   "type": [
@@ -18033,6 +18138,7 @@ export type ContractSchemaName =
   | "ExternalCalendarDates"
   | "ExternalCalendarWriteResult"
   | "FamilyContribution"
+  | "FamilyContributionSide"
   | "FamilyContributionSummary"
   | "FamilyContributionWrite"
   | "FinancialBalance"
@@ -18043,6 +18149,10 @@ export type ContractSchemaName =
   | "GuestLodgingPlacement"
   | "GuestPersonRsvp"
   | "GuestRsvpEvent"
+  | "GuestTelegramConfirm"
+  | "GuestTelegramLink"
+  | "GuestTelegramOptIn"
+  | "GuestTelegramStatus"
   | "GuestThanksMessage"
   | "HomeTipDecision"
   | "HotelBlock"

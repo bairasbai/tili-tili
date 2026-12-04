@@ -145,7 +145,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     // Отзыв согласия равносилен удалению аккаунта: без согласия обрабатывать
     // данные нельзя, а без данных сервис не работает.
     const userId = request.caller!.userId
-    /* Все четыре шага — одной транзакцией.
+    /* Все шаги — одной транзакцией.
      *
      * Раздельно они оставляли возможность половинчатого состояния: согласие
      * отозвано, а аккаунт жив. Человек после этого не может пользоваться
@@ -168,6 +168,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       ])
       await client.query('update users set deleted_at = now() where id = $1 and deleted_at is null', [userId])
       await client.query('update sessions set revoked_at = now() where user_id = $1 and revoked_at is null', [userId])
+      await client.query('delete from account_recovery_challenges where user_id = $1', [userId])
       await client.query(
         `insert into audit_log (actor_id, action, entity, entity_id) values ($1, 'consent.withdrawn', 'user', $1)`,
         [userId],
@@ -347,6 +348,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       }
       await client.query('update users set deleted_at = now() where id = $1 and deleted_at is null', [userId])
       await client.query('update sessions set revoked_at = now() where user_id = $1 and revoked_at is null', [userId])
+      await client.query('delete from account_recovery_challenges where user_id = $1', [userId])
       await client.query(
         `insert into audit_log (actor_id, action, entity, entity_id) values ($1, 'user.deleted', 'user', $1)`,
         [userId],
@@ -380,10 +382,14 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
   app.delete('/users/me/sessions', { preHandler: app.requireAuth }, async (request, reply) => {
     // Текущая сессия остаётся: человек нажимает «выйти везде», чтобы выгнать
     // чужого, а не себя. Выгнать себя — это кнопка «выйти».
-    await db().query('update sessions set revoked_at = now() where user_id = $1 and id <> $2 and revoked_at is null', [
-      request.caller!.userId,
-      request.caller!.sessionId,
-    ])
+    await db().tx(async (client) => {
+      await lockAccountSession(client, request)
+      await assertSeatingToken(request)
+      await client.query(
+        'update sessions set revoked_at = statement_timestamp() where user_id = $1 and id <> $2 and revoked_at is null',
+        [request.caller!.userId, request.caller!.sessionId],
+      )
+    })
     return reply.code(204).send()
   })
 
@@ -409,10 +415,14 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       // Условие по user_id обязательно: без него по чужому идентификатору
       // сессии можно выкинуть постороннего человека. Уже погашенная — 404,
       // а не 204 с перезаписью `revoked_at`.
-      const res = await db().query(
-        'update sessions set revoked_at = now() where id = $1 and user_id = $2 and revoked_at is null',
-        [sessionId, request.caller!.userId],
-      )
+      const res = await db().tx(async (client) => {
+        await lockAccountSession(client, request)
+        await assertSeatingToken(request)
+        return client.query(
+          'update sessions set revoked_at = statement_timestamp() where id = $1 and user_id = $2 and revoked_at is null',
+          [sessionId, request.caller!.userId],
+        )
+      })
       if (res.rowCount === 0) throw notFound('Сессия не найдена')
       return reply.code(204).send()
     },
@@ -758,7 +768,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         from guest_thanks_batches b join wedding_members m on m.wedding_id=b.wedding_id
         where b.wedding_id=any($2::uuid[]) and b.actor_id=$1 and m.user_id=$1 and m.role='couple'
         order by b.sent_at,b.id for share of m`, [userId, weddings.map(wedding => wedding.id)])
-      const { rows: familyContributions } = await client.query(`select f.wedding_id,f.id,f.version,f.label,
+      const { rows: familyContributions } = await client.query(`select f.wedding_id,f.id,f.version,f.label,f.side,
         f.promised_amount::text,f.received_amount::text,'RUB' as currency,f.archived,f.recorded_at
         from budget_family_contribution_versions f join wedding_members m on m.wedding_id=f.wedding_id
         where f.wedding_id=any($2::uuid[]) and m.user_id=$1 and m.role='couple'

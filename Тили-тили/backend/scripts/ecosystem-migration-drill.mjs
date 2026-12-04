@@ -39,6 +39,10 @@ import { PLANB_BATCH_MIGRATION, PLANB_SCENARIOS_MIGRATION, PLANB_SCENARIOS_LATES
   runPlanBGuestAddressCycle, DAYX_COORDINATION_MIGRATION, DAYX_COORDINATION_LATEST, runDayXCoordinationCycle,
   PLANB_URGENT_EVENT_LATEST, runPlanBUrgentEventCycle } from '../test-support/planb-notification-migration-drill.mjs'
 import { snapshotPublic } from '../test-support/ecosystem-snapshot.mjs'
+import {
+  ACCOUNT_RECOVERY_MIGRATION, ACCOUNT_RECOVERY_QUEUE_MIGRATION,
+  runAccountRecoveryCycle, runAccountRecoveryQueueCycle,
+} from '../test-support/account-recovery-migration-drill.mjs'
 import { runUndatedDayScopeCycle } from '../test-support/deal-day-scope-undated-drill.mjs'
 import { runAtomicDayScopeCycle } from '../test-support/deal-day-scope-atomic-drill.mjs'
 import { runAdditionalEventCycle } from '../test-support/additional-event-migration-drill.mjs'
@@ -109,6 +113,10 @@ const RECEIVED_GIFT_LATEST = 1765660000000
 const RECEIVED_GIFT_MIGRATION = '1765660000000_received_wedding_gifts'
 const GUEST_ARRIVALS_LATEST = 1765730000000
 const GUEST_ARRIVALS_MIGRATION = '1765730000000_guest_arrivals'
+const FAMILY_SIDE_LATEST = 1765670000000
+const FAMILY_SIDE_MIGRATION = '1765670000000_budget_family_contribution_sides'
+const TELEGRAM_GUEST_LATEST = 1765680000000
+const TELEGRAM_GUEST_MIGRATION = '1765680000000_telegram_guest_notices'
 
 async function runServicePlanManualCycle(fixture) {
   const before = await snapshot()
@@ -287,6 +295,70 @@ async function runReceivedGiftCycle(fixture) {
   assert.deepEqual(await snapshot(), populated)
 }
 
+async function runFamilyContributionSideCycle(fixture) {
+  const id = randomUUID()
+  const oldWrite = `insert into budget_family_contribution_versions
+    (wedding_id,id,version,label,promised_amount,received_amount,archived)
+    values($1,$2,$3,'Synthetic family source',301,101,false)`
+  const newWrite = `insert into budget_family_contribution_versions
+    (wedding_id,id,version,label,promised_amount,received_amount,archived,side)
+    values($1,$2,$3,'Synthetic family source',301,101,false,$4)`
+  await write(oldWrite, [fixture.wedding, id, 1])
+  const before = await snapshot()
+  await migrate('up', FAMILY_SIDE_LATEST)
+  const installed = await snapshot()
+  for (const [table, rows] of Object.entries(before.data)) {
+    const after = table === 'pgmigrations' ? installed.data.pgmigrations.filter(row => row.name !== FAMILY_SIDE_MIGRATION)
+      : table === 'budget_family_contribution_versions' ? installed.data[table].map(({ side, ...row }) => {
+        assert.equal(side, null)
+        return row
+      }) : installed.data[table]
+    assert.deepEqual(after, rows, 'Family contribution sides changed prior data in ' + table)
+  }
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= FAMILY_SIDE_LATEST).map(row => row.name))
+  await migrate('up', FAMILY_SIDE_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', FAMILY_SIDE_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', FAMILY_SIDE_LATEST)
+  await write(newWrite, [fixture.wedding, id, 2, 'bride_family'])
+  await write(oldWrite, [fixture.wedding, id, 3])
+  await write(newWrite, [fixture.wedding, id, 4, null])
+  const { rows } = await db.query(`select side from budget_family_contribution_versions
+    where wedding_id=$1 and id=$2 order by version`, [fixture.wedding, id])
+  assert.deepEqual(rows.map(row => row.side), [null, 'bride_family', 'bride_family', null])
+  const populated = await snapshot()
+  await migrate('down', FAMILY_SIDE_MIGRATION, 'family contribution sides exist', true)
+  assert.deepEqual(await snapshot(), populated)
+}
+
+async function runTelegramGuestCycle(fixture) {
+  const before = await snapshot()
+  await migrate('up', TELEGRAM_GUEST_LATEST)
+  const installed = await snapshot()
+  for (const table of ['telegram_guest_link_attempts', 'telegram_guest_subscriptions', 'telegram_guest_notifications', 'telegram_guest_hook_receipts']) {
+    assert.deepEqual(installed.data[table], [])
+  }
+  for (const [table, rows] of Object.entries(before.data)) {
+    const after = table === 'pgmigrations' ? installed.data.pgmigrations.filter(row => row.name !== TELEGRAM_GUEST_MIGRATION) : installed.data[table]
+    assert.deepEqual(after, rows, 'Guest Telegram changed prior data in ' + table)
+  }
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= TELEGRAM_GUEST_LATEST).map(row => row.name))
+  await migrate('up', TELEGRAM_GUEST_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', TELEGRAM_GUEST_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', TELEGRAM_GUEST_LATEST)
+  const { rows: [person] } = await db.query('select party_id from guests where id=$1', [fixture.guestYes])
+  const subscription = randomUUID()
+  await write(`insert into telegram_guest_subscriptions(id,party_id,invite_hash,chat_id)
+    select $1,id,encode(sha256(convert_to(invite_token,'UTF8')),'hex'),123005 from guest_parties where id=$2`, [subscription, person.party_id])
+  await write("insert into telegram_guest_notifications(subscription_id,kind,source_id) values($1,'planb',$2)", [subscription, randomUUID()])
+  const populated = await snapshot()
+  await migrate('down', TELEGRAM_GUEST_MIGRATION, 'telegram guest state exists', true)
+  assert.deepEqual(await snapshot(), populated)
+}
+
 async function runGuestArrivalsCycle(fixture) {
   const before = await snapshot()
   await migrate('up', GUEST_ARRIVALS_LATEST)
@@ -438,6 +510,10 @@ const expectedOwn = [
   MICROSITE_MIGRATION,
   ARTIST_PROFILE_MIGRATION,
   RECEIVED_GIFT_MIGRATION,
+  FAMILY_SIDE_MIGRATION,
+  TELEGRAM_GUEST_MIGRATION,
+  ACCOUNT_RECOVERY_MIGRATION,
+  ACCOUNT_RECOVERY_QUEUE_MIGRATION,
   GUEST_ARRIVALS_MIGRATION,
 ]
 function validateUrl(raw) {
@@ -992,6 +1068,10 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765640000000_wedding_microsites.cjs","kind":"migration","sha256":"cfa89bdfc64d16dc885fcb051137b7f18d1baeb68c12f864031909c03b4578ca"},
   {"name":"1765650000000_vendor_artist_profile.cjs","kind":"migration","sha256":"28327468756bc3f35673ac7a72edc31f4bcd87baee7550d511c045a389a8cf6c"},
   {"name":"1765660000000_received_wedding_gifts.cjs","kind":"migration","sha256":"78c466e38d2f02035159b82c339847fe8ee4e6c5b77a7b9924f7b72b9e22cc68"},
+  {"name":"1765670000000_budget_family_contribution_sides.cjs","kind":"migration","sha256":"6027be9662740f8c2fec1f21987ec7019c7ad59bb710d5c6af5eb514cc88ccee"},
+  {"name":"1765680000000_telegram_guest_notices.cjs","kind":"migration","sha256":"e5ad82e29d604e00bc8f80dda402f180a84b8bdb44d2e33508cfe537bf207b80"},
+  {"name":"1765690000000_account_recovery.cjs","kind":"migration","sha256":"2e583a1c06eaef25fe171dafc7f09fcc103bf5d5d0e003f9aa0de8106be1660f"},
+  {"name":"1765720000000_account_recovery_request_queue.cjs","kind":"migration","sha256":"804f6e7cec51de67bd15c5f6654e515cc187a734e72a84c59c01045a6ebedac8"},
   {"name":"1765730000000_guest_arrivals.cjs","kind":"migration","sha256":"693ee4ff3e39669c79c10729ad2f51509920a77698fc8287787905cfb3545ff7"},
   {
     "name": "data/categories.json",
@@ -1005,8 +1085,8 @@ const APPROVED_MIGRATION_INPUTS = [
   }
 ]
 function assertMigrationInventory(entries, approved) {
-  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed regular CJS files and data/ with exactly two pinned regular JSON inputs')
-  assert.equal(entries.filter(row => row.kind === 'migration').length, 143)
+  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 147 regular CJS files and data/ with exactly two pinned regular JSON inputs')
+  assert.equal(entries.filter(row => row.kind === 'migration').length, 147)
   assert.equal(entries.filter(row => row.kind === 'data').length, 2)
   const files = entries.filter(row => row.kind === 'migration')
   assert.equal(files.at(-1).name, `${GUEST_ARRIVALS_MIGRATION}.cjs`)
@@ -3975,6 +4055,10 @@ try {
   await runWeddingMicrositeCycle(f)
   await runArtistProfileCycle()
   await runReceivedGiftCycle(f)
+  await runFamilyContributionSideCycle(f)
+  await runTelegramGuestCycle(f)
+  await runAccountRecoveryCycle({ snapshot, migrate, assertJournal, manifest, write, db })
+  await runAccountRecoveryQueueCycle({ snapshot, migrate, assertJournal, manifest, write })
   await runGuestArrivalsCycle(f)
   // Current application erasure requires the complete schema.
   await eraseCurrentVendorFixture()

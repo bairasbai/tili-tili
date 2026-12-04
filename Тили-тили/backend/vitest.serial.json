@@ -21,6 +21,7 @@
   "test/audit8.test.ts",
   "test/budgetControlsReceipts.test.ts",
   "test/jobs.test.ts",
+  "test/recoverySetup.test.ts",
   "test/servicePlanBilling.test.ts",
   "test/paymentSchedule.test.ts",
   "test/paymentCorrections.test.ts",
@@ -90,5 +91,6 @@
   "test/audit22Invite.test.ts",
   "test/additionalEventSnapshotValidation.test.ts",
   "test/audit22Privacy.test.ts",
-  "test/mediaManagedApi.test.ts"
+  "test/mediaManagedApi.test.ts",
+  "test/guestTelegram.test.ts"
 ]

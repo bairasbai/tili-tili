@@ -260,9 +260,15 @@ describe.skipIf(!live)('фоновые задачи', () => {
     const user = await newUser()
     const expiredOtpId = uuidv7()
     await app.db!.query(
-      `insert into otp_codes (id, phone, code_hash, expires_at, attempts)
-       values ($1, $2, 'x', now() - interval '1 hour', 0)`,
+      `insert into otp_codes (id, phone, code_hash, created_at, expires_at, attempts)
+       values ($1, $2, 'x', now() - interval '25 hours', now() - interval '24 hours', 0)`,
       [expiredOtpId, nextPhone()],
+    )
+    const recentExpiredOtp = uuidv7()
+    await app.db!.query(
+      `insert into otp_codes (id, phone, code_hash, created_at, expires_at, attempts)
+       values ($1, $2, 'x', now() - interval '10 minutes', now() - interval '5 minutes', 0)`,
+      [recentExpiredOtp, nextPhone()],
     )
     const freshPhone = nextPhone()
     await app.db!.query(
@@ -290,9 +296,71 @@ describe.skipIf(!live)('фоновые задачи', () => {
       return Number(rows[0]!.n)
     }
     expect(await n('select count(*)::text as n from otp_codes where id = $1', [expiredOtpId])).toBe(0)
+    expect(await n('select count(*)::text as n from otp_codes where id = $1', [recentExpiredOtp])).toBe(1)
     expect(await n('select count(*)::text as n from idempotency_keys where key = $1', [oldKey])).toBe(0)
     // Живой код удалять нельзя: человек как раз вводит его в форму.
     expect(await n('select count(*)::text as n from otp_codes where phone = $1', [freshPhone])).toBe(1)
+  })
+
+  it('expires idle sessions after the account lock is released', async () => {
+    const { userId } = await newUser()
+    const db = app.db!
+    const read = async () => (await db.query<{ revoked_at: Date | null }>(
+      'select revoked_at from sessions where user_id = $1', [userId],
+    )).rows
+    await db.tx(async (client) => {
+      await client.query('select id from users where id = $1 for update', [userId])
+      await db.query("update sessions set last_used_at = now() - interval '31 days' where user_id = $1", [userId])
+      await cleanup(app)
+      expect(await read()).toEqual([{ revoked_at: null }])
+    })
+    await cleanup(app)
+    expect(await read()).toEqual([{ revoked_at: expect.any(Date) }])
+  })
+
+  it('expires recovery attempts, mail and rate limits while keeping live entries', async () => {
+    const { userId } = await newUser()
+    const db = app.db!
+    const email = `${userId}@example.invalid`
+    const seed = async (start: number, end: number, revision: number) => {
+      const id = uuidv7()
+      const link = uuidv7()
+      const notice = uuidv7()
+      const subject = String(revision).repeat(64)
+      await db.query(`insert into account_recovery_challenges(id,user_id,revision,purpose,email,issued_at,expires_at)
+        values ($1,$2,$3,'recover',$4,statement_timestamp()+make_interval(mins=>$5),statement_timestamp()+make_interval(mins=>$6))`,
+      [id, userId, revision, email, start, end])
+      await db.query(`insert into account_recovery_mail(id,user_id,revision,kind,recipient,challenge_id,available_at,expires_at)
+        values ($1,$2,$3,'challenge_link',$4,$5,statement_timestamp()+make_interval(mins=>$6),statement_timestamp()+make_interval(mins=>$7)),
+               ($8,$2,$3,'address_changed',$4,null,statement_timestamp()+make_interval(mins=>$6),statement_timestamp()+make_interval(mins=>$7))`,
+      [link, userId, revision, email, id, start, end, notice])
+      await db.query(`insert into account_recovery_limits(bucket,subject_hash,user_id,window_start,expires_at,attempts)
+        values ($1,$2,$3,statement_timestamp()+make_interval(mins=>$4),statement_timestamp()+make_interval(mins=>$5),1)`,
+      [`test-${userId.replaceAll('-', '')}`, subject, userId, start, end])
+    }
+    await db.query('insert into account_recovery_settings(user_id) values ($1)', [userId])
+    await seed(-60, -30, 1)
+    // Keep the live cleanup fixture outside the delivery worker's due window.
+    await seed(24 * 60, 25 * 60, 2)
+    await db.tx(async (holder) => {
+      await holder.query('select id from account_recovery_challenges where user_id=$1 and revision=1 for update', [userId])
+      await holder.query('select id from account_recovery_mail where user_id=$1 and revision=1 for update', [userId])
+      await holder.query('select bucket from account_recovery_limits where user_id=$1 and expires_at <= now() for update', [userId])
+      await cleanup(app)
+      for (const [table, expected] of [
+        ['account_recovery_challenges', 2], ['account_recovery_mail', 4], ['account_recovery_limits', 2],
+      ] as const) {
+        expect((await holder.query(`select count(*)::int as n from ${table} where user_id=$1`, [userId])).rows)
+          .toEqual([{ n: expected }])
+      }
+    })
+    await cleanup(app)
+    expect((await db.query('select revision::int from account_recovery_challenges where user_id=$1', [userId])).rows)
+      .toEqual([{ revision: 2 }])
+    expect((await db.query('select revision::int from account_recovery_mail where user_id=$1 order by kind', [userId])).rows)
+      .toEqual([{ revision: 2 }, { revision: 2 }])
+    expect((await db.query('select subject_hash from account_recovery_limits where user_id=$1', [userId])).rows)
+      .toEqual([{ subject_hash: '2'.repeat(64) }])
   })
 
   /* ── страховка на бронь ───────────────────────────────────────────── */

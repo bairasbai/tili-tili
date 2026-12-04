@@ -94,7 +94,7 @@ info:
 
     - `db_unavailable` (503) — база данных недоступна.
 
-    - `not_configured` (503) — секрет для отправки SMS-кодов не настроен на сервере.
+    - `not_configured` (503) — на сервере недоступна требуемая конфигурация для SMS или резервного доступа.
 
     - `code_collision` (503) — генератор человекочитаемого кода исчерпал попытки подобрать свободный.
 
@@ -653,6 +653,178 @@ paths:
           $ref: '#/components/responses/Validation'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+  /auth/recovery/availability:
+    get:
+      tags: [auth]
+      security: []
+      summary: Доступность резервного восстановления
+      responses:
+        '200':
+          description: Состояние функции на сервере
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled]
+                properties:
+                  enabled: {type: boolean}
+  /auth/recovery/request:
+    post:
+      tags: [auth]
+      security: []
+      summary: Запросить письмо для резервного восстановления
+      description: |
+        Для известного, неизвестного адреса и повторного запроса ответ одинаков.
+        Запрос не отменяет ранее выданную действующую ссылку.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email: {type: string, minLength: 3, maxLength: 254}
+      responses:
+        '202':
+          description: Запрос обработан без раскрытия статуса адреса
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          description: Резервное восстановление временно недоступно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /auth/recovery/{attemptId}/send-sms:
+    post:
+      tags: [auth]
+      security: []
+      summary: Отправить SMS на новый номер после проверки ссылки и резервного кода
+      parameters:
+        - in: path
+          name: attemptId
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [emailProof, recoveryKey, phone]
+              properties:
+                emailProof: {type: string, pattern: '^[0-9a-f]{64}$'}
+                recoveryKey: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+                phone: {type: string, minLength: 1, maxLength: 32}
+      responses:
+        '200':
+          description: SMS отправлено
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [expiresIn, resendAfter]
+                properties:
+                  expiresIn: {type: integer}
+                  resendAfter: {type: integer}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Требуется другой номер (recovery_phone_unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          description: Ошибка операции восстановления (recovery_failed)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Отправка SMS не подтверждена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Резервное восстановление временно недоступно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /auth/recovery/{attemptId}/verify-sms:
+    post:
+      tags: [auth]
+      security: []
+      summary: Заменить номер существующего аккаунта после проверки трёх факторов
+      description: |
+        Погашает резервный код, подтверждения и прежние сессии. Для входа
+        в тот же аккаунт запросите обычный SMS-код уже на новый номер.
+      parameters:
+        - in: path
+          name: attemptId
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [emailProof, recoveryKey, phone, code]
+              properties:
+                emailProof: {type: string, pattern: '^[0-9a-f]{64}$'}
+                recoveryKey: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+                phone: {type: string, minLength: 1, maxLength: 32}
+                code: {type: string, pattern: '^[0-9]{6}$'}
+      responses:
+        '204':
+          description: Номер изменён, прежние сессии завершены
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Требуется другой номер (recovery_phone_unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          description: Ошибка операции восстановления (recovery_failed)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Резервное восстановление временно недоступно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /auth/refresh:
     post:
       tags:
@@ -2898,7 +3070,10 @@ paths:
       tags: [budget]
       operationId: saveFamilyContribution
       summary: Сохранить запись о вкладе семьи
-      description: Первая запись использует версию 0 и UUID клиента. Правка добавляет версию. Повтор того же тела возвращает сохранённую запись.
+      description: |
+        Первая запись использует версию 0 и UUID клиента. Правка добавляет версию.
+        Повтор той же записи возвращает сохранённую версию. Если поле side
+        отсутствует, предыдущая группа сохраняется. Явный null снимает группу.
       security:
         - bearerAuth: []
       parameters:
@@ -3591,6 +3766,9 @@ paths:
                     description: Благодарности, размещённые для текущей редакции этого приглашения.
                     items:
                       $ref: '#/components/schemas/GuestThanksMessage'
+                  telegramGuestNotices:
+                    type: boolean
+                    description: Для этого приглашения доступны настройки Telegram.
                   partyId:
                     type: string
                     format: uuid
@@ -8026,6 +8204,96 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /join/{guestToken}/telegram:
+    parameters:
+      - $ref: '#/components/parameters/GuestToken'
+    get:
+      tags: [guests]
+      summary: Состояние Telegram для текущего приглашения
+      security: []
+      responses:
+        '200':
+          description: Доступность, подключение и ожидающий код
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GuestTelegramStatus'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    delete:
+      tags: [guests]
+      summary: Отключить Telegram для текущего приглашения
+      security: []
+      responses:
+        '204': {description: Подписка и неиспользованная ссылка удалены}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /join/{guestToken}/telegram/link:
+    post:
+      tags: [guests]
+      summary: Выдать одноразовую ссылку бота после согласия гостя
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/GuestToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GuestTelegramOptIn'}
+      responses:
+        '201':
+          description: Временная ссылка на личный чат бота
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GuestTelegramLink'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {description: telegram_already_connected — приглашение уже подключено}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {description: rate_limited — слишком частое обновление ссылки}
+        '501': {description: telegram_not_configured — канал недоступен}
+  /join/{guestToken}/telegram/confirm:
+    post:
+      tags: [guests]
+      summary: Подключить уведомления кодом из личного чата бота
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/GuestToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GuestTelegramConfirm'}
+      responses:
+        '204': {description: Подписка подключена}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {description: telegram_confirmation_invalid — неверный или просроченный код}
+        '422': {$ref: '#/components/responses/Validation'}
+        '501': {description: telegram_not_configured — канал недоступен}
+  /integrations/telegram/webhook:
+    post:
+      tags: [guests]
+      summary: Подписанный секретным заголовком входящий запрос Telegram
+      security: []
+      parameters:
+        - name: X-Telegram-Bot-Api-Secret-Token
+          in: header
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        '200':
+          description: Обновление обработано
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: {type: boolean, enum: [true]}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '501': {description: telegram_not_configured — канал недоступен}
   /join/{guestToken}/shuttle/seats/{busId}/{guestId}:
     delete:
       tags: [logistics-guest]
@@ -8848,6 +9116,183 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           $ref: '#/components/responses/NotFound'
+  /users/me/recovery/setup:
+    get:
+      tags: [auth]
+      security: [{bearerAuth: []}]
+      summary: Текущая настройка резервной почты
+      responses:
+        '200':
+          description: Подтверждённый адрес и наличие действующего сохранённого кода
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email, keyActive]
+                properties:
+                  email: {type: string, nullable: true}
+                  keyActive: {type: boolean}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          description: Резервная настройка временно недоступна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      tags: [auth]
+      security: [{bearerAuth: []}]
+      summary: Начать настройку или отключение резервного доступа
+      description: SMS отправляется на текущий номер аккаунта. До подтверждённого изменения действует прежняя привязка.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [email]
+                  properties:
+                    email: {type: string, minLength: 3, maxLength: 254}
+                - type: object
+                  additionalProperties: false
+                  required: [disable]
+                  properties:
+                    disable: {type: boolean, enum: [true]}
+      responses:
+        '201':
+          description: Код для настройки отправлен
+          headers:
+            Cache-Control: {schema: {type: string, enum: [no-store]}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [attemptId, expiresIn, resendAfter]
+                properties:
+                  attemptId: {type: string, format: uuid}
+                  expiresIn: {type: integer}
+                  resendAfter: {type: integer}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409':
+          description: Для отключения требуется действующий резервный адрес (recovery_not_set)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502':
+          description: Нет подтверждения отправки SMS (sms_failed)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '503': {$ref: '#/components/responses/RecoverySetupUnavailable'}
+  /users/me/recovery/setup/{attemptId}/verify-phone:
+    post:
+      tags: [auth]
+      security: [{bearerAuth: []}]
+      summary: Подтвердить текущий номер для настройки или отключения
+      description: |
+        Проверка доступна из исходной сессии. Лимит неправильных кодов распространяется на все попытки аккаунта.
+        При настройке в очередь ставится письмо с подтверждением. При отключении старая привязка и начатые попытки закрываются.
+      parameters:
+        - {name: attemptId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code]
+              properties:
+                code: {type: string, pattern: '^[0-9]{6}$'}
+      responses:
+        '204': {description: Номер подтверждён и письмо записано в очередь или резервный доступ отключён}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422':
+          description: Ошибка формы или неверный код из SMS (recovery_sms_invalid)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/RecoverySetupUnavailable'}
+  /users/me/recovery/setup/{attemptId}/prepare:
+    post:
+      tags: [auth]
+      security: [{bearerAuth: []}]
+      summary: Подтвердить адрес и выдать резервный код для сохранения
+      description: Ссылку подтверждает явное действие пользователя в исходной сессии. Повтор выдаёт новый черновой код.
+      parameters:
+        - {name: attemptId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [emailProof]
+              properties:
+                emailProof: {type: string, pattern: '^[0-9a-f]{64}$'}
+      responses:
+        '200':
+          description: Код выдан для сохранения
+          headers:
+            Cache-Control: {schema: {type: string, enum: [no-store]}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [issueId, recoveryKey]
+                properties:
+                  issueId: {type: string, format: uuid}
+                  recoveryKey: {type: string}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/RecoverySetupUnavailable'}
+  /users/me/recovery/setup/{attemptId}/activate:
+    post:
+      tags: [auth]
+      security: [{bearerAuth: []}]
+      summary: Активировать адрес и сохранённый код
+      description: Активируется только последняя выданная версия черновика в исходной сессии.
+      parameters:
+        - {name: attemptId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [issueId]
+              properties:
+                issueId: {type: string, format: uuid}
+      responses:
+        '204': {description: Резервный адрес и код активированы}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409':
+          description: Укажите другой адрес (recovery_email_in_use)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/RecoverySetupUnavailable'}
   /users/me/consent:
     post:
       tags:
@@ -17054,6 +17499,16 @@ components:
             $ref: '#/components/schemas/Error'
     TooManyRequests:
       description: Слишком часто — см. Retry-After
+      headers:
+        Retry-After:
+          description: Количество секунд до повтора
+          schema: {type: integer, minimum: 1}
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RecoverySetupUnavailable:
+      description: Настройка недоступна (not_configured, db_unavailable)
       content:
         application/json:
           schema:
@@ -19505,6 +19960,37 @@ components:
             `DELETE …/slots/{slotId}/prebooked`. Счётчики готовности и подсказки
             Тиля (`GET …/tips`) считают такой слот забронированным, а `tileState`
             остаётся производной от сделки — `empty`.
+    GuestTelegramStatus:
+      type: object
+      required: [available, connected, pendingUntil, canConfirm]
+      properties:
+        available: {type: boolean}
+        connected: {type: boolean}
+        pendingUntil: {type: string, format: date-time, nullable: true}
+        canConfirm: {type: boolean}
+    GuestTelegramOptIn:
+      type: object
+      required: [consent]
+      additionalProperties: false
+      properties:
+        consent: {type: boolean, enum: [true]}
+    GuestTelegramLink:
+      type: object
+      required: [url, expiresAt]
+      properties:
+        url: {type: string, format: uri}
+        expiresAt: {type: string, format: date-time}
+    GuestTelegramConfirm:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code: {type: string, pattern: '^[0-9]{6}$'}
+    FamilyContributionSide:
+      type: string
+      nullable: true
+      enum: [couple, bride_family, groom_family, other, null]
+      description: Сторона, которую указала пара. Null означает, что группа не выбрана.
     FamilyContribution:
       type: object
       additionalProperties: false
@@ -19513,6 +19999,7 @@ components:
         id: { type: string, format: uuid }
         version: { type: integer, minimum: 1, maximum: 2147483647 }
         label: { type: string, minLength: 1, maxLength: 120 }
+        side: { $ref: '#/components/schemas/FamilyContributionSide' }
         promised:
           $ref: '#/components/schemas/Money'
         received:
@@ -19526,6 +20013,7 @@ components:
       properties:
         version: { type: integer, minimum: 0, maximum: 2147483647 }
         label: { type: string, minLength: 1, maxLength: 120 }
+        side: { $ref: '#/components/schemas/FamilyContributionSide' }
         promised:
           $ref: '#/components/schemas/Money'
         received:
@@ -19536,6 +20024,9 @@ components:
       additionalProperties: false
       required: [items, outstanding, received]
       properties:
+        supportsSide:
+          type: boolean
+          description: Сервер принимает группу вклада. В прежних версиях API поле отсутствует.
         items:
           type: array
           items:
@@ -22055,9 +22546,11 @@ components:
           description: При адресном запросе эта редакция уже была включена другой операцией. Новый список не был отправлен.
         guestsAffected:
           type: integer
-          description: |
-            Скольких гостей (ответивших «да») касается — им сообщает команда.
-            Поле `notifiedGuests` (всегда 0, канала до гостей нет) снято в v0.30.0.
+          description: Скольких гостей, ответивших «да», касается изменение.
+        telegramQueued:
+          type: integer
+          minimum: 0
+          description: Количество приглашений, которым при этой активации поставлено уведомление в очередь Telegram.
     PlanBScenario:
       type: string
       enum: [rain, vendor_missing, power, transport]
@@ -22202,6 +22695,9 @@ components:
           description: Эта редакция сценария уже включена. Повтор не создаст новую рассылку.
         pushChannel:
           $ref: '#/components/schemas/PlanBPushChannel'
+        telegramGuestNotices:
+          type: boolean
+          description: Гости с активной подпиской смогут получить уведомление через Telegram.
         urgentEvent:
           type: object
           nullable: true

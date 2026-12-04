@@ -10,6 +10,7 @@ import type { Queryable } from '../plugins/db.js'
  * — 5 раз в час на номер. Перебор упирается в SMS, а не в проверку.
  */
 export const CODE_LENGTH = 4
+export const RECOVERY_PHONE_CODE_LENGTH = 6
 export const CODE_TTL_SECONDS = 5 * 60
 export const RESEND_AFTER_SECONDS = 60
 export const MAX_ATTEMPTS = 5
@@ -25,6 +26,14 @@ const OTP_PHONE_LOCK = 4_210_002
 
 export async function lockOtpPhone(client: Queryable, phone: string): Promise<void> {
   await client.query('select pg_advisory_xact_lock($1::int, hashtext($2))', [OTP_PHONE_LOCK, phone])
+}
+
+export async function lockOtpPhonePair(client: Queryable, current: string, next: string): Promise<void> {
+  // All number changes order the actual lock keys, including hash collisions.
+  const { rows } = await client.query<{ key: number }>(
+    'select distinct hashtext(phone) as key from unnest($1::text[]) phone order by key', [[current, next]],
+  )
+  for (const { key } of rows) await client.query('select pg_advisory_xact_lock($1::int, $2::int)', [OTP_PHONE_LOCK, key])
 }
 /**
  * Второй лимит — на источник запроса: лимит на номер не мешает перебирать
@@ -49,9 +58,9 @@ export const MAX_SENDS_PER_HOUR_PER_IP = 100
  */
 export const MAX_SENDS_PER_HOUR_TOTAL = 500
 
-export function generateCode(): string {
+export function generateCode(length = CODE_LENGTH): string {
   // randomInt, а не Math.random: предсказуемый код — это вход в чужой аккаунт.
-  return String(randomInt(0, 10 ** CODE_LENGTH)).padStart(CODE_LENGTH, '0')
+  return String(randomInt(0, 10 ** length)).padStart(length, '0')
 }
 
 /**
