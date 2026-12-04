@@ -16110,7 +16110,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Изменился часовой пояс или конфликт ключа повтора */
+                /** @description `wedding_time_zone_changed` — часовой пояс в запросе отличается от текущего пояса свадьбы или не поддерживается. `idempotency_key_reused` — ключ использован с другими параметрами. `idempotency_in_progress` — запрос с этим ключом ещё выполняется. */
                 409: {
                     headers: {
                         [name: string]: unknown;
