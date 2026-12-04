@@ -1048,7 +1048,8 @@ function VendorDetailView({ id }: { id: string | undefined }) {
     <div className="pb-32">
       <TopBar back title={cat?.title ?? t('Анкета подрядчика')} sub={t('Анкета подрядчика')} right={
         <button onClick={() => {
-          const data = { title: `${v.name}${t(' — Тили-тили')}`, text: `${[cat?.title, v.city?.trim()].filter(Boolean).join(' · ')}${v.priceFrom?.amount != null ? `${t(' · от ')}${fmt(v.priceFrom.amount)}` : ''}`, url: window.location.href }
+          const url = new URL(window.location.pathname, window.location.origin).href
+          const data = { title: `${v.name}${t(' — Тили-тили')}`, text: `${[cat?.title, v.city?.trim()].filter(Boolean).join(' · ')}${v.priceFrom?.amount != null ? `${t(' · от ')}${fmt(v.priceFrom.amount)}` : ''}`, url }
           if (navigator.share) navigator.share(data).catch(() => {})
           else { copyText(`${data.title}\n${data.text}\n${data.url}`); setShared(true); setTimeout(() => setShared(false), 1500) }
         }} className="press h-10 px-4 rounded-full bg-[var(--card)] text-[11.5px] font-semibold text-[var(--rose-deep)]" style={{ boxShadow: 'var(--shadow)' }}>{shared ? t('Скопировано') : t('Поделиться')}</button>

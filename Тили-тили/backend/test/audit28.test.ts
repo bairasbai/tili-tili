@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import * as Sentry from '@sentry/node'
 import { buildApp } from '../src/app.js'
 import { withTerminalDayFixture } from './helpers/dayFixture.js'
-import { hashCode } from '../src/auth/otp.js'
+import { hashCode, MAX_ATTEMPTS } from '../src/auth/otp.js'
 import { signAccessToken } from '../src/auth/tokens.js'
 import { uuidv7 } from '../src/ids.js'
 import { createDb } from '../src/plugins/db.js'
@@ -253,10 +253,19 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
 
   /* ── вход и сессии ────────────────────────────────────────────────── */
 
-  it('D1-01: выгнанное устройство со своим же текущим refresh получает 401, остальные сессии живы', async () => {
+  it.each(['текущий', 'предыдущий внутри окна', 'предыдущий после окна'])('D1-01: завершённое устройство предъявляет %s refresh, остальные сессии живы', async (tokenKind) => {
     const phone = nextPhone()
     const kicked = await signIn(phone, 'Старый телефон')
     await consent(kicked.accessToken)
+    if (tokenKind !== 'текущий') {
+      const rotated = await app.inject({ method: 'POST', url: '/auth/refresh', payload: { refreshToken: kicked.refreshToken } })
+      expect(rotated.statusCode).toBe(200)
+    }
+    if (tokenKind === 'предыдущий после окна') {
+      await app.db!.query("update sessions set rotated_at = now() - interval '1 minute' where user_id = $1", [
+        kicked.user.id,
+      ])
+    }
     await pretendMinutePassed(phone)
     const keeper = await signIn(phone, 'Новый телефон')
 
@@ -265,7 +274,7 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
       (await app.inject({ method: 'DELETE', url: '/users/me/sessions', headers: auth(keeper.accessToken) })).statusCode,
     ).toBe(204)
 
-    // Старое устройство штатно идёт обновлять пару своим текущим refresh.
+    // Старое устройство пытается обновить пару после завершения своей сессии.
     const res = await app.inject({ method: 'POST', url: '/auth/refresh', payload: { refreshToken: kicked.refreshToken } })
     expect(res.statusCode).toBe(401)
     expect(res.json().error.code).toBe('unauthorized')
@@ -273,6 +282,8 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
     /* До фикса это считалось кражей и гасило ВСЕ сессии — включая ту,
      * с которой человек только что «выгнал постороннего». */
     expect((await app.inject({ method: 'GET', url: '/users/me', headers: auth(keeper.accessToken) })).statusCode).toBe(200)
+    const kept = await app.inject({ method: 'POST', url: '/auth/refresh', payload: { refreshToken: keeper.refreshToken } })
+    expect(kept.statusCode).toBe(200)
     const { rows } = await app.db!.query("select 1 from audit_log where actor_id = $1 and action = 'auth.refresh_reuse'", [
       kicked.user.id,
     ])
@@ -306,6 +317,86 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
       payload: { refreshToken: won[0]!.json().refreshToken as string },
     })
     expect(next.statusCode).toBe(200)
+  })
+
+  it.each([false, true])('keeps a valid SMS usable after a session write fails (restoring=%s)', async (restoring) => {
+    const phone = nextPhone()
+    const previous = restoring ? await signIn(phone) : null
+    if (previous) {
+      await consent(previous.accessToken)
+      const removed = await app.inject({ method: 'DELETE', url: '/users/me/consent', headers: auth(previous.accessToken) })
+      expect(removed.statusCode).toBe(204)
+      await pretendMinutePassed(phone)
+    }
+    const sent = await app.inject({ method: 'POST', url: '/auth/otp', payload: { phone }, remoteAddress: IP })
+    expect(sent.statusCode).toBe(200)
+    await app.db!.query('update otp_codes set attempts = $2 where phone = $1 and consumed_at is null', [phone, MAX_ATTEMPTS - 1])
+    const device = `audit28-atomic-${RUN}`
+    const payload = { phone, code: await readCode(phone), device }
+    const verify = () => app.inject({ method: 'POST', url: '/auth/otp/verify', payload })
+
+    await withTrigger('sessions', 'insert', `if new.device = '${device}' then raise exception 'fixture session write failed'; end if;`, async () => {
+      expect((await verify()).statusCode).toBe(500)
+    })
+
+    const code = await app.db!.query('select attempts from otp_codes where phone = $1 and consumed_at is null', [phone])
+    expect(code.rows).toEqual([{ attempts: MAX_ATTEMPTS - 1 }])
+    const account = await app.db!.query<{ id: string; deleted_at: Date | null }>('select id, deleted_at from users where phone = $1', [phone])
+    if (previous) {
+      expect(account.rows).toEqual([{ id: previous.user.id, deleted_at: expect.any(Date) }])
+      const audit = await app.db!.query(`select action from audit_log
+        where actor_id = $1 and action in ('auth.login', 'user.restored')`, [previous.user.id])
+      expect(audit.rows).toEqual([{ action: 'auth.login' }])
+    } else {
+      expect(account.rows).toEqual([])
+    }
+
+    const replies = await Promise.all([verify(), verify()])
+    expect(replies.map(reply => reply.statusCode).sort()).toEqual([200, 401])
+    const result = replies.find(reply => reply.statusCode === 200)!.json() as { user: { id: string }; consentRequired: boolean }
+    expect(result.consentRequired).toBe(true)
+    const userId = result.user.id
+    if (previous) expect(userId).toBe(previous.user.id)
+    const sessions = await app.db!.query('select id from sessions where user_id = $1 and revoked_at is null', [userId])
+    const logins = await app.db!.query("select 1 from audit_log where actor_id = $1 and action = 'auth.login'", [userId])
+    expect(sessions.rowCount).toBe(1)
+    expect(logins.rowCount).toBe(previous ? 2 : 1)
+  })
+
+  it('keeps an account restored by SMS after cleanup has selected the old record', async () => {
+    const phone = nextPhone()
+    const original = await signIn(phone)
+    await consent(original.accessToken)
+    const removed = await app.inject({ method: 'DELETE', url: '/users/me/consent', headers: auth(original.accessToken) })
+    expect(removed.statusCode).toBe(204)
+    const db = app.db!
+    await db.query("update users set deleted_at = now() - interval '31 days' where id = $1", [original.user.id])
+    const query = db.query
+    let restored: Awaited<ReturnType<typeof signIn>> | undefined
+
+    const selected = vi.spyOn(db, 'query').mockImplementation(async (sql, values) => {
+      const result = await query(sql, values)
+      if (sql.includes('order by deleted_at limit 100')) {
+        selected.mockRestore()
+        expect(result.rows.some((row) => row.id === original.user.id)).toBe(true)
+        // At selection the job saw the old row. Let a valid login complete before it acquires the lock.
+        await db.query("update users set deleted_at = now() - interval '1 day' where id = $1", [original.user.id])
+        await pretendMinutePassed(phone)
+        restored = await signIn(phone)
+      }
+      return result
+    })
+    try {
+      await eraseDeletedUsers(app)
+    } finally {
+      selected.mockRestore()
+    }
+
+    expect(restored?.user.id).toBe(original.user.id)
+    const account = await db.query('select deleted_at from users where id = $1', [original.user.id])
+    expect(account.rows).toEqual([{ deleted_at: null }])
+    const sessions = await db.query('select id from sessions where user_id = $1 and revoked_at is null', [original.user.id])
+    expect(sessions.rowCount).toBe(1)
   })
 
   it('D1-07: восемь параллельных неверных кодов — только 401 и 429, без 500; попыток ровно пять', async () => {
@@ -384,6 +475,42 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
   })
 
   /* ── профиль ──────────────────────────────────────────────────────── */
+
+  it.each(['/users/me', '/users/me/consent'])('rejects %s when the account session ends after the pre-handler', async (url) => {
+    const phone = nextPhone()
+    const old = await signIn(phone, 'Старый телефон')
+    await consent(old.accessToken)
+    await pretendMinutePassed(phone)
+    const current = await signIn(phone, 'Новый телефон')
+    const db = app.db!
+    const tx = db.tx
+    const probe = vi.spyOn(db, 'tx').mockImplementationOnce(async (action) => {
+      const ended = await app.inject({ method: 'DELETE', url: '/users/me/sessions', headers: auth(current.accessToken) })
+      expect(ended.statusCode).toBe(204)
+      return tx(action)
+    })
+
+    try {
+      const result = await app.inject({ method: 'DELETE', url, headers: auth(old.accessToken) })
+      expect(probe).toHaveBeenCalledTimes(1)
+      expect(result.statusCode).toBe(401)
+      expect(result.json().error.code).toBe('unauthorized')
+    } finally {
+      probe.mockRestore()
+    }
+
+    expect((await app.inject({ method: 'GET', url: '/users/me', headers: auth(current.accessToken) })).statusCode).toBe(200)
+    const audit = await db.query(
+      "select action from audit_log where actor_id = $1 and action in ('user.deleted', 'consent.withdrawn')",
+      [current.user.id],
+    )
+    expect(audit.rows).toEqual([])
+    if (url === '/users/me/consent') {
+      await db.query('update consents set policy_version = $2 where user_id = $1', [current.user.id, '2026-09-01'])
+      expect((await app.inject({ method: 'GET', url: '/users/me', headers: auth(current.accessToken) })).statusCode).toBe(403)
+    }
+    expect((await app.inject({ method: 'DELETE', url, headers: auth(current.accessToken) })).statusCode).toBe(204)
+  })
 
   it('D1-24: тихие часы «25:00» — 422 от схемы, а не 500 от приведения к time', async () => {
     const user = await newUser()

@@ -71,7 +71,7 @@ export async function budgetRoutes(app: FastifyInstance): Promise<void> {
       await lockGuestReadAccess(tx, request)
       const result = await listFamilyContributions(tx, request.member!.weddingId)
       await assertSeatingToken(request)
-      return result
+      return { ...result, supportsSide: true }
     })
   })
   app.get(familyPath + '/:contributionId/history', { schema: { params: familyParams } }, async (request, reply) => {
