@@ -570,7 +570,9 @@ function VendorExternalCalendar({ disabled, write }: {
         </label>
         <p className="text-[var(--soft)]">{t('Импорт заменит занятость из предыдущего файла. Поддерживаются отдельные события целых дней и события с часовым поясом.')}</p>
         <button className={buttonClass} type="submit" aria-disabled={waiting || !file || !zoneValue}>{t('Импортировать ICS')}</button>
-        {!orders.refreshing && imported !== null && <p role="status">{t('Интервалов в импорте')} {imported}</p>}
+        <p role="status" className={cn('empty:sr-only', orders.refreshing && 'sr-only')}>
+          {imported !== null ? `${t('Интервалов в импорте')} ${imported}` : null}
+        </p>
       </form>
       <form className="space-y-2" onSubmit={e => {
         e.preventDefault()

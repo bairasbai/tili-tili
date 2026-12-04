@@ -494,12 +494,14 @@ describe('T3: дашборд — карточка «Чаты с парами» �
     ])
   })
 
-  it('импорт ICS передаёт файл и зону, затем показывает источник занятости', async () => {
+  it('импорт ICS передаёт файл и зону, сохраняет область статуса и источник занятости', async () => {
     const date = `${currentMonth()}-08`
     const body = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR'
     let imported = false
+    let externalReply: unknown = []
     const calls = serve(cabinet({
       '/vendor/calendar': () => imported ? [{ date, status: 'busy', source: 'ics' }] : [],
+      '/vendor/calendar/external': () => externalReply,
       '/vendor/calendar/import': () => { imported = true; return { count: 1 } },
     }))
     openDash()
@@ -507,15 +509,32 @@ describe('T3: дашборд — карточка «Чаты с парами» �
     const details = (await section.findByText('Внешняя занятость')).closest('details')!
     details.open = true
     fireEvent(details, new Event('toggle'))
+    const external = within(await section.findByRole('region', { name: 'Внешняя занятость' }))
+    const status = external.getByRole('status')
+    expect(status.textContent).toBe('')
     const file = new File([body], 'calendar.ics', { type: 'text/calendar' })
     Object.defineProperty(file, 'text', { value: async () => body })
     fireEvent.change(await section.findByLabelText('Файл календаря ICS'), { target: { files: [file] } })
     fireEvent.change(section.getByLabelText('Часовой пояс внешнего календаря'), { target: { value: 'Europe/Moscow' } })
     fireEvent.click(section.getByRole('button', { name: 'Импортировать ICS' }))
     await section.findByRole('button', { name: `${formatWeddingDate(date)} · Занято по ICS` })
+    expect(await external.findByText('Интервалов в импорте 1')).toBe(status)
     expect(calls.filter(c => c.path === '/vendor/calendar/import').map(c => [c.method, c.body])).toEqual([
       ['PUT', { calendar: body, timeZone: 'Europe/Moscow' }],
     ])
+    const rechecking = gate()
+    externalReply = rechecking.reply
+    fireEvent.focus(window)
+    await waitFor(() => expect(gets(calls, '/vendor/calendar/external')).toHaveLength(2))
+    expect(status.textContent).toBe('Интервалов в импорте 1')
+    expect(status.classList.contains('sr-only')).toBe(true)
+    rechecking.release([])
+    await waitFor(() => expect(status.classList.contains('sr-only')).toBe(false))
+    expect(external.getByRole('status')).toBe(status)
+    expect(status.textContent).toBe('Интервалов в импорте 1')
+    fireEvent.change(external.getByLabelText('Файл календаря ICS'), { target: { files: [file] } })
+    expect(external.getByRole('status')).toBe(status)
+    expect(status.textContent).toBe('')
   })
 
   it('перечитывает внешний календарь при возврате и скрывает интервалы и действия при отказе', async () => {
