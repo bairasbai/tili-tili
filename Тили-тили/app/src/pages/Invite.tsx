@@ -15,6 +15,7 @@ import {
 import { getGuestEventRsvp, requestGuestEventChange, saveGuestEventAnswers, type EventRsvpPerson, type EventRsvpRequest, type GuestRsvpEvent } from '@/lib/api/eventRsvp'
 import { dressPalettes } from '@/lib/dressPalettes'
 import { ArrivalDetails } from '@/components/ArrivalDetails'
+import { GuestTelegram } from '@/components/GuestTelegram'
 import { ShuttleRequestSummary } from '@/components/ShuttleRequests'
 import { giveUpShuttleSeat, requestShuttleChange } from '@/lib/api/shuttleChanges'
 import { formatTime, formatWeddingDate, shortWeddingDate, todayIn, zoneLabel } from '@/lib/weddingDate'
@@ -370,6 +371,7 @@ interface RsvpMemberView extends RsvpPrivateNotes {
 
 interface RsvpPage extends RsvpPrivateNotes {
   hasLodging?: boolean
+  telegramGuestNotices?: boolean
   partyId?: string
   guestName?: string
   status?: string
@@ -636,6 +638,7 @@ function InviteView({
             RSVP нарочно: в этот день гость открывает ссылку за программой и
             столом, а не за формой ответа. */}
         {dayMayHaveCome && <GuestDay q={day} city={w.city?.name} now={now} T={T} shadow={shadow} />}
+        {page.telegramGuestNotices && <GuestTelegram key={token} token={token} blocked={actionsBlocked} />}
 
         {/* Ваши мероприятия: основное — информационная карточка с указателем на
             форму ответа ниже; дополнительные — рабочие карточки со сроком и

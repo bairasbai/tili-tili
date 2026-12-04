@@ -83,8 +83,8 @@ export function PlanBPreviewDetails({ preview, selection, urgent, disabled, upda
       )}
       {(!alreadyActive || manualGuests.length > 0) && (
         <div>
-          <p className="font-semibold">{t('Гости для ручного оповещения')} · {manualGuests.length}</p>
-          {manualGuests.length > 0 && <p>{t('Автоматическое оповещение гостей недоступно.')}</p>}
+          <p className="font-semibold">{t(preview.telegramGuestNotices ? 'Гости, которых касается изменение' : 'Гости для ручного оповещения')} · {manualGuests.length}</p>
+          {manualGuests.length > 0 && !preview.telegramGuestNotices && <p>{t('Автоматическое оповещение гостей недоступно.')}</p>}
           <ul className="max-h-40 overflow-auto">{manualGuests.map((name, index) => <li key={index}>{name}</li>)}</ul>
           {manualGuests.length > 0 && (alreadyActive || guestPublication) && (
             <GuestMessage key={messageAddress} address={messageAddress} isPreviousVersion={!alreadyActive} />

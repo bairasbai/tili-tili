@@ -4,12 +4,28 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { signAccessToken } from '../src/auth/tokens.js'
 import { maskUrl } from '../src/redact.js'
+import { weddingMicrositeHtml } from '../src/wedding/micrositeHtml.js'
 
 const DB = process.env.TEST_DATABASE_URL
 const POLICY = '2026-09-02'
 const SECRET = 'm'.repeat(48)
 const ORIGIN = 'https://wedding-preview.example'
 const fields = { title: 'Весенний день', city: 'Казань', date: null, story: 'Будем рады встрече <b>на празднике</b>', confirmPublic: true }
+
+it('renders the new heading with only the date and city selected for publication', () => {
+  const url = ORIGIN + '/w/' + 'a'.repeat(43)
+  const withDetails = weddingMicrositeHtml(ORIGIN, { url, fields: { ...fields, date: '2027-06-20' } })
+  const [head, content] = withDetails.split('</head>')
+  expect(head).not.toMatch(/Весенний день|Казань|2027-06-20/)
+  expect(content).toContain('<main class="publication">')
+  expect(content).toContain('<time datetime="2027-06-20">20.06.2027</time>')
+  expect(content).toContain('<span>Казань</span>')
+
+  const minimal = weddingMicrositeHtml(ORIGIN, { url, fields: { ...fields, city: null, story: null } })
+  expect(minimal).not.toContain('<p class="details">')
+  expect(minimal).not.toContain('<p class="story">')
+  expect(weddingMicrositeHtml(ORIGIN)).not.toContain('<main class="publication">')
+})
 
 it.each(['', '/api', '/v1', 'https://preview.example/api'])('removes microsite credentials and query in %s logs', prefix => {
   const raw = `${prefix}/w/${'a'.repeat(43)}?city=Synthetic&other=example`
