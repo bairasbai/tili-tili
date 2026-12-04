@@ -6,6 +6,7 @@ import { parseServicePlans, type ServicePlan } from './service-plans/catalog.js'
 import { isUuid } from './ids.js'
 import { loadManualTransfer, type ManualTransfer } from './service-plans/manualTransfer.js'
 import type { SberSandboxConfig } from './service-plans/sberSandbox.js'
+import type { YooKassaSandboxConfig } from './service-plans/yooKassaSandbox.js'
 import type { TelegramGuestConfig } from './telegram/bot.js'
 import type { RecoveryMailGateway } from './jobs/recovery-mail-gateway.js'
 
@@ -35,12 +36,14 @@ export interface Config {
   servicePlanManualCheckoutEnabled: boolean
   servicePlanManualTransfer: ManualTransfer | null
   servicePlanSberSandbox: SberSandboxConfig | null
+  servicePlanYooKassaSandbox: YooKassaSandboxConfig | null
   env: Env
   port: number
   host: string
   corsOrigins: string[]
   publicWebOrigin: string
   accountRecovery: { secret: string; mailGateway: RecoveryMailGateway } | null
+  vendorLinkPreviewEnabled: boolean
   databaseUrl: string | null
   redisUrl: string | null
   jwtAccessSecret: string | null
@@ -308,6 +311,21 @@ function parseAccountRecovery(source: NodeJS.ProcessEnv, env: Env): Config['acco
   return { secret, mailGateway: { url: url.href, token } }
 }
 
+function parseYooKassaSandbox(source: NodeJS.ProcessEnv, env: Env): YooKassaSandboxConfig | null {
+  const enabled = envText(source.SERVICE_PLAN_YOOKASSA_SANDBOX_ENABLED)
+  if (enabled === null || enabled === 'false') return null
+  if (enabled !== 'true' || env !== 'test') {
+    throw new ConfigError('SERVICE_PLAN_YOOKASSA_SANDBOX_ENABLED: тестовый шлюз доступен только при NODE_ENV=test')
+  }
+  const shopId = envText(source.SERVICE_PLAN_YOOKASSA_SANDBOX_SHOP_ID)?.trim()
+  const secretKey = envText(source.SERVICE_PLAN_YOOKASSA_SANDBOX_SECRET_KEY)?.trim()
+  const returnOrigin = envText(source.SERVICE_PLAN_YOOKASSA_SANDBOX_RETURN_ORIGIN)
+  if (!shopId || !/^\d{3,20}$/.test(shopId) || !secretKey || !returnOrigin) {
+    throw new ConfigError('SERVICE_PLAN_YOOKASSA_SANDBOX: нужны реквизиты тестового магазина и HTTPS-адрес возврата')
+  }
+  return { shopId, secretKey, returnOrigin: parsePublicWebOrigin(returnOrigin, true) }
+}
+
 export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
   const rawEnv = source.NODE_ENV ?? 'development'
   // Опечатка вроде NODE_ENV=prod тихо переводит сервер в режим разработки:
@@ -341,6 +359,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     servicePlanAccessEnforced: envText(source.SERVICE_PLAN_ACCESS_ENFORCED) === 'true',
     servicePlanManualCheckoutEnabled: envText(source.SERVICE_PLAN_MANUAL_CHECKOUT_ENABLED) === 'true',
     servicePlanSberSandbox: parseSberSandbox(source, env),
+    servicePlanYooKassaSandbox: parseYooKassaSandbox(source, env),
     servicePlanManualTransfer: (() => {
       try {
         return loadManualTransfer(envText(source.SERVICE_PLAN_MANUAL_TRANSFER_FILE))
@@ -362,6 +381,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     corsOrigins,
     publicWebOrigin: parsePublicWebOrigin(source.PUBLIC_WEB_ORIGIN, production),
     accountRecovery: parseAccountRecovery(source, env),
+    vendorLinkPreviewEnabled: envText(source.VENDOR_LINK_PREVIEW_ENABLED) === 'true',
     // В production подключения обязательны: сервер без базы поднимется и будет
     // отдавать 200 на /health, притворяясь живым. Лучше не стартовать вовсе.
     databaseUrl: production ? required('DATABASE_URL', source.DATABASE_URL) : envText(source.DATABASE_URL),

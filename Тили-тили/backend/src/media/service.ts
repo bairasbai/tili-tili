@@ -26,6 +26,9 @@ interface Asset {
 interface AlbumPhotoRow { id: string; url: string; approved: boolean; created_at: Date; media_upload_id: string | null }
 export const albumPhotoDto = (photo: AlbumPhotoRow) => ({ id: photo.id, url: photo.url, approved: photo.approved,
   createdAt: photo.created_at.toISOString(), managed: photo.media_upload_id !== null })
+/** A printable wedding marker. Invitation authorization is still required. */
+export const albumCardScope = (weddingId: string): string =>
+  createHash('sha256').update('album-card/v1:' + weddingId).digest('base64url')
 interface ObjectRow { key: string; storage_id: string; state: string; not_before: Date; external_until: Date | null; nonce: string | null; lease_until: Date | null; attempts: number
   write_phase: 'registered' | 'inflight' | 'settled' | 'uncertain' | 'external'; writer_nonce: string | null; obligation_version: string }
 export interface UploadInput { kind: string; contentType: string; sizeBytes: number }
@@ -350,12 +353,15 @@ export class ManagedMediaService {
       return { uploadId: id, state: 'deleted' as const, deletion: 'queued' as const }
     })
   }
-  async guestAlbum(token: string, environment: string) {
-    return { photos: await this.listGuestAlbum(token), uploadEnabled: this.canIssue(environment) }
+  async guestAlbum(token: string, environment: string, card?: string) {
+    return { photos: await this.listGuestAlbum(token, undefined, card), uploadEnabled: this.canIssue(environment) }
   }
-  listGuestAlbum(token: string, expectedWeddingId?: string) {
+  listGuestAlbum(token: string, expectedWeddingId?: string, card?: string) {
     return this.albumOwner(token, async (q, guest) => {
       if (expectedWeddingId !== undefined && guest.weddingId !== expectedWeddingId) throw notFound('Свадьба не найдена')
+      if (card !== undefined && albumCardScope(guest.weddingId) !== card) {
+        throw new AppError(404, 'album_card_mismatch', 'Откройте личное приглашение на свадьбу с этой карточки')
+      }
       const { rows } = await q.query<AlbumPhotoRow>(`select id,url,approved,created_at,media_upload_id from album_photos
         where wedding_id=$1 and approved order by created_at desc,id desc`, [guest.weddingId])
       return rows.map(albumPhotoDto)

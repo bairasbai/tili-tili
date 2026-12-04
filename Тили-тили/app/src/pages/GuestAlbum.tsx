@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { AlbumPhotoImage } from '@/components/AlbumPhotoImage'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { getGuestAlbum, getGuestAlbumImage, uploadGuestAlbumPhoto } from '@/lib/api/album'
@@ -13,22 +13,28 @@ import { useProgramOnline } from '@/lib/offlineProgramHooks'
 
 export default function GuestAlbum() {
   const generation = useSyncExternalStore(subscribeGuestDayChanges, guestDayGeneration)
+  const { hash } = useLocation()
+  const card = hash.startsWith('#album=') ? hash.slice(7) : undefined
+  const validCard = card === undefined || /^[A-Za-z0-9_-]{43}$/.test(card)
   const token = guestToken()
   return <main className="px-5 pt-6 pb-16 space-y-4">
-    <Link to="/invite" className="press inline-flex min-h-11 items-center underline">{t('К приглашению')}</Link>
+    {card === undefined && <Link to="/invite" className="press inline-flex min-h-11 items-center underline">{t('К приглашению')}</Link>}
     <h1 className="text-2xl font-semibold">{t('Фотоальбом гостей')}</h1>
-    {token ? <GuestAlbumContent key={generation} token={token} generation={generation} />
-      : <p role="status">{t('Нужна ссылка-приглашение')}</p>}
+    {token && validCard
+      ? <GuestAlbumContent key={JSON.stringify([generation, card])} token={token} generation={generation} card={card} />
+      : <p role="status">{t(card === undefined ? 'Нужна ссылка-приглашение' : 'Откройте личное приглашение в этом браузере и отсканируйте код ещё раз.')}</p>}
   </main>
 }
 
-function GuestAlbumContent({ token, generation }: { token: string; generation: number }) {
+function GuestAlbumContent({ token, generation, card }: { token: string; generation: number; card?: string }) {
   const assertCurrent = useCallback(() => {
     if (!guestDayIsCurrent(token, generation) || guestToken() !== token) throw new DOMException('Invitation changed', 'AbortError')
   }, [token, generation])
   const load = useCallback((photoId: string, signal: AbortSignal) =>
     getGuestAlbumImage(token, photoId, { assertCurrent, signal }), [token, assertCurrent])
-  const album = useApi(() => getGuestAlbum(token, { assertCurrent }), [token, assertCurrent])
+  const album = useApi(() => card === undefined
+    ? getGuestAlbum(token, { assertCurrent })
+    : getGuestAlbum(token, { assertCurrent }, card), [token, assertCurrent, card])
   const { reload } = album
   const online = useProgramOnline(reload)
   useEffect(() => {
@@ -75,8 +81,12 @@ function GuestAlbumContent({ token, generation }: { token: string; generation: n
   }
 
   const photos = fresh ? album.data?.photos ?? [] : []
+  const deniedCard = card !== undefined && !!album.failure && [401, 403, 404, 410].includes(album.failure.status)
   return <>
-    <AsyncState q={album} />
+    {deniedCard
+      ? <p role="status">{t('Откройте личное приглашение в этом браузере и отсканируйте код ещё раз.')}</p>
+      : <AsyncState q={album} />}
+    {fresh && card !== undefined && <Link to="/invite" className="press inline-flex min-h-11 items-center underline">{t('К приглашению')}</Link>}
     {!online && <p role="status" className="text-[13px]">{t('Фото доступны при подключении к интернету')}</p>}
     {ready(album) && (album.data?.uploadEnabled ? (
       <form className="card p-4 space-y-3" onSubmit={event => { event.preventDefault(); void submit() }}>

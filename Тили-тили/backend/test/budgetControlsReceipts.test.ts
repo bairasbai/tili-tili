@@ -378,7 +378,7 @@ describe.skipIf(!DB)('018-B: лимиты, резерв и приватные п
      const empty=await list()
      expect(empty.statusCode,empty.body).toBe(200)
      expect(empty.headers['cache-control']).toBe('no-store')
-     expect(empty.json()).toEqual({items:[],...summary(0,0)})
+     expect(empty.json()).toEqual({items:[],supportsSide:true,...summary(0,0)})
      const promised={version:0,label:'Семья',promised:money(100001),received:money(0),archived:false}
      const replay=await Promise.all([write(id,promised),write(id,promised)])
      expect(replay.map(x=>x.statusCode)).toEqual([200,200])

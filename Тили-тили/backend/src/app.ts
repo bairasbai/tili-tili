@@ -62,6 +62,7 @@ import { inviteRoutes } from './routes/invites.js'
 import { vendorRoutes } from './routes/vendor.js'
 import { weddingRoutes } from './routes/weddings.js'
 import { weddingMicrositeRoutes } from './routes/weddingMicrosite.js'
+import { vendorLinkPreviewRoutes } from './routes/vendorLinkPreview.js'
 import { micrositeContentSecurityPolicy } from './wedding/micrositeHtml.js'
 import { coupleDecisionRoutes } from './routes/coupleDecisions.js'
 import { taskDelegationRoutes } from './routes/taskDelegations.js'
@@ -76,6 +77,7 @@ import { servicePlanRoutes } from './routes/servicePlans.js'
 import { servicePlanBillingRoutes } from './routes/servicePlanBilling.js'
 import type { ServicePaymentProvider } from './service-plans/provider.js'
 import { createSberSandboxProvider } from './service-plans/sberSandbox.js'
+import { createYooKassaSandboxProvider } from './service-plans/yooKassaSandbox.js'
 import { makeNotImplementedRoutes, routeKey } from './routes/not-implemented.js'
 import { createTillyModel, type TillyModel } from './tilly/model.js'
 import { TillyService } from './tilly/service.js'
@@ -125,17 +127,20 @@ export async function buildApp(
   services: AppServices = {},
 ): Promise<FastifyInstance> {
   const config = { ...loadConfig(), ...overrides }
-  const sandbox = config.servicePlanSberSandbox
-  if (sandbox) {
+  const sberSandbox = config.servicePlanSberSandbox
+  const yooKassaSandbox = config.servicePlanYooKassaSandbox
+  if (sberSandbox && yooKassaSandbox) throw new Error('Only one sandbox payment provider can be configured')
+  if (sberSandbox || yooKassaSandbox) {
     const db = config.databaseUrl ? URL.parse(config.databaseUrl) : null
     if (config.env !== 'test' || !db || !['postgres:', 'postgresql:'].includes(db.protocol) ||
       db.hostname !== '127.0.0.1' || !['15432', '55432'].includes(db.port) ||
       !/^\/[a-zA-Z0-9_]+_test$/.test(db.pathname) || db.search || db.hash) {
-      throw new Error('Sber sandbox requires an isolated local test database')
+      throw new Error(`${sberSandbox ? 'Sber' : 'YooKassa'} sandbox requires an isolated local test database`)
     }
   }
   const servicePayments = config.env === 'test'
-    ? services.servicePayments ?? (sandbox ? createSberSandboxProvider(sandbox) : undefined)
+    ? services.servicePayments ?? (sberSandbox ? createSberSandboxProvider(sberSandbox)
+      : yooKassaSandbox ? createYooKassaSandboxProvider(yooKassaSandbox) : undefined)
     : undefined
 
   const app = Fastify({
@@ -416,6 +421,7 @@ export async function buildApp(
   await app.register(inviteRoutes)
   await app.register(inspirationRoutes)
   await app.register(catalogRoutes)
+  await app.register(vendorLinkPreviewRoutes)
   await app.register(vendorRoutes)
   await app.register(mediaRoutes)
   await app.register(slotRoutes)

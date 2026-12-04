@@ -3226,6 +3226,10 @@ export const CONTRACT_SCHEMAS = {
               "received"
           ],
           "properties": {
+              "supportsSide": {
+                  "type": "boolean",
+                  "description": "Сервер принимает группу вклада. В прежних версиях API поле отсутствует."
+              },
               "items": {
                   "type": "array",
                   "items": {
@@ -15713,18 +15717,19 @@ export const CONTRACT_SCHEMAS = {
                   "type": "string"
               },
               "artistGenre": {
-                  "allOf": [
+                  "anyOf": [
                       {
                           "$ref": "contract#/definitions/ArtistGenre"
+                      },
+                      {
+                          "type": [
+                              "string",
+                              "null"
+                          ],
+                          "enum": [
+                              null
+                          ]
                       }
-                  ],
-                  "type": [
-                      "object",
-                      "array",
-                      "string",
-                      "number",
-                      "boolean",
-                      "null"
                   ]
               },
               "artistSetDuration": {
