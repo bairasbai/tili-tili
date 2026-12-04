@@ -17,6 +17,7 @@ const states = {
 type Check = keyof typeof checks
 type State = keyof typeof states
 type Venue = { id: number; name: string; priceNote: string; marks: Partial<Record<Check, State>> }
+type RankedVenue = { venue: Venue; confirmed: number }
 const criteria = Object.keys(checks) as Check[]
 const stateIds = Object.keys(states) as State[]
 const field = 'mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-[var(--line)] bg-[var(--bg)] px-2'
@@ -24,11 +25,16 @@ const button = 'press min-h-11 rounded-lg bg-[var(--bg)] px-3 text-[12px] font-s
 
 function blankVenue(id: number): Venue { return { id, name: '', priceNote: '', marks: {} } }
 
-function notesText(venues: readonly Venue[]): string {
-  const records = venues.map(venue => [
+function confirmedText(confirmed: number): string {
+  return t('Подтверждено {count} из {total}').replace('{count}', String(confirmed)).replace('{total}', String(criteria.length))
+}
+
+function notesText(ranking: readonly RankedVenue[]): string {
+  const records = ranking.map(({ venue, confirmed }) => [
     venue.name.trim(),
     ...(venue.priceNote.trim() ? [t('Комментарий к цене') + ': ' + venue.priceNote.trim()] : []),
     ...criteria.map(criterion => `${t(checks[criterion])} — ${t(states[venue.marks[criterion] ?? 'unknown'])}`),
+    confirmedText(confirmed),
   ].join('\n'))
   return [t('Осмотр площадок'), ...records].join('\n\n')
 }
@@ -39,7 +45,10 @@ export function VenueVisitComparison({ disabled, onDraft }: { disabled: boolean;
   const nextId = useRef(3)
   const names = useRef(new Map<number, HTMLInputElement>())
   const focusTarget = useRef<number | null>(null)
-  const named = venues.filter(venue => venue.name.trim())
+  const ranking = venues.filter(venue => venue.name.trim()).map(venue => ({
+    venue,
+    confirmed: criteria.filter(criterion => venue.marks[criterion] === 'yes').length,
+  })).sort((a, b) => b.confirmed - a.confirmed)
   const incomplete = venues.some(venue => !venue.name.trim() && (venue.priceNote.trim() ||
     Object.values(venue.marks).some(mark => mark !== 'unknown')))
 
@@ -71,6 +80,19 @@ export function VenueVisitComparison({ disabled, onDraft }: { disabled: boolean;
     <details className="card mt-3 p-4">
       <summary className="cursor-pointer text-[13px] font-semibold">{t('Осмотр площадок')}</summary>
       <div className="mt-3 space-y-3">
+        {ranking.length >= 2 && (
+          <div className="space-y-1 rounded-xl border border-[var(--line)] p-3 text-[12px]">
+            <h3 className="font-semibold">{t('Рейтинг площадок')}</h3>
+            <ol role="list" aria-label={t('Рейтинг площадок')} className="space-y-1">
+              {ranking.map(({ venue, confirmed }) => (
+                <li key={venue.id} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                  <span className="min-w-0 break-words">{venue.name.trim()}</span>
+                  <span className="text-[var(--soft)] tabular-nums">{confirmedText(confirmed)}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
           {venues.map((venue, index) => (
             <fieldset key={venue.id} disabled={disabled} className="min-w-0 space-y-2 rounded-xl border border-[var(--line)] px-3 pb-3 text-[12px]">
@@ -97,8 +119,8 @@ export function VenueVisitComparison({ disabled, onDraft }: { disabled: boolean;
         </div>
         <div className="flex flex-wrap gap-2">
           {venues.length < 4 && <button type="button" disabled={disabled} className={button} onClick={add}>{t('Добавить вариант')}</button>}
-          <button type="button" disabled={disabled || incomplete || named.length < 2} className={button}
-            onClick={() => setTooLong(!onDraft(notesText(named)))}>{t('Вставить сравнение в заметку')}</button>
+          <button type="button" disabled={disabled || incomplete || ranking.length < 2} className={button}
+            onClick={() => setTooLong(!onDraft(notesText(ranking)))}>{t('Вставить сравнение в заметку')}</button>
         </div>
         {incomplete && <p role="status" className="text-[12px]">{t('Назовите заполненные варианты.')}</p>}
         {tooLong && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{t('Сократите сравнение или текст заметки.')}</p>}
