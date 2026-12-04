@@ -1341,6 +1341,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/weddings/{weddingId}/received-gifts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                weddingId: components["parameters"]["WeddingId"];
+            };
+            cookie?: never;
+        };
+        /** Полученные подарки пары после завершения программы */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Действующие и архивные записи с итогом известных сумм */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReceivedWeddingGiftList"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                /** @description received_gifts_not_open — программа ещё не завершена */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/weddings/{weddingId}/received-gifts/{giftId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                weddingId: components["parameters"]["WeddingId"];
+                giftId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Записать или исправить полученный подарок
+         * @description Повтор той же операции с тем же содержимым возвращает текущую версию записи. Архивирование исключает запись из итогов.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                    giftId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ReceivedWeddingGiftWrite"];
+                };
+            };
+            responses: {
+                /** @description Запись после сохранения или повторной проверки операции */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReceivedWeddingGift"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                /** @description received_gifts_not_open, stale_received_gift, gift_operation_reused или money_out_of_range */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/weddings/{weddingId}/completion": {
         parameters: {
             query?: never;
@@ -12249,6 +12361,24 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            /** @description Внесённые запрашивающим версии подарков после проверки текущей роли пары. */
+                            receivedGifts?: {
+                                /** Format: uuid */
+                                wedding_id: string;
+                                /** Format: uuid */
+                                id: string;
+                                version: number;
+                                giver_name: string;
+                                gift_name: string | null;
+                                /** @description Известная сумма в копейках */
+                                cash_amount: string | null;
+                                /** @enum {string} */
+                                currency: "RUB";
+                                thanked: boolean;
+                                archived: boolean;
+                                /** Format: date-time */
+                                recorded_at: string;
+                            }[];
                             /** @description Собственные предложения и согласия по существующим редакциям, пока доступна соответствующая роль в сделке. Без полей договора, PDF и действий другой стороны. */
                             contractActions: {
                                 /** Format: uuid */
@@ -25152,6 +25282,40 @@ export interface components {
             partyId: string;
             label: string;
             guestNames: string[];
+        };
+        ReceivedGiftCash: {
+            amount: number;
+            /** @enum {string} */
+            currency: "RUB";
+        } | null;
+        ReceivedWeddingGiftWrite: {
+            version: number;
+            /** Format: uuid */
+            operationId: string;
+            giverName: string;
+            giftName: string | null;
+            cash: components["schemas"]["ReceivedGiftCash"];
+            thanked: boolean;
+            archived: boolean;
+        };
+        ReceivedWeddingGift: {
+            /** Format: uuid */
+            id: string;
+            version: number;
+            giverName: string;
+            giftName: string | null;
+            cash: components["schemas"]["ReceivedGiftCash"];
+            thanked: boolean;
+            archived: boolean;
+            /** Format: date-time */
+            recordedAt: string;
+        };
+        ReceivedWeddingGiftList: {
+            items: components["schemas"]["ReceivedWeddingGift"][];
+            cash: components["schemas"]["ReceivedGiftCash"];
+            knownCashCount: number;
+            activeCount: number;
+            thankedCount: number;
         };
         ThanksRecipientList: {
             recipients: components["schemas"]["ThanksRecipient"][];

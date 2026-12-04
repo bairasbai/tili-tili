@@ -1013,6 +1013,56 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {description: Программа или выбранные приглашения изменились}
         '422': {$ref: '#/components/responses/Validation'}
+  /weddings/{weddingId}/received-gifts:
+    parameters:
+      - $ref: '#/components/parameters/WeddingId'
+    get:
+      tags: [guests]
+      summary: Полученные подарки пары после завершения программы
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Действующие и архивные записи с итогом известных сумм
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReceivedWeddingGiftList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: received_gifts_not_open — программа ещё не завершена}
+  /weddings/{weddingId}/received-gifts/{giftId}:
+    parameters:
+      - $ref: '#/components/parameters/WeddingId'
+      - name: giftId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    put:
+      x-service-plan-access: wedding
+      tags: [guests]
+      summary: Записать или исправить полученный подарок
+      description: Повтор той же операции с тем же содержимым возвращает текущую версию записи. Архивирование исключает запись из итогов.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReceivedWeddingGiftWrite'}
+      responses:
+        '200':
+          description: Запись после сохранения или повторной проверки операции
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReceivedWeddingGift'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: received_gifts_not_open, stale_received_gift, gift_operation_reused или money_out_of_range
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '422': {$ref: '#/components/responses/Validation'}
   /weddings/{weddingId}/completion:
     get:
       tags:
@@ -9277,6 +9327,23 @@ paths:
                 additionalProperties: true
                 required: [guestThanks, supportCases, complaintAppeals, reviews, contractActions]
                 properties:
+                  receivedGifts:
+                    type: array
+                    description: Внесённые запрашивающим версии подарков после проверки текущей роли пары.
+                    items:
+                      type: object
+                      required: [wedding_id, id, version, giver_name, gift_name, cash_amount, currency, thanked, archived, recorded_at]
+                      properties:
+                        wedding_id: {type: string, format: uuid}
+                        id: {type: string, format: uuid}
+                        version: {type: integer, minimum: 1}
+                        giver_name: {type: string}
+                        gift_name: {type: string, nullable: true}
+                        cash_amount: {type: string, nullable: true, description: Известная сумма в копейках}
+                        currency: {type: string, enum: [RUB]}
+                        thanked: {type: boolean}
+                        archived: {type: boolean}
+                        recorded_at: {type: string, format: date-time}
                   contractActions:
                     type: array
                     description: Собственные предложения и согласия по существующим редакциям, пока доступна соответствующая роль в сделке. Без полей договора, PDF и действий другой стороны.
@@ -25468,6 +25535,49 @@ components:
         guestNames:
           type: array
           items: {type: string}
+    ReceivedGiftCash:
+      type: object
+      nullable: true
+      additionalProperties: false
+      required: [amount, currency]
+      properties:
+        amount: {type: integer, minimum: 1, maximum: 9007199254740991}
+        currency: {type: string, enum: [RUB]}
+    ReceivedWeddingGiftWrite:
+      type: object
+      additionalProperties: false
+      required: [version, operationId, giverName, giftName, cash, thanked, archived]
+      properties:
+        version: {type: integer, minimum: 0, maximum: 2147483647}
+        operationId: {type: string, format: uuid}
+        giverName: {type: string, minLength: 1, maxLength: 120}
+        giftName: {type: string, nullable: true, maxLength: 200}
+        cash: {$ref: '#/components/schemas/ReceivedGiftCash'}
+        thanked: {type: boolean}
+        archived: {type: boolean}
+    ReceivedWeddingGift:
+      type: object
+      required: [id, version, giverName, giftName, cash, thanked, archived, recordedAt]
+      properties:
+        id: {type: string, format: uuid}
+        version: {type: integer, minimum: 1}
+        giverName: {type: string}
+        giftName: {type: string, nullable: true}
+        cash: {$ref: '#/components/schemas/ReceivedGiftCash'}
+        thanked: {type: boolean}
+        archived: {type: boolean}
+        recordedAt: {type: string, format: date-time}
+    ReceivedWeddingGiftList:
+      type: object
+      required: [items, cash, knownCashCount, activeCount, thankedCount]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ReceivedWeddingGift'}
+        cash: {$ref: '#/components/schemas/ReceivedGiftCash'}
+        knownCashCount: {type: integer, minimum: 0}
+        activeCount: {type: integer, minimum: 0}
+        thankedCount: {type: integer, minimum: 0}
     ThanksRecipientList:
       type: object
       additionalProperties: false

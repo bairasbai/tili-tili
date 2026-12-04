@@ -9,6 +9,7 @@ import { AsyncState, num, ready } from '@/components/AsyncState'
 import { GuestThanks } from '@/components/GuestThanks'
 import { HoneymoonPlanner } from '@/components/HoneymoonPlanner'
 import { PostWeddingDocsChecklist } from '@/components/PostWeddingDocsChecklist'
+import { ReceivedGifts } from '@/components/ReceivedGifts'
 import { TimeCapsule } from '@/components/TimeCapsule'
 import { AccountDataExport } from '@/components/AccountDataExport'
 import { MorningPreparation } from '@/components/MorningPreparation'
@@ -1007,6 +1008,21 @@ function AfterPage({ weddingId }: { weddingId: string | null }) {
   const pageHeading = useRef<HTMLDivElement>(null)
   const availableActions = useRef<HTMLDivElement>(null)
   const lastControl = useRef<HTMLElement | null>(null)
+  const restoreAccessFocus = useCallback((verifiedSection?: HTMLElement) => {
+    const previous = lastControl.current
+    if (!previous) return
+    if (document.activeElement !== pageHeading.current) {
+      lastControl.current = null
+      return
+    }
+    const replacement = !previous.isConnected && previous.id && verifiedSection
+      ? document.getElementById(previous.id) : null
+    const control = previous.isConnected ? previous : replacement
+    if (!control || !availableActions.current?.contains(control)) return
+    if (replacement && !verifiedSection?.contains(replacement)) return
+    lastControl.current = null
+    control.focus()
+  }, [])
   const checkAccess = useCallback(() => {
     const active = document.activeElement
     if (active instanceof HTMLElement && availableActions.current?.contains(active)) {
@@ -1034,11 +1050,10 @@ function AfterPage({ weddingId }: { weddingId: string | null }) {
   const phase = online && ready(q) ? q.data : null
   const checkingAccess = online && q.refreshing
   useLayoutEffect(() => {
-    if (checkingAccess || !lastControl.current) return
-    const control = lastControl.current
-    lastControl.current = null
-    if (phase && control.isConnected && document.activeElement === pageHeading.current) control.focus()
-  }, [checkingAccess, phase])
+    if (checkingAccess) return
+    if (phase) restoreAccessFocus()
+    else lastControl.current = null
+  }, [checkingAccess, phase, restoreAccessFocus])
   const planned = programTime(phase?.completionAt, phase?.timeZone ?? null, getI18nLang())
   const stateText = phase?.state === 'ready' ? 'Поздравляем! Ваша свадьба состоялась'
     : phase?.state === 'schedule_incomplete' ? 'Уточните даты, часовые пояса и время окончания программы.'
@@ -1046,7 +1061,7 @@ function AfterPage({ weddingId }: { weddingId: string | null }) {
         : 'Итоги откроются после последнего мероприятия.'
   return (
     <div className="pb-28">
-      <div ref={pageHeading} tabIndex={-1} aria-label={t('После свадьбы')}>
+      <div ref={pageHeading} tabIndex={-1} aria-label={t('После свадьбы')} onBlur={() => { lastControl.current = null }}>
         <TopBar back title={t('После свадьбы')} sub={checkingAccess ? undefined : formatWeddingDate(phase?.lastEventDate ?? null) || undefined} />
       </div>
       {online ? <AsyncState q={q} forbiddenText={q.forbiddenText} /> : <p role="status" className="px-5 mt-3 text-sm">{t('Нет связи с сервером')}</p>}
@@ -1063,15 +1078,16 @@ function AfterPage({ weddingId }: { weddingId: string | null }) {
             <Link className="press card-s block mt-3 p-4 text-sm font-semibold" to="/wedding/events">{t('Открыть мероприятия')}</Link>
           )}
           {phase.state === 'ready' && weddingId && <AfterReady weddingId={weddingId} canManage={phase.canManage} checkingAccess={checkingAccess}
-            lastEventDate={phase.lastEventDate} timeZone={phase.timeZone} onAccessChanged={checkAccess} />}
+            lastEventDate={phase.lastEventDate} timeZone={phase.timeZone} onAccessChanged={checkAccess} onGiftAccessReady={restoreAccessFocus} />}
         </div>
       )}
     </div>
   )
 }
 
-function AfterReady({ weddingId, canManage, checkingAccess, lastEventDate, timeZone, onAccessChanged }: {
+function AfterReady({ weddingId, canManage, checkingAccess, lastEventDate, timeZone, onAccessChanged, onGiftAccessReady }: {
   weddingId: string; canManage: boolean; checkingAccess: boolean; lastEventDate: string | null; timeZone: string | null; onAccessChanged: () => void
+  onGiftAccessReady: (section: HTMLElement) => void
 }) {
   const guests = useApi(() => getGuests(weddingId), [weddingId])
   const album = useApi(() => getAlbum(weddingId), [weddingId])
@@ -1115,6 +1131,7 @@ function AfterReady({ weddingId, canManage, checkingAccess, lastEventDate, timeZ
           <Link className="press card-s p-4 font-semibold" to="/support">{t('Поддержка')}</Link>
         </div>
         {canManage && <GuestThanks weddingId={weddingId} />}
+        {canManage && <ReceivedGifts weddingId={weddingId} checkingAccess={checkingAccess} onAccessReady={onGiftAccessReady} />}
         {canManage && <TimeCapsule weddingId={weddingId} day={lastEventDate} zone={timeZone} checking={checkingAccess} onAccessChanged={onAccessChanged} />}
         {canManage && <HoneymoonPlanner weddingId={weddingId} checking={checkingAccess} />}
         {canManage && <PostWeddingDocsChecklist weddingId={weddingId} checking={checkingAccess} />}

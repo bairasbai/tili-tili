@@ -519,6 +519,53 @@ describe('после свадьбы: форма отзыва только в о�
     await waitFor(() => expect(screen.queryByText('Медовый месяц', { exact: true })).toBeNull())
   })
 
+  it('restores the gift draft field only after both access checks succeed', async () => {
+    const emptyGifts = { items: [], cash: null, knownCashCount: 0, activeCount: 0, thankedCount: 0 }
+    let finishCompletion: (() => void) | undefined
+    let finishList: (() => void) | undefined
+    const pending: { completion?: Promise<void>; gifts?: Promise<void> } = {}
+    let canManage = true
+    serve({
+      ...afterRoutes(null),
+      '/weddings/w1/completion': async () => { await pending.completion; return { ...completion, canManage } },
+      '/weddings/w1/received-gifts': async () => { await pending.gifts; return emptyGifts },
+    })
+    await open('/after', 'План завершения')
+    fireEvent.click(await screen.findByRole('button', { name: 'Полученные подарки' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Записать подарок' }))
+    const draft = screen.getByRole('textbox', { name: 'Что подарили' })
+    fireEvent.change(draft, { target: { value: 'Книга' } })
+    draft.focus()
+
+    pending.completion = new Promise<void>(resolve => { finishCompletion = resolve })
+    pending.gifts = new Promise<void>(resolve => { finishList = resolve })
+    act(() => window.dispatchEvent(new Event('focus')))
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('После свадьбы')
+    expect(screen.queryByRole('textbox', { name: 'Что подарили' })).toBeNull()
+    await act(async () => finishCompletion?.())
+    expect(screen.queryByRole('textbox', { name: 'Что подарили' })).toBeNull()
+    await act(async () => finishList?.())
+    const restored = await screen.findByRole('textbox', { name: 'Что подарили' }) as HTMLInputElement
+    expect(restored.value).toBe('Книга')
+    expect(document.activeElement).toBe(restored)
+
+    pending.completion = new Promise<void>(resolve => { finishCompletion = resolve })
+    act(() => window.dispatchEvent(new Event('focus')))
+    const heading = document.activeElement as HTMLElement
+    const back = screen.getByRole('button', { name: 'Назад' })
+    back.focus()
+    heading.focus()
+    await act(async () => finishCompletion?.())
+    const draftAfterMove = await screen.findByRole('textbox', { name: 'Что подарили' })
+    expect(document.activeElement).toBe(heading)
+
+    canManage = false
+    draftAfterMove.focus()
+    act(() => window.dispatchEvent(new Event('focus')))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Полученные подарки' })).toBeNull())
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('После свадьбы')
+  })
+
   it('waits for the server to finish the final event before opening the wrap-up plan', async () => {
     let ready = false
     const calls = serve({

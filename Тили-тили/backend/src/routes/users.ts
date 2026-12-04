@@ -748,7 +748,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     const assertCurrent = () => assertSeatingToken(request)
     const amendments = await financialAmendmentExport(db(), actor, assertCurrent)
     const eventMoves = await eventMoveExport(db(), actor, assertCurrent)
-    const { guestThanks, familyContributions, purchases, weddingItems, supportCases, complaints, complaintAppeals, reviews, contractActions } = await db().tx(async client => {
+    const { guestThanks, receivedGifts, familyContributions, purchases, weddingItems, supportCases, complaints, complaintAppeals, reviews, contractActions } = await db().tx(async client => {
       const { rows: weddings } = await client.query<{ id: string }>(`select w.id from weddings w
         join wedding_members m on m.wedding_id=w.id where m.user_id=$1 and m.role='couple'
         order by w.id for share of w`, [userId])
@@ -763,6 +763,11 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         from budget_family_contribution_versions f join wedding_members m on m.wedding_id=f.wedding_id
         where f.wedding_id=any($2::uuid[]) and m.user_id=$1 and m.role='couple'
         order by f.wedding_id,f.id,f.version for share of m`, [userId, weddings.map(wedding => wedding.id)])
+      const { rows: receivedGifts } = await client.query(`select g.wedding_id,g.id,g.version,g.giver_name,g.gift_name,
+        g.cash_amount::text,'RUB' as currency,g.thanked,g.archived,g.recorded_at
+        from received_wedding_gift_versions g join wedding_members m on m.wedding_id=g.wedding_id
+        where g.wedding_id=any($2::uuid[]) and g.recorded_by=$1 and m.user_id=$1 and m.role='couple'
+        order by g.wedding_id,g.id,g.version for share of m`, [userId, weddings.map(wedding => wedding.id)])
       const { rows: purchases } = await client.query(`select p.wedding_id,p.id,p.version,p.title,p.quantity::text,p.unit,p.category_id,
         p.estimated_amount::text,p.agreed_amount::text,p.seller,p.seller_url,p.due_on::text,p.event_id,p.linked_deal_id,
         p.status,p.status_changed,p.recorded_at,p.rental_pickup_on::text,p.rental_return_on::text,
@@ -800,7 +805,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
               where v.id=d.vendor_id and v.user_id=$1)))
         order by receipt.recorded_at,doc.id,receipt.action`, [userId])
       await assertCurrent()
-      return { guestThanks: rows, familyContributions, purchases, weddingItems, supportCases, complaints, complaintAppeals, reviews, contractActions }
+      return { guestThanks: rows, receivedGifts, familyContributions, purchases, weddingItems, supportCases, complaints, complaintAppeals, reviews, contractActions }
     })
     return {
       exportedAt: new Date().toISOString(),
@@ -825,6 +830,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       budgetSettings,
       budgetLimits,
       familyContributions,
+      receivedGifts,
       weddingItems,
       purchases,
       contractActions,
