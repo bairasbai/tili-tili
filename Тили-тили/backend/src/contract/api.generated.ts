@@ -4418,7 +4418,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Редакция изменилась или членство было заменено */
+                /** @description `stale_pre_party_plan` — редакция плана или поколение членства изменились. Перед повторным сохранением загрузите актуальный личный план. */
                 409: {
                     headers: {
                         [name: string]: unknown;
