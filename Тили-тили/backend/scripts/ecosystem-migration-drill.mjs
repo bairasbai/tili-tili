@@ -113,6 +113,8 @@ const RECEIVED_GIFT_LATEST = 1765660000000
 const RECEIVED_GIFT_MIGRATION = '1765660000000_received_wedding_gifts'
 const GUEST_ARRIVALS_LATEST = 1765730000000
 const GUEST_ARRIVALS_MIGRATION = '1765730000000_guest_arrivals'
+const RENTAL_RETURN_DETAILS_LATEST = 1765770000000
+const RENTAL_RETURN_DETAILS_MIGRATION = '1765770000000_wedding_rental_return_details'
 const FAMILY_SIDE_LATEST = 1765670000000
 const FAMILY_SIDE_MIGRATION = '1765670000000_budget_family_contribution_sides'
 const TELEGRAM_GUEST_LATEST = 1765680000000
@@ -369,7 +371,7 @@ async function runGuestArrivalsCycle(fixture) {
       ? installed.data.pgmigrations.filter(row => row.name !== GUEST_ARRIVALS_MIGRATION) : installed.data[table]
     assert.deepEqual(actual, rows, 'Guest arrivals changed prior data in ' + table)
   }
-  await assertJournal(manifest.map(row => row.name))
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= GUEST_ARRIVALS_LATEST).map(row => row.name))
   await migrate('up', GUEST_ARRIVALS_LATEST)
   assert.deepEqual(await snapshot(), installed)
   await migrate('down', GUEST_ARRIVALS_MIGRATION, undefined, true)
@@ -381,6 +383,41 @@ async function runGuestArrivalsCycle(fixture) {
   const populated = await snapshot()
   assert.equal(populated.data.guest_arrivals.length, 1)
   await migrate('down', GUEST_ARRIVALS_MIGRATION, 'Guest arrival records must be preserved', true)
+  assert.deepEqual(await snapshot(), populated)
+}
+
+async function runRentalReturnDetailsCycle(fixture) {
+  const id = randomUUID()
+  await write(`insert into wedding_purchase_versions
+    (wedding_id,id,version,title,quantity,unit,category_id,status,status_changed,actor_id,
+      rental_pickup_on,rental_return_on,deposit_expected,deposit_paid,deposit_refunded,deposit_disputed,rental_changed)
+    values ($1,$2,1,'Legacy rental',1,'item','b2','needed',true,$3,'2027-06-14','2027-06-16',1000,0,0,0,true)`,
+  [fixture.wedding, id, fixture.owner])
+  const before = await snapshot()
+  await migrate('up', RENTAL_RETURN_DETAILS_LATEST)
+  const installed = await snapshot()
+  for (const [table, rows] of Object.entries(before.data)) {
+    if (table === 'pgmigrations') {
+      assert.deepEqual(installed.data.pgmigrations.filter(row => row.name !== RENTAL_RETURN_DETAILS_MIGRATION), rows)
+    } else if (table === 'wedding_purchase_versions') {
+      assert.deepEqual(installed.data[table], rows.map(row => ({ ...row, rental_return_time: null, rental_return_address: null })))
+    } else {
+      assert.deepEqual(installed.data[table], rows, 'Rental return details changed prior data in ' + table)
+    }
+  }
+  await assertJournal(manifest.map(row => row.name))
+  await migrate('up', RENTAL_RETURN_DETAILS_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', RENTAL_RETURN_DETAILS_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', RENTAL_RETURN_DETAILS_LATEST)
+  await write(`update wedding_purchase_versions set rental_return_time='09:15',
+    rental_return_address='Synthetic return address' where wedding_id=$1 and id=$2 and version=1`, [fixture.wedding, id])
+  const populated = await snapshot()
+  const rental = populated.data.wedding_purchase_versions.find(row => row.id === id)
+  assert.equal(rental.rental_return_time, '09:15:00')
+  assert.equal(rental.rental_return_address, 'Synthetic return address')
+  await migrate('down', RENTAL_RETURN_DETAILS_MIGRATION, 'wedding_rental_return_details_must_be_preserved', true)
   assert.deepEqual(await snapshot(), populated)
 }
 
@@ -515,6 +552,7 @@ const expectedOwn = [
   ACCOUNT_RECOVERY_MIGRATION,
   ACCOUNT_RECOVERY_QUEUE_MIGRATION,
   GUEST_ARRIVALS_MIGRATION,
+  RENTAL_RETURN_DETAILS_MIGRATION,
 ]
 function validateUrl(raw) {
   assert(raw, 'Both explicit database URLs are required')
@@ -1073,6 +1111,7 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765690000000_account_recovery.cjs","kind":"migration","sha256":"2e583a1c06eaef25fe171dafc7f09fcc103bf5d5d0e003f9aa0de8106be1660f"},
   {"name":"1765720000000_account_recovery_request_queue.cjs","kind":"migration","sha256":"804f6e7cec51de67bd15c5f6654e515cc187a734e72a84c59c01045a6ebedac8"},
   {"name":"1765730000000_guest_arrivals.cjs","kind":"migration","sha256":"693ee4ff3e39669c79c10729ad2f51509920a77698fc8287787905cfb3545ff7"},
+  {"name":"1765770000000_wedding_rental_return_details.cjs","kind":"migration","sha256":"0c5f284ce1e6e79061c2c91ac5aa337ba1f950c3dcdf75aa450d6549e09eb62f"},
   {
     "name": "data/categories.json",
     "kind": "data",
@@ -1085,12 +1124,12 @@ const APPROVED_MIGRATION_INPUTS = [
   }
 ]
 function assertMigrationInventory(entries, approved) {
-  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 147 regular CJS files and data/ with exactly two pinned regular JSON inputs')
-  assert.equal(entries.filter(row => row.kind === 'migration').length, 147)
+  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 148 regular CJS files and data/ with exactly two pinned regular JSON inputs')
+  assert.equal(entries.filter(row => row.kind === 'migration').length, 148)
   assert.equal(entries.filter(row => row.kind === 'data').length, 2)
   const files = entries.filter(row => row.kind === 'migration')
-  assert.equal(files.at(-1).name, `${GUEST_ARRIVALS_MIGRATION}.cjs`)
-  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= GUEST_ARRIVALS_LATEST))
+  assert.equal(files.at(-1).name, `${RENTAL_RETURN_DETAILS_MIGRATION}.cjs`)
+  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= RENTAL_RETURN_DETAILS_LATEST))
 }
 function migrationManifest() {
   assert(lstatSync(migrationsDir).isDirectory() && !lstatSync(migrationsDir).isSymbolicLink())
@@ -4060,6 +4099,7 @@ try {
   await runAccountRecoveryCycle({ snapshot, migrate, assertJournal, manifest, write, db })
   await runAccountRecoveryQueueCycle({ snapshot, migrate, assertJournal, manifest, write })
   await runGuestArrivalsCycle(f)
+  await runRentalReturnDetailsCycle(f)
   // Current application erasure requires the complete schema.
   await eraseCurrentVendorFixture()
   assert.equal((await db.query(`${totalSql} and deal_id=$1`, [f.deal])).rows[0].paid, '24000000', 'Original 20m + 7m - 3m remains intact after the additional erasure fixture')
@@ -4072,7 +4112,7 @@ try {
   console.log(`Resource-plan checks passed: ${planNegativeCount} actual SQL refusals including deferred orphan COMMIT; immutable bytes, safe projection, scoped heads/schema2 terms, no inferred/reserved capacity and rollback-contained whole-wedding cascade`)
   console.log(`Resource-commitment checks passed: ${commitmentNegativeCount} actual SQL refusals; distinct synthetic historical proof, immutable origin/replacement/member/allocation facts, inherited baseline/shared whole-window counters, one-way matching release, foreign conflict and rollback-contained complete wedding cascade; no real human or public booking acceptance claim`)
   console.log(`Guarded-down checks passed: ${atomicDownCount} actual CLI failures with exact guard messages and complete row/journal/schema preservation`)
-  console.log(`Verified ${expectedOwn.length} own migrations through ${GUEST_ARRIVALS_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
+  console.log(`Verified ${expectedOwn.length} own migrations through ${RENTAL_RETURN_DETAILS_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
   console.log(`Evidence source SHA-256: ${createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex')}; migration manifest SHA-256: ${createHash('sha256').update(JSON.stringify(manifest)).digest('hex')}`)
   console.log('Snapshot covers public rows/journal and relation/column/type/constraint/index/trigger/function/sequence-definition metadata, extension ownership/members/operator classes/families/operators, ACLs and comments; runtime sequence counters are nontransactional and excluded')
   console.log('ECOSYSTEM_MIGRATION_DRILL_PASSED')

@@ -781,6 +781,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       const { rows: purchases } = await client.query(`select p.wedding_id,p.id,p.version,p.title,p.quantity::text,p.unit,p.category_id,
         p.estimated_amount::text,p.agreed_amount::text,p.seller,p.seller_url,p.due_on::text,p.event_id,p.linked_deal_id,
         p.status,p.status_changed,p.recorded_at,p.rental_pickup_on::text,p.rental_return_on::text,
+        left(p.rental_return_time::text,5) as rental_return_time,p.rental_return_address,
         p.deposit_expected::text,p.deposit_paid::text,p.deposit_refunded::text,p.deposit_disputed::text,p.rental_changed
         from wedding_purchase_versions p
         join wedding_members m on m.wedding_id=p.wedding_id

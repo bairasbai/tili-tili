@@ -62,10 +62,25 @@ it('uses one versioned server record for the return and its history', async () =
   const rentalCard = () => within(screen.getByRole('heading', { name: 'Стулья' }).closest('article')!)
   await waitFor(() => expect(rentalCard().getByText('Возвращено')).toBeTruthy())
   expect(writes).toEqual([{ path: '/api/weddings/w1/purchases/rent-chair', body: expect.objectContaining({
-    version: 7, status: 'returned', assigneeId: 'u1', rental: chair.rental,
+    version: 7, status: 'returned', assigneeId: 'u1', rental: { ...chair.rental, returnTime: null, returnAddress: null },
   }) }])
   fireEvent.click(rentalCard().getByRole('button', { name: 'История аренды' }))
   expect(await rentalCard().findByText(/Версия 8 · Возвращено/)).toBeTruthy()
+})
+
+it('edits and displays the local return time and the address on the existing rental', async () => {
+  const writes = fixture()
+  render(<MemoryRouter initialEntries={['/wedding/purchases?view=returns']}><WeddingPurchases /></MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button', { name: 'Изменить аренду · Стулья' }))
+  fireEvent.change(screen.getByLabelText('Время возврата по местному времени'), { target: { value: '09:15' } })
+  fireEvent.change(screen.getByLabelText('Адрес возврата'), { target: { value: 'Тестовая улица, 5' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить аренду' }))
+  await waitFor(() => expect(writes[0]?.body).toMatchObject({
+    version: 7, rental: { returnTime: '09:15', returnAddress: 'Тестовая улица, 5' },
+  }))
+  const card = () => within(screen.getByRole('heading', { name: 'Стулья' }).closest('article')!)
+  await waitFor(() => expect(card().getByText('09:15')).toBeTruthy())
+  expect(card().getByText('Адрес возврата · Тестовая улица, 5')).toBeTruthy()
 })
 
 it('keeps rental history visible for a read-only wedding', async () => {

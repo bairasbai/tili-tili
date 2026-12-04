@@ -163,6 +163,48 @@ describe.skipIf(!DB)('018-B: лимиты, резерв и приватные п
      await app.db!.query('delete from users where id=$1',[w.owner.id])
    }
  })
+ it('сохраняет местное время и адрес возврата с историей и обратной совместимостью', async()=>{
+   const w=await setup(), outsider=await user()
+   try {
+     const path='/weddings/'+w.id+'/purchases', id=randomUUID(), item=path+'/'+id
+     const rental={pickupOn:'2027-06-10',returnOn:'2027-06-12',depositAmount:1000,paidAmount:0,refundedAmount:0,disputedAmount:0}
+     const body={version:0,title:'Аренда коробок',quantity:'2',unit:'шт.',categoryId:'b2',status:'needed'}
+     const save=(payload:object)=>app.inject({method:'PUT',url:item,headers:headers(w),payload})
+     const read=(url:string)=>app.inject({method:'GET',url,headers:headers(w)})
+     const withDetails={...rental,returnTime:'09:15',returnAddress:'Тестовая улица, 5'}
+     for (const invalid of [{returnTime:'24:00'},{returnTime:'09:15:30'},{returnAddress:'a\tb'},{returnAddress:'a'.repeat(241)}]){
+       expect((await save({...body,rental:{...rental,...invalid}})).statusCode).toBe(422)
+     }
+     const created=await save({...body,rental:{...withDetails,returnAddress:'  '+withDetails.returnAddress+'  '}})
+     expect(created.statusCode,created.body).toBe(200)
+     expect(created.json()).toMatchObject({version:1,rental:withDetails})
+     const oldClientEdit={...body,version:1,status:'ordered',rental}
+     const ordered=await save(oldClientEdit)
+     expect(ordered.statusCode,ordered.body).toBe(200)
+     expect(ordered.json()).toMatchObject({version:2,rental:withDetails})
+     expect((await save(oldClientEdit)).json()).toEqual(ordered.json())
+     expect((await read(path)).json().items).toEqual(expect.arrayContaining([expect.objectContaining({id,rental:withDetails})]))
+     expect((await app.inject({url:path,headers:{authorization:'Bearer '+outsider.token}})).statusCode).toBe(404)
+     const exported=await read('/users/me/export')
+     expect(exported.statusCode,exported.body).toBe(200)
+     expect(exported.json().purchases).toEqual(expect.arrayContaining([expect.objectContaining({
+       id,version:2,rental_return_time:'09:15',rental_return_address:'Тестовая улица, 5',
+     })]))
+     const cleared=await save({...oldClientEdit,version:2,rental:{...rental,returnTime:null,returnAddress:null}})
+     expect(cleared.statusCode,cleared.body).toBe(200)
+     expect(cleared.json().rental).toEqual(rental)
+     const history=await read(item+'/history')
+     expect(history.statusCode,history.body).toBe(200)
+     expect(history.json().items).toMatchObject([
+       {version:3,rental},
+       {version:2,rental:withDetails},
+       {version:1,rental:withDetails},
+     ])
+   } finally {
+     await app.db!.query('delete from weddings where id=$1',[w.id])
+     await app.db!.query('delete from users where id=any($1::uuid[])',[[w.owner.id,outsider.id]])
+   }
+ })
  it('WP13 сохраняет покупку, все переходы и один вклад в бюджет',async()=>{
    const w=await setup(),other=await setup(),helper=await user()
    try {

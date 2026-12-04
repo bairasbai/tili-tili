@@ -26,10 +26,12 @@ const isInactivePurchase = (status: PurchaseStatus) => status === 'cancelled' ||
 
 type RentalDraft = Record<keyof RentalDetails, string>
 const emptyRental: RentalDraft = {
-  pickupOn: '', returnOn: '', depositAmount: '0', paidAmount: '0', refundedAmount: '0', disputedAmount: '0',
+  pickupOn: '', returnOn: '', returnTime: '', returnAddress: '',
+  depositAmount: '0', paidAmount: '0', refundedAmount: '0', disputedAmount: '0',
 }
 const rentalDraftOf = (rental: RentalDetails): RentalDraft => ({
-  pickupOn: rental.pickupOn, returnOn: rental.returnOn, depositAmount: paymentRubles(rental.depositAmount),
+  pickupOn: rental.pickupOn, returnOn: rental.returnOn, returnTime: rental.returnTime ?? '',
+  returnAddress: rental.returnAddress ?? '', depositAmount: paymentRubles(rental.depositAmount),
   paidAmount: paymentRubles(rental.paidAmount), refundedAmount: paymentRubles(rental.refundedAmount),
   disputedAmount: paymentRubles(rental.disputedAmount),
 })
@@ -37,7 +39,8 @@ const rentalInput = (draft: RentalDraft): RentalDetails | null => {
   const depositAmount = parsePaymentRubles(draft.depositAmount, true), paidAmount = parsePaymentRubles(draft.paidAmount, true)
   const refundedAmount = parsePaymentRubles(draft.refundedAmount, true), disputedAmount = parsePaymentRubles(draft.disputedAmount, true)
   if (depositAmount === null || paidAmount === null || refundedAmount === null || disputedAmount === null) return null
-  return { pickupOn: draft.pickupOn, returnOn: draft.returnOn, depositAmount, paidAmount, refundedAmount, disputedAmount }
+  return { pickupOn: draft.pickupOn, returnOn: draft.returnOn, depositAmount, paidAmount, refundedAmount, disputedAmount,
+    returnTime: draft.returnTime || null, returnAddress: draft.returnAddress.trim() || null }
 }
 type Draft = {
   id: string; version: number; title: string; quantity: string; unit: string; categoryId: string
@@ -82,7 +85,8 @@ function PurchaseScreen({ weddingId, focused, returnsView }: {
   const rentals = returnsView
     ? items.flatMap(purchase => purchase.rental ? [{ ...purchase, rental: purchase.rental }] : [])
       .sort((a, b) => Number(isInactivePurchase(a.status)) - Number(isInactivePurchase(b.status))
-        || a.rental.returnOn.localeCompare(b.rental.returnOn))
+        || a.rental.returnOn.localeCompare(b.rental.returnOn)
+        || (a.rental.returnTime ?? '24:00').localeCompare(b.rental.returnTime ?? '24:00'))
     : items
   const focusItem = rentals.find(purchase => purchase.id === focused)
   const visible = focusItem ? [focusItem, ...rentals.filter(purchase => purchase.id !== focused)] : rentals
@@ -326,6 +330,14 @@ function RentalEditor({ rental, onChange }: { rental: RentalDraft; onChange: (va
       {t(label)}<input className={inputClass} type={type} inputMode={type === 'text' ? 'decimal' : undefined} required
         value={rental[field]} onChange={event => onChange({ ...rental, [field]: event.target.value })} />
     </label>)}
+    <label className="text-sm">{t('Время возврата по местному времени')}
+      <input type="time" className={inputClass} value={rental.returnTime}
+        onChange={event => onChange({ ...rental, returnTime: event.target.value })} />
+    </label>
+    <label className="text-sm">{t('Адрес возврата')}
+      <input type="text" className={inputClass} maxLength={240} value={rental.returnAddress}
+        onChange={event => onChange({ ...rental, returnAddress: event.target.value })} />
+    </label>
   </fieldset>
 }
 
@@ -339,10 +351,12 @@ function PurchaseCosts({ estimated, agreed, rental }: {
 }
 
 function RentalDepositDetails({ rental, returnsView = false }: { rental: RentalDetails; returnsView?: boolean }) {
+  const time = rental.returnTime && <> · <time dateTime={rental.returnTime}>{rental.returnTime}</time></>
   return <div className="text-xs text-[var(--soft)] space-y-1">
     {returnsView
-      ? <p className="font-semibold text-[var(--ink)]">{t('Дата возврата')} · <time dateTime={rental.returnOn}>{formatWeddingDate(rental.returnOn)}</time></p>
-      : <p>{t('Получение аренды')} {rental.pickupOn} · {t('Возврат аренды')} {rental.returnOn}</p>}
+      ? <p className="font-semibold text-[var(--ink)]">{t('Дата возврата')} · <time dateTime={rental.returnOn}>{formatWeddingDate(rental.returnOn)}</time>{time}</p>
+      : <p>{t('Получение аренды')} {rental.pickupOn} · {t('Возврат аренды')} {rental.returnOn}{time}</p>}
+    {rental.returnAddress && <p className="break-words">{t('Адрес возврата')} · {rental.returnAddress}</p>}
     <dl className="grid grid-cols-2 sm:grid-cols-3 gap-2">
       <div><dt>{t('Согласованный залог')}</dt><dd>{fmt(rental.depositAmount)}</dd></div>
       <div><dt>{t('Внесено залога')}</dt><dd>{fmt(rental.paidAmount)}</dd></div>

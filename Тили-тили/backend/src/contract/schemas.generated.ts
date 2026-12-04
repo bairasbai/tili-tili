@@ -10964,6 +10964,22 @@ export const CONTRACT_SCHEMAS = {
                   "type": "string",
                   "format": "date"
               },
+              "returnTime": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "description": "Местное время по адресу возврата в формате HH:mm. При записи null очищает сохранённое время."
+              },
+              "returnAddress": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "maxLength": 240,
+                  "description": "Адрес возврата ручной аренды. При записи null очищает сохранённый адрес."
+              },
               "depositAmount": {
                   "type": "integer",
                   "minimum": 0,
@@ -10985,7 +11001,7 @@ export const CONTRACT_SCHEMAS = {
                   "maximum": 9007199254740991
               }
           },
-          "description": "Сроки и ручные отметки залога. Денежные поля выражены в копейках."
+          "description": "Сроки, место возврата и ручные отметки залога. Денежные поля выражены в копейках. Без времени и адреса в запросе прежние значения сохраняются."
       },
       "ResourceCapacityWindow": {
           "type": "object",

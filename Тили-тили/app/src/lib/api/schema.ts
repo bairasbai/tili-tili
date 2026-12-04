@@ -23501,12 +23501,16 @@ export interface components {
         };
         /** @enum {string} */
         WeddingPurchaseStatus: "needed" | "ordered" | "received" | "delivered" | "done" | "cancelled" | "returned";
-        /** @description Сроки и ручные отметки залога. Денежные поля выражены в копейках. */
+        /** @description Сроки, место возврата и ручные отметки залога. Денежные поля выражены в копейках. Без времени и адреса в запросе прежние значения сохраняются. */
         RentalDetails: {
             /** Format: date */
             pickupOn: string;
             /** Format: date */
             returnOn: string;
+            /** @description Местное время по адресу возврата в формате HH:mm. При записи null очищает сохранённое время. */
+            returnTime?: string | null;
+            /** @description Адрес возврата ручной аренды. При записи null очищает сохранённый адрес. */
+            returnAddress?: string | null;
             depositAmount: number;
             paidAmount: number;
             refundedAmount: number;

@@ -161,3 +161,4 @@
 Тили-тили/backend/migrations/1765690000000_account_recovery.cjs text eol=lf
 Тили-тили/backend/migrations/1765720000000_account_recovery_request_queue.cjs text eol=lf
 Тили-тили/backend/migrations/1765730000000_guest_arrivals.cjs text eol=lf
+Тили-тили/backend/migrations/1765770000000_wedding_rental_return_details.cjs text eol=lf
