@@ -234,6 +234,10 @@ describe.skipIf(!DB)('order HTTP contract, current access and transactional repl
     expect(main.json()).toMatchObject({ event: { id: f.main, date: '2027-06-14', timeZone: 'Europe/Moscow' },
       recipient: { id: f.vendor, name: 'Synthetic studio' }, summary: { confirmedGuests: 0 }, revision: expect.any(String) })
     expect((await preview(f.main)).json().revision).toBe(main.json().revision)
+    const uppercase = await app.inject({ url: `/deals/${f.deal.toUpperCase()}/order/events/${f.main.toUpperCase()}/banquet-menu/preview`,
+      headers: f.owner.headers })
+    expect(uppercase.statusCode, uppercase.body).toBe(200)
+    expect(uppercase.json()).toEqual(main.json())
     expectDenied(await preview(f.main, f.vendorOwner), 403)
     expectDenied(await preview(f.main, f.helper), 404)
     expectDenied(await preview(f.main, f.coordinator), 404)

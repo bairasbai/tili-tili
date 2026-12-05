@@ -59,7 +59,7 @@ export async function previewVenueBanquetMenu(client: Queryable, order: OrderCon
     summary,
   }
   const revision = createHash('sha256').update(JSON.stringify([
-    'venue-banquet-preview/1', order.weddingId, order.dealId, order.slotId,
+    'venue-banquet-preview/1', order.weddingId.toLowerCase(), order.dealId.toLowerCase(), order.slotId,
     event.assignment_id, event.assignment_version, event.vendor_user_id, view,
   ])).digest('hex')
   return { ...view, revision }
