@@ -12,6 +12,7 @@ import { VendorVideoEditor } from '@/components/VendorVideoEditor'
 import { ApiError, beginLocalSessionAction, onSessionChanged } from '@/lib/api/client'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { ARTIST_CATEGORY_ID, artistGenreLabel, artistGenres, type ArtistGenre } from '@/lib/artistProfile'
+import { VenueHallEditor } from '@/components/VenueHallPlans'
 import {
   ackVendorUpdate,
   addVendorExternalCalendar,
@@ -1055,6 +1056,8 @@ function ScopedVendorProfileWizard() {
               onConfirmRights={() => saveAnd(() => setRightsConfirmed(true), true)} legacy={p?.gallery ?? []} />
             {videoProfile?.id && <VendorVideoEditor profileId={videoProfile.id} confirmed={!!videoProfile.mediaRights || rightsConfirmed}
               published={!!videoProfile.published} blocked={!!videoProfile.blocked} />}
+            {p?.id && p.categoryId === 'venue' && form?.categoryId === 'venue' && !p.blocked &&
+              <VenueHallEditor profileId={p.id} published={!!p.published} />}
           </div>
         )}
 
