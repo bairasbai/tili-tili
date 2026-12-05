@@ -58,6 +58,7 @@ const ArchivedContracts = lazy(() => import('./pages/ArchivedContracts'))
 const Budget = lazy(() => load.wedding().then(m => ({ default: m.Budget })))
 const WeddingItemSets = lazy(() => import('./pages/WeddingItemSets'))
 const WeddingPurchases = lazy(() => import('./pages/WeddingPurchases'))
+const PreParty = lazy(() => import('./pages/PreParty'))
 const Checklist = lazy(() => load.wedding().then(m => ({ default: m.Checklist })))
 const WeddingDecisions = lazy(() => import('./pages/WeddingDecisions'))
 const WeddingTaskDelegations = lazy(() => import('./pages/TaskDelegations').then(module => ({ default: module.WeddingTaskDelegations })))
@@ -283,6 +284,7 @@ function Shell() {
           <Route path="/wedding/budget" element={<Budget />} />
           <Route path="/wedding/item-sets" element={<WeddingItemSets />} />
           <Route path="/wedding/purchases" element={<WeddingPurchases />} />
+          <Route path="/wedding/pre-party" element={<PreParty />} />
               <Route path="/wedding/payments" element={<PaymentSchedule />} />
           <Route path="/wedding/checklist" element={<Checklist />} />
           <Route path="/wedding/decisions" element={<WeddingDecisions />} />

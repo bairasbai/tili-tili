@@ -20,6 +20,7 @@ import { paymentScheduleRoutes } from './routes/paymentSchedule.js'
 import { budgetRoutes } from './routes/budget.js'
 import { weddingItemSetRoutes } from './routes/weddingItemSets.js'
 import { weddingPurchaseRoutes } from './routes/weddingPurchases.js'
+import { prePartyRoutes } from './routes/preParty.js'
 import { catalogRoutes } from './routes/catalog.js'
 import { dayRoutes } from './routes/day.js'
 import { dealRoutes } from './routes/deals.js'
@@ -431,6 +432,7 @@ export async function buildApp(
   await app.register(budgetRoutes)
   await app.register(weddingItemSetRoutes)
   await app.register(weddingPurchaseRoutes)
+  await app.register(prePartyRoutes)
   await app.register(paymentScheduleRoutes)
   await app.register(documentRoutes)
   await app.register(weddingLifecycleRoutes)
