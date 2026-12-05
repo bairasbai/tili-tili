@@ -735,6 +735,9 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       'select name, price::text as price, currency, items from vendor_packages where vendor_id = $1 order by sort',
     )
     const vendorMedia = await byVendor('select kind, url, duration_s from vendor_media where vendor_id = $1 order by sort')
+    const venueHallPlans = await byVendor(
+      'select id, name, preset, tables, published, version from vendor_hall_plans where vendor_id = $1 order by name,id',
+    )
     const vendorOfferRequests = await byVendor(
       `select r.id, r.slot_id, r.status, r.close_reason, r.wedding_date::text as wedding_date, r.guests, r.city,
               r.wishes, r.budget_hint::text as budget_hint, r.currency, r.created_at, r.closed_at, r.program_event_context
@@ -868,6 +871,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       referral: referral[0] ?? null,
       referralUses,
       vendorProfile: vendor[0] ?? null,
+      venueHallPlans,
       vendorVerifications,
       vendorPackages,
       vendorMedia,

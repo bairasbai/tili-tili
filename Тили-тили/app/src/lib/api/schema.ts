@@ -2761,6 +2761,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/catalog/vendors/{vendorId}/hall-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Опубликованные схемы залов в анкете площадки */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    vendorId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Схемы опубликованной доступной площадки */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PublicVenueHallPlan"][];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+                /** @description Площадка недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/catalog/vendors/{vendorId}/link-preview": {
         parameters: {
             query?: never;
@@ -6927,6 +6975,117 @@ export interface paths {
                 };
                 /** @description категория или город не найдены в справочнике */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vendor/profile/hall-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Схемы залов моей площадки, включая черновики */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Схемы владельца площадки */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VenueHallPlanWorkspace"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+                /** @description Площадка недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vendor/profile/hall-plans/{hallId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Сохранить, опубликовать или снять свою схему зала
+         * @description Версия 0 создаёт новую схему с идентификатором из запроса. При правке отправляется версия последнего сохранения.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    hallId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["VenueHallPlanWrite"];
+                };
+            };
+            responses: {
+                /** @description Сохранённая схема с новой версией */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VenueHallPlan"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+                /** @description Площадка недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `hall_profile_unpublished` — анкета площадки ещё не опубликована. `stale_hall_plan` — версия схемы изменилась. `hall_plan_limit` — достигнут лимит схем. `vendor_profile_scope_changed` — состояние анкеты изменилось. */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -13461,6 +13620,8 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            /** @description Схемы залов своей анкеты, включая черновики. */
+                            venueHallPlans: components["schemas"]["VenueHallPlan"][];
                             /** @description Собственные личные планы при действующей роли пары. */
                             prePartyPlans: {
                                 /** Format: uuid */
@@ -23031,6 +23192,42 @@ export interface components {
         VendorPage: {
             items?: components["schemas"]["Vendor"][];
             nextCursor?: string | null;
+        };
+        /** @enum {string} */
+        VenueHallPreset: "round" | "u_shape" | "l_shape" | "lines" | "tent";
+        VenueHallTable: {
+            x: number;
+            y: number;
+            seats: number;
+            /** @enum {string} */
+            shape: "round" | "long";
+            head: boolean;
+            /** @enum {integer} */
+            rotation: 0 | 90;
+        };
+        PublicVenueHallPlan: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            preset: components["schemas"]["VenueHallPreset"];
+            tables: components["schemas"]["VenueHallTable"][];
+        };
+        VenueHallPlan: components["schemas"]["PublicVenueHallPlan"] & {
+            version: number;
+            published: boolean;
+        };
+        VenueHallPlanWorkspace: {
+            plans: components["schemas"]["VenueHallPlan"][];
+            presets: {
+                id: components["schemas"]["VenueHallPreset"];
+                tables: components["schemas"]["VenueHallTable"][];
+            }[];
+        };
+        VenueHallPlanWrite: {
+            name: string;
+            preset: components["schemas"]["VenueHallPreset"];
+            version: number;
+            published: boolean;
         };
         VendorProfileVideo: {
             /** Format: uuid */
