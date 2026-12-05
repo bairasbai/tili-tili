@@ -505,15 +505,12 @@ async function runVenueMenuCycle(fixture) {
   const before = await snapshot()
   await migrate('up', VENUE_MENU_LATEST)
   const installed = await snapshot()
-  const added = ['venue_banquet_menu_versions', 'venue_banquet_menu_agreements', 'venue_banquet_menu_receipts']
+  const added = ['venue_banquet_schedule_revisions', 'venue_banquet_menu_versions',
+    'venue_banquet_menu_agreements', 'venue_banquet_menu_receipts']
   for (const table of added) assert.deepEqual(installed.data[table], [])
   for (const [table, rows] of Object.entries(before.data)) {
-    let actual = installed.data[table]
-    if (table === 'pgmigrations') actual = actual.filter(row => row.name !== VENUE_MENU_MIGRATION)
-    if (table === 'wedding_events') actual = actual.map(({ banquet_schedule_revision, ...existing }) => {
-      assert.equal(banquet_schedule_revision, 1)
-      return existing
-    })
+    const actual = table === 'pgmigrations'
+      ? installed.data[table].filter(row => row.name !== VENUE_MENU_MIGRATION) : installed.data[table]
     assert.deepEqual(actual, rows, 'Venue menu agreement changed prior data in ' + table)
   }
   await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= VENUE_MENU_LATEST).map(row => row.name))
@@ -534,7 +531,8 @@ async function runVenueMenuCycle(fixture) {
   await write('insert into venue_banquet_menu_receipts(wedding_id,deal_id,event_id,key_digest,action_digest) values($1,$2,$3,$4,$5)',
     [wedding, deal, secondEvent, '3'.repeat(64), '4'.repeat(64)])
   const populated = await snapshot()
-  for (const table of added) assert.equal(populated.data[table].length, 1)
+  assert.deepEqual(populated.data.venue_banquet_schedule_revisions, [])
+  for (const table of added.slice(1)) assert.equal(populated.data[table].length, 1)
   await migrate('down', VENUE_MENU_MIGRATION, 'Approved banquet menu versions must be preserved', true)
   assert.deepEqual(await snapshot(), populated)
 }
@@ -1237,7 +1235,7 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765750000000_vendor_hall_plans.cjs","kind":"migration","sha256":"8507225c7f8be092c45734088f5e047513c63fb887cee3d02513abc383c03e19"},
   {"name":"1765760000000_seating_hall_placement.cjs","kind":"migration","sha256":"4e9fce6d10dccbaf8138bdea2fafbe908f40a926bc3021dd4bcf84af07e493aa"},
   {"name":"1765780000000_event_banquet_menus.cjs","kind":"migration","sha256":"3fc290fbaab43982a52efea47aa3faea66f89e3cf9c5bf3f19f95708658307c9"},
-  {"name":"1765790000000_venue_banquet_menu_agreements.cjs","kind":"migration","sha256":"956ccd67a6ede99b997afd6b2e2e2260b2e45a519e1af6a2df0fd96cb531956d"},
+  {"name":"1765790000000_venue_banquet_menu_agreements.cjs","kind":"migration","sha256":"54f33516d2ed3718c86f94086c6db52c1be4e665b5855986540bb91bb6cdf9da"},
   {
     "name": "data/categories.json",
     "kind": "data",

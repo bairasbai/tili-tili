@@ -438,6 +438,55 @@ describe.skipIf(!DB)('order HTTP contract, current access and transactional repl
     expect(revoked.json()).toMatchObject({ pending: null, confirmed: { id: confirmed, needsApproval: true } })
   })
 
+  it('согласованный перенос дополнительного банкета отзывает актуальность старого меню даже при возврате даты', async () => {
+    const f = await fixture('venue')
+    const programme = `/weddings/${f.wedding}/events`
+    const call = (user: Actor, path: string, payload?: object, headers?: Record<string, string>) =>
+      app.inject({ method: payload === undefined ? 'GET' : 'POST', url: path, payload,
+        headers: { ...user.headers, ...(payload === undefined ? {} : { 'idempotency-key': randomUUID() }), ...headers } })
+    const id = (await call(f.owner, `/weddings/${f.wedding}/slots/additional`, {
+      categoryId: 'venue', programEventId: f.secondEvent, label: 'Банкет',
+    })).json().id as string
+    const booked = await call(f.owner, `/weddings/${f.wedding}/slots/${id}/book`, {
+      vendorId: f.vendor, price: { amount: 15000000, currency: 'RUB' },
+    }, { 'x-program-event-context': JSON.stringify({ id: f.secondEvent, date: '2027-06-15', timeZone: 'Europe/Moscow' }) })
+    expect(booked.statusCode, booked.body).toBe(200)
+    const dealId = booked.json().deal.id as string
+    const menu = `/deals/${dealId}/order/events/${f.secondEvent}/banquet-menu`
+    const preview = await call(f.owner, menu + '/preview')
+    expect(preview.statusCode, preview.body).toBe(200)
+    const approval = await call(f.owner, menu + '/agreement', { action: 'approve', previewRevision: preview.json().revision })
+    expect(approval.statusCode, approval.body).toBe(200)
+    const versionId = approval.json().approved.id as string
+    const sent = await call(f.owner, menu + '/agreement', { action: 'send', versionId, acceptLate: false })
+    expect(sent.statusCode, sent.body).toBe(200)
+
+    const proposals = `${programme}/${f.secondEvent}/move-proposals`
+    for (const date of ['2027-06-18', '2027-06-15']) {
+      const events = await call(f.owner, programme)
+      const proposed = await call(f.owner, proposals, { date, timeZone: 'Europe/Moscow', location: null },
+        { 'if-match': String(events.headers.etag) })
+      expect(proposed.statusCode, proposed.body).toBe(201)
+      const proposal = proposed.json()
+      const root = `/deals/${dealId}/event-moves/${proposal.id}`
+      for (const user of [f.owner, f.vendorOwner]) {
+        const response = await call(user, root)
+        expect(response.statusCode, response.body).toBe(200)
+        const { digest, readToken } = response.json()
+        const accepted = await call(user, root + '/accept', { digest, readToken })
+        expect(accepted.statusCode, accepted.body).toBe(200)
+      }
+      const applied = await call(f.owner, `${proposals}/${proposal.id}/apply`, { digest: proposal.digest })
+      expect(applied.statusCode, applied.body).toBe(200)
+      const agreement = await call(f.vendorOwner, menu + '/agreement')
+      expect(agreement.json()).toMatchObject({ event: { date }, pending: { id: versionId,
+        event: { date: '2027-06-15' }, needsApproval: true } })
+      const confirmation = await call(f.vendorOwner, menu + '/agreement', { action: 'confirm', versionId })
+      expect(confirmation.statusCode, confirmation.body).toBe(409)
+      expect(confirmation.json().error.code).toBe('banquet_menu_changed')
+    }
+  })
+
   it('поздняя отправка дополнительного банкета требует согласия, отзыв назначения закрывает чтение и повтор', async () => {
     const f = await fixture('venue'), slot = randomUUID()
     await app.db!.query("update wedding_events set date=(clock_timestamp() at time zone time_zone)::date where id=$1", [f.secondEvent])

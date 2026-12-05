@@ -25,7 +25,7 @@ interface VenueBanquet {
 /** Call after pinning current wedding access and, for a venue, current order access. */
 async function venueBanquets(client: Queryable, weddingId: string, dealId: string | null, eventId: string | null) {
   const { rows } = await client.query<VenueBanquet>(
-    `select d.id as deal_id,e.id,e.name,e.date::text,e.time_zone,e.is_main,e.banquet_schedule_revision::text as schedule_revision,
+    `select d.id as deal_id,e.id,e.name,e.date::text,e.time_zone,e.is_main,coalesce(schedule.revision,1)::text as schedule_revision,
             v.id as vendor_id,v.name as vendor_name,v.user_id as vendor_user_id,
             assignment.id as assignment_id,assignment.version::text as assignment_version
        from deals d
@@ -34,6 +34,7 @@ async function venueBanquets(client: Queryable, weddingId: string, dealId: strin
        join wedding_events e on e.wedding_id=s.wedding_id and ($3::uuid is null or e.id=$3)
        join vendors v on v.id=d.vendor_id and v.blocked_at is null
        join users u on u.id=v.user_id and u.deleted_at is null
+       left join venue_banquet_schedule_revisions schedule on schedule.wedding_id=e.wedding_id and schedule.event_id=e.id
        left join lateral (
          select a.id,a.version
            from order_assignments a

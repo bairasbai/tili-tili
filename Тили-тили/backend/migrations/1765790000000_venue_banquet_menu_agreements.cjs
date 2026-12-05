@@ -1,11 +1,20 @@
 exports.up = pgm => pgm.sql(`
-  alter table wedding_events add column banquet_schedule_revision bigint not null default 1;
+  create table venue_banquet_schedule_revisions (
+    wedding_id uuid not null,
+    event_id uuid not null,
+    revision bigint not null check (revision > 1),
+    primary key (wedding_id, event_id),
+    foreign key (wedding_id, event_id) references wedding_events(wedding_id, id) on delete cascade
+  );
+
   create function advance_banquet_schedule_revision() returns trigger language plpgsql as $$
   begin
-    new.banquet_schedule_revision := old.banquet_schedule_revision + 1;
-    return new;
+    insert into venue_banquet_schedule_revisions(wedding_id,event_id,revision)
+      values(new.wedding_id,new.id,2)
+      on conflict(wedding_id,event_id) do update set revision=venue_banquet_schedule_revisions.revision+1;
+    return null;
   end $$;
-  create trigger venue_banquet_schedule_revision before update of date, time_zone on wedding_events
+  create trigger venue_banquet_schedule_revision after update of date, time_zone on wedding_events
     for each row when ((old.date, old.time_zone) is distinct from (new.date, new.time_zone))
     execute function advance_banquet_schedule_revision();
 
@@ -76,5 +85,5 @@ exports.down = pgm => pgm.sql(`
   drop table venue_banquet_menu_receipts, venue_banquet_menu_agreements, venue_banquet_menu_versions;
   drop trigger venue_banquet_schedule_revision on wedding_events;
   drop function advance_banquet_schedule_revision();
-  alter table wedding_events drop column banquet_schedule_revision;
+  drop table venue_banquet_schedule_revisions;
 `)
