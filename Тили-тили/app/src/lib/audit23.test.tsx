@@ -165,6 +165,75 @@ describe('очередь модерации: карточка очереди г�
   beforeEach(staff)
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+  it('показывает возможный дубль только у карточки, отмеченной сервером', async () => {
+    const ordinary = QUEUE.items[0]
+    serve({
+      '/admin/moderation/vendors': {
+        items: [
+          { ...ordinary, id: 'candidate', name: 'Ансамбль Лето', categoryId: 'show', possibleDuplicate: true },
+          ordinary,
+          { ...ordinary, id: 'unique', name: 'Ресторан Сад', categoryId: 'venue', possibleDuplicate: false },
+        ],
+        nextCursor: null,
+      },
+      '/catalog/categories': CATEGORIES,
+    })
+    await open('/admin/moderation', 'Ансамбль Лето')
+    const warning = 'Возможный дубль анкеты'
+    expect(within(screen.getByRole('button', { name: /^Ансамбль Лето/ })).getByText(warning)).toBeTruthy()
+    expect(screen.getAllByText(warning)).toHaveLength(1)
+  })
+
+  it('скрывает загруженную очередь после 403 при подгрузке', async () => {
+    const page = { items: [{ ...QUEUE.items[0]!, possibleDuplicate: true }], nextCursor: 'c2' }
+    serve({
+      '/admin/moderation/vendors': (c: Call) => c.url.includes('cursor=c2') ? FORBIDDEN : page,
+      '/catalog/categories': CATEGORIES,
+    })
+    await open('/admin/moderation', 'Возможный дубль анкеты')
+    fireEvent.click(screen.getByText('Показать ещё'))
+    await screen.findByRole('alert')
+    expect(screen.queryByText('Возможный дубль анкеты')).toBeNull()
+    expect(screen.queryByText('Фотостудия Свет')).toBeNull()
+    expect(screen.queryByText('Показать ещё')).toBeNull()
+  })
+
+  it('перечитывает очередь со свежими правами при смене аккаунта в другой вкладке', async () => {
+    let allowed = true
+    serve({
+      '/admin/moderation/vendors': () => allowed
+        ? { items: [{ ...QUEUE.items[0]!, possibleDuplicate: true }], nextCursor: null }
+        : FORBIDDEN,
+      '/catalog/categories': CATEGORIES,
+    })
+    await open('/admin/moderation', 'Возможный дубль анкеты')
+    const oldValue = localStorage.getItem('tt_auth')
+    const newValue = JSON.stringify({ accessToken: 'new-user', refreshToken: 'new-refresh' })
+    allowed = false
+    localStorage.setItem('tt_auth', newValue)
+    const changed = new StorageEvent('storage', { key: 'tt_auth', oldValue, newValue })
+    Object.defineProperty(changed, 'storageArea', { value: localStorage })
+    fireEvent(window, changed)
+    await screen.findByRole('alert')
+    expect(screen.queryByText('Возможный дубль анкеты')).toBeNull()
+    expect(screen.queryByText('Фотостудия Свет')).toBeNull()
+  })
+
+  it('скрывает очередь без связи и возвращает её после повторной проверки прав', async () => {
+    const calls = serve({
+      '/admin/moderation/vendors': { items: [{ ...QUEUE.items[0]!, possibleDuplicate: true }], nextCursor: null },
+      '/catalog/categories': CATEGORIES,
+    })
+    await open('/admin/moderation', 'Возможный дубль анкеты')
+    const readCount = calls.filter(call => call.path === '/admin/moderation/vendors').length
+    fireEvent(window, new Event('offline'))
+    expect(screen.getByText('Нет связи с сервером')).toBeTruthy()
+    expect(screen.queryByText('Возможный дубль анкеты')).toBeNull()
+    fireEvent(window, new Event('online'))
+    await screen.findByText('Возможный дубль анкеты')
+    expect(calls.filter(call => call.path === '/admin/moderation/vendors')).toHaveLength(readCount + 1)
+  })
+
   it('имя, категория словом, город, дата публикации и пометка «Верифицирован»', async () => {
     serve({ '/admin/moderation/vendors': QUEUE, '/catalog/categories': CATEGORIES })
     const { container } = await open('/admin/moderation', 'Фотостудия Свет')

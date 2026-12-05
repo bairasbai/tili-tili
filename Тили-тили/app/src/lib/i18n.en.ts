@@ -2662,6 +2662,7 @@ Object.assign(EN, {
   'Просрочено': 'Overdue',
   'Каждое решение записывается в журнал действий: кто, когда и что сделал. Из журнала нельзя ничего удалить.': 'Every decision goes into the action log: who, when and what they did. Nothing can be deleted from the log.',
   'Модерация анкет': 'Profile moderation',
+  'Возможный дубль анкеты': 'Possible duplicate profile',
   'Новые анкеты: одобрить, снять с публикации, отметить проверенным': 'New profiles: approve, unpublish, mark as verified',
   'Опубликованные и ещё не проверенные': 'Published and not yet reviewed',
   'Очередь пуста — все анкеты проверены': 'The queue is empty — every profile has been reviewed',

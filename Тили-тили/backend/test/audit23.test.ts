@@ -121,7 +121,11 @@ describe.skipIf(!live)('админка: основа панели сотрудн
   }
 
   /** Подрядчик с опубликованной анкетой — тем же путём, каким он приходит сам. */
-  async function newVendor(name: string) {
+  async function newVendor(name: string, profile?: {
+    name?: string
+    categoryId?: 'show' | 'venue'
+    city?: { name: string; region: string }
+  }) {
     const user = await newUser()
     const created = await app.inject({
       method: 'PUT',
@@ -133,6 +137,7 @@ describe.skipIf(!live)('админка: основа панели сотрудн
         city: { name: 'Казань', region: 'Татарстан' },
         about: 'Снимаю свадьбы',
         priceFrom: { amount: 5_000_000, currency: 'RUB' },
+        ...profile,
       },
     })
     expect(created.statusCode, created.body.slice(0, 200)).toBe(200)
@@ -193,7 +198,7 @@ describe.skipIf(!live)('админка: основа панели сотрудн
       headers: auth(token),
     })
     expect(res.statusCode, res.body.slice(0, 200)).toBe(200)
-    return res.json() as { items: { id: string; createdAt: string; publishedAt: string | null }[] }
+    return res.json() as { items: { id: string; createdAt: string; publishedAt: string | null; possibleDuplicate?: boolean }[] }
   }
 
   /**
@@ -393,6 +398,45 @@ describe.skipIf(!live)('админка: основа панели сотрудн
     expect(typeof item.publishedAt).toBe('string')
     expect(Number.isNaN(Date.parse(item.publishedAt!))).toBe(false)
     expect(typeof item.createdAt).toBe('string')
+  })
+
+  it('очередь отмечает похожие анкеты одной категории и города с действующим владельцем', async () => {
+    const staff = await newStaff()
+    const title = `Арт-лёто ${RUN}`
+    const original = await newVendor('Артист', { name: title, categoryId: 'show' })
+    const other = await newVendor('Второй артист', { name: `«АРТ-ЛЕ\u0308ТО»\u2003\u00a0 ${RUN}`, categoryId: 'show' })
+    const inOtherCity = await newVendor('Артист в другом городе', {
+      name: title, categoryId: 'show', city: { name: 'Уфа', region: 'Башкортостан' },
+    })
+    const venue = await newVendor('Площадка с тем же названием', { name: title, categoryId: 'venue' })
+    const otherVenue = await newVendor('Вторая площадка', { name: title, categoryId: 'venue' })
+    const { created_at: createdAt } = await vendorRow(original.vendorId)
+    const { published_at: publishedAt } = await vendorRow(other.vendorId)
+    const read = async () => (await queueSince(staff.token, createdAt)).items
+    const originalHint = async () => (await read()).find(v => v.id === original.vendorId)?.possibleDuplicate
+
+    await app.db!.query('update vendors set moderated_at = now() where id = $1', [other.vendorId])
+    const first = await read()
+    expect(first.find(v => v.id === original.vendorId)).toMatchObject({ possibleDuplicate: true })
+    expect(first.find(v => v.id === inOtherCity.vendorId)).toMatchObject({ possibleDuplicate: false })
+    expect(first.find(v => v.id === venue.vendorId)).toMatchObject({ possibleDuplicate: true })
+    expect(first.find(v => v.id === otherVenue.vendorId)).toMatchObject({ possibleDuplicate: true })
+    expect(first.some(v => v.id === other.vendorId)).toBe(false)
+
+    await app.db!.query('update vendors set published_at = null where id = $1', [other.vendorId])
+    expect(await originalHint()).toBe(false)
+
+    await app.db!.query('update vendors set published_at = $2, blocked_at = now() where id = $1', [other.vendorId, publishedAt])
+    expect(await originalHint()).toBe(false)
+
+    await app.db!.query('update vendors set blocked_at = null where id = $1', [other.vendorId])
+    await app.db!.query('update users set deleted_at = now() where id = $1', [other.userId])
+    expect(await originalHint()).toBe(false)
+
+    await app.db!.query('update users set is_staff = false where id = $1', [staff.userId])
+    const denied = await app.inject({ method: 'GET', url: '/admin/moderation/vendors', headers: auth(staff.token) })
+    expect(denied.statusCode).toBe(403)
+    expect(denied.body).not.toContain('possibleDuplicate')
   })
 
   it('снятие с публикации без причины не принимается, и анкета остаётся в каталоге', async () => {
