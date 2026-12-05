@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 366. */
+ * Схем: 369. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -10413,6 +10413,108 @@ export const CONTRACT_SCHEMAS = {
           },
           "additionalProperties": false
       },
+      "PrePartyPlanFields": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "kind",
+              "date",
+              "venue",
+              "budgetAmount",
+              "participants"
+          ],
+          "properties": {
+              "kind": {
+                  "type": "string",
+                  "enum": [
+                      "bachelorette",
+                      "bachelor"
+                  ]
+              },
+              "date": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date"
+              },
+              "venue": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "maxLength": 240
+              },
+              "budgetAmount": {
+                  "type": [
+                      "integer",
+                      "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "Общий бюджет в копейках."
+              },
+              "participants": {
+                  "type": [
+                      "integer",
+                      "null"
+                  ],
+                  "minimum": 1,
+                  "maximum": 2147483647
+              }
+          }
+      },
+      "PrePartyPlanView": {
+          "type": "object",
+          "required": [
+              "revision",
+              "membershipRevision",
+              "plan"
+          ],
+          "properties": {
+              "revision": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+              },
+              "membershipRevision": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+              },
+              "plan": {
+                  "oneOf": [
+                      {
+                          "$ref": "contract#/definitions/PrePartyPlanFields"
+                      },
+                      {
+                          "type": [
+                              "object",
+                              "null"
+                          ],
+                          "enum": [
+                              null
+                          ]
+                      }
+                  ]
+              }
+          }
+      },
+      "PrePartyPlanWrite": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "revision",
+              "plan"
+          ],
+          "properties": {
+              "revision": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+              },
+              "plan": {
+                  "$ref": "contract#/definitions/PrePartyPlanFields"
+              }
+          }
+      },
       "PrebookedCategory": {
           "type": "string",
           "enum": [
@@ -18291,6 +18393,9 @@ export type ContractSchemaName =
   | "PlanBScenarioSave"
   | "PositiveMoney"
   | "PositivePaymentMoney"
+  | "PrePartyPlanFields"
+  | "PrePartyPlanView"
+  | "PrePartyPlanWrite"
   | "PrebookedCategory"
   | "PublicOrderResourcePlan"
   | "PublicOrderResourcePlanLine"

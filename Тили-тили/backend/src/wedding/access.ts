@@ -152,6 +152,7 @@ const MATRIX: Rule[] = [
   { url: /^\/weddings\/:weddingId\/planb/, by: { GET: ALL_TEAM, POST: DAY_COMMAND } },
   { url: /^\/weddings\/:weddingId\/dayx\/coordination(?:\/:dealId)?$/, by: { GET: DAY_COMMAND, PATCH: DAY_COMMAND } },
   { url: /^\/weddings\/:weddingId\/dayx\/guest-arrivals(?:\/:arrivalId)?$/, by: { GET: DAY_COMMAND, POST: DAY_COMMAND, DELETE: DAY_COMMAND } },
+  { url: /^\/weddings\/:weddingId\/pre-party$/, by: { GET: ONLY_COUPLE, PUT: ONLY_COUPLE } },
 ]
 
 /**

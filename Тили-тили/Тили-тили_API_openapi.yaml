@@ -3247,6 +3247,91 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /weddings/{weddingId}/pre-party:
+    get:
+      tags: [weddings]
+      summary: Открыть свой личный план вечеринки
+      description: Доступно участнику пары. Каждый аккаунт видит только свою запись в выбранной свадьбе.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+      responses:
+        '200':
+          description: Личный план или пустое состояние с ревизией
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrePartyPlanView'
+        '401':
+          description: Сессия или аккаунт недоступны
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Недостаточно прав
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Свадьба недоступна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      tags: [weddings]
+      summary: Сохранить свой личный план вечеринки
+      description: Доступно участнику пары с актуальной ревизией. Запись принадлежит аккаунту из сессии.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrePartyPlanWrite'
+      responses:
+        '200':
+          description: Текущая редакция
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrePartyPlanView'
+        '401':
+          description: Сессия или аккаунт недоступны
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Недостаточно прав
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Свадьба недоступна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: >-
+            `stale_pre_party_plan` — редакция плана или поколение членства изменились.
+            Перед повторным сохранением загрузите актуальный личный план.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Неверное поле плана
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /weddings/{weddingId}/purchases:
     get:
       tags: [budget]
@@ -9770,8 +9855,18 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
-                required: [guestThanks, supportCases, complaintAppeals, reviews, contractActions]
+                required: [guestThanks, prePartyPlans, supportCases, complaintAppeals, reviews, contractActions]
                 properties:
+                  prePartyPlans:
+                    type: array
+                    description: Собственные личные планы при действующей роли пары.
+                    items:
+                      type: object
+                      required: [weddingId, plan]
+                      properties:
+                        weddingId: {type: string, format: uuid}
+                        plan:
+                          $ref: '#/components/schemas/PrePartyPlanFields'
                   receivedGifts:
                     type: array
                     description: Внесённые запрашивающим версии подарков после проверки текущей роли пары.
@@ -20330,6 +20425,39 @@ components:
       properties:
         id: { type: string }
         label: { type: string }
+    PrePartyPlanFields:
+      type: object
+      additionalProperties: false
+      required: [kind, date, venue, budgetAmount, participants]
+      properties:
+        kind: {type: string, enum: [bachelorette, bachelor]}
+        date: {type: string, format: date, nullable: true}
+        venue: {type: string, maxLength: 240, nullable: true}
+        budgetAmount:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          nullable: true
+          description: Общий бюджет в копейках.
+        participants: {type: integer, minimum: 1, maximum: 2147483647, nullable: true}
+    PrePartyPlanWrite:
+      type: object
+      additionalProperties: false
+      required: [revision, plan]
+      properties:
+        revision: {type: string, pattern: '^[0-9a-f]{64}$'}
+        plan:
+          $ref: '#/components/schemas/PrePartyPlanFields'
+    PrePartyPlanView:
+      type: object
+      required: [revision, membershipRevision, plan]
+      properties:
+        revision: {type: string, pattern: '^[0-9a-f]{64}$'}
+        membershipRevision: {type: string, pattern: '^[0-9a-f]{64}$'}
+        plan:
+          oneOf:
+            - $ref: '#/components/schemas/PrePartyPlanFields'
+            - {type: object, nullable: true, enum: [null]}
     WeddingPurchaseList:
       type: object
       required: [items, members, events, categories, deals, readOnly]
