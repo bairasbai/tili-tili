@@ -1,15 +1,28 @@
-import { useId, useRef, useState } from 'react'
+import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { getGuestBanquetMenu, saveGuestBanquetDish } from '@/lib/api/banquetMenus'
+import { guestToken } from '@/lib/api/guest'
 import { explainError, useApi } from '@/lib/api/useApi'
+import { guestDayGeneration, guestDayIsCurrent, subscribeGuestDayChanges } from '@/lib/guestDayOffline'
 import { t } from '@/lib/i18n'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
-import { useLegacyActionScope } from '@/lib/useLegacyActionScope'
 
-export function GuestBanquetMenu({ token, eventId, participation, checking }: {
+interface GuestMenuProps {
   token: string; eventId: string; participation: string; checking: boolean
-}) {
-  const capture = useLegacyActionScope(token + '/' + eventId)
-  const q = useApi(() => getGuestBanquetMenu(token, eventId, capture()), [capture, token, eventId, participation])
+}
+
+export function GuestBanquetMenu(props: GuestMenuProps) {
+  const generation = useSyncExternalStore(subscribeGuestDayChanges, guestDayGeneration)
+  return <GuestBanquetMenuReader key={generation} {...props} generation={generation} />
+}
+
+function GuestBanquetMenuReader({ token, eventId, participation, checking, generation }: GuestMenuProps & { generation: number }) {
+  const mounted = useRef(false)
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const isCurrent = useCallback(() => mounted.current && guestToken() === token && guestDayIsCurrent(token, generation), [token, generation])
+  const assertCurrent = useCallback(() => {
+    if (!isCurrent()) throw new DOMException('Invitation changed', 'AbortError')
+  }, [isCurrent])
+  const q = useApi(() => getGuestBanquetMenu(token, eventId, { assertCurrent }), [assertCurrent, token, eventId, participation])
   const online = useLiveAccess(q.reload, true)
   const heading = useId()
   const saving = useRef(false)
@@ -27,18 +40,17 @@ export function GuestBanquetMenu({ token, eventId, participation, checking }: {
   const people = current.people.filter(person => person.attending)
 
   async function choose(guestId: string, optionId: string | null, expectedRevision: string | null) {
-    if (saving.current || !navigator.onLine) return
-    const access = capture()
+    if (saving.current || !navigator.onLine || !isCurrent()) return
     saving.current = true
     setBusy(true)
     setError(null)
     try {
-      await saveGuestBanquetDish(token, eventId, { guestId, optionId, menuRevision, expectedRevision }, access)
+      await saveGuestBanquetDish(token, eventId, { guestId, optionId, menuRevision, expectedRevision }, { assertCurrent })
     } catch (failure) {
-      if (access.isCurrent()) setError(explainError(failure))
+      if (isCurrent()) setError(explainError(failure))
     } finally {
       saving.current = false
-      if (access.isCurrent()) { q.reload(); setBusy(false) }
+      if (isCurrent()) { q.reload(); setBusy(false) }
     }
   }
 
