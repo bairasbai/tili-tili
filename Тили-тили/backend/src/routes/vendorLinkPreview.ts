@@ -14,7 +14,8 @@ function escapeMarkup(value: string): string {
 }
 
 function previewText(value: string): string {
-  return value.replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, ' ').replace(/\s+/gu, ' ').trim()
+  // The image renderer parses SVG as XML, which also rejects U+FFFE and U+FFFF.
+  return value.replace(/[\p{Cc}\p{Cf}\p{Cs}\uFFFE\uFFFF]/gu, ' ').replace(/\s+/gu, ' ').trim()
 }
 
 function clip(value: string, maximum: number): string {
@@ -39,11 +40,20 @@ function previewHtml(profile: Preview, origin: string): string {
 <body><a href="${escapeMarkup(profileUrl)}">Открыть анкету</a></body></html>`
 }
 
+async function previewLabel(value: string, font: string, color: string, centerY: number, height: number) {
+  if (!value) return []
+  const text = `<span foreground="${color}">${escapeMarkup(value)}</span>`
+  const { data, info } = await sharp({ text: { text, font, rgba: true } })
+    .resize({ width: 944, height, fit: 'inside', withoutEnlargement: true })
+    .png().toBuffer({ resolveWithObject: true })
+  return [{ input: data, left: 116, top: centerY - Math.floor(info.height / 2) }]
+}
+
 async function previewPng(profile: Preview): Promise<Buffer> {
   const characters = Array.from(profile.name)
-  const firstLine = escapeMarkup(characters.slice(0, 24).join('').trimEnd())
-  const secondLine = escapeMarkup(clip(characters.slice(24).join('').trimStart(), 24))
-  const city = escapeMarkup(clip(profile.city ?? '', 38))
+  const firstLine = characters.slice(0, 24).join('').trimEnd()
+  const secondLine = clip(characters.slice(24).join('').trimStart(), 24)
+  const city = clip(profile.city ?? '', 38)
   const palette = { background: '#f5f2ec', paper: '#faf8f4', ink: '#171513', caption: '#6e675f' }
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
   <rect width="1200" height="630" fill="${palette.background}"/>
@@ -60,15 +70,13 @@ async function previewPng(profile: Preview): Promise<Buffer> {
     <text x="116" y="145" font-size="19" letter-spacing="3">КАТАЛОГ ПОДРЯДЧИКОВ</text>
     <text x="116" y="526" font-size="18" letter-spacing="3">ТИЛИ-ТИЛИ</text>
   </g>
-  <svg x="116" y="225" width="968" height="225" overflow="hidden">
-    <g font-family="DejaVu Serif, Georgia, serif" font-size="39" fill="${palette.ink}">
-      <text x="0" y="57">${firstLine}</text>
-      <text x="0" y="116">${secondLine}</text>
-    </g>
-    <text x="0" y="200" font-family="DejaVu Sans, Arial, sans-serif" font-size="26" fill="${palette.caption}">${city}</text>
-  </svg>
 </svg>`
-  return sharp(Buffer.from(svg)).png().toBuffer()
+  const labels = await Promise.all([
+    previewLabel(firstLine, 'DejaVu Serif 39', palette.ink, 268, 54),
+    previewLabel(secondLine, 'DejaVu Serif 39', palette.ink, 327, 54),
+    previewLabel(city, 'DejaVu Sans 26', palette.caption, 415, 36),
+  ])
+  return sharp(Buffer.from(svg)).composite(labels.flat()).png().toBuffer()
 }
 
 export async function vendorLinkPreviewRoutes(app: FastifyInstance) {
