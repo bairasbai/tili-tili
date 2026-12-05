@@ -3618,6 +3618,7 @@ Object.assign(EN, {
   'Дата возврата': 'Return date',
   'Время возврата по местному времени': 'Return time (local)',
   'Адрес возврата': 'Return address',
+  'Адрес возврата должен содержать не более 240 символов': 'Return address must be 240 characters or fewer',
   'Получение аренды': 'Rental pickup',
   'Возврат аренды': 'Rental return',
   'Согласованный залог, ₽': 'Agreed deposit, ₽',

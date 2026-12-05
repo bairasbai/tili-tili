@@ -104,6 +104,23 @@ it('keeps rental history visible for a read-only wedding', async () => {
   expect(writes).toHaveLength(0)
 })
 
+it('validates the address limit without truncating an emoji at the limit', async () => {
+  const writes = fixture()
+  render(<MemoryRouter initialEntries={['/wedding/purchases?view=returns']}><WeddingPurchases /></MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button', { name: 'Изменить аренду · Стулья' }))
+  const field = screen.getByLabelText('Адрес возврата')
+  expect(field.getAttribute('maxlength')).toBeNull()
+  const address = 'Я'.repeat(239) + '📍'
+  fireEvent.change(field, { target: { value: address + 'Я' } })
+  const save = screen.getByRole('button', { name: 'Сохранить аренду' })
+  fireEvent.click(save)
+  expect(screen.getByRole('alert').textContent).toContain('Адрес возврата должен содержать не более 240 символов')
+  expect(writes).toHaveLength(0)
+  fireEvent.change(field, { target: { value: address } })
+  fireEvent.click(save)
+  await waitFor(() => expect(writes[0]?.body.rental?.returnAddress).toBe(address))
+})
+
 it('keeps a linked purchase at the top of the all-records view', async () => {
   fixture()
   render(<MemoryRouter initialEntries={['/wedding/purchases?purchase=buy-ribbon']}><WeddingPurchases /></MemoryRouter>)

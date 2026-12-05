@@ -133,6 +133,10 @@ function PurchaseScreen({ weddingId, focused, returnsView }: {
       setError(t('Укажите стоимость в рублях, до двух знаков после запятой'))
       return
     }
+    if (rental?.returnAddress && Array.from(rental.returnAddress).length > 240) {
+      setError(t('Адрес возврата должен содержать не более 240 символов'))
+      return
+    }
     const body: PurchaseWrite = {
       version: draft.version, title: draft.title.trim(), quantity: draft.quantity.trim().replace(',', '.'), unit: draft.unit.trim(),
       categoryId: draft.categoryId, estimatedAmount: estimated, agreedAmount: agreed, seller: draft.seller.trim() || null,
@@ -335,7 +339,7 @@ function RentalEditor({ rental, onChange }: { rental: RentalDraft; onChange: (va
         onChange={event => onChange({ ...rental, returnTime: event.target.value })} />
     </label>
     <label className="text-sm">{t('Адрес возврата')}
-      <input type="text" className={inputClass} maxLength={240} value={rental.returnAddress}
+      <input type="text" className={inputClass} value={rental.returnAddress}
         onChange={event => onChange({ ...rental, returnAddress: event.target.value })} />
     </label>
   </fieldset>

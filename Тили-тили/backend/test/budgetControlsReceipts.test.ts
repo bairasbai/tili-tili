@@ -181,6 +181,11 @@ describe.skipIf(!DB)('018-B: лимиты, резерв и приватные п
      const created=await save({...body,rental:{...withDetails,returnAddress:'  '+withDetails.returnAddress+'  '}})
      expect(created.statusCode,created.body).toBe(200)
      expect(created.json()).toMatchObject({version:1,rental:withDetails})
+     const maxAddress = 'Я'.repeat(239) + '📍'
+     const atLimit = await app.inject({method:'PUT',url:path+'/'+randomUUID(),headers:headers(w),
+       payload:{...body,rental:{...withDetails,returnAddress:maxAddress}}})
+     expect(atLimit.statusCode,atLimit.body).toBe(200)
+     expect(atLimit.json().rental.returnAddress).toBe(maxAddress)
      const oldClientEdit={...body,version:1,status:'ordered',rental}
      const ordered=await save(oldClientEdit)
      expect(ordered.statusCode,ordered.body).toBe(200)
