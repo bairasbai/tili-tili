@@ -4079,6 +4079,70 @@ paths:
                       $ref: '#/components/schemas/GuestRsvpEvent'
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /rsvp/{guestToken}/events/{eventId}/banquet-menu:
+    get:
+      tags: [catering]
+      summary: Варианты блюд и выбор персон приглашённой семьи на дополнительный банкет
+      parameters:
+        - $ref: '#/components/parameters/GuestToken'
+        - { name: eventId, in: path, required: true, schema: { type: string, format: uuid } }
+      security: []
+      responses:
+        '200':
+          description: Меню и ответы приглашённых персон этой семьи
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/AdditionalBanquetMenu'
+                  - type: object
+                    required: [closed, people]
+                    properties:
+                      closed: { type: boolean }
+                      people:
+                        type: array
+                        items:
+                          type: object
+                          required: [guestId, name, attending, choice]
+                          properties:
+                            guestId: { type: string, format: uuid }
+                            name: { type: string }
+                            attending: { type: boolean }
+                            choice: { $ref: '#/components/schemas/AdditionalBanquetChoice' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /rsvp/{guestToken}/events/{eventId}/banquet-menu/choice:
+    put:
+      tags: [catering]
+      summary: Выбрать или снять блюдо для одной персоны семьи
+      description: Персона должна подтвердить участие в этом мероприятии. Изменение возможно до окончания срока ответа. Повтор того же выбора возвращает текущую ревизию.
+      parameters:
+        - $ref: '#/components/parameters/GuestToken'
+        - { name: eventId, in: path, required: true, schema: { type: string, format: uuid } }
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [guestId, optionId, menuRevision, expectedRevision]
+              properties:
+                guestId: { type: string, format: uuid }
+                optionId: { type: string, format: uuid, nullable: true }
+                menuRevision: { type: string, format: uuid }
+                expectedRevision: { type: string, format: uuid, nullable: true }
+      responses:
+        '200':
+          description: Выбор и его текущая ревизия
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdditionalBanquetChoice' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
   /rsvp/{guestToken}/events/{eventId}/answers:
     put:
       tags:
@@ -11047,6 +11111,61 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /weddings/{weddingId}/events/{eventId}/banquet-menu:
+    parameters:
+      - $ref: '#/components/parameters/WeddingId'
+      - { name: eventId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [catering]
+      summary: Меню дополнительного банкета и порции для пары
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Варианты и сводка по подтвердившим участие в этом банкете
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/AdditionalBanquetMenu'
+                  - type: object
+                    required: [summary]
+                    properties:
+                      summary: { $ref: '#/components/schemas/BanquetMenuSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [catering]
+      summary: Сохранить для пары упорядоченный список блюд дополнительного банкета
+      description: Для блюда с прежним названием сохраняются идентификатор и выбор гостей.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedRevision, options]
+              properties:
+                expectedRevision: { type: string, format: uuid, nullable: true }
+                options:
+                  type: array
+                  maxItems: 20
+                  items: { type: string, minLength: 1, maxLength: 100 }
+      responses:
+        '200':
+          description: Меню с текущей ревизией
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdditionalBanquetMenu' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
   /weddings/{weddingId}/events/{eventId}/rsvp:
     parameters:
       - $ref: '#/components/parameters/WeddingId'
@@ -22971,6 +23090,26 @@ components:
           type: integer
           minimum: 0
           description: Число входящих, которые отметили прочитанными.
+    AdditionalBanquetMenu:
+      type: object
+      required: [revision, options]
+      properties:
+        revision: { type: string, format: uuid, nullable: true }
+        options:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string, minLength: 1, maxLength: 100 }
+    AdditionalBanquetChoice:
+      type: object
+      required: [optionId, revision]
+      properties:
+        optionId: { type: string, format: uuid, nullable: true }
+        revision: { type: string, format: uuid, nullable: true }
     BanquetMenuSummary:
       type: object
       required: [confirmedGuests, guestsWithDietaryNotes, unselectedGuests, dishes]

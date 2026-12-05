@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.143.0).
- * Операций: 431. Путей: 345. */
+ * Операций: 435. Путей: 348. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -174,6 +174,8 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/rsvp/{guestToken}","url":"/rsvp/:guestToken","operationId":null,"summary":"RSVP одной или нескольких персон семейного приглашения","tag":"guests"},
   {"method":"GET","openapi":"/rsvp/{guestToken}/events","url":"/rsvp/:guestToken/events","operationId":null,"summary":"Дополнительные мероприятия семьи — срок ответа и текущие ответы (T012)","tag":"guests"},
   {"method":"PUT","openapi":"/rsvp/{guestToken}/events/{eventId}/answers","url":"/rsvp/:guestToken/events/:eventId/answers","operationId":null,"summary":"Ответить за персон семьи на дополнительное мероприятие (T012)","tag":"guests"},
+  {"method":"GET","openapi":"/rsvp/{guestToken}/events/{eventId}/banquet-menu","url":"/rsvp/:guestToken/events/:eventId/banquet-menu","operationId":null,"summary":"Варианты блюд и выбор персон приглашённой семьи на дополнительный банкет","tag":"catering"},
+  {"method":"PUT","openapi":"/rsvp/{guestToken}/events/{eventId}/banquet-menu/choice","url":"/rsvp/:guestToken/events/:eventId/banquet-menu/choice","operationId":null,"summary":"Выбрать или снять блюдо для одной персоны семьи","tag":"catering"},
   {"method":"POST","openapi":"/rsvp/{guestToken}/events/{eventId}/requests","url":"/rsvp/:guestToken/events/:eventId/requests","operationId":null,"summary":"Попросить организатора изменить ответ после срока (T012)","tag":"guests"},
   {"method":"GET","openapi":"/support/cases","url":"/support/cases","operationId":null,"summary":"Получить свои обращения в поддержку","tag":"support"},
   {"method":"POST","openapi":"/support/cases","url":"/support/cases","operationId":null,"summary":"Создать обращение в поддержку","tag":"support"},
@@ -314,6 +316,8 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/weddings/{weddingId}/events","url":"/weddings/:weddingId/events","operationId":null,"summary":"Добавить мероприятие","tag":"timeline","servicePlanAccess":"wedding"},
   {"method":"DELETE","openapi":"/weddings/{weddingId}/events/{eventId}","url":"/weddings/:weddingId/events/:eventId","operationId":null,"summary":"Удалить пустое мероприятие","tag":"timeline","servicePlanAccess":"wedding"},
   {"method":"PATCH","openapi":"/weddings/{weddingId}/events/{eventId}","url":"/weddings/:weddingId/events/:eventId","operationId":null,"summary":"Изменить мероприятие","tag":"timeline","servicePlanAccess":"conditional"},
+  {"method":"GET","openapi":"/weddings/{weddingId}/events/{eventId}/banquet-menu","url":"/weddings/:weddingId/events/:eventId/banquet-menu","operationId":null,"summary":"Меню дополнительного банкета и порции для пары","tag":"catering"},
+  {"method":"PUT","openapi":"/weddings/{weddingId}/events/{eventId}/banquet-menu","url":"/weddings/:weddingId/events/:eventId/banquet-menu","operationId":null,"summary":"Сохранить для пары упорядоченный список блюд дополнительного банкета","tag":"catering"},
   {"method":"GET","openapi":"/weddings/{weddingId}/events/{eventId}/invitations","url":"/weddings/:weddingId/events/:eventId/invitations","operationId":null,"summary":"Состав приглашённых на мероприятие","tag":"guests"},
   {"method":"PUT","openapi":"/weddings/{weddingId}/events/{eventId}/invitations","url":"/weddings/:weddingId/events/:eventId/invitations","operationId":null,"summary":"Заменить состав приглашённых дополнительного мероприятия","tag":"guests"},
   {"method":"GET","openapi":"/weddings/{weddingId}/events/{eventId}/move-proposals","url":"/weddings/:weddingId/events/:eventId/move-proposals","operationId":null,"summary":"История предложений переноса дополнительного мероприятия — только пара","tag":"bookings"},

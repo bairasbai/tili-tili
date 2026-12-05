@@ -146,6 +146,102 @@ describe.skipIf(!DB)('T012 дополнительные мероприятия: 
   const deleteGuest = (w: Fixture, guestId: string) => app.inject({ method: 'DELETE', url: `${w.base}/guests/${guestId}`, headers: w.headers })
   const legacyRsvp = (token: string, body: Record<string, unknown>) => app.inject({ method: 'POST', url: `/rsvp/${encodeURIComponent(token)}`, payload: body })
 
+  const coupleMenuUrl = (w: Fixture, eventId: string) => `${w.base}/events/${eventId}/banquet-menu`
+  const guestMenuUrl = (token: string, eventId: string) => `/rsvp/${encodeURIComponent(token)}/events/${eventId}/banquet-menu`
+  const readMenu = (w: Fixture, eventId: string) => app.inject({ method: 'GET', url: coupleMenuUrl(w, eventId), headers: w.headers })
+  const writeMenu = (w: Fixture, eventId: string, expectedRevision: string | null, options: string[]) =>
+    app.inject({ method: 'PUT', url: coupleMenuUrl(w, eventId), headers: w.headers, payload: { expectedRevision, options } })
+  const chooseDish = (token: string, eventId: string, payload: {
+    guestId: string; optionId: string | null; menuRevision: string; expectedRevision: string | null
+  }) => app.inject({ method: 'PUT', url: guestMenuUrl(token, eventId) + '/choice', payload })
+
+  it('считает блюда каждого дополнительного банкета по его текущему участию и приглашениям', async () => {
+    const w = await setup('MenuScope')
+    const [guestId, otherGuest] = w.aIds as [string, string]
+    const mainSummary = async () => (await app.inject({ method: 'GET', url: w.base + '/banquet-menu-summary', headers: w.headers })).json()
+    const mainBefore = await mainSummary()
+    const first = await writeMenu(w, w.e1, null, ['Рыба', 'Овощи'])
+    const second = await writeMenu(w, w.e2, null, ['Плов'])
+    expect(first.statusCode, first.body).toBe(200)
+    expect(second.statusCode, second.body).toBe(200)
+    const menu = first.json(), otherMenu = second.json()
+    expect((await readMenu(w, w.main)).statusCode).toBe(404)
+    expect((await app.inject({ method: 'GET', url: guestMenuUrl(w.tokenB, w.e2) })).statusCode).toBe(404)
+    await app.db!.query('update guests set diet_note=$2 where id=$1', [guestId, 'Синтетическая отметка'])
+    const choice = { guestId, optionId: menu.options[0].id, menuRevision: menu.revision, expectedRevision: null }
+    expect((await chooseDish(w.tokenA, w.e1, choice)).statusCode).toBe(409)
+    expect((await chooseDish(w.tokenB, w.e1, choice)).statusCode).toBe(404)
+    expect((await answers(w.tokenA, w.e1, [guestId, otherGuest].map(id =>
+      ({ guestId: id, status: 'attending', expectedVersion: '0' })))).statusCode).toBe(200)
+    expect((await answers(w.tokenA, w.e2, [{ guestId, status: 'attending', expectedVersion: '0' }])).statusCode).toBe(200)
+    expect((await chooseDish(w.tokenA, w.e1, { ...choice, optionId: otherMenu.options[0].id })).statusCode).toBe(404)
+    const saved = await chooseDish(w.tokenA, w.e1, choice)
+    expect(saved.statusCode, saved.body).toBe(200)
+    const summary = await readMenu(w, w.e1)
+    expect(summary.headers['cache-control']).toBe('no-store')
+    expect(summary.json().summary).toEqual({
+      confirmedGuests: 2, guestsWithDietaryNotes: 1, unselectedGuests: 1,
+      dishes: menu.options.map((dish: { id: string; name: string }, index: number) => ({ ...dish, portions: index === 0 ? 1 : 0 })),
+    })
+    expect(summary.body).not.toContain('Синтетическая отметка')
+    expect((await readMenu(w, w.e2)).json().summary).toMatchObject({ confirmedGuests: 1, unselectedGuests: 1 })
+    expect(await mainSummary()).toEqual(mainBefore)
+
+    expect((await answers(w.tokenA, w.e1, [{ guestId, status: 'declined', expectedVersion: '1' }])).statusCode).toBe(200)
+    expect((await readMenu(w, w.e1)).json().summary).toMatchObject({
+      confirmedGuests: 1, guestsWithDietaryNotes: 0, unselectedGuests: 1,
+      dishes: [{ portions: 0 }, { portions: 0 }],
+    })
+    expect((await setInvitations(w, w.e1, [w.bId])).statusCode).toBe(200)
+    expect((await app.inject({ method: 'GET', url: guestMenuUrl(w.tokenA, w.e1) })).statusCode).toBe(404)
+    expect((await chooseDish(w.tokenA, w.e1, choice)).statusCode).toBe(404)
+    expect((await app.db!.query('select 1 from event_banquet_choices where event_id=$1', [w.e1])).rowCount).toBe(0)
+  })
+
+  it('сохраняет выбор при перестановке блюд, проверяет версии и прекращает изменения после срока', async () => {
+    const w = await setup('MenuVersions')
+    const guestId = w.aIds[0]!
+    const invalid = await writeMenu(w, w.e1, null, ['Рыба', ' Рыба '])
+    expect(invalid.statusCode, invalid.body).toBe(422)
+    const configured = await writeMenu(w, w.e1, null, ['Рыба', 'Овощи'])
+    expect(configured.statusCode, configured.body).toBe(200)
+    const menu = configured.json()
+    const fish = menu.options[0].id, vegetables = menu.options[1].id
+    expect((await answers(w.tokenA, w.e1, [{ guestId, status: 'attending', expectedVersion: '0' }])).statusCode).toBe(200)
+    const choice = { guestId, optionId: fish, menuRevision: menu.revision, expectedRevision: null }
+    const selected = await chooseDish(w.tokenA, w.e1, choice)
+    expect(selected.statusCode, selected.body).toBe(200)
+    expect((await chooseDish(w.tokenA, w.e1, choice)).json()).toEqual(selected.json())
+    expect((await chooseDish(w.tokenA, w.e1, { ...choice, optionId: vegetables })).statusCode).toBe(409)
+    const reorder = await writeMenu(w, w.e1, menu.revision.toUpperCase(), ['Овощи', 'Рыба'])
+    expect(reorder.statusCode, reorder.body).toBe(200)
+    const reordered = reorder.json()
+    expect(reordered.options.map((dish: { id: string }) => dish.id)).toEqual([vegetables, fish])
+    expect((await writeMenu(w, w.e1, menu.revision, ['Овощи', 'Рыба'])).json()).toEqual(reordered)
+    expect((await writeMenu(w, w.e1, menu.revision, ['Суп'])).statusCode).toBe(409)
+    expect((await chooseDish(w.tokenA, w.e1, choice)).statusCode).toBe(409)
+
+    const guestRead = async () => app.inject({ method: 'GET', url: guestMenuUrl(w.tokenA, w.e1) })
+    const guestMenu = await guestRead()
+    expect(guestMenu.headers['cache-control']).toBe('no-store')
+    expect(guestMenu.json().people[0].choice).toEqual(selected.json())
+    expect(guestMenu.json().people.map((person: { guestId: string }) => person.guestId)).toEqual(w.aIds)
+    const rename = await writeMenu(w, w.e1, reordered.revision, ['Овощи', 'Паста'])
+    expect(rename.statusCode, rename.body).toBe(200)
+    expect((await guestRead()).json().people[0].choice).toEqual({ optionId: null, revision: null })
+    const active = { ...choice, optionId: vegetables, menuRevision: rename.json().revision }
+    const selectedAgain = await chooseDish(w.tokenA, w.e1, active)
+    expect(selectedAgain.statusCode, selectedAgain.body).toBe(200)
+    const cleared = await chooseDish(w.tokenA, w.e1, { ...active, optionId: null, expectedRevision: selectedAgain.json().revision })
+    expect(cleared.statusCode, cleared.body).toBe(200)
+    expect(cleared.json()).toEqual({ optionId: null, revision: expect.any(String) })
+    expect((await chooseDish(w.tokenA, w.e1, active)).statusCode).toBe(409)
+    const deadline = await setDeadline(w, w.e1, '2020-01-01')
+    expect(deadline.statusCode, deadline.body).toBe(200)
+    expect((await guestRead()).json().closed).toBe(true)
+    expect((await chooseDish(w.tokenA, w.e1, { ...active, expectedRevision: cleared.json().revision })).json().error.code).toBe('rsvp_deadline_passed')
+  })
+
   /* ── видимость: разные ростеры, чужие семьи, основное мероприятие не затронуто ── */
 
   it('2 доп. мероприятия с разными ростерами; гость видит только свои события и своих персон', async () => {

@@ -209,6 +209,20 @@ async function invitedFamilyMembers(client: Queryable, weddingId: string, eventI
   return rows
 }
 
+export async function lockGuestEventMenu(
+  client: Queryable, scope: GuestScope & { eventId: string }, write: boolean,
+) {
+  await lockAndRecheckGuestParty(client, scope, write)
+  const event = await lockAdditionalEvent(client, scope.weddingId, scope.eventId, false)
+  const invited = await invitedFamilyMembers(client, scope.weddingId, scope.eventId, scope.partyId, write)
+  if (invited.length === 0) throw notFound('Мероприятие не найдено')
+  const participation = await participationByGuest(client, scope.weddingId, scope.eventId, invited.map(person => person.id))
+  const people = invited.map(({ id, name }) => ({
+    guestId: id, name, attending: participation.get(id)?.status === 'attending',
+  }))
+  return { people, closed: rsvpWindow(event.rsvp_deadline, event.time_zone, new Date()).state === 'closed' }
+}
+
 /** `GET /rsvp/{guestToken}/events` — только доп. мероприятия с приглашённой персоной семьи, только эти персоны. */
 export async function guestRsvpEvents(client: Queryable, scope: GuestScope): Promise<GuestRsvpEvent[]> {
   await lockAndRecheckGuestParty(client, scope, false)

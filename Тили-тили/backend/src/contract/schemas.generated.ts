@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 370. */
+ * Схем: 372. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -9,6 +9,67 @@ export const CONTRACT_SCHEMA_ID = "contract"
 export const CONTRACT_SCHEMAS = {
   $id: "contract",
   definitions: {
+      "AdditionalBanquetChoice": {
+          "type": "object",
+          "required": [
+              "optionId",
+              "revision"
+          ],
+          "properties": {
+              "optionId": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "uuid"
+              },
+              "revision": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "uuid"
+              }
+          }
+      },
+      "AdditionalBanquetMenu": {
+          "type": "object",
+          "required": [
+              "revision",
+              "options"
+          ],
+          "properties": {
+              "revision": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "uuid"
+              },
+              "options": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                      "type": "object",
+                      "required": [
+                          "id",
+                          "name"
+                      ],
+                      "properties": {
+                          "id": {
+                              "type": "string",
+                              "format": "uuid"
+                          },
+                          "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 100
+                          }
+                      }
+                  }
+              }
+          }
+      },
       "AdditionalSlotCreate": {
           "type": "object",
           "additionalProperties": false,
@@ -18216,6 +18277,8 @@ export function ref(name: ContractSchemaName): { $ref: string } {
 }
 
 export type ContractSchemaName =
+  | "AdditionalBanquetChoice"
+  | "AdditionalBanquetMenu"
   | "AdditionalSlotCreate"
   | "AdditionalSlotDto"
   | "AdminCategories"

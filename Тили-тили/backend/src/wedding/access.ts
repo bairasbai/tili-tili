@@ -45,6 +45,7 @@ const MATRIX: Rule[] = [
   { url: /^\/weddings\/:weddingId\/invitation-design\/publish$/, by: { POST: ONLY_COUPLE } },
   { url: /^\/weddings\/:weddingId\/events\/[^/]+\/move-proposals(\/|$)/, by: { GET: ONLY_COUPLE, POST: ONLY_COUPLE } },
   { url: /^\/weddings\/:weddingId\/events\/[^/]+\/invitations$/, by: { GET: ONLY_COUPLE, PUT: ONLY_COUPLE } },
+  { url: /^\/weddings\/:weddingId\/events\/[^/]+\/banquet-menu$/, by: { GET: ONLY_COUPLE, PUT: ONLY_COUPLE } },
   /* T012: срок, состав и просьбы дополнительного мероприятия. Чтение — как у
    * остального по гостям (couple/helper/coordinator); правка ответа и решение
    * по просьбе — только пара (helper/coordinator — 403), разрешено в любое
