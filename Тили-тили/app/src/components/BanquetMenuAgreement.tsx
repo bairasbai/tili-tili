@@ -27,19 +27,18 @@ function BanquetPortionCounts({ summary }: { summary: BanquetSummary }) {
 }
 
 type Owner = { weddingId: string; dealId?: never } | { dealId: string; weddingId?: never }
-type RetryKeys = Map<string, string>
+type RetryKeys = { current: Map<string, string> }
 type MenuOptions = Awaited<ReturnType<typeof getEventBanquetMenu>>
 const bookingKey = (booking: BanquetBooking) => booking.dealId + '/' + booking.event.id
 const press = 'press card-s min-h-11 px-3 py-2 text-xs font-semibold disabled:opacity-50'
 
-export function BanquetMenuAgreement(props: Owner) {
+export function BanquetMenuAgreement(props: Owner & { requestKeys: RetryKeys }) {
   const key = useLegacySessionKey(props.weddingId ?? props.dealId!)
   return <BanquetBookings key={key} {...props} />
 }
 
-function BanquetBookings({ weddingId, dealId }: Owner) {
+function BanquetBookings({ weddingId, dealId, requestKeys }: Owner & { requestKeys: RetryKeys }) {
   const capture = useLegacyActionScope(weddingId ?? dealId!, weddingId)
-  const requestKeys = useRef<RetryKeys>(new Map())
   const q = useApi(() => weddingId ? getWeddingBanquetBookings(weddingId, capture())
     : getDealBanquetBookings(dealId!, capture()), [capture, dealId, weddingId])
   const online = useLiveAccess(q.reload, true)
@@ -68,7 +67,7 @@ function BanquetBookings({ weddingId, dealId }: Owner) {
 }
 
 function BanquetBookingMenu({ booking, weddingId, requestKeys }: {
-  booking: BanquetBooking; weddingId?: string; requestKeys: { current: RetryKeys }
+  booking: BanquetBooking; weddingId?: string; requestKeys: RetryKeys
 }) {
   const { dealId, event: { id: eventId }, isMain } = booking
   const capture = useLegacyActionScope(bookingKey(booking), weddingId)

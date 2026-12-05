@@ -1010,7 +1010,7 @@ function AdditionalEventsList({ token, onAnswersSaved, T, shadow }: {
   token: string; onAnswersSaved: () => void; T: Theme; shadow: string
 }) {
   const q = useApi(() => getGuestEventRsvp(token), [token])
-  const online = useProgramOnline(q.reload)
+  const online = useLiveAccess(q.reload, true)
   if (q.loading) return <p role="status" className="text-[11.5px] text-center" style={{ color: T.soft }}>{t('Загружаем…')}</p>
   /* Не `GuestBlockError` целиком: та несёт собственный `px-6` для места
      верхнего уровня, а здесь карточка уже стоит внутри таких же отступов

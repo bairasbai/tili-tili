@@ -30,8 +30,8 @@ export const saveEventBanquetMenu = (weddingId: string, eventId: string, body: {
   api.put(url('/weddings/{weddingId}/events/{eventId}/banquet-menu', { weddingId, eventId }), body, access)
 
 export const getGuestBanquetMenu = (guestToken: string, eventId: string, access: Access) =>
-  api.get(url('/rsvp/{guestToken}/events/{eventId}/banquet-menu', { guestToken, eventId }), access)
+  api.get(url('/rsvp/{guestToken}/events/{eventId}/banquet-menu', { guestToken, eventId }), { ...access, auth: false })
 
 export const saveGuestBanquetDish = (guestToken: string, eventId: string, body: {
   guestId: string; optionId: string | null; menuRevision: string; expectedRevision: string | null
-}, access: Access) => api.put(url('/rsvp/{guestToken}/events/{eventId}/banquet-menu/choice', { guestToken, eventId }), body, access)
+}, access: Access) => api.put(url('/rsvp/{guestToken}/events/{eventId}/banquet-menu/choice', { guestToken, eventId }), body, { ...access, auth: false })

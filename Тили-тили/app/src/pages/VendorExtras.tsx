@@ -338,6 +338,7 @@ export function VendorDealCard() {
 function VendorDealCardReader({ id }: { id: string }) {
   const nav = useNavigate()
   const capture = useLegacyActionScope(id)
+  const menuRequestKeys = useRef(new Map<string, string>())
   const [accessRevision, setAccessRevision] = useState(0)
   const [dispute, setDispute] = useState(false)
   const recheck = useCallback(() => {
@@ -380,7 +381,7 @@ function VendorDealCardReader({ id }: { id: string }) {
                 : <p>{t(action.label)}</p>
                 : <p>{t(next.loading || next.refreshing ? 'Проверяем состояние заказа…' : 'Следующий шаг пока неизвестен')}</p>}
             </section>
-            {(d.state === 'booked' || d.state === 'paid_deposit') && <BanquetMenuAgreement dealId={id} />}
+            {(d.state === 'booked' || d.state === 'paid_deposit') && <BanquetMenuAgreement dealId={id} requestKeys={menuRequestKeys} />}
             {(d.leadId || d.acceptedOffer) && <section className="card p-5 space-y-3 text-[12px]">
               <h2 className="text-sm font-semibold">{t('Обращение и предложение')}</h2>
               {d.leadId && <Link className="underline" to={`/vendor-app/leads/${d.leadId}`}>{t('Открыть обращение пары')}</Link>}
