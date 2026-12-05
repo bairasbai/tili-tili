@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.143.0).
- * Операций: 435. Путей: 348. */
+ * Операций: 436. Путей: 349. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -95,6 +95,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/deals/{dealId}/order/delivery/files/{uploadId}","url":"/deals/:dealId/order/delivery/files/:uploadId","operationId":null,"summary":"Проверить состояние своего файла черновика","tag":"bookings"},
   {"method":"POST","openapi":"/deals/{dealId}/order/delivery/files/{uploadId}/complete","url":"/deals/:dealId/order/delivery/files/:uploadId/complete","operationId":null,"summary":"Проверить загруженный файл","tag":"bookings"},
   {"method":"GET","openapi":"/deals/{dealId}/order/delivery/files/{uploadId}/content","url":"/deals/:dealId/order/delivery/files/:uploadId/content","operationId":null,"summary":"Скачать опубликованный файл сдачи","tag":"bookings"},
+  {"method":"GET","openapi":"/deals/{dealId}/order/events/{eventId}/banquet-menu/preview","url":"/deals/:dealId/order/events/:eventId/banquet-menu/preview","operationId":null,"summary":"Предпросмотр меню действующей брони площадки для пары","tag":"catering"},
   {"method":"PATCH","openapi":"/deals/{dealId}/order/external-contact","url":"/deals/:dealId/order/external-contact","operationId":null,"summary":"Дописать или исправить контакт внешнего подрядчика","tag":"bookings"},
   {"method":"GET","openapi":"/deals/{dealId}/order/next-action","url":"/deals/:dealId/order/next-action","operationId":"getVendorOrderNextAction","summary":"Следующее действие в карточке заказа подрядчика","tag":"orders"},
   {"method":"POST","openapi":"/deals/{dealId}/order/parts","url":"/deals/:dealId/order/parts","operationId":null,"summary":"Добавить часть заказа","tag":"bookings"},

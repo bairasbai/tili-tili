@@ -15581,6 +15581,43 @@ paths:
               schema: {$ref: '#/components/schemas/VendorOrderNextAction'}
         '404':
           description: Заказ недоступен текущему подрядчику.
+  /deals/{dealId}/order/events/{eventId}/banquet-menu/preview:
+    get:
+      tags: [catering]
+      summary: Предпросмотр меню действующей брони площадки для пары
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: dealId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: eventId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Текущие мероприятие, получатель, порции и ревизия предпросмотра
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [event, recipient, summary, revision]
+                properties:
+                  event:
+                    type: object
+                    required: [id, name, date, timeZone]
+                    properties:
+                      id: { type: string, format: uuid }
+                      name: { type: string }
+                      date: { type: string, format: date, nullable: true }
+                      timeZone: { type: string, nullable: true }
+                  recipient:
+                    type: object
+                    required: [id, name]
+                    properties:
+                      id: { type: string, format: uuid }
+                      name: { type: string }
+                  summary: { $ref: '#/components/schemas/BanquetMenuSummary' }
+                  revision: { type: string, pattern: '^[a-f0-9]{64}$' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /deals/{dealId}/order/delivery:
     parameters:
       - name: dealId

@@ -26,6 +26,7 @@ import { lockExternalContact, patchExternalContact, validateExternalContact } fr
 import { assertSeatingToken } from '../wedding/access.js'
 import { previewOfferPriceChange } from '../offers/price-breakdown.js'
 import { loadOrderPriceBreakdown, quoteOrderPriceAmendment } from '../orders/price-amendment.js'
+import { previewVenueBanquetMenu } from '../orders/banquet-menu.js'
 import type { components } from '../contract/api.generated.js'
 
 /** Private draft editing never changes accepted prices, payments or date holds. */
@@ -142,6 +143,16 @@ export async function orderRoutes(app: FastifyInstance): Promise<void> {
     const scope = await input(client, request)
     const result = await readDelivery(client, await lockOrderReadContext(client, scope.weddingId, scope.dealId, scope.actor),
       scope.actor.userId, app.managedMedia?.canUploadDelivery(app.appConfig.env) ?? false)
+    await assertSeatingToken(request)
+    return result
+  }))
+  app.get('/deals/:dealId/order/events/:eventId/banquet-menu/preview', { preHandler: app.requireConsent, schema: {
+    params: { ...params, required: ['dealId', 'eventId'], properties: { ...params.properties, eventId: UUID_ID } },
+  } }, request => db().tx(async client => {
+    const scope = await input(client, request)
+    const { eventId } = request.params as { eventId: string }
+    const order = await lockOrderReadContext(client, scope.weddingId, scope.dealId, scope.actor)
+    const result = await previewVenueBanquetMenu(client, order, eventId)
     await assertSeatingToken(request)
     return result
   }))

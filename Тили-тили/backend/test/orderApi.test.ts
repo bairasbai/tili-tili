@@ -72,7 +72,7 @@ describe.skipIf(!DB)('order HTTP contract, current access and transactional repl
     await app.db!.query('insert into consents(id,user_id,policy_version,adult) values($1,$2,$3,true)', [consent, id, POLICY])
     return { id, session, consent, headers: { authorization: `Bearer ${await signAccessToken(SECRET, { sub: id, sid: session })}` } }
   }
-  async function fixture() {
+  async function fixture(categoryId: 'photo' | 'venue' = 'photo') {
     const owner = await actor('couple'), vendorOwner = await actor('vendor'), helper = await actor('helper'), coordinator = await actor('coordinator'), outsider = await actor('outsider'), otherVendorOwner = await actor('other vendor')
     const wedding = randomUUID(), vendor = randomUUID(), otherVendor = randomUUID(), slot = randomUUID(), deal = randomUUID(), secondEvent = randomUUID(); weddings.push(wedding)
     await app.db!.query("insert into weddings(id,owner_id,title,date,tz,invite_code,budget_total) values($1,$2,'Synthetic HTTP order','2027-06-14','Europe/Moscow',$3,99000000)", [wedding, owner.id, randomUUID()])
@@ -81,10 +81,10 @@ describe.skipIf(!DB)('order HTTP contract, current access and transactional repl
       const scope = await prepareLegacyCalendarScope(client, {
         vendorIds: [vendor, otherVendor], personIds: [vendorOwner.id, otherVendorOwner.id],
       })
-      await client.query("insert into vendors(id,user_id,category_id,name,published_at) values($1,$2,'photo','Synthetic studio',now()),($3,$4,'photo','Other synthetic studio',now())", [vendor, vendorOwner.id, otherVendor, otherVendorOwner.id])
+      await client.query("insert into vendors(id,user_id,category_id,name,published_at) values($1,$2,$5,'Synthetic studio',now()),($3,$4,$5,'Other synthetic studio',now())", [vendor, vendorOwner.id, otherVendor, otherVendorOwner.id, categoryId])
       await scope.assertCurrent()
     })
-    await app.db!.query("insert into slots(id,wedding_id,category_id,label) values($1,$2,'photo','Photographer')", [slot, wedding])
+    await app.db!.query("insert into slots(id,wedding_id,category_id,label) values($1,$2,$3,'Photographer')", [slot, wedding, categoryId])
     await app.db!.query(`insert into deals(id,wedding_id,slot_id,vendor_id,state,price,package_title_snapshot,package_includes_snapshot)
       values($1,$2,$3,$4,'booked',15000000,'Legacy photographed package','["Full day","Gallery"]')`, [deal, wedding, slot, vendor])
     await app.db!.query('update slots set deal_id=$2 where id=$1', [slot, deal])
@@ -222,6 +222,51 @@ describe.skipIf(!DB)('order HTTP contract, current access and transactional repl
     expect(performer.statusCode, performer.body).toBe(200)
     expect(performer.json().eligiblePositions).toEqual([])
     expect(performer.json().assignmentTimeZones).toEqual(customer.json().assignmentTimeZones)
+  })
+
+  it('предпросмотр меню доступен паре только для действующей брони и её мероприятия', async () => {
+    const f = await fixture('venue')
+    const preview = (eventId: string, user = f.owner) =>
+      app.inject({ url: `${f.path}/events/${eventId}/banquet-menu/preview`, headers: user.headers })
+    const main = await preview(f.main)
+    expect(main.statusCode, main.body).toBe(200)
+    expect(main.headers['cache-control']).toBe('no-store')
+    expect(main.json()).toMatchObject({ event: { id: f.main, date: '2027-06-14', timeZone: 'Europe/Moscow' },
+      recipient: { id: f.vendor, name: 'Synthetic studio' }, summary: { confirmedGuests: 0 }, revision: expect.any(String) })
+    expect((await preview(f.main)).json().revision).toBe(main.json().revision)
+    expectDenied(await preview(f.main, f.vendorOwner), 403)
+    expectDenied(await preview(f.main, f.helper), 404)
+    expectDenied(await preview(f.main, f.coordinator), 404)
+    expectDenied(await preview(f.main, f.otherVendorOwner), 404)
+    expectDenied(await preview(f.secondEvent), 404)
+
+    const slot = randomUUID()
+    await app.db!.query("insert into slots(id,wedding_id,category_id,label,program_event_id) values($1,$2,'venue','Additional banquet',$3)",
+      [slot, f.wedding, f.secondEvent])
+    const assigned = await assignment(f, '1', slot, f.secondEvent)
+    const prepared = await preview(f.secondEvent)
+    expect(prepared.statusCode, prepared.body).toBe(200)
+    expect(prepared.json()).toMatchObject({ event: { id: f.secondEvent }, recipient: { id: f.vendor }, summary: { dishes: [] } })
+    const saved = await app.inject({ method: 'PUT', url: `/weddings/${f.wedding}/events/${f.secondEvent}/banquet-menu`,
+      headers: f.owner.headers, payload: { expectedRevision: null, options: ['Суп'] } })
+    expect(saved.statusCode, saved.body).toBe(200)
+    const changed = await preview(f.secondEvent)
+    expect(changed.statusCode, changed.body).toBe(200)
+    expect(changed.json().summary.dishes).toEqual([{ ...saved.json().options[0], portions: 0 }])
+    expect(changed.json().revision).not.toBe(prepared.json().revision)
+    expect((await preview(f.main)).json()).toEqual(main.json())
+
+    const current = assigned.assignments[0]!
+    const revoked = await write(f, f.owner, 'POST', `/assignments/${current.id}/cancel`, {
+      expectedVersion: assigned.version, expectedAssignmentVersion: current.version,
+    })
+    expect(revoked.statusCode, revoked.body).toBe(200)
+    expectDenied(await preview(f.secondEvent), 404)
+    await app.db!.query('update vendors set blocked_at=now() where id=$1', [f.vendor])
+    expectDenied(await preview(f.main), 404)
+    await app.db!.query('update vendors set blocked_at=null where id=$1', [f.vendor])
+    await app.db!.query('update slots set deal_id=null where id=$1', [f.slot])
+    expectDenied(await preview(f.main), 404)
   })
 
   it('requires actual authentication and a session belonging to the current user', async () => {
