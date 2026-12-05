@@ -25781,6 +25781,12 @@ export interface components {
         };
         ModerationVendor: components["schemas"]["Vendor"] & {
             /**
+             * @description Служебная подсказка модератору. У другого действующего владельца
+             *     есть опубликованная анкета артиста или площадки с похожим
+             *     названием в том же городе и категории.
+             */
+            possibleDuplicate?: boolean;
+            /**
              * Format: date-time
              * @description когда анкета заведена
              */

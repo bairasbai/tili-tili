@@ -6223,6 +6223,10 @@ export const CONTRACT_SCHEMAS = {
               {
                   "type": "object",
                   "properties": {
+                      "possibleDuplicate": {
+                          "type": "boolean",
+                          "description": "Служебная подсказка модератору. У другого действующего владельца\nесть опубликованная анкета артиста или площадки с похожим\nназванием в том же городе и категории.\n"
+                      },
                       "createdAt": {
                           "type": "string",
                           "format": "date-time",
