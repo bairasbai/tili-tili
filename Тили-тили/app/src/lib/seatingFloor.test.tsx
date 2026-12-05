@@ -4,7 +4,17 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { SeatingFloorPlan } from '@/components/SeatingFloorPlan'
 import { saveTokens } from './api/client'
 import { setI18nLang } from './i18n'
-import { FLOOR_WIDTH, floorHeight, floorNodes, parseFloorPositions, snapFloor } from './seatingFloor'
+import { FLOOR_WIDTH, floorHeight, floorNodes, floorTableSize, parseFloorPositions, snapFloor } from './seatingFloor'
+
+it('starts from the server placement on a new tab and preserves a rotated local override', () => {
+  const imported = { id: 'imported', name: 'Стол', capacity: 24, seated: 0,
+    initialPlacement: { x: 240, y: 200, shape: 'long', rotation: 90 } as const }
+  const node = floorNodes([imported], new Map())[0]!
+  expect(node).toMatchObject({ x: 240, y: 200, shape: 'long', rotation: 90 })
+  expect(floorTableSize(node)).toMatchObject({ width: 64, height: 144 })
+  const local = parseFloorPositions(JSON.stringify([[imported.id, { ...imported.initialPlacement, x: 260 }]]))
+  expect(floorNodes([imported], local)[0]).toMatchObject({ x: 260, y: 200, rotation: 90 })
+})
 
 const tabletop = (index: number) => ({ id: `table-${index}`, name: `Стол ${index}`, capacity: 8, seated: Math.min(index, 8) })
 const tables = [tabletop(2), tabletop(3)]

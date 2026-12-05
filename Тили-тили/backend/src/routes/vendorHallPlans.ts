@@ -4,12 +4,11 @@ import type { components } from '../contract/api.generated.js'
 import { ref } from '../contract/schemas.generated.js'
 import { AppError, conflict, notFound, validationFailed } from '../errors.js'
 import { UUID_ID } from '../ids.js'
-import { venueHallTables } from '../vendor/hall-plans.js'
+import { readPublishedVenueHalls, venueHallTables } from '../vendor/hall-plans.js'
 import { lockVendorProfileWrite } from '../vendor/profile-locks.js'
 import { assertSeatingToken } from '../wedding/access.js'
 
 type HallPlan = components['schemas']['VenueHallPlan']
-type PublicHallPlan = components['schemas']['PublicVenueHallPlan']
 type HallWrite = components['schemas']['VenueHallPlanWrite']
 
 const ownerPath = '/vendor/profile/hall-plans'
@@ -92,16 +91,8 @@ export async function vendorHallPlanRoutes(app: FastifyInstance): Promise<void> 
   app.get<{ Params: { vendorId: string } }>('/catalog/vendors/:vendorId/hall-plans', {
     preHandler, schema: { params: paramsFor('vendorId'), response: { 200: { type: 'array', items: ref('PublicVenueHallPlan') } } },
   }, async request => {
-    const { rows: [venue] } = await db().query<{ plans: PublicHallPlan[] }>(
-      `select coalesce((
-        select jsonb_agg(jsonb_build_object('id',h.id,'name',h.name,'preset',h.preset,'tables',h.tables) order by h.name,h.id)
-        from vendor_hall_plans h where h.vendor_id=v.id and h.published
-      ),'[]'::jsonb) as plans
-      from vendors v ${VENDOR_LIVE_JOIN}
-      where v.id=$1 and v.category_id='venue' and v.published_at is not null`,
-      [request.params.vendorId],
-    )
-    if (!venue) throw notFound('Площадка недоступна')
-    return venue.plans
+    const plans = await readPublishedVenueHalls(db(), request.params.vendorId)
+    if (!plans) throw notFound('Площадка недоступна')
+    return plans
   })
 }
