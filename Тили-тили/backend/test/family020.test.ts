@@ -113,6 +113,58 @@ describe.skipIf(!live)('020: family invitations and separate people', () => {
     return { ...wedding, primaryId, partyId, guestToken: exchanged.json().guestToken as string }
   }
 
+  it('counts banquet portions per confirmed family member and keeps the summary private', async () => {
+    const f = await family()
+    const extra = await family(f, 'Без выбора', false)
+    const refused = await family(f, 'Отказавшийся', false)
+    const base = '/weddings/' + f.weddingId
+    const url = base + '/banquet-menu-summary'
+    const headers = auth(f.token)
+    const read = (token = f.token) => app.inject({ url, headers: auth(token) })
+    expect((await read()).json()).toEqual({ confirmedGuests: 0, guestsWithDietaryNotes: 0, unselectedGuests: 0, dishes: [] })
+
+    const poll = await app.inject({ method: 'PUT', url: base + '/menu-poll', headers, payload: {
+      options: [{ name: 'Рыба' }, { name: 'Овощи' }],
+    } })
+    expect(poll.statusCode, poll.body).toBe(200)
+    const options = poll.json().options as { id: string; name: string }[]
+    const page = await app.inject({ url: '/rsvp/' + f.guestToken })
+    const members = page.json().members as { guestId: string }[]
+    expect(members).toHaveLength(2)
+    for (const [index, member] of members.entries()) {
+      await app.db!.query("update guests set rsvp='yes' where id=$1", [member.guestId])
+      await app.db!.query('insert into menu_votes (guest_id, option_id) values ($1,$2)', [member.guestId, options[index]!.id])
+    }
+    await app.db!.query("update guests set rsvp='yes', diet_note='Личная отметка' where id=$1", [extra.primaryId])
+    await app.db!.query("update guests set rsvp='no' where id=$1", [refused.primaryId])
+    await app.db!.query('insert into menu_votes (guest_id, option_id) values ($1,$2)', [refused.primaryId, options[0]!.id])
+
+    const summary = {
+      confirmedGuests: 3, guestsWithDietaryNotes: 1, unselectedGuests: 1,
+      dishes: options.map(({ id, name }) => ({ id, name, portions: 1 })),
+    }
+    const response = await read()
+    expect(response.statusCode, response.body).toBe(200)
+    expect(response.headers['cache-control']).toBe('no-store')
+    expect(response.json()).toEqual(summary)
+
+    expect((await app.inject({ url })).statusCode).toBe(401)
+    expect((await read(f.guestToken)).statusCode).toBe(401)
+    const other = await newUser()
+    expect((await read(other.token)).statusCode).toBe(404)
+    await app.db!.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'couple')", [f.weddingId, other.id])
+    expect((await read(other.token)).json()).toEqual(summary)
+    for (const role of ['helper', 'coordinator']) {
+      await app.db!.query('update wedding_members set role=$3 where wedding_id=$1 and user_id=$2', [f.weddingId, other.id, role])
+      expect((await read(other.token)).statusCode).toBe(403)
+    }
+    await app.db!.query("update wedding_members set role='couple' where wedding_id=$1 and user_id=$2", [f.weddingId, other.id])
+    await app.db!.query('update consents set withdrawn_at=now() where user_id=$1', [other.id])
+    expect((await read(other.token)).statusCode).toBe(403)
+    await app.db!.query("update guests set rsvp='no' where id=$1", [extra.primaryId])
+    expect((await read()).json()).toEqual({ ...summary, confirmedGuests: 2, guestsWithDietaryNotes: 0, unselectedGuests: 0 })
+  })
+
   it('legacy +1 becomes two real people in one invitation', async () => {
     const f = await family()
     const { rows } = await app.db!.query<{

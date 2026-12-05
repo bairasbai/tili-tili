@@ -1578,8 +1578,8 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
     const weddingId = request.member!.weddingId
     return db().tx(async (client) => {
       await lockGuestReadAccess(client, request)
-      const { rows: tables } = await client.query<{ id: string; name: string; capacity: number }>(
-        'select id, name, capacity from tables where wedding_id = $1 order by sort, name',
+      const { rows: tables } = await client.query<{ id: string; name: string; capacity: number; floor_placement: unknown }>(
+        'select id, name, capacity, floor_placement from tables where wedding_id = $1 order by sort, name',
         [weddingId],
       )
       const { rows: guests } = await client.query<{ id: string; table_id: string | null; name: string }>(
@@ -1590,6 +1590,7 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
         id: t.id,
         name: t.name,
         capacity: t.capacity,
+        ...(t.floor_placement ? { initialPlacement: t.floor_placement } : {}),
         // Состав стола вычисляется из назначений, а не хранится вторым списком:
         // хранимый список расходится с назначениями, и человек оказывается
         // за двумя столами сразу (ERR-0016, R-30).

@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
- * Источник: Тили-тили_API_openapi.yaml (версия 0.143.0).
- * Операций: 428. Путей: 343. */
+ * Источник: Тили-тили_API_openapi.yaml (версия 0.145.0).
+ * Операций: 435. Путей: 349. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -55,6 +55,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/catalog/vendors","url":"/catalog/vendors","operationId":null,"summary":"Каталог подрядчиков с фильтрами","tag":"catalog"},
   {"method":"GET","openapi":"/catalog/vendors/{vendorId}","url":"/catalog/vendors/:vendorId","operationId":null,"summary":"Анкета подрядчика","tag":"catalog"},
   {"method":"GET","openapi":"/catalog/vendors/{vendorId}/availability","url":"/catalog/vendors/:vendorId/availability","operationId":null,"summary":"Занятость дат (для выбора даты брони)","tag":"catalog"},
+  {"method":"GET","openapi":"/catalog/vendors/{vendorId}/hall-plans","url":"/catalog/vendors/:vendorId/hall-plans","operationId":null,"summary":"Опубликованные схемы залов в анкете площадки","tag":"catalog"},
   {"method":"GET","openapi":"/catalog/vendors/{vendorId}/link-preview","url":"/catalog/vendors/:vendorId/link-preview","operationId":null,"summary":"HTML для предпросмотра ссылки на опубликованную анкету","tag":"catalog"},
   {"method":"GET","openapi":"/catalog/vendors/{vendorId}/link-preview/image","url":"/catalog/vendors/:vendorId/link-preview/image","operationId":null,"summary":"PNG опубликованной анкеты для предпросмотра ссылки","tag":"catalog"},
   {"method":"GET","openapi":"/catalog/vendors/{vendorId}/occupancy","url":"/catalog/vendors/:vendorId/occupancy","operationId":"getVendorCalendarOccupancy","summary":"Безопасная агрегированная занятость компании","tag":"catalog"},
@@ -240,6 +241,8 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/vendor/offer-requests/{requestId}/offers","url":"/vendor/offer-requests/:requestId/offers","operationId":null,"summary":"Ответить предложением или отказом","tag":"vendor"},
   {"method":"GET","openapi":"/vendor/profile","url":"/vendor/profile","operationId":null,"summary":"Моя анкета подрядчика","tag":"vendor"},
   {"method":"PUT","openapi":"/vendor/profile","url":"/vendor/profile","operationId":null,"summary":"Создать/обновить анкету (мастер: категория → пакеты → город → публикация)","tag":"vendor"},
+  {"method":"GET","openapi":"/vendor/profile/hall-plans","url":"/vendor/profile/hall-plans","operationId":null,"summary":"Схемы залов моей площадки, включая черновики","tag":"vendor"},
+  {"method":"PUT","openapi":"/vendor/profile/hall-plans/{hallId}","url":"/vendor/profile/hall-plans/:hallId","operationId":null,"summary":"Сохранить, опубликовать или снять свою схему зала","tag":"vendor"},
   {"method":"POST","openapi":"/vendor/profile/publish","url":"/vendor/profile/publish","operationId":null,"summary":"Опубликовать анкету (модерация → live)","tag":"vendor"},
   {"method":"GET","openapi":"/vendor/profile/videos","url":"/vendor/profile/videos","operationId":null,"summary":"Видео в моей анкете подрядчика","tag":"vendor"},
   {"method":"POST","openapi":"/vendor/profile/videos","url":"/vendor/profile/videos","operationId":null,"summary":"Добавить видео в свою анкету","tag":"vendor"},
@@ -283,6 +286,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"PUT","openapi":"/weddings/{weddingId}/anti-gifts","url":"/weddings/:weddingId/anti-gifts","operationId":null,"summary":"Список «просим не дарить»","tag":"wishlist","servicePlanAccess":"wedding"},
   {"method":"GET","openapi":"/weddings/{weddingId}/attention","url":"/weddings/:weddingId/attention","operationId":null,"summary":"Режим внимания и действующий координатор","tag":"weddings"},
   {"method":"PATCH","openapi":"/weddings/{weddingId}/attention","url":"/weddings/:weddingId/attention","operationId":null,"summary":"Изменить режим внимания; только пара","tag":"weddings"},
+  {"method":"GET","openapi":"/weddings/{weddingId}/banquet-menu-summary","url":"/weddings/:weddingId/banquet-menu-summary","operationId":null,"summary":"Порции по блюдам для пары","tag":"catering"},
   {"method":"GET","openapi":"/weddings/{weddingId}/budget","url":"/weddings/:weddingId/budget","operationId":null,"summary":"Бюджет (статьи + автосуммы из слотов)","tag":"budget"},
   {"method":"PATCH","openapi":"/weddings/{weddingId}/budget/categories/{categoryId}/limit","url":"/weddings/:weddingId/budget/categories/:categoryId/limit","operationId":null,"summary":"Вернуть автоматический лимит категории с проверкой версии","tag":"budget","servicePlanAccess":"wedding"},
   {"method":"PUT","openapi":"/weddings/{weddingId}/budget/categories/{categoryId}/limit","url":"/weddings/:weddingId/budget/categories/:categoryId/limit","operationId":null,"summary":"Задать пользовательский лимит категории","tag":"budget","servicePlanAccess":"wedding"},
@@ -391,6 +395,8 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/weddings/{weddingId}/planb/preview","url":"/weddings/:weddingId/planb/preview","operationId":null,"summary":"Предпросмотр Плана Б и получателей","tag":"timeline"},
   {"method":"GET","openapi":"/weddings/{weddingId}/planb/scenarios/{scenario}","url":"/weddings/:weddingId/planb/scenarios/:scenario","operationId":null,"summary":"Открыть настройки сценария Плана Б","tag":"timeline"},
   {"method":"PUT","openapi":"/weddings/{weddingId}/planb/scenarios/{scenario}","url":"/weddings/:weddingId/planb/scenarios/:scenario","operationId":null,"summary":"Сохранить сценарий Плана Б","tag":"timeline","servicePlanAccess":"wedding"},
+  {"method":"GET","openapi":"/weddings/{weddingId}/pre-party","url":"/weddings/:weddingId/pre-party","operationId":null,"summary":"Открыть свой личный план вечеринки","tag":"weddings"},
+  {"method":"PUT","openapi":"/weddings/{weddingId}/pre-party","url":"/weddings/:weddingId/pre-party","operationId":null,"summary":"Сохранить свой личный план вечеринки","tag":"weddings"},
   {"method":"GET","openapi":"/weddings/{weddingId}/purchases","url":"/weddings/:weddingId/purchases","operationId":null,"summary":"Покупки пары и справочники для редактирования","tag":"budget"},
   {"method":"PUT","openapi":"/weddings/{weddingId}/purchases/{purchaseId}","url":"/weddings/:weddingId/purchases/:purchaseId","operationId":null,"summary":"Создать или сохранить покупку","tag":"budget","servicePlanAccess":"wedding"},
   {"method":"GET","openapi":"/weddings/{weddingId}/purchases/{purchaseId}/history","url":"/weddings/:weddingId/purchases/:purchaseId/history","operationId":null,"summary":"История редакций покупки или аренды","tag":"budget"},
@@ -418,6 +424,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/weddings/{weddingId}/tables","url":"/weddings/:weddingId/tables","operationId":null,"summary":"Добавить стол","tag":"guests","servicePlanAccess":"wedding"},
   {"method":"DELETE","openapi":"/weddings/{weddingId}/tables/{tableId}","url":"/weddings/:weddingId/tables/:tableId","operationId":null,"summary":"Удалить стол","tag":"guests","servicePlanAccess":"wedding"},
   {"method":"PATCH","openapi":"/weddings/{weddingId}/tables/{tableId}","url":"/weddings/:weddingId/tables/:tableId","operationId":null,"summary":"Переименовать стол или изменить вместимость","tag":"guests","servicePlanAccess":"wedding"},
+  {"method":"POST","openapi":"/weddings/{weddingId}/tables/import-hall-plan","url":"/weddings/:weddingId/tables/import-hall-plan","operationId":null,"summary":"Перенести опубликованную схему зала в пустую рассадку","tag":"guests","servicePlanAccess":"wedding"},
   {"method":"GET","openapi":"/weddings/{weddingId}/task-delegations","url":"/weddings/:weddingId/task-delegations","operationId":null,"summary":"Поручения и задачи выбранной свадьбы","tag":"tasks"},
   {"method":"POST","openapi":"/weddings/{weddingId}/task-delegations","url":"/weddings/:weddingId/task-delegations","operationId":null,"summary":"Создать одноразовое приглашение к одной задаче","tag":"tasks","servicePlanAccess":"wedding"},
   {"method":"DELETE","openapi":"/weddings/{weddingId}/task-delegations/{delegationId}","url":"/weddings/:weddingId/task-delegations/:delegationId","operationId":null,"summary":"Отозвать доступ к поручению","tag":"tasks"},

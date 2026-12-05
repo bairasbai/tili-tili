@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Тили-тили API
-  version: 0.143.0
+  version: 0.145.0
   description: >
     Контракт бэкенда для PWA «Тили-тили» (tili-tili.ru) — свадебный планировщик.
 
@@ -1896,6 +1896,36 @@ paths:
                 $ref: '#/components/schemas/VendorDetail'
         '404':
           $ref: '#/components/responses/NotFound'
+  /catalog/vendors/{vendorId}/hall-plans:
+    get:
+      tags: [catalog]
+      summary: Опубликованные схемы залов в анкете площадки
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: vendorId
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Схемы опубликованной доступной площадки
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PublicVenueHallPlan'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Площадка недоступна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /catalog/vendors/{vendorId}/link-preview:
     get:
       tags: [catalog]
@@ -3247,6 +3277,91 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /weddings/{weddingId}/pre-party:
+    get:
+      tags: [weddings]
+      summary: Открыть свой личный план вечеринки
+      description: Доступно участнику пары. Каждый аккаунт видит только свою запись в выбранной свадьбе.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+      responses:
+        '200':
+          description: Личный план или пустое состояние с ревизией
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrePartyPlanView'
+        '401':
+          description: Сессия или аккаунт недоступны
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Недостаточно прав
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Свадьба недоступна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      tags: [weddings]
+      summary: Сохранить свой личный план вечеринки
+      description: Доступно участнику пары с актуальной ревизией. Запись принадлежит аккаунту из сессии.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrePartyPlanWrite'
+      responses:
+        '200':
+          description: Текущая редакция
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrePartyPlanView'
+        '401':
+          description: Сессия или аккаунт недоступны
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Недостаточно прав
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Свадьба недоступна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: >-
+            `stale_pre_party_plan` — редакция плана или поколение членства изменились.
+            Перед повторным сохранением загрузите актуальный личный план.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Неверное поле плана
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /weddings/{weddingId}/purchases:
     get:
       tags: [budget]
@@ -3668,6 +3783,57 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Table'
+        '422':
+          $ref: '#/components/responses/Validation'
+  /weddings/{weddingId}/tables/import-hall-plan:
+    post:
+      x-service-plan-access: wedding
+      tags: [guests]
+      summary: Перенести опубликованную схему зала в пустую рассадку
+      description: Сервер сохраняет столы, вместимость и начальное расположение в одной транзакции. В течение суток повтор с тем же Idempotency-Key возвращает результат первой записи.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            maxLength: 200
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SeatingHallImport'
+      responses:
+        '201':
+          description: Перенос выполнен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeatingHallImportReceipt'
+        '400':
+          description: '`idempotency_key_required` — отсутствует ключ. `idempotency_key_too_long` — ключ длиннее 200 символов.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Свадьба недоступна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: '`seating_not_empty` — столы уже есть. `stale_hall_plan` — изменилась версия схемы. `hall_plan_unavailable` — площадка или опубликованная схема недоступна. `idempotency_key_reused` — ключ использован с другим запросом. `idempotency_in_progress` — повтор поступил до завершения.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/Validation'
   /weddings/{weddingId}/tables/{tableId}:
@@ -5108,6 +5274,70 @@ paths:
                 $ref: '#/components/schemas/VendorDetail'
         '404':
           description: категория или город не найдены в справочнике
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Validation'
+  /vendor/profile/hall-plans:
+    get:
+      tags: [vendor]
+      summary: Схемы залов моей площадки, включая черновики
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Схемы владельца площадки
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VenueHallPlanWorkspace'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Площадка недоступна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /vendor/profile/hall-plans/{hallId}:
+    put:
+      tags: [vendor]
+      summary: Сохранить, опубликовать или снять свою схему зала
+      description: Версия 0 создаёт новую схему с идентификатором из запроса. При правке отправляется версия последнего сохранения.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: hallId
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VenueHallPlanWrite'
+      responses:
+        '200':
+          description: Сохранённая схема с новой версией
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VenueHallPlan'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Площадка недоступна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: '`hall_profile_unpublished` — анкета площадки ещё не опубликована. `stale_hall_plan` — версия схемы изменилась. `hall_plan_limit` — достигнут лимит схем. `vendor_profile_scope_changed` — состояние анкеты изменилось.'
           content:
             application/json:
               schema:
@@ -8870,6 +9100,26 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '409':
           $ref: '#/components/responses/Conflict'
+  /weddings/{weddingId}/banquet-menu-summary:
+    get:
+      tags:
+        - catering
+      summary: Порции по блюдам для пары
+      description: Сводные числа из ответов подтвердивших гостей.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+      responses:
+        '200':
+          description: Сводка порций
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BanquetMenuSummary'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /weddings/{weddingId}/menu-poll:
     get:
       tags:
@@ -9770,8 +10020,23 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
-                required: [guestThanks, supportCases, complaintAppeals, reviews, contractActions]
+                required: [guestThanks, prePartyPlans, venueHallPlans, supportCases, complaintAppeals, reviews, contractActions]
                 properties:
+                  venueHallPlans:
+                    type: array
+                    description: Схемы залов своей анкеты, включая черновики.
+                    items:
+                      $ref: '#/components/schemas/VenueHallPlan'
+                  prePartyPlans:
+                    type: array
+                    description: Собственные личные планы при действующей роли пары.
+                    items:
+                      type: object
+                      required: [weddingId, plan]
+                      properties:
+                        weddingId: {type: string, format: uuid}
+                        plan:
+                          $ref: '#/components/schemas/PrePartyPlanFields'
                   receivedGifts:
                     type: array
                     description: Внесённые запрашивающим версии подарков после проверки текущей роли пары.
@@ -18914,6 +19179,100 @@ components:
         nextCursor:
           type: string
           nullable: true
+    VenueHallPreset:
+      type: string
+      enum: [round, u_shape, l_shape, lines, tent]
+    VenueHallTable:
+      type: object
+      required: [x, y, seats, shape, head, rotation]
+      properties:
+        x:
+          type: integer
+          minimum: 80
+          maximum: 640
+        y:
+          type: integer
+          minimum: 100
+          maximum: 360
+        seats:
+          type: integer
+          minimum: 1
+          maximum: 100
+        shape:
+          type: string
+          enum: [round, long]
+        head:
+          type: boolean
+        rotation:
+          type: integer
+          enum: [0, 90]
+    PublicVenueHallPlan:
+      type: object
+      required: [id, name, preset, tables, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        preset:
+          $ref: '#/components/schemas/VenueHallPreset'
+        tables:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/VenueHallTable'
+        version:
+          type: integer
+          minimum: 1
+    VenueHallPlan:
+      allOf:
+        - $ref: '#/components/schemas/PublicVenueHallPlan'
+        - type: object
+          required: [published]
+          properties:
+            published:
+              type: boolean
+    VenueHallPlanWorkspace:
+      type: object
+      required: [plans, presets]
+      properties:
+        plans:
+          type: array
+          items:
+            $ref: '#/components/schemas/VenueHallPlan'
+        presets:
+          type: array
+          items:
+            type: object
+            required: [id, tables]
+            properties:
+              id:
+                $ref: '#/components/schemas/VenueHallPreset'
+              tables:
+                type: array
+                items:
+                  $ref: '#/components/schemas/VenueHallTable'
+    VenueHallPlanWrite:
+      type: object
+      additionalProperties: false
+      required: [name, preset, version, published]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        preset:
+          $ref: '#/components/schemas/VenueHallPreset'
+        version:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+        published:
+          type: boolean
     VendorProfileVideo:
       type: object
       required: [id, url, durationS]
@@ -20342,6 +20701,39 @@ components:
       properties:
         id: { type: string }
         label: { type: string }
+    PrePartyPlanFields:
+      type: object
+      additionalProperties: false
+      required: [kind, date, venue, budgetAmount, participants]
+      properties:
+        kind: {type: string, enum: [bachelorette, bachelor]}
+        date: {type: string, format: date, nullable: true}
+        venue: {type: string, maxLength: 240, nullable: true}
+        budgetAmount:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          nullable: true
+          description: Общий бюджет в копейках.
+        participants: {type: integer, minimum: 1, maximum: 2147483647, nullable: true}
+    PrePartyPlanWrite:
+      type: object
+      additionalProperties: false
+      required: [revision, plan]
+      properties:
+        revision: {type: string, pattern: '^[0-9a-f]{64}$'}
+        plan:
+          $ref: '#/components/schemas/PrePartyPlanFields'
+    PrePartyPlanView:
+      type: object
+      required: [revision, membershipRevision, plan]
+      properties:
+        revision: {type: string, pattern: '^[0-9a-f]{64}$'}
+        membershipRevision: {type: string, pattern: '^[0-9a-f]{64}$'}
+        plan:
+          oneOf:
+            - $ref: '#/components/schemas/PrePartyPlanFields'
+            - {type: object, nullable: true, enum: [null]}
     WeddingPurchaseList:
       type: object
       required: [items, members, events, categories, deals, readOnly]
@@ -20609,6 +21001,29 @@ components:
           type: array
           items:
             type: string
+        initialPlacement:
+          $ref: '#/components/schemas/SeatingTablePlacement'
+    SeatingHallImport:
+      type: object
+      additionalProperties: false
+      required: [vendorId, hallId, version]
+      properties:
+        vendorId: {type: string, format: uuid}
+        hallId: {type: string, format: uuid}
+        version: {type: integer, minimum: 1, maximum: 2147483647}
+    SeatingHallImportReceipt:
+      type: object
+      required: [tableCount]
+      properties:
+        tableCount: {type: integer, minimum: 1, maximum: 20}
+    SeatingTablePlacement:
+      type: object
+      required: [x, y, shape, rotation]
+      properties:
+        x: {type: integer, minimum: 80, maximum: 640}
+        y: {type: integer, minimum: 100, maximum: 360}
+        shape: {type: string, enum: [round, rect, long]}
+        rotation: {type: integer, enum: [0, 90]}
     TaskCreate:
       type: object
       additionalProperties: false
@@ -22835,6 +23250,22 @@ components:
           type: integer
           minimum: 0
           description: Число входящих, которые отметили прочитанными.
+    BanquetMenuSummary:
+      type: object
+      required: [confirmedGuests, guestsWithDietaryNotes, unselectedGuests, dishes]
+      properties:
+        confirmedGuests: {type: integer, minimum: 0}
+        guestsWithDietaryNotes: {type: integer, minimum: 0}
+        unselectedGuests: {type: integer, minimum: 0}
+        dishes:
+          type: array
+          items:
+            type: object
+            required: [id, name, portions]
+            properties:
+              id: {type: string, format: uuid}
+              name: {type: string}
+              portions: {type: integer, minimum: 0}
     MenuPoll:
       type: object
       required:
@@ -22847,7 +23278,7 @@ components:
           format: date-time
           nullable: true
           readOnly: true
-          description: когда сводка ушла кейтерингу (POST …/menu-poll/remind); null — ещё не уходила
+          description: Когда команда записала напоминание о меню. До первого напоминания значение null.
         expectedPortions:
           type: integer
           readOnly: true

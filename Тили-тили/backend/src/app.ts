@@ -20,11 +20,13 @@ import { paymentScheduleRoutes } from './routes/paymentSchedule.js'
 import { budgetRoutes } from './routes/budget.js'
 import { weddingItemSetRoutes } from './routes/weddingItemSets.js'
 import { weddingPurchaseRoutes } from './routes/weddingPurchases.js'
+import { prePartyRoutes } from './routes/preParty.js'
 import { catalogRoutes } from './routes/catalog.js'
 import { dayRoutes } from './routes/day.js'
 import { dealRoutes } from './routes/deals.js'
 import { documentRoutes } from './routes/documents.js'
 import { guestRoutes } from './routes/guests.js'
+import { seatingHallImportRoutes } from './routes/seatingHallImport.js'
 import { guestThanksRoutes } from './routes/thanks.js'
 import { receivedGiftRoutes } from './routes/receivedGifts.js'
 import { guestTelegramRoutes } from './routes/guestTelegram.js'
@@ -63,6 +65,7 @@ import { vendorRoutes } from './routes/vendor.js'
 import { weddingRoutes } from './routes/weddings.js'
 import { weddingMicrositeRoutes } from './routes/weddingMicrosite.js'
 import { vendorLinkPreviewRoutes } from './routes/vendorLinkPreview.js'
+import { vendorHallPlanRoutes } from './routes/vendorHallPlans.js'
 import { micrositeContentSecurityPolicy } from './wedding/micrositeHtml.js'
 import { coupleDecisionRoutes } from './routes/coupleDecisions.js'
 import { taskDelegationRoutes } from './routes/taskDelegations.js'
@@ -422,6 +425,7 @@ export async function buildApp(
   await app.register(inspirationRoutes)
   await app.register(catalogRoutes)
   await app.register(vendorLinkPreviewRoutes)
+  await app.register(vendorHallPlanRoutes)
   await app.register(vendorRoutes)
   await app.register(mediaRoutes)
   await app.register(slotRoutes)
@@ -431,10 +435,12 @@ export async function buildApp(
   await app.register(budgetRoutes)
   await app.register(weddingItemSetRoutes)
   await app.register(weddingPurchaseRoutes)
+  await app.register(prePartyRoutes)
   await app.register(paymentScheduleRoutes)
   await app.register(documentRoutes)
   await app.register(weddingLifecycleRoutes)
   await app.register(guestRoutes)
+  await app.register(seatingHallImportRoutes)
   await app.register(guestThanksRoutes)
   await app.register(receivedGiftRoutes)
   await app.register(guestTelegramRoutes)

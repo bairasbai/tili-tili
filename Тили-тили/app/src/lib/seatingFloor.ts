@@ -7,12 +7,17 @@ export const floorShapeSize = {
   rect: { width: 112, height: 64, radius: 8 },
   long: { width: 144, height: 64, radius: 8 },
 } as const
-export type FloorPlacement = { x: number; y: number; shape: FloorShape }
-export type FloorTable = { id: string; name: string; capacity: number; seated: number }
+export type FloorPlacement = { x: number; y: number; shape: FloorShape; rotation?: 0 | 90 }
+export type FloorTable = { id: string; name: string; capacity: number; seated: number; initialPlacement?: FloorPlacement }
 export type FloorNode = FloorTable & FloorPlacement
 export type FloorPositions = ReadonlyMap<string, FloorPlacement>
 
 export const floorHeight = (count: number) => 120 + Math.max(2, Math.ceil(count / 3)) * 120
+
+export function floorTableSize({ shape, rotation }: Pick<FloorPlacement, 'shape' | 'rotation'>) {
+  const { width, height, radius } = floorShapeSize[shape]
+  return rotation === 90 ? { width: height, height: width, radius } : { width, height, radius }
+}
 
 export function snapFloor(x: number, y: number, height: number) {
   const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(value / FLOOR_STEP) * FLOOR_STEP))
@@ -21,14 +26,15 @@ export function snapFloor(x: number, y: number, height: number) {
 
 export function floorNodes(tables: readonly FloorTable[], positions: FloorPositions): FloorNode[] {
   const height = floorHeight(tables.length)
-  return tables.map(({ id, name, capacity, seated }, index) => {
-    const point = positions.get(id)
-    return { id, name, capacity, seated, ...snapFloor(point?.x ?? 120 + index % 3 * 240, point?.y ?? 120 + Math.floor(index / 3) * 120, height), shape: point?.shape ?? 'round' }
+  return tables.map(({ id, name, capacity, seated, initialPlacement }, index) => {
+    const point = positions.get(id) ?? initialPlacement
+    return { id, name, capacity, seated, ...snapFloor(point?.x ?? 120 + index % 3 * 240, point?.y ?? 120 + Math.floor(index / 3) * 120, height),
+      shape: point?.shape ?? 'round', ...(point?.rotation === 90 ? { rotation: 90 } : {}) }
   })
 }
 
 function tablesIntersect(a: FloorNode, b: FloorNode): boolean {
-  const first = floorShapeSize[a.shape], second = floorShapeSize[b.shape]
+  const first = floorTableSize(a), second = floorTableSize(b)
   const dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y)
   const radius = first.radius + second.radius
   // Each outline is an inner rectangle expanded by its corner radius.
@@ -62,7 +68,7 @@ export function parseFloorPositions(raw: string | null): Map<string, FloorPlacem
     const { x, y, shape } = entry
     const knownShape = floorShapes.find(value => value === shape)
     if (typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y) && knownShape) {
-      positions.set(item[0], { x, y, shape: knownShape })
+      positions.set(item[0], { x, y, shape: knownShape, ...('rotation' in entry && entry.rotation === 90 ? { rotation: 90 } : {}) })
     }
   }
   return positions

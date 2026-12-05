@@ -135,6 +135,7 @@ const MATRIX: Rule[] = [
   { url: /^\/weddings\/:weddingId\/album\/:photoId$/, by: { PATCH: ALL_TEAM, DELETE: ONLY_COUPLE } },
   { url: /^\/weddings\/:weddingId\/album\/card$/, by: { GET: ONLY_COUPLE } },
   { url: /^\/weddings\/:weddingId\/tasks\/:taskId\/applicability$/, by: { PUT: ONLY_COUPLE } },
+  { url: /^\/weddings\/:weddingId\/banquet-menu-summary$/, by: { GET: ONLY_COUPLE } },
   {
     url: /^\/weddings\/:weddingId\/(guests|tables|tasks|logistics|menu-poll|timeline|album)/,
     by: { GET: ALL_TEAM, POST: ALL_TEAM, PUT: ALL_TEAM, PATCH: ALL_TEAM, DELETE: ALL_TEAM },
@@ -152,6 +153,7 @@ const MATRIX: Rule[] = [
   { url: /^\/weddings\/:weddingId\/planb/, by: { GET: ALL_TEAM, POST: DAY_COMMAND } },
   { url: /^\/weddings\/:weddingId\/dayx\/coordination(?:\/:dealId)?$/, by: { GET: DAY_COMMAND, PATCH: DAY_COMMAND } },
   { url: /^\/weddings\/:weddingId\/dayx\/guest-arrivals(?:\/:arrivalId)?$/, by: { GET: DAY_COMMAND, POST: DAY_COMMAND, DELETE: DAY_COMMAND } },
+  { url: /^\/weddings\/:weddingId\/pre-party$/, by: { GET: ONLY_COUPLE, PUT: ONLY_COUPLE } },
 ]
 
 /**

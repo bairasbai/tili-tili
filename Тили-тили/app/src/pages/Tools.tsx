@@ -25,7 +25,7 @@ import { getVendorBookingPolicy } from '@/lib/api/orders'
 import { listMyWeddings, saveInviteDesign } from '@/lib/api/wedding'
 import { createContract, guestInviteLink } from '@/lib/api/weddingWrite'
 import { chatRouteForVendor } from '@/lib/api/chats'
-import { ApiError, beginLocalSessionAction, isAuthorized, onSessionChanged, onSessionExpired } from '@/lib/api/client'
+import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired } from '@/lib/api/client'
 import { ready } from '@/components/AsyncState'
 import { getBuses, getGuests, getWedding, getDocuments } from '@/lib/api/weddingData'
 import { addTable, deleteTable, patchGuest, patchTable } from '@/lib/api/weddingWrite'
@@ -39,6 +39,7 @@ import { offlineGeneration, onOfflineSeatingRefused } from '@/lib/offlineAccess'
 import { OwnedPdfButton } from '@/components/OwnedPdfButton'
 import { SeatingPdfButton } from '@/components/SeatingPdfButton'
 import { SeatingFloorPlan } from '@/components/SeatingFloorPlan'
+import { SeatingHallImport, type HallImportFeedback } from '@/components/SeatingHallImport'
 import { BanquetSummaryCard } from '@/components/BanquetSummaryCard'
 import { ToolTabs } from '@/components/ToolTabs'
 import { contractPdfBody } from '@/lib/documentPdf'
@@ -707,6 +708,12 @@ type SeatingAttemptNotice = { saved: number; interrupted: boolean; error: unknow
 function SeatingReader({ weddingId, scope }: { weddingId: string | null; scope: string }) {
   const { q, copy, live, online, refusal } = useSeating(weddingId)
   const captureAction = useLegacyActionScope(scope, weddingId)
+  const hallAttempt = useRef<{ stamp: string; key: string } | null>(null)
+  const [hallFeedback, setHallFeedback] = useState<HallImportFeedback | null>(null)
+  function getHallAttemptKey(stamp: string) {
+    if (hallAttempt.current?.stamp !== stamp) hallAttempt.current = { stamp, key: newIdempotencyKey() }
+    return hallAttempt.current.key
+  }
   const autoRunning = useRef(false)
   const [previousAutoRead, setPreviousAutoRead] = useState<SeatingRead | null>(null)
   const needsFreshRead = q.data === previousAutoRead
@@ -757,6 +764,8 @@ function SeatingReader({ weddingId, scope }: { weddingId: string | null; scope: 
   }
 
   const denied = refusal || q.forbidden || (q.failure && [401, 403, 404, 410].includes(q.failure.status))
+  const hallNotice = !denied && hallFeedback && <p role={hallFeedback.kind === 'error' ? 'alert' : 'status'}
+    className="mx-5 mt-3 text-sm">{hallFeedback.text}</p>
   const failureDetail = autoNotice && !autoNotice.interrupted && (
     autoNotice.error instanceof ApiError && autoNotice.error.code === 'table_full'
       ? t(TABLE_FULL_MESSAGE) : explainError(autoNotice.error)
@@ -772,6 +781,7 @@ function SeatingReader({ weddingId, scope }: { weddingId: string | null; scope: 
   const fallback = (onFocus?: () => void) => <div className="pb-28" onFocusCapture={onFocus}>
     <TopBar back title={t('Рассадка')} />
     {notice}
+    {hallNotice}
     {refusal ? <p role="alert" className="px-5 py-4 text-[12px]">{explainError(refusal)}</p> : <AsyncState q={q} />}
     {!refusal && copy && <div className="px-5 space-y-4">
       <div role="status" className="py-3 border-b border-[var(--line)] text-[12px] leading-relaxed">
@@ -805,10 +815,12 @@ function SeatingReader({ weddingId, scope }: { weddingId: string | null; scope: 
   // Keep same-session edits in memory while seating and access are refreshed.
   return <SeatingEditor weddingId={weddingId} q={q} live={live} fallback={fallback} captureAction={captureAction}
     autoBusy={autoBusy} autoBlocked={needsFreshRead} autoNotice={notice} saveAssignments={saveAssignments}
+    getHallAttemptKey={getHallAttemptKey} hallNotice={hallNotice} onHallFeedback={setHallFeedback}
     clearAutoNotice={() => setAutoNotice(null)} />
 }
 
-function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, autoBlocked, autoNotice, saveAssignments, clearAutoNotice }: {
+function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, autoBlocked, autoNotice, saveAssignments, clearAutoNotice,
+  getHallAttemptKey, hallNotice, onHallFeedback }: {
   weddingId: string
   q: AsyncData<SeatingRead>
   live: boolean
@@ -819,6 +831,9 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
   autoNotice: ReactNode
   saveAssignments: (assignments: SeatingAssignment[]) => Promise<void>
   clearAutoNotice: () => void
+  getHallAttemptKey: (stamp: string) => string
+  hallNotice: ReactNode
+  onHallFeedback: (message: HallImportFeedback | null) => void
 }) {
   const [selected, setSelected] = useState<string | null>(null)
   const [manualBusy, setBusy] = useState(false)
@@ -855,6 +870,7 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
       id: tb.id ?? '',
       name: tb.name ?? '',
       capacity,
+      initialPlacement: tb.initialPlacement,
       guests,
       seated,
       available: capacity - seated,
@@ -883,7 +899,7 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
     } catch (e) {
       if (action.isCurrent()) {
         onFailure(e)
-        if (e instanceof ApiError && (e.isDown || e.code === 'seating_changed')) q.reload()
+        if (e instanceof ApiError && (e.isDown || e.code === 'seating_changed' || e.code === 'seating_not_empty')) q.reload()
       }
     } finally {
       if (action.isCurrent()) setBusy(false)
@@ -976,11 +992,14 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
   return (
     <div className="pb-28">
       <TopBar back title={t('Рассадка')} sub={selectedName ? `${t('Сажаем: ')}${selectedName}${t(' — выберите стол')}` : t('Выберите гостя, затем стол')} />
+      {hallNotice}
       <AsyncState q={guestsQ} />
       {/* Столы — второй запрос со своими состояниями: раньше его отказ
           выглядел как «столов пока нет». */}
       {ready(guestsQ) && <AsyncState q={tablesQ} />}
       {q.data && <div className="mx-5">
+        <SeatingHallImport weddingId={weddingId} tableCount={tables.length} busy={busy} captureAction={captureAction}
+          write={write} getAttemptKey={getHallAttemptKey} onFeedback={onHallFeedback} />
         <ToolTabs title={t('Инструменты банкета')} tabs={[
           { id: 'hall', label: t('Зал и печать'), content: <>
             {!!tables.length && <SeatingFloorPlan weddingId={weddingId} generation={q.data.generation} tables={tables} reload={q.reload} />}

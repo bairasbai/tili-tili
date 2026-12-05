@@ -735,6 +735,9 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       'select name, price::text as price, currency, items from vendor_packages where vendor_id = $1 order by sort',
     )
     const vendorMedia = await byVendor('select kind, url, duration_s from vendor_media where vendor_id = $1 order by sort')
+    const venueHallPlans = await byVendor(
+      'select id, name, preset, tables, published, version from vendor_hall_plans where vendor_id = $1 order by name,id',
+    )
     const vendorOfferRequests = await byVendor(
       `select r.id, r.slot_id, r.status, r.close_reason, r.wedding_date::text as wedding_date, r.guests, r.city,
               r.wishes, r.budget_hint::text as budget_hint, r.currency, r.created_at, r.closed_at, r.program_event_context
@@ -758,7 +761,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     const assertCurrent = () => assertSeatingToken(request)
     const amendments = await financialAmendmentExport(db(), actor, assertCurrent)
     const eventMoves = await eventMoveExport(db(), actor, assertCurrent)
-    const { guestThanks, receivedGifts, familyContributions, purchases, weddingItems, supportCases, complaints, complaintAppeals, reviews, contractActions } = await db().tx(async client => {
+    const { guestThanks, receivedGifts, familyContributions, purchases, weddingItems, prePartyPlans, supportCases, complaints, complaintAppeals, reviews, contractActions } = await db().tx(async client => {
       const { rows: weddings } = await client.query<{ id: string }>(`select w.id from weddings w
         join wedding_members m on m.wedding_id=w.id where m.user_id=$1 and m.role='couple'
         order by w.id for share of w`, [userId])
@@ -793,6 +796,12 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         from wedding_item_versions i join wedding_members m on m.wedding_id=i.wedding_id
         where i.wedding_id=any($2::uuid[]) and m.user_id=$1 and m.role='couple'
         order by i.wedding_id,i.id,i.version for share of m`, [userId, weddings.map(wedding => wedding.id)])
+      const { rows: prePartyPlans } = await client.query(`
+        select p.wedding_id as "weddingId", jsonb_build_object('kind',p.kind,'date',p.party_on::text,
+          'venue',p.venue,'budgetAmount',p.budget_amount,'participants',p.participants) as plan
+        from wedding_pre_party_plans p join wedding_members m using(wedding_id,user_id)
+        where p.user_id=$1 and p.wedding_id=any($2::uuid[]) and m.role='couple'
+        order by p.wedding_id for share of m`, [userId, weddings.map(wedding => wedding.id)])
       const supportCases = await readOwnedSupportExport(client, userId)
       const complaints = await exportOwnComplaints(client, userId)
       const complaintAppeals = await exportComplaintAppeals(client, userId)
@@ -816,7 +825,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
               where v.id=d.vendor_id and v.user_id=$1)))
         order by receipt.recorded_at,doc.id,receipt.action`, [userId])
       await assertCurrent()
-      return { guestThanks: rows, receivedGifts, familyContributions, purchases, weddingItems, supportCases, complaints, complaintAppeals, reviews, contractActions }
+      return { guestThanks: rows, receivedGifts, familyContributions, purchases, weddingItems, prePartyPlans, supportCases, complaints, complaintAppeals, reviews, contractActions }
     })
     return {
       exportedAt: new Date().toISOString(),
@@ -842,6 +851,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       budgetLimits,
       familyContributions,
       receivedGifts,
+      prePartyPlans,
       weddingItems,
       purchases,
       contractActions,
@@ -862,6 +872,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       referral: referral[0] ?? null,
       referralUses,
       vendorProfile: vendor[0] ?? null,
+      venueHallPlans,
       vendorVerifications,
       vendorPackages,
       vendorMedia,

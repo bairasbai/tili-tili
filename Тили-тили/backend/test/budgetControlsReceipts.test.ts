@@ -172,7 +172,10 @@ describe.skipIf(!DB)('018-B: лимиты, резерв и приватные п
      const save=(payload:object)=>app.inject({method:'PUT',url:item,headers:headers(w),payload})
      const read=(url:string)=>app.inject({method:'GET',url,headers:headers(w)})
      const withDetails={...rental,returnTime:'09:15',returnAddress:'Тестовая улица, 5 📍'}
-     for (const invalid of [{returnTime:'24:00'},{returnTime:'09:15:30'},{returnAddress:'a\tb'},{returnAddress:'a\ud800'},{returnAddress:'a'.repeat(241)}]){
+     for (const invalid of [
+       {returnTime:'24:00'}, {returnTime:'09:15:30'}, {returnAddress:'a\tb'},
+       {returnAddress:'a\u0085b'}, {returnAddress:'a\ud800'}, {returnAddress:'a'.repeat(241)},
+     ]){
        expect((await save({...body,rental:{...rental,...invalid}})).statusCode).toBe(422)
      }
      const created=await save({...body,rental:{...withDetails,returnAddress:'  '+withDetails.returnAddress+'  '}})

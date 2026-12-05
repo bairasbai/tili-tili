@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { key, t } from '@/lib/i18n'
-import { FLOOR_STEP, FLOOR_WIDTH, floorHeight, floorNodes, floorShapeSize, floorShapes, parseFloorPositions, snapFloor, type FloorNode, type FloorPlacement, type FloorTable } from '@/lib/seatingFloor'
+import { FLOOR_STEP, FLOOR_WIDTH, floorHeight, floorNodes, floorTableSize, floorShapes, parseFloorPositions, snapFloor, type FloorNode, type FloorPlacement, type FloorTable } from '@/lib/seatingFloor'
 import { useRegisteredProgramNamespace } from '@/lib/offlineProgramHooks'
 import { SeatingFloorPrint } from './SeatingFloorPrint'
 
@@ -74,7 +74,8 @@ function FloorEditor({ storageKey, tables, weddingId, generation, reload }: Seat
     const current = drag.current
     const point = pointOnBoard(event)
     if (!current || current.pointer !== event.pointerId || !point) return
-    const position = { ...snapFloor(point.x - current.dx, point.y - current.dy, height), shape: current.position.shape }
+    const { shape, rotation } = current.position
+    const position = { shape, rotation, ...snapFloor(point.x - current.dx, point.y - current.dy, height) }
     if (position.x === current.position.x && position.y === current.position.y) return
     const updated = { ...current, position, moved: true }
     drag.current = updated
@@ -100,7 +101,7 @@ function FloorEditor({ storageKey, tables, weddingId, generation, reload }: Seat
           <div className="absolute left-1/2 top-4 -translate-x-1/2 rounded-md border border-[var(--line)] bg-[var(--card)] px-4 py-1 text-xs">{t('Сторона сцены')}</div>
           {nodes.map(node => {
             const current = preview?.id === node.id ? preview.position : node
-            const style = floorShapeSize[current.shape]
+            const style = floorTableSize(current)
             return <button key={node.id} id={`${help}-table-${node.id}`} type="button" aria-pressed={active.id === node.id} aria-describedby={help}
               aria-label={`${node.name} · ${node.seated}/${node.capacity}`}
               className="absolute flex touch-none cursor-grab flex-col items-center justify-center gap-0.5 border-2 border-[var(--line)] bg-[var(--card)] p-1 text-xs aria-pressed:border-[var(--rose-deep)] focus-visible:outline-2 focus-visible:outline-offset-2"
@@ -114,7 +115,7 @@ function FloorEditor({ storageKey, tables, weddingId, generation, reload }: Seat
                 if (drag.current) return
                 revealAfterMove.current = e.currentTarget
                 setActiveId(node.id)
-                save(node.id, { ...snapFloor(node.x + FLOOR_STEP * move[0], node.y + FLOOR_STEP * move[1], height), shape: node.shape })
+                save(node.id, { shape: node.shape, rotation: node.rotation, ...snapFloor(node.x + FLOOR_STEP * move[0], node.y + FLOOR_STEP * move[1], height) })
               }}>
               <span className="max-w-full truncate font-semibold" title={node.name}>{node.name}</span>
               <span className="tabular-nums">{node.seated}/{node.capacity}</span>
@@ -138,7 +139,7 @@ function FloorEditor({ storageKey, tables, weddingId, generation, reload }: Seat
           <select className="min-h-11 rounded-md border border-[var(--line)] bg-[var(--card)] px-2" value={active.shape}
             onChange={e => {
               const shape = floorShapes.find(value => value === e.target.value)
-              if (shape) save(active.id, { x: active.x, y: active.y, shape })
+              if (shape) save(active.id, { x: active.x, y: active.y, shape, rotation: shape === 'round' ? undefined : active.rotation })
             }}>
             {floorShapes.map(shape => <option key={shape} value={shape}>{t(shapes[shape])}</option>)}
           </select>

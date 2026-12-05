@@ -2761,6 +2761,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/catalog/vendors/{vendorId}/hall-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Опубликованные схемы залов в анкете площадки */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    vendorId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Схемы опубликованной доступной площадки */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PublicVenueHallPlan"][];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+                /** @description Площадка недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/catalog/vendors/{vendorId}/link-preview": {
         parameters: {
             query?: never;
@@ -4303,6 +4351,148 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/weddings/{weddingId}/pre-party": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Открыть свой личный план вечеринки
+         * @description Доступно участнику пары. Каждый аккаунт видит только свою запись в выбранной свадьбе.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Личный план или пустое состояние с ревизией */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PrePartyPlanView"];
+                    };
+                };
+                /** @description Сессия или аккаунт недоступны */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Недостаточно прав */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Свадьба недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Сохранить свой личный план вечеринки
+         * @description Доступно участнику пары с актуальной ревизией. Запись принадлежит аккаунту из сессии.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PrePartyPlanWrite"];
+                };
+            };
+            responses: {
+                /** @description Текущая редакция */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PrePartyPlanView"];
+                    };
+                };
+                /** @description Сессия или аккаунт недоступны */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Недостаточно прав */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Свадьба недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `stale_pre_party_plan` — редакция плана или поколение членства изменились. Перед повторным сохранением загрузите актуальный личный план. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Неверное поле плана */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/weddings/{weddingId}/purchases": {
         parameters: {
             query?: never;
@@ -4887,6 +5077,82 @@ export interface paths {
                     };
                 };
                 403: components["responses"]["Forbidden"];
+                422: components["responses"]["Validation"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/weddings/{weddingId}/tables/import-hall-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Перенести опубликованную схему зала в пустую рассадку
+         * @description Сервер сохраняет столы, вместимость и начальное расположение в одной транзакции. В течение суток повтор с тем же Idempotency-Key возвращает результат первой записи.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "Idempotency-Key": string;
+                };
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SeatingHallImport"];
+                };
+            };
+            responses: {
+                /** @description Перенос выполнен */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SeatingHallImportReceipt"];
+                    };
+                };
+                /** @description `idempotency_key_required` — отсутствует ключ. `idempotency_key_too_long` — ключ длиннее 200 символов. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+                /** @description Свадьба недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `seating_not_empty` — столы уже есть. `stale_hall_plan` — изменилась версия схемы. `hall_plan_unavailable` — площадка или опубликованная схема недоступна. `idempotency_key_reused` — ключ использован с другим запросом. `idempotency_in_progress` — повтор поступил до завершения. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 422: components["responses"]["Validation"];
             };
         };
@@ -6785,6 +7051,117 @@ export interface paths {
                 };
                 /** @description категория или город не найдены в справочнике */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vendor/profile/hall-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Схемы залов моей площадки, включая черновики */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Схемы владельца площадки */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VenueHallPlanWorkspace"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+                /** @description Площадка недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vendor/profile/hall-plans/{hallId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Сохранить, опубликовать или снять свою схему зала
+         * @description Версия 0 создаёт новую схему с идентификатором из запроса. При правке отправляется версия последнего сохранения.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    hallId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["VenueHallPlanWrite"];
+                };
+            };
+            responses: {
+                /** @description Сохранённая схема с новой версией */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VenueHallPlan"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+                /** @description Площадка недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `hall_profile_unpublished` — анкета площадки ещё не опубликована. `stale_hall_plan` — версия схемы изменилась. `hall_plan_limit` — достигнут лимит схем. `vendor_profile_scope_changed` — состояние анкеты изменилось. */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -11766,6 +12143,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/weddings/{weddingId}/banquet-menu-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Порции по блюдам для пары
+         * @description Сводные числа из ответов подтвердивших гостей.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Сводка порций */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BanquetMenuSummary"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/weddings/{weddingId}/menu-poll": {
         parameters: {
             query?: never;
@@ -13275,6 +13696,14 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            /** @description Схемы залов своей анкеты, включая черновики. */
+                            venueHallPlans: components["schemas"]["VenueHallPlan"][];
+                            /** @description Собственные личные планы при действующей роли пары. */
+                            prePartyPlans: {
+                                /** Format: uuid */
+                                weddingId: string;
+                                plan: components["schemas"]["PrePartyPlanFields"];
+                            }[];
                             /** @description Внесённые запрашивающим версии подарков после проверки текущей роли пары. */
                             receivedGifts?: {
                                 /** Format: uuid */
@@ -22840,6 +23269,42 @@ export interface components {
             items?: components["schemas"]["Vendor"][];
             nextCursor?: string | null;
         };
+        /** @enum {string} */
+        VenueHallPreset: "round" | "u_shape" | "l_shape" | "lines" | "tent";
+        VenueHallTable: {
+            x: number;
+            y: number;
+            seats: number;
+            /** @enum {string} */
+            shape: "round" | "long";
+            head: boolean;
+            /** @enum {integer} */
+            rotation: 0 | 90;
+        };
+        PublicVenueHallPlan: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            preset: components["schemas"]["VenueHallPreset"];
+            tables: components["schemas"]["VenueHallTable"][];
+            version: number;
+        };
+        VenueHallPlan: components["schemas"]["PublicVenueHallPlan"] & {
+            published: boolean;
+        };
+        VenueHallPlanWorkspace: {
+            plans: components["schemas"]["VenueHallPlan"][];
+            presets: {
+                id: components["schemas"]["VenueHallPreset"];
+                tables: components["schemas"]["VenueHallTable"][];
+            }[];
+        };
+        VenueHallPlanWrite: {
+            name: string;
+            preset: components["schemas"]["VenueHallPreset"];
+            version: number;
+            published: boolean;
+        };
         VendorProfileVideo: {
             /** Format: uuid */
             id: string;
@@ -23558,6 +24023,25 @@ export interface components {
             id: string;
             label: string;
         };
+        PrePartyPlanFields: {
+            /** @enum {string} */
+            kind: "bachelorette" | "bachelor";
+            /** Format: date */
+            date: string | null;
+            venue: string | null;
+            /** @description Общий бюджет в копейках. */
+            budgetAmount: number | null;
+            participants: number | null;
+        };
+        PrePartyPlanWrite: {
+            revision: string;
+            plan: components["schemas"]["PrePartyPlanFields"];
+        };
+        PrePartyPlanView: {
+            revision: string;
+            membershipRevision: string;
+            plan: components["schemas"]["PrePartyPlanFields"] | (never | null);
+        };
         WeddingPurchaseList: {
             items: components["schemas"]["WeddingPurchase"][];
             members: components["schemas"]["WeddingPurchaseOption"][];
@@ -23705,6 +24189,25 @@ export interface components {
             /** @default 8 */
             capacity: number;
             guestIds?: string[];
+            initialPlacement?: components["schemas"]["SeatingTablePlacement"];
+        };
+        SeatingHallImport: {
+            /** Format: uuid */
+            vendorId: string;
+            /** Format: uuid */
+            hallId: string;
+            version: number;
+        };
+        SeatingHallImportReceipt: {
+            tableCount: number;
+        };
+        SeatingTablePlacement: {
+            x: number;
+            y: number;
+            /** @enum {string} */
+            shape: "round" | "rect" | "long";
+            /** @enum {integer} */
+            rotation: 0 | 90;
         };
         TaskCreate: {
             title: string;
@@ -24981,11 +25484,22 @@ export interface components {
             /** @description Число входящих, которые отметили прочитанными. */
             read: number;
         } | null;
+        BanquetMenuSummary: {
+            confirmedGuests: number;
+            guestsWithDietaryNotes: number;
+            unselectedGuests: number;
+            dishes: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                portions: number;
+            }[];
+        };
         MenuPoll: {
             question?: string;
             /**
              * Format: date-time
-             * @description когда сводка ушла кейтерингу (POST …/menu-poll/remind); null — ещё не уходила
+             * @description Когда команда записала напоминание о меню. До первого напоминания значение null.
              */
             readonly sentAt?: string | null;
             /**
