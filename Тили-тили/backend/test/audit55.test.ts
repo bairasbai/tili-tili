@@ -819,8 +819,12 @@ describe('audit55 — версия контракта и единственны�
     ]
     const guestOps = ops.filter((op) => Boolean(findParam(doc, op, 'guestToken')))
 
-    it('найдены 23 прежние гостевые операции, 5 операций альбома, 2 операции трансфера и 4 операции Telegram', () => {
-      expect(guestOps.length).toBe(23 + 5 + 2 + 4)
+    it('найдены прежние гостевые операции и два маршрута меню банкета', () => {
+      expect(guestOps).toHaveLength(23 + 5 + 2 + 4 + 2)
+      expect(guestOps.map(op => opKey(op.method, op.openapiPath))).toEqual(expect.arrayContaining([
+        'GET /rsvp/{guestToken}/events/{eventId}/banquet-menu',
+        'PUT /rsvp/{guestToken}/events/{eventId}/banquet-menu/choice',
+      ]))
     })
 
     it('день X отвечает 410 за ссылку, старый POST альбома за вывод операции из эксплуатации', () => {
