@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.143.0).
- * Операций: 426. Путей: 342. */
+ * Операций: 431. Путей: 345. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -298,6 +298,9 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/weddings/{weddingId}/completion","url":"/weddings/:weddingId/completion","operationId":null,"summary":"Состояние завершения программы","tag":"weddings"},
   {"method":"GET","openapi":"/weddings/{weddingId}/dayx/coordination","url":"/weddings/:weddingId/dayx/coordination","operationId":null,"summary":"Сводка координатора на день свадьбы","tag":"timeline"},
   {"method":"PATCH","openapi":"/weddings/{weddingId}/dayx/coordination/{dealId}","url":"/weddings/:weddingId/dayx/coordination/:dealId","operationId":null,"summary":"Записать время приезда или наблюдение координатора","tag":"timeline"},
+  {"method":"GET","openapi":"/weddings/{weddingId}/dayx/guest-arrivals","url":"/weddings/:weddingId/dayx/guest-arrivals","operationId":null,"summary":"Табло встреч гостей","tag":"timeline"},
+  {"method":"POST","openapi":"/weddings/{weddingId}/dayx/guest-arrivals","url":"/weddings/:weddingId/dayx/guest-arrivals","operationId":null,"summary":"Записать встречу гостя или семьи","tag":"timeline"},
+  {"method":"DELETE","openapi":"/weddings/{weddingId}/dayx/guest-arrivals/{arrivalId}","url":"/weddings/:weddingId/dayx/guest-arrivals/:arrivalId","operationId":null,"summary":"Удалить встречу из табло","tag":"timeline"},
   {"method":"GET","openapi":"/weddings/{weddingId}/deals/{dealId}/legacy-calendar","url":"/weddings/:weddingId/deals/:dealId/legacy-calendar","operationId":"getOwnLegacyCalendarSources","summary":"Источники своей брони без read-token","tag":"orders"},
   {"method":"GET","openapi":"/weddings/{weddingId}/deals/{dealId}/legacy-calendar/{sourceId}","url":"/weddings/:weddingId/deals/:dealId/legacy-calendar/:sourceId","operationId":"readOwnLegacyCalendarBounds","summary":"Явно прочитать границы своей брони","tag":"orders"},
   {"method":"POST","openapi":"/weddings/{weddingId}/deals/{dealId}/legacy-calendar/{sourceId}/accept","url":"/weddings/:weddingId/deals/:dealId/legacy-calendar/:sourceId/accept","operationId":"acceptOwnLegacyCalendarBounds","summary":"Принять точную прочитанную версию своей брони","tag":"orders"},
@@ -389,6 +392,8 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/weddings/{weddingId}/planb/preview","url":"/weddings/:weddingId/planb/preview","operationId":null,"summary":"Предпросмотр Плана Б и получателей","tag":"timeline"},
   {"method":"GET","openapi":"/weddings/{weddingId}/planb/scenarios/{scenario}","url":"/weddings/:weddingId/planb/scenarios/:scenario","operationId":null,"summary":"Открыть настройки сценария Плана Б","tag":"timeline"},
   {"method":"PUT","openapi":"/weddings/{weddingId}/planb/scenarios/{scenario}","url":"/weddings/:weddingId/planb/scenarios/:scenario","operationId":null,"summary":"Сохранить сценарий Плана Б","tag":"timeline","servicePlanAccess":"wedding"},
+  {"method":"GET","openapi":"/weddings/{weddingId}/pre-party","url":"/weddings/:weddingId/pre-party","operationId":null,"summary":"Открыть свой личный план вечеринки","tag":"weddings"},
+  {"method":"PUT","openapi":"/weddings/{weddingId}/pre-party","url":"/weddings/:weddingId/pre-party","operationId":null,"summary":"Сохранить свой личный план вечеринки","tag":"weddings"},
   {"method":"GET","openapi":"/weddings/{weddingId}/purchases","url":"/weddings/:weddingId/purchases","operationId":null,"summary":"Покупки пары и справочники для редактирования","tag":"budget"},
   {"method":"PUT","openapi":"/weddings/{weddingId}/purchases/{purchaseId}","url":"/weddings/:weddingId/purchases/:purchaseId","operationId":null,"summary":"Создать или сохранить покупку","tag":"budget","servicePlanAccess":"wedding"},
   {"method":"GET","openapi":"/weddings/{weddingId}/purchases/{purchaseId}/history","url":"/weddings/:weddingId/purchases/:purchaseId/history","operationId":null,"summary":"История редакций покупки или аренды","tag":"budget"},

@@ -13,6 +13,7 @@ import { assertPlanBImpact, assertPlanBRecipientsCurrent, assertPlanBRevision, a
   verifyPlanBPreview } from '../planb/preview.js'
 import { planBSaveSchema, readPlanBScenario, savePlanBScenario, scenarioSchema, type PlanBSave, type PlanBScenario } from '../planb/scenarios.js'
 import { dayXCoordinationRoutes } from './dayxCoordination.js'
+import { guestArrivalsRoutes } from './guestArrivals.js'
 import { queueTelegramGuestNotice } from '../telegram/guest-notices.js'
 
 const ACTIVATE_PLAN_B = '/weddings/:weddingId/planb/activate'
@@ -80,6 +81,7 @@ export async function dayxRoutes(app: FastifyInstance): Promise<void> {
 
   await timelineShiftRoutes(app)
   await dayXCoordinationRoutes(app)
+  await guestArrivalsRoutes(app)
 
   /* ── план Б ───────────────────────────────────────────────────────── */
   /**

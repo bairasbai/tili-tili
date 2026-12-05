@@ -61,6 +61,7 @@ function WeddingNav({ canSeeBudget, canDelegate }: { canSeeBudget: boolean; canD
     { to: '/wedding/budget', icon: Wallet, label: t('Бюджет'), tile: 'bg-[var(--rose-soft)]' },
     { to: '/wedding/checklist', icon: ListChecks, label: t('Чек-лист'), tile: 'bg-[var(--sage-soft)]' },
     ...(canSeeBudget ? [{ to: '/wedding/decisions', icon: ShieldCheck, label: t('Согласования'), tile: 'bg-[var(--lav)]' }] : []),
+    ...(canSeeBudget ? [{ to: '/wedding/pre-party', icon: LockKeyhole, label: t('Личная вечеринка'), tile: 'bg-[var(--peach)]' }] : []),
     ...(canDelegate ? [{ to: '/wedding/task-delegations', icon: ListChecks, label: t('Поручения'), tile: 'bg-[var(--sage-soft)]' }] : []),
     { to: '/wedding/timeline', icon: Clock3, label: t('Тайминг'), tile: 'bg-[var(--honey)]' },
     { to: '/wedding/guests', icon: Users, label: t('Гости'), tile: 'bg-[var(--lav)]' },

@@ -4303,6 +4303,148 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/weddings/{weddingId}/pre-party": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Открыть свой личный план вечеринки
+         * @description Доступно участнику пары. Каждый аккаунт видит только свою запись в выбранной свадьбе.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Личный план или пустое состояние с ревизией */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PrePartyPlanView"];
+                    };
+                };
+                /** @description Сессия или аккаунт недоступны */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Недостаточно прав */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Свадьба недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Сохранить свой личный план вечеринки
+         * @description Доступно участнику пары с актуальной ревизией. Запись принадлежит аккаунту из сессии.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PrePartyPlanWrite"];
+                };
+            };
+            responses: {
+                /** @description Текущая редакция */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PrePartyPlanView"];
+                    };
+                };
+                /** @description Сессия или аккаунт недоступны */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Недостаточно прав */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Свадьба недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `stale_pre_party_plan` — редакция плана или поколение членства изменились. Перед повторным сохранением загрузите актуальный личный план. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Неверное поле плана */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/weddings/{weddingId}/purchases": {
         parameters: {
             query?: never;
@@ -13319,6 +13461,12 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            /** @description Собственные личные планы при действующей роли пары. */
+                            prePartyPlans: {
+                                /** Format: uuid */
+                                weddingId: string;
+                                plan: components["schemas"]["PrePartyPlanFields"];
+                            }[];
                             /** @description Внесённые запрашивающим версии подарков после проверки текущей роли пары. */
                             receivedGifts?: {
                                 /** Format: uuid */
@@ -15870,6 +16018,221 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/weddings/{weddingId}/dayx/guest-arrivals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Табло встреч гостей
+         * @description Доступно паре и координатору действующей свадьбы. Список семей содержит только идентификатор и название.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Семьи без контактных данных и записи прибытия по времени */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            timeZone: string | null;
+                            parties: {
+                                /** Format: uuid */
+                                id: string;
+                                label: string;
+                            }[];
+                            items: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                partyId: string;
+                                /** Format: date-time */
+                                arrivesAt: string;
+                                transport: string | null;
+                                greeter: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Недостаточно прав */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Свадьба недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Записать встречу гостя или семьи */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "Idempotency-Key": string;
+                };
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        partyId: string;
+                        /** Format: date-time */
+                        arrivesAt: string;
+                        timeZone: string;
+                        transport?: string;
+                        greeter?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Встреча сохранена */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                        };
+                    };
+                };
+                /** @description Отсутствует или неверно указан ключ повтора */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Недостаточно прав */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Свадьба или семья недоступны */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `wedding_time_zone_changed` — часовой пояс в запросе отличается от текущего пояса свадьбы или не поддерживается. `idempotency_key_reused` — ключ использован с другими параметрами. `idempotency_in_progress` — запрос с этим ключом ещё выполняется. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Неверный формат */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/weddings/{weddingId}/dayx/guest-arrivals/{arrivalId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Удалить встречу из табло */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                    arrivalId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Записи больше нет в табло этой свадьбы */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Недостаточно прав */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Свадьба недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/weddings/{weddingId}/planb/guest-address": {
@@ -23382,6 +23745,25 @@ export interface components {
         WeddingPurchaseOption: {
             id: string;
             label: string;
+        };
+        PrePartyPlanFields: {
+            /** @enum {string} */
+            kind: "bachelorette" | "bachelor";
+            /** Format: date */
+            date: string | null;
+            venue: string | null;
+            /** @description Общий бюджет в копейках. */
+            budgetAmount: number | null;
+            participants: number | null;
+        };
+        PrePartyPlanWrite: {
+            revision: string;
+            plan: components["schemas"]["PrePartyPlanFields"];
+        };
+        PrePartyPlanView: {
+            revision: string;
+            membershipRevision: string;
+            plan: components["schemas"]["PrePartyPlanFields"] | (never | null);
         };
         WeddingPurchaseList: {
             items: components["schemas"]["WeddingPurchase"][];
