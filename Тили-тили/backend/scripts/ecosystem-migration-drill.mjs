@@ -568,6 +568,18 @@ async function runVenueMenuCycle(fixture) {
   await migrate('up', VENUE_MENU_LATEST)
 
   const { wedding, deal, secondEvent } = fixture
+  const scheduleEvent = randomUUID()
+  await write("insert into wedding_events(id,wedding_id,name,kind,date,time_zone,is_main) values($1,$2,'Synthetic moved banquet','banquet','2027-06-15','Europe/Moscow',false)", [scheduleEvent, wedding])
+  await write("update wedding_events set date='2027-06-16' where id=$1", [scheduleEvent])
+  await write("update wedding_events set date='2027-06-15' where id=$1", [scheduleEvent])
+  const revised = await snapshot()
+  assert.deepEqual(revised.data.venue_banquet_menu_versions, [])
+  assert.equal(revised.data.venue_banquet_schedule_revisions.length, 1)
+  assert.equal(Number(revised.data.venue_banquet_schedule_revisions[0].revision), 3)
+  await migrate('down', VENUE_MENU_MIGRATION, 'Banquet schedule revisions must be preserved', true)
+  assert.deepEqual(await snapshot(), revised)
+  await write('delete from wedding_events where id=$1', [scheduleEvent])
+
   const version = randomUUID()
   await write(`insert into venue_banquet_menu_versions(wedding_id,deal_id,event_id,id,binding,preview_revision,
       event_name,event_date,event_time_zone,schedule_revision,recipient_id,recipient_name,summary,sent_at,confirmed_at)
@@ -1284,7 +1296,7 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765760000000_seating_hall_placement.cjs","kind":"migration","sha256":"4e9fce6d10dccbaf8138bdea2fafbe908f40a926bc3021dd4bcf84af07e493aa"},
   {"name":"1765770000000_wedding_rental_return_details.cjs","kind":"migration","sha256":"0c5f284ce1e6e79061c2c91ac5aa337ba1f950c3dcdf75aa450d6549e09eb62f"},
   {"name":"1765780000000_event_banquet_menus.cjs","kind":"migration","sha256":"3fc290fbaab43982a52efea47aa3faea66f89e3cf9c5bf3f19f95708658307c9"},
-  {"name":"1765790000000_venue_banquet_menu_agreements.cjs","kind":"migration","sha256":"54f33516d2ed3718c86f94086c6db52c1be4e665b5855986540bb91bb6cdf9da"},
+  {"name":"1765790000000_venue_banquet_menu_agreements.cjs","kind":"migration","sha256":"5a1245c2d095bc8d88899952890ca3231cd8b21c1bd3be5e0a35e73952c603aa"},
   {
     "name": "data/categories.json",
     "kind": "data",

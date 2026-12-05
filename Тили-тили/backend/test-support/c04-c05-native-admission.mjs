@@ -260,7 +260,7 @@ export function reviewedMigrationPins(count){
   if(count===151)return rentalReturnHistory
   const eventMenuHistory=[...rentalReturnHistory,{name:'1765780000000_event_banquet_menus',sha256:'3FC290FBAAB43982A52EFEA47AA3FAEA66F89E3CF9C5BF3F19F95708658307C9'}]
   if(count===152)return eventMenuHistory
-  return [...eventMenuHistory,{name:'1765790000000_venue_banquet_menu_agreements',sha256:'54F33516D2ED3718C86F94086C6DB52C1BE4E665B5855986540BB91BB6CDF9DA'}]
+  return [...eventMenuHistory,{name:'1765790000000_venue_banquet_menu_agreements',sha256:'5A1245C2D095BC8D88899952890CA3231CD8B21C1BD3BE5E0A35E73952C603AA'}]
 }
 export function assertJournal(actual,expected){const pins=reviewedMigrationPins(expected.length);assert.equal(new Set(expected).size,pins.length);assert.deepEqual(expected,pins.map(f=>f.name));assert.deepEqual(actual,expected)}
 export function inside(root,name){assert.equal(typeof name,'string');assert(!isAbsolute(name));const path=resolve(root,name),rel=relative(realpathSync(root),realpathSync(path));assert(rel&&!rel.startsWith('..')&&!isAbsolute(rel));return path}

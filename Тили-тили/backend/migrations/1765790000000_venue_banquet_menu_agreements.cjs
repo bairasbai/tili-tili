@@ -75,11 +75,16 @@ exports.up = pgm => pgm.sql(`
 `)
 
 exports.down = pgm => pgm.sql(`
-  lock table venue_banquet_menu_agreements, venue_banquet_menu_versions in access exclusive mode;
+  lock table wedding_events, venue_banquet_schedule_revisions,
+    venue_banquet_menu_agreements, venue_banquet_menu_versions in access exclusive mode;
   do $$ begin
     if exists (select 1 from venue_banquet_menu_versions) then
       raise exception using errcode = '23514', constraint = 'venue_banquet_menu_versions_preserve',
         message = 'Approved banquet menu versions must be preserved';
+    end if;
+    if exists (select 1 from venue_banquet_schedule_revisions) then
+      raise exception using errcode = '23514', constraint = 'venue_banquet_schedule_revisions_preserve',
+        message = 'Banquet schedule revisions must be preserved';
     end if;
   end $$;
   drop table venue_banquet_menu_receipts, venue_banquet_menu_agreements, venue_banquet_menu_versions;
