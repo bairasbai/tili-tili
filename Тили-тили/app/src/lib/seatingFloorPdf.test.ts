@@ -36,6 +36,22 @@ it('rejects overlapped circles and rectangles and allows a touching boundary', (
   expect(() => prepareFloorPdf([])).toThrow()
 })
 
+it('keeps rotated tables inside the page outlines at the edges of an A3 band', () => {
+  const nodes = [
+    { ...table('1', 240, 340, 'long'), rotation: 90 as const },
+    { ...table('2', 520, 660, 'long'), rotation: 90 as const },
+  ]
+  const { template } = prepareFloorPdf(nodes)
+  for (const page of template.schemas) {
+    const outline = page.find(item => item.name.startsWith('outline-'))!
+    for (const item of page.filter(field => field.name.startsWith('table-'))) {
+      expect(item.height).toBeGreaterThan(item.width)
+      expect(item.position.y).toBeGreaterThan(outline.position.y)
+      expect(item.position.y + item.height).toBeLessThan(outline.position.y + outline.height)
+    }
+  }
+})
+
 it('keeps unrelated roster fields out of the drawing model', () => {
   const tableWithDetails = { id: 't1', name: 'Семья', capacity: 8, seated: 2, guests: [{ name: 'PRIVATE', diet: 'PRIVATE' }] }
   expect(floorNodes([tableWithDetails], new Map())[0]).toEqual({ id: 't1', name: 'Семья', capacity: 8, seated: 2, x: 120, y: 120, shape: 'round' })

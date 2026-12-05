@@ -115,6 +115,10 @@ const GUEST_ARRIVALS_LATEST = 1765730000000
 const GUEST_ARRIVALS_MIGRATION = '1765730000000_guest_arrivals'
 const PRE_PARTY_LATEST = 1765740000000
 const PRE_PARTY_MIGRATION = '1765740000000_wedding_pre_party_plans'
+const HALL_PLANS_LATEST = 1765750000000
+const HALL_PLANS_MIGRATION = '1765750000000_vendor_hall_plans'
+const HALL_PLACEMENT_LATEST = 1765760000000
+const HALL_PLACEMENT_MIGRATION = '1765760000000_seating_hall_placement'
 const EVENT_MENU_LATEST = 1765780000000
 const EVENT_MENU_MIGRATION = '1765780000000_event_banquet_menus'
 const VENUE_MENU_LATEST = 1765790000000
@@ -414,6 +418,57 @@ async function runPrePartyCycle(fixture) {
   assert.deepEqual(await snapshot(), populated)
 }
 
+async function runHallPlansCycle(vendorId) {
+  const before = await snapshot()
+  await migrate('up', HALL_PLANS_LATEST)
+  const installed = await snapshot()
+  assert.deepEqual(installed.data.vendor_hall_plans, [])
+  for (const [table, rows] of Object.entries(before.data)) {
+    const actual = table === 'pgmigrations'
+      ? installed.data.pgmigrations.filter(row => row.name !== HALL_PLANS_MIGRATION) : installed.data[table]
+    assert.deepEqual(actual, rows, 'Venue hall plans changed prior data in ' + table)
+  }
+  await migrate('up', HALL_PLANS_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', HALL_PLANS_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', HALL_PLANS_LATEST)
+  await write(`insert into vendor_hall_plans (vendor_id,id,name,preset,tables,published,version)
+    values($1,$2,'Synthetic hall','round','[{"x":360,"y":100,"seats":4,"shape":"long","head":true,"rotation":0}]',true,1)`,
+  [vendorId, randomUUID()])
+  const populated = await snapshot()
+  assert.equal(populated.data.vendor_hall_plans.length, 1)
+  await migrate('down', HALL_PLANS_MIGRATION, 'Venue hall plans must be preserved', true)
+  assert.deepEqual(await snapshot(), populated)
+}
+
+async function runHallPlacementCycle(weddingId) {
+  const tableId = randomUUID()
+  await write("insert into tables(id,wedding_id,name,capacity,sort) values($1,$2,'Synthetic layout table',8,99)", [tableId, weddingId])
+  const before = await snapshot()
+  await migrate('up', HALL_PLACEMENT_LATEST)
+  const installed = await snapshot()
+  assert(installed.data.tables.every(row => row.floor_placement === null))
+  for (const [table, rows] of Object.entries(before.data)) {
+    const actual = table === 'pgmigrations'
+      ? installed.data.pgmigrations.filter(row => row.name !== HALL_PLACEMENT_MIGRATION)
+      : table === 'tables'
+        ? installed.data.tables.map(({ floor_placement: _placement, ...row }) => row)
+        : installed.data[table]
+    assert.deepEqual(actual, rows, 'Initial placement changed prior data in ' + table)
+  }
+  await migrate('up', HALL_PLACEMENT_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', HALL_PLACEMENT_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', HALL_PLACEMENT_LATEST)
+  await write(`update tables set floor_placement='{"x":240,"y":200,"shape":"long","rotation":90}' where id=$1`, [tableId])
+  const populated = await snapshot()
+  assert.deepEqual(populated.data.tables.find(row => row.id === tableId)?.floor_placement, { x: 240, y: 200, shape: 'long', rotation: 90 })
+  await migrate('down', HALL_PLACEMENT_MIGRATION, 'Imported seating placements must be preserved', true)
+  assert.deepEqual(await snapshot(), populated)
+}
+
 async function runEventMenuCycle(fixture) {
   const before = await snapshot()
   await migrate('up', EVENT_MENU_LATEST)
@@ -616,6 +671,8 @@ const expectedOwn = [
   ACCOUNT_RECOVERY_QUEUE_MIGRATION,
   GUEST_ARRIVALS_MIGRATION,
   PRE_PARTY_MIGRATION,
+  HALL_PLANS_MIGRATION,
+  HALL_PLACEMENT_MIGRATION,
   EVENT_MENU_MIGRATION,
   VENUE_MENU_MIGRATION,
 ]
@@ -1177,6 +1234,8 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765720000000_account_recovery_request_queue.cjs","kind":"migration","sha256":"804f6e7cec51de67bd15c5f6654e515cc187a734e72a84c59c01045a6ebedac8"},
   {"name":"1765730000000_guest_arrivals.cjs","kind":"migration","sha256":"693ee4ff3e39669c79c10729ad2f51509920a77698fc8287787905cfb3545ff7"},
   {"name":"1765740000000_wedding_pre_party_plans.cjs","kind":"migration","sha256":"cdbe85878863514aaf095ee52069b1e302ba75cf8341c7b3f3ae8cc4f16e7cb5"},
+  {"name":"1765750000000_vendor_hall_plans.cjs","kind":"migration","sha256":"8507225c7f8be092c45734088f5e047513c63fb887cee3d02513abc383c03e19"},
+  {"name":"1765760000000_seating_hall_placement.cjs","kind":"migration","sha256":"4e9fce6d10dccbaf8138bdea2fafbe908f40a926bc3021dd4bcf84af07e493aa"},
   {"name":"1765780000000_event_banquet_menus.cjs","kind":"migration","sha256":"3fc290fbaab43982a52efea47aa3faea66f89e3cf9c5bf3f19f95708658307c9"},
   {"name":"1765790000000_venue_banquet_menu_agreements.cjs","kind":"migration","sha256":"956ccd67a6ede99b997afd6b2e2e2260b2e45a519e1af6a2df0fd96cb531956d"},
   {
@@ -1191,8 +1250,8 @@ const APPROVED_MIGRATION_INPUTS = [
   }
 ]
 function assertMigrationInventory(entries, approved) {
-  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 150 regular CJS files and data/ with exactly two pinned regular JSON inputs')
-  assert.equal(entries.filter(row => row.kind === 'migration').length, 150)
+  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 152 regular CJS files and data/ with exactly two pinned regular JSON inputs')
+  assert.equal(entries.filter(row => row.kind === 'migration').length, 152)
   assert.equal(entries.filter(row => row.kind === 'data').length, 2)
   const files = entries.filter(row => row.kind === 'migration')
   assert.equal(files.at(-1).name, `${VENUE_MENU_MIGRATION}.cjs`)
@@ -4167,6 +4226,8 @@ try {
   await runAccountRecoveryQueueCycle({ snapshot, migrate, assertJournal, manifest, write })
   await runGuestArrivalsCycle(f)
   await runPrePartyCycle(f)
+  await runHallPlansCycle(f.vendor)
+  await runHallPlacementCycle(f.wedding)
   await runEventMenuCycle(f)
   await runVenueMenuCycle(f)
   // Current application erasure requires the complete schema.

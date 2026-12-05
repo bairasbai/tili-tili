@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 378. */
+ * Схем: 387. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -10789,6 +10789,42 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "PublicVenueHallPlan": {
+          "type": "object",
+          "required": [
+              "id",
+              "name",
+              "preset",
+              "tables",
+              "version"
+          ],
+          "properties": {
+              "id": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+              },
+              "preset": {
+                  "$ref": "contract#/definitions/VenueHallPreset"
+              },
+              "tables": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 20,
+                  "items": {
+                      "$ref": "contract#/definitions/VenueHallTable"
+                  }
+              },
+              "version": {
+                  "type": "integer",
+                  "minimum": 1
+              }
+          }
+      },
       "PublishServicePlanPrice": {
           "type": "object",
           "additionalProperties": false,
@@ -11406,6 +11442,79 @@ export const CONTRACT_SCHEMAS = {
                           "format": "date-time"
                       }
                   }
+              }
+          }
+      },
+      "SeatingHallImport": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "vendorId",
+              "hallId",
+              "version"
+          ],
+          "properties": {
+              "vendorId": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "hallId": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "version": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+              }
+          }
+      },
+      "SeatingHallImportReceipt": {
+          "type": "object",
+          "required": [
+              "tableCount"
+          ],
+          "properties": {
+              "tableCount": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20
+              }
+          }
+      },
+      "SeatingTablePlacement": {
+          "type": "object",
+          "required": [
+              "x",
+              "y",
+              "shape",
+              "rotation"
+          ],
+          "properties": {
+              "x": {
+                  "type": "integer",
+                  "minimum": 80,
+                  "maximum": 640
+              },
+              "y": {
+                  "type": "integer",
+                  "minimum": 100,
+                  "maximum": 360
+              },
+              "shape": {
+                  "type": "string",
+                  "enum": [
+                      "round",
+                      "rect",
+                      "long"
+                  ]
+              },
+              "rotation": {
+                  "type": "integer",
+                  "enum": [
+                      0,
+                      90
+                  ]
               }
           }
       },
@@ -12668,6 +12777,9 @@ export const CONTRACT_SCHEMAS = {
                   "items": {
                       "type": "string"
                   }
+              },
+              "initialPlacement": {
+                  "$ref": "contract#/definitions/SeatingTablePlacement"
               }
           }
       },
@@ -16351,6 +16463,143 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "VenueHallPlan": {
+          "allOf": [
+              {
+                  "$ref": "contract#/definitions/PublicVenueHallPlan"
+              },
+              {
+                  "type": "object",
+                  "required": [
+                      "published"
+                  ],
+                  "properties": {
+                      "published": {
+                          "type": "boolean"
+                      }
+                  }
+              }
+          ]
+      },
+      "VenueHallPlanWorkspace": {
+          "type": "object",
+          "required": [
+              "plans",
+              "presets"
+          ],
+          "properties": {
+              "plans": {
+                  "type": "array",
+                  "items": {
+                      "$ref": "contract#/definitions/VenueHallPlan"
+                  }
+              },
+              "presets": {
+                  "type": "array",
+                  "items": {
+                      "type": "object",
+                      "required": [
+                          "id",
+                          "tables"
+                      ],
+                      "properties": {
+                          "id": {
+                              "$ref": "contract#/definitions/VenueHallPreset"
+                          },
+                          "tables": {
+                              "type": "array",
+                              "items": {
+                                  "$ref": "contract#/definitions/VenueHallTable"
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+      },
+      "VenueHallPlanWrite": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "name",
+              "preset",
+              "version",
+              "published"
+          ],
+          "properties": {
+              "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+              },
+              "preset": {
+                  "$ref": "contract#/definitions/VenueHallPreset"
+              },
+              "version": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+              },
+              "published": {
+                  "type": "boolean"
+              }
+          }
+      },
+      "VenueHallPreset": {
+          "type": "string",
+          "enum": [
+              "round",
+              "u_shape",
+              "l_shape",
+              "lines",
+              "tent"
+          ]
+      },
+      "VenueHallTable": {
+          "type": "object",
+          "required": [
+              "x",
+              "y",
+              "seats",
+              "shape",
+              "head",
+              "rotation"
+          ],
+          "properties": {
+              "x": {
+                  "type": "integer",
+                  "minimum": 80,
+                  "maximum": 640
+              },
+              "y": {
+                  "type": "integer",
+                  "minimum": 100,
+                  "maximum": 360
+              },
+              "seats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+              },
+              "shape": {
+                  "type": "string",
+                  "enum": [
+                      "round",
+                      "long"
+                  ]
+              },
+              "head": {
+                  "type": "boolean"
+              },
+              "rotation": {
+                  "type": "integer",
+                  "enum": [
+                      0,
+                      90
+                  ]
+              }
+          }
+      },
       "VerificationDecision": {
           "type": "object",
           "description": "Что записано по заявке. Ответ подтверждает решение, а не состояние подрядчика целиком.",
@@ -18795,6 +19044,7 @@ export type ContractSchemaName =
   | "PrebookedCategory"
   | "PublicOrderResourcePlan"
   | "PublicOrderResourcePlanLine"
+  | "PublicVenueHallPlan"
   | "PublishServicePlanPrice"
   | "PublishedOrderTerms"
   | "Readiness"
@@ -18811,6 +19061,9 @@ export type ContractSchemaName =
   | "ResourceOrderPreparationWrite"
   | "ResourceVersionWrite"
   | "Review"
+  | "SeatingHallImport"
+  | "SeatingHallImportReceipt"
+  | "SeatingTablePlacement"
   | "ServicePlan"
   | "ServicePlanCode"
   | "ServicePlanManualOptions"
@@ -18910,6 +19163,11 @@ export type ContractSchemaName =
   | "VenueBanquetMenuEvent"
   | "VenueBanquetMenuRecipient"
   | "VenueBanquetMenuVersion"
+  | "VenueHallPlan"
+  | "VenueHallPlanWorkspace"
+  | "VenueHallPlanWrite"
+  | "VenueHallPreset"
+  | "VenueHallTable"
   | "VerificationDecision"
   | "VerificationItem"
   | "VerificationPage"
