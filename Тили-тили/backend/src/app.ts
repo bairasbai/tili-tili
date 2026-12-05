@@ -64,6 +64,7 @@ import { vendorRoutes } from './routes/vendor.js'
 import { weddingRoutes } from './routes/weddings.js'
 import { weddingMicrositeRoutes } from './routes/weddingMicrosite.js'
 import { vendorLinkPreviewRoutes } from './routes/vendorLinkPreview.js'
+import { vendorHallPlanRoutes } from './routes/vendorHallPlans.js'
 import { micrositeContentSecurityPolicy } from './wedding/micrositeHtml.js'
 import { coupleDecisionRoutes } from './routes/coupleDecisions.js'
 import { taskDelegationRoutes } from './routes/taskDelegations.js'
@@ -423,6 +424,7 @@ export async function buildApp(
   await app.register(inspirationRoutes)
   await app.register(catalogRoutes)
   await app.register(vendorLinkPreviewRoutes)
+  await app.register(vendorHallPlanRoutes)
   await app.register(vendorRoutes)
   await app.register(mediaRoutes)
   await app.register(slotRoutes)
