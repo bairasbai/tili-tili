@@ -450,7 +450,7 @@ async function runVenueMenuCycle(fixture) {
   const before = await snapshot()
   await migrate('up', VENUE_MENU_LATEST)
   const installed = await snapshot()
-  const added = ['venue_banquet_menu_versions', 'venue_banquet_menu_agreements']
+  const added = ['venue_banquet_menu_versions', 'venue_banquet_menu_agreements', 'venue_banquet_menu_receipts']
   for (const table of added) assert.deepEqual(installed.data[table], [])
   for (const [table, rows] of Object.entries(before.data)) {
     let actual = installed.data[table]
@@ -476,6 +476,8 @@ async function runVenueMenuCycle(fixture) {
   [wedding, deal, secondEvent, version, '1'.repeat(64), '2'.repeat(64), randomUUID()])
   await write('insert into venue_banquet_menu_agreements(wedding_id,deal_id,event_id,confirmed_id) values($1,$2,$3,$4)',
     [wedding, deal, secondEvent, version])
+  await write('insert into venue_banquet_menu_receipts(wedding_id,deal_id,event_id,key_digest,action_digest) values($1,$2,$3,$4,$5)',
+    [wedding, deal, secondEvent, '3'.repeat(64), '4'.repeat(64)])
   const populated = await snapshot()
   for (const table of added) assert.equal(populated.data[table].length, 1)
   await migrate('down', VENUE_MENU_MIGRATION, 'Approved banquet menu versions must be preserved', true)
@@ -1176,7 +1178,7 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765730000000_guest_arrivals.cjs","kind":"migration","sha256":"693ee4ff3e39669c79c10729ad2f51509920a77698fc8287787905cfb3545ff7"},
   {"name":"1765740000000_wedding_pre_party_plans.cjs","kind":"migration","sha256":"cdbe85878863514aaf095ee52069b1e302ba75cf8341c7b3f3ae8cc4f16e7cb5"},
   {"name":"1765780000000_event_banquet_menus.cjs","kind":"migration","sha256":"3fc290fbaab43982a52efea47aa3faea66f89e3cf9c5bf3f19f95708658307c9"},
-  {"name":"1765790000000_venue_banquet_menu_agreements.cjs","kind":"migration","sha256":"eeb3b9b988481cfef4ed73f0561c0684441c2c047f93b4bcc5672edaf9505dcb"},
+  {"name":"1765790000000_venue_banquet_menu_agreements.cjs","kind":"migration","sha256":"956ccd67a6ede99b997afd6b2e2e2260b2e45a519e1af6a2df0fd96cb531956d"},
   {
     "name": "data/categories.json",
     "kind": "data",

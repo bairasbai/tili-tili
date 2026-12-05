@@ -52,6 +52,17 @@ exports.up = pgm => pgm.sql(`
     foreign key (wedding_id, deal_id, event_id, confirmed_id)
       references venue_banquet_menu_versions(wedding_id, deal_id, event_id, id) deferrable initially deferred
   );
+
+  create table venue_banquet_menu_receipts (
+    wedding_id uuid not null,
+    deal_id uuid not null,
+    event_id uuid not null,
+    key_digest text not null check (key_digest ~ '^[0-9a-f]{64}$'),
+    action_digest text not null check (action_digest ~ '^[0-9a-f]{64}$'),
+    primary key (wedding_id, deal_id, event_id, key_digest),
+    foreign key (wedding_id, deal_id, event_id)
+      references venue_banquet_menu_agreements(wedding_id, deal_id, event_id) on delete cascade
+  );
 `)
 
 exports.down = pgm => pgm.sql(`
@@ -62,7 +73,7 @@ exports.down = pgm => pgm.sql(`
         message = 'Approved banquet menu versions must be preserved';
     end if;
   end $$;
-  drop table venue_banquet_menu_agreements, venue_banquet_menu_versions;
+  drop table venue_banquet_menu_receipts, venue_banquet_menu_agreements, venue_banquet_menu_versions;
   drop trigger venue_banquet_schedule_revision on wedding_events;
   drop function advance_banquet_schedule_revision();
   alter table wedding_events drop column banquet_schedule_revision;

@@ -106,7 +106,7 @@ interface MenuVersion {
   state: 'approved' | 'pending' | 'confirmed'
 }
 
-export function assertBanquetMenuAction(order: OrderContext, input: BanquetMenuAction): void {
+function assertBanquetMenuAction(order: OrderContext, input: BanquetMenuAction): void {
   if (input.action === 'confirm' ? order.actorRole !== 'vendor' : order.actorRole !== 'couple') {
     throw forbidden('Действие недоступно для вашей роли')
   }
@@ -193,10 +193,35 @@ export async function readVenueMenuAgreement(client: Queryable, scope: Agreement
 
 const versionChanged = () => conflict('banquet_menu_changed', 'Версия меню изменилась — обновите сводку')
 
-/** Mutations hold the wedding lock exclusively, including when the agreement has no head yet. */
-export async function changeVenueMenuAgreement(client: Queryable, scope: AgreementScope, input: BanquetMenuAction) {
-  const { order, event, key, binding } = scope
+export async function applyVenueMenuAction(
+  client: Queryable, order: OrderContext, eventId: string, actorId: string, requestKey: string, input: BanquetMenuAction,
+) {
   assertBanquetMenuAction(order, input)
+  const scope = await readVenueMenuScope(client, order, eventId)
+  const keyDigest = createHash('sha256').update(JSON.stringify([actorId.toLowerCase(), requestKey])).digest('hex')
+  const expected = input.action === 'approve' ? input.previewRevision : input.versionId.toLowerCase()
+  const actionDigest = createHash('sha256').update(JSON.stringify([
+    input.action, expected, input.action === 'send' ? input.acceptLate : null,
+  ])).digest('hex')
+  const { rows: [receipt] } = await client.query<{ action_digest: string }>(
+    `select action_digest from venue_banquet_menu_receipts
+      where wedding_id=$1 and deal_id=$2 and event_id=$3 and key_digest=$4`, [...scope.key, keyDigest],
+  )
+  if (receipt) {
+    if (receipt.action_digest !== actionDigest) throw conflict('idempotency_key_reused', 'Ключ уже использован для другого запроса')
+    return readVenueMenuAgreement(client, scope)
+  }
+  const result = await changeVenueMenuAgreement(client, scope, input)
+  await client.query(
+    `insert into venue_banquet_menu_receipts(wedding_id,deal_id,event_id,key_digest,action_digest)
+     values($1,$2,$3,$4,$5)`, [...scope.key, keyDigest, actionDigest],
+  )
+  return result
+}
+
+/** Mutations hold the wedding lock exclusively, including when the agreement has no head yet. */
+async function changeVenueMenuAgreement(client: Queryable, scope: AgreementScope, input: BanquetMenuAction) {
+  const { order, event, key, binding } = scope
   const versions = await readVersions(client, scope)
   const preview = input.action === 'approve' || input.action === 'send' ? await loadPreview(client, order, event) : null
   const window = await readSendWindow(client, event)

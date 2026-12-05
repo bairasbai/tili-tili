@@ -26,7 +26,7 @@ import { lockExternalContact, patchExternalContact, validateExternalContact } fr
 import { assertSeatingToken } from '../wedding/access.js'
 import { previewOfferPriceChange } from '../offers/price-breakdown.js'
 import { loadOrderPriceBreakdown, quoteOrderPriceAmendment } from '../orders/price-amendment.js'
-import { assertBanquetMenuAction, changeVenueMenuAgreement, previewVenueBanquetMenu, readVenueMenuAgreement,
+import { applyVenueMenuAction, previewVenueBanquetMenu, readVenueMenuAgreement,
   readVenueMenuScope, type BanquetMenuAction } from '../orders/banquet-menu.js'
 import type { components } from '../contract/api.generated.js'
 
@@ -85,7 +85,7 @@ export async function orderRoutes(app: FastifyInstance): Promise<void> {
   async function mutate(request: FastifyRequest, action: (client: Queryable, scope: OrderInput, order: OrderContext) => Promise<unknown>,
     beforeReplay?: (client: Queryable, scope: OrderInput, order: OrderContext) => Promise<void>,
     replayResult?: (client: Queryable, scope: OrderInput) => Promise<unknown>,
-    finalize?: () => Promise<void>, storeResponse = true) {
+    finalize?: () => Promise<void>) {
     const clientKey = readKeyHeader(request, true)!
     const route = request.routeOptions.url!
     const key = `${request.caller!.userId}:${route}:${clientKey}`
@@ -107,7 +107,7 @@ export async function orderRoutes(app: FastifyInstance): Promise<void> {
         return result
       }
       const result = await action(client, scope, order)
-      await client.query('update idempotency_keys set status=200,body=$2::jsonb where key=$1', [key, JSON.stringify(storeResponse ? result : null)])
+      await client.query('update idempotency_keys set status=200,body=$2::jsonb where key=$1', [key, JSON.stringify(result)])
       if (finalize) await finalize()
       return result
     })
@@ -174,13 +174,14 @@ export async function orderRoutes(app: FastifyInstance): Promise<void> {
   }, request => {
     const { eventId } = request.params as { eventId: string }
     const body = request.body as BanquetMenuAction
-    let venue: Awaited<ReturnType<typeof readVenueMenuScope>>
-    return mutate(request, client => changeVenueMenuAgreement(client, venue, body),
-      async (client, _scope, order) => {
-        assertBanquetMenuAction(order, body)
-        venue = await readVenueMenuScope(client, order, eventId)
-      },
-      client => readVenueMenuAgreement(client, venue), () => assertSeatingToken(request), false)
+    const key = readKeyHeader(request, true)!
+    return db().tx(async client => {
+      const scope = await input(client, request)
+      const order = await lockOrderContext(client, scope.weddingId, scope.dealId, scope.actor)
+      const result = await applyVenueMenuAction(client, order, eventId, scope.actor.userId, key, body)
+      await assertSeatingToken(request)
+      return result
+    })
   })
   const deliveryOptions = options(ref('OrderDeliveryWrite'))
   app.post('/deals/:dealId/order/delivery', { ...deliveryOptions,

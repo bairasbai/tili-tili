@@ -15656,6 +15656,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/VenueBanquetMenuAgreement' }
+        '400':
+          description: Заголовок Idempotency-Key отсутствует либо некорректен
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }

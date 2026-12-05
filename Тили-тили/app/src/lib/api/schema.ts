@@ -21513,6 +21513,15 @@ export interface paths {
                         "application/json": components["schemas"]["VenueBanquetMenuAgreement"];
                     };
                 };
+                /** @description Заголовок Idempotency-Key отсутствует либо некорректен */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 401: components["responses"]["Unauthorized"];
                 403: components["responses"]["Forbidden"];
                 404: components["responses"]["NotFound"];

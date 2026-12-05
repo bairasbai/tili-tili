@@ -313,6 +313,8 @@ describe.skipIf(!DB)('order HTTP contract, current access and transactional repl
     }
     await vote(fish.id)
     const savedPreview = await preview()
+    const missingKey = await write(f, f.owner, 'POST', path + '/agreement', { action: 'approve', previewRevision: savedPreview.revision }, null)
+    expect(missingKey.statusCode, missingKey.body).toBe(400)
     const first = await change({ action: 'approve', previewRevision: savedPreview.revision })
     expect(first.statusCode, first.body).toBe(200)
     expect(first.json().pending).toBeNull()
@@ -334,7 +336,11 @@ describe.skipIf(!DB)('order HTTP contract, current access and transactional repl
       expect(result.statusCode, result.body).toBe(200)
       return result.json().approved.id as string
     }
-    const sentId = await approveCurrent()
+    const approvalKey = randomUUID()
+    const approvalInput = { action: 'approve', previewRevision: (await preview()).revision }
+    const approvedForSend = await change(approvalInput, f.owner, approvalKey)
+    expect(approvedForSend.statusCode, approvedForSend.body).toBe(200)
+    const sentId = approvedForSend.json().approved.id as string
     const sendKey = randomUUID()
     const sendInput = { action: 'send', versionId: sentId, acceptLate: false }
     const sent = await change(sendInput, f.owner, sendKey)
@@ -354,8 +360,12 @@ describe.skipIf(!DB)('order HTTP contract, current access and transactional repl
     expect(confirmed.json()).toMatchObject({ pending: null, confirmed: { id: sentId, confirmedAt: expect.any(String) } })
     const retry = await change(sendInput, f.owner, sendKey)
     expect(retry.json()).toMatchObject({ pending: null, confirmed: { id: sentId } })
-    const { rows: [receipt] } = await app.db!.query('select body from idempotency_keys where key like $1', ['%:' + sendKey])
-    expect(receipt!.body).toBeNull()
+    const recoverApproval = await change(approvalInput, f.owner, approvalKey)
+    expect(recoverApproval.json()).toMatchObject({ approved: null, pending: null, confirmed: { id: sentId } })
+    expect((await change(sendInput, f.owner, approvalKey)).json().error.code).toBe('idempotency_key_reused')
+    const shortLived = await app.db!.query('select 1 from idempotency_keys where key like $1 or key like $2',
+      ['%:' + sendKey, '%:' + approvalKey])
+    expect(shortLived.rowCount).toBe(0)
 
     const pendingId = await approveCurrent()
     expect((await change({ action: 'send', versionId: pendingId, acceptLate: false })).statusCode).toBe(200)
