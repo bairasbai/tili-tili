@@ -9100,6 +9100,26 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '409':
           $ref: '#/components/responses/Conflict'
+  /weddings/{weddingId}/banquet-menu-summary:
+    get:
+      tags:
+        - catering
+      summary: Порции по блюдам для пары
+      description: Сводные числа из ответов подтвердивших гостей.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+      responses:
+        '200':
+          description: Сводка порций
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BanquetMenuSummary'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /weddings/{weddingId}/menu-poll:
     get:
       tags:
@@ -23218,6 +23238,22 @@ components:
           type: integer
           minimum: 0
           description: Число входящих, которые отметили прочитанными.
+    BanquetMenuSummary:
+      type: object
+      required: [confirmedGuests, guestsWithDietaryNotes, unselectedGuests, dishes]
+      properties:
+        confirmedGuests: {type: integer, minimum: 0}
+        guestsWithDietaryNotes: {type: integer, minimum: 0}
+        unselectedGuests: {type: integer, minimum: 0}
+        dishes:
+          type: array
+          items:
+            type: object
+            required: [id, name, portions]
+            properties:
+              id: {type: string, format: uuid}
+              name: {type: string}
+              portions: {type: integer, minimum: 0}
     MenuPoll:
       type: object
       required:
@@ -23230,7 +23266,7 @@ components:
           format: date-time
           nullable: true
           readOnly: true
-          description: когда сводка ушла кейтерингу (POST …/menu-poll/remind); null — ещё не уходила
+          description: Когда команда записала напоминание о меню. До первого напоминания значение null.
         expectedPortions:
           type: integer
           readOnly: true

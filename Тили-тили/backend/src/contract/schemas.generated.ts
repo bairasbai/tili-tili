@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 378. */
+ * Схем: 379. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -483,6 +483,53 @@ export const CONTRACT_SCHEMAS = {
               "checkedAt": {
                   "type": "string",
                   "format": "date-time"
+              }
+          }
+      },
+      "BanquetMenuSummary": {
+          "type": "object",
+          "required": [
+              "confirmedGuests",
+              "guestsWithDietaryNotes",
+              "unselectedGuests",
+              "dishes"
+          ],
+          "properties": {
+              "confirmedGuests": {
+                  "type": "integer",
+                  "minimum": 0
+              },
+              "guestsWithDietaryNotes": {
+                  "type": "integer",
+                  "minimum": 0
+              },
+              "unselectedGuests": {
+                  "type": "integer",
+                  "minimum": 0
+              },
+              "dishes": {
+                  "type": "array",
+                  "items": {
+                      "type": "object",
+                      "required": [
+                          "id",
+                          "name",
+                          "portions"
+                      ],
+                      "properties": {
+                          "id": {
+                              "type": "string",
+                              "format": "uuid"
+                          },
+                          "name": {
+                              "type": "string"
+                          },
+                          "portions": {
+                              "type": "integer",
+                              "minimum": 0
+                          }
+                      }
+                  }
               }
           }
       },
@@ -6074,7 +6121,7 @@ export const CONTRACT_SCHEMAS = {
                   ],
                   "format": "date-time",
                   "readOnly": true,
-                  "description": "когда сводка ушла кейтерингу (POST …/menu-poll/remind); null — ещё не уходила"
+                  "description": "Когда команда записала напоминание о меню. До первого напоминания значение null."
               },
               "expectedPortions": {
                   "type": "integer",
@@ -18430,6 +18477,7 @@ export type ContractSchemaName =
   | "ArtistGenre"
   | "AuthTokens"
   | "AvailabilityObservation"
+  | "BanquetMenuSummary"
   | "BroadcastResult"
   | "Budget"
   | "BudgetDealLinkWrite"
