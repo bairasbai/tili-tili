@@ -4,7 +4,7 @@ import { AsyncState, ready } from '@/components/AsyncState'
 import { api, ApiError, url } from '@/lib/api/client'
 import type { components } from '@/lib/api/schema'
 import { explainError, useApi } from '@/lib/api/useApi'
-import { t } from '@/lib/i18n'
+import { key, t } from '@/lib/i18n'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { FLOOR_WIDTH, floorHeight, floorTableSize } from '@/lib/seatingFloor'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
@@ -58,7 +58,7 @@ function HallEditor({ scope, published }: { scope: string; published: boolean })
   const online = useLiveAccess(q.reload)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [status, setStatus] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
   const [saving, setSaving] = useState(false)
   const inFlight = useRef(false)
   const active = online && ready(q) && !q.refreshing && !saving
@@ -86,12 +86,12 @@ function HallEditor({ scope, published }: { scope: string; published: boolean })
         { name: name.trim(), preset, version, published: visible }, action)
       action.assertCurrent()
       setDraft(result)
-      setStatus(visible ? t('Схема опубликована')
-        : plan.published ? t('Схема снята с публикации') : t('Схема сохранена как черновик'))
+      setStatus(visible ? key('Схема опубликована')
+        : plan.published ? key('Схема снята с публикации') : key('Схема сохранена как черновик'))
       q.reload()
     } catch (cause) {
       if (!action.isCurrent()) return
-      setError(explainError(cause))
+      setError(cause)
       if (cause instanceof ApiError && cause.code === 'stale_hall_plan') q.reload()
     } finally {
       inFlight.current = false
@@ -138,8 +138,8 @@ function HallEditor({ scope, published }: { scope: string; published: boolean })
         </div>
         {!published && <p className="text-sm">{t('Сначала опубликуйте анкету площадки')}</p>}
       </form>}
-      {status && <p role="status" className="text-sm">{status}</p>}
-      {error && <p role="alert" className="text-sm">{error}</p>}
+      {status && <p role="status" className="text-sm">{t(status)}</p>}
+      {error !== null && <p role="alert" className="text-sm">{explainError(error)}</p>}
     </>}
   </section>
 }
@@ -151,16 +151,19 @@ export function PublishedVenueHalls({ vendorId, weddingId }: { vendorId: string;
   const online = useLiveAccess(q.reload)
   const [open, setOpen] = useState<string | null>(null)
   const { reload } = q
-  const shouldRefresh = ready(q) && online && !!q.data?.length
+  const plans = ready(q) ? q.data : null
+  const hidden = q.forbidden || q.failure?.status === 401 || q.failure?.status === 404
+  const shouldRefresh = online && (!!plans?.length || q.failure?.isDown === true)
   useEffect(() => {
     if (!shouldRefresh) return
     const tick = window.setInterval(() => { if (!document.hidden) reload() }, 30_000)
     return () => window.clearInterval(tick)
   }, [shouldRefresh, reload])
-  if (!online || !ready(q) || !q.data?.length) return null
+  if (!online || hidden || (!q.loading && !q.error && !plans?.length)) return null
   return <section className="card-s mt-3 p-4 space-y-3">
     <h2 className="text-sm font-semibold">{t('Схемы залов')}</h2>
-    {q.data.map(plan => <div key={plan.id} className="space-y-2">
+    <AsyncState q={q} />
+    {plans?.map(plan => <div key={plan.id} className="space-y-2">
       <button type="button" className={`${button} break-all text-left`} aria-expanded={open === plan.id}
         onClick={() => {
           if (open === plan.id) setOpen(null)
