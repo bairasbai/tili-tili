@@ -15618,6 +15618,49 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /deals/{dealId}/order/events/{eventId}/banquet-menu/agreement:
+    parameters:
+      - { name: dealId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: eventId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [catering]
+      summary: Состояние согласования меню действующей брони
+      description: Пара видит утверждённый черновик. Площадка видит только отправленную и подтверждённую сводки своей действующей брони.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Актуальные версии меню для текущей роли
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VenueBanquetMenuAgreement' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [catering]
+      summary: Утвердить, отправить, отозвать или подтвердить версию меню
+      description: Пара утверждает увиденную ревизию, отправляет и отзывает версии. Площадка подтверждает полученную версию. При повторе проверяются текущие права и возвращается актуальное состояние.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VenueBanquetMenuAction' }
+      responses:
+        '200':
+          description: Актуальные версии меню для текущей роли
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VenueBanquetMenuAgreement' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
   /deals/{dealId}/order/delivery:
     parameters:
       - name: dealId
@@ -23127,6 +23170,73 @@ components:
           type: integer
           minimum: 0
           description: Число входящих, которые отметили прочитанными.
+    VenueBanquetMenuEvent:
+      type: object
+      required: [id, name, date, timeZone]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        date: { type: string, format: date, nullable: true }
+        timeZone: { type: string, nullable: true }
+    VenueBanquetMenuRecipient:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+    VenueBanquetMenuVersion:
+      type: object
+      nullable: true
+      required: [id, event, recipient, summary, approvedAt, sentAt, confirmedAt, late, needsApproval]
+      properties:
+        id: { type: string, format: uuid }
+        event: { $ref: '#/components/schemas/VenueBanquetMenuEvent' }
+        recipient: { $ref: '#/components/schemas/VenueBanquetMenuRecipient' }
+        summary: { $ref: '#/components/schemas/BanquetMenuSummary' }
+        approvedAt: { type: string, format: date-time }
+        sentAt: { type: string, format: date-time, nullable: true }
+        confirmedAt: { type: string, format: date-time, nullable: true }
+        late: { type: boolean }
+        needsApproval: { type: boolean }
+    VenueBanquetMenuAgreement:
+      type: object
+      required: [role, event, recipient, sendWindow, approved, pending, confirmed]
+      properties:
+        role: { type: string, enum: [couple, vendor] }
+        event: { $ref: '#/components/schemas/VenueBanquetMenuEvent' }
+        recipient: { $ref: '#/components/schemas/VenueBanquetMenuRecipient' }
+        sendWindow: { type: string, enum: [regular, late, closed, unscheduled] }
+        approved: { $ref: '#/components/schemas/VenueBanquetMenuVersion' }
+        pending: { $ref: '#/components/schemas/VenueBanquetMenuVersion' }
+        confirmed: { $ref: '#/components/schemas/VenueBanquetMenuVersion' }
+    VenueBanquetMenuAction:
+      type: object
+      required: [action]
+      additionalProperties: false
+      properties:
+        action: { type: string, enum: [approve, send, revoke, confirm] }
+        previewRevision: { type: string, pattern: '^[a-f0-9]{64}$' }
+        versionId: { type: string, format: uuid }
+        acceptLate: { type: boolean }
+      oneOf:
+        - required: [previewRevision]
+          properties:
+            action: { enum: [approve] }
+          not:
+            anyOf:
+              - required: [versionId]
+              - required: [acceptLate]
+        - required: [versionId, acceptLate]
+          properties:
+            action: { enum: [send] }
+          not: { required: [previewRevision] }
+        - required: [versionId]
+          properties:
+            action: { enum: [revoke, confirm] }
+          not:
+            anyOf:
+              - required: [previewRevision]
+              - required: [acceptLate]
     AdditionalBanquetMenu:
       type: object
       required: [revision, options]

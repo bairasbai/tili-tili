@@ -888,6 +888,7 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
       const body = request.body as { question?: string; options: { id?: string; name: string; icon?: string }[] }
 
       return db().tx(async (client) => {
+        await lockSeatingAccess(client, request)
         await client.query(
           `insert into menu_polls (wedding_id, question) values ($1, coalesce($2, 'Что будете на горячее?'))
            on conflict (wedding_id) do update set question = coalesce($2, menu_polls.question)`,
@@ -940,8 +941,9 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
           client,
           weddingId,
           'menu',
-          `Опрос меню изменён: ${rows.map((o) => o.name).join(' · ')}`,
+          'Опрос меню изменён',
         )
+        await assertSeatingToken(request)
         return {
           question: q[0]!.question,
           /* Правка блюд не отменяет того, что опрос уже рассылали:
@@ -1261,9 +1263,9 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
     async (request) => {
       const { guestToken } = request.params as { guestToken: string }
       const { optionId, guestId } = request.body as { optionId: string; guestId?: string }
-      const guest = await guestByToken(db(), guestToken)
 
-      const memberIds = await db().tx(async (client) => {
+      return db().tx(async (client) => {
+        const guest = await lockGuestInvitationForPartyWrite(client, guestToken)
         const { rows: option } = await client.query(
           'select 1 from menu_options where id = $1 and wedding_id = $2',
           [optionId, guest.weddingId],
@@ -1291,9 +1293,8 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
           'update guests set menu_option_id = $2 where id = any($1::uuid[])',
           [ids, optionId],
         )
-        return ids
+        return { guestId: guestId ?? guest.guestId, guestIds: ids, optionId }
       })
-      return { guestId: guestId ?? guest.guestId, guestIds: memberIds, optionId }
     },
   )
 

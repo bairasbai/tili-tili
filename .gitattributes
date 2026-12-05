@@ -163,3 +163,4 @@
 Тили-тили/backend/migrations/1765730000000_guest_arrivals.cjs text eol=lf
 Тили-тили/backend/migrations/1765740000000_wedding_pre_party_plans.cjs text eol=lf
 Тили-тили/backend/migrations/1765780000000_event_banquet_menus.cjs text eol=lf
+Тили-тили/backend/migrations/1765790000000_venue_banquet_menu_agreements.cjs text eol=lf

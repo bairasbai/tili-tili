@@ -26,7 +26,8 @@ import { lockExternalContact, patchExternalContact, validateExternalContact } fr
 import { assertSeatingToken } from '../wedding/access.js'
 import { previewOfferPriceChange } from '../offers/price-breakdown.js'
 import { loadOrderPriceBreakdown, quoteOrderPriceAmendment } from '../orders/price-amendment.js'
-import { previewVenueBanquetMenu } from '../orders/banquet-menu.js'
+import { assertBanquetMenuAction, changeVenueMenuAgreement, previewVenueBanquetMenu, readVenueMenuAgreement,
+  readVenueMenuScope, type BanquetMenuAction } from '../orders/banquet-menu.js'
 import type { components } from '../contract/api.generated.js'
 
 /** Private draft editing never changes accepted prices, payments or date holds. */
@@ -84,7 +85,7 @@ export async function orderRoutes(app: FastifyInstance): Promise<void> {
   async function mutate(request: FastifyRequest, action: (client: Queryable, scope: OrderInput, order: OrderContext) => Promise<unknown>,
     beforeReplay?: (client: Queryable, scope: OrderInput, order: OrderContext) => Promise<void>,
     replayResult?: (client: Queryable, scope: OrderInput) => Promise<unknown>,
-    finalize?: () => Promise<void>) {
+    finalize?: () => Promise<void>, storeResponse = true) {
     const clientKey = readKeyHeader(request, true)!
     const route = request.routeOptions.url!
     const key = `${request.caller!.userId}:${route}:${clientKey}`
@@ -106,7 +107,7 @@ export async function orderRoutes(app: FastifyInstance): Promise<void> {
         return result
       }
       const result = await action(client, scope, order)
-      await client.query('update idempotency_keys set status=200,body=$2::jsonb where key=$1', [key, JSON.stringify(result)])
+      await client.query('update idempotency_keys set status=200,body=$2::jsonb where key=$1', [key, JSON.stringify(storeResponse ? result : null)])
       if (finalize) await finalize()
       return result
     })
@@ -156,6 +157,31 @@ export async function orderRoutes(app: FastifyInstance): Promise<void> {
     await assertSeatingToken(request)
     return result
   }))
+  const menuAgreementPath = '/deals/:dealId/order/events/:eventId/banquet-menu/agreement'
+  const menuParams = { ...params, required: ['dealId', 'eventId'], properties: { ...params.properties, eventId: UUID_ID } }
+  app.get(menuAgreementPath, { preHandler: app.requireConsent, schema: { params: menuParams,
+    response: { 200: ref('VenueBanquetMenuAgreement') } },
+  }, request => db().tx(async client => {
+    const scope = await input(client, request)
+    const { eventId } = request.params as { eventId: string }
+    const order = await lockOrderReadContext(client, scope.weddingId, scope.dealId, scope.actor)
+    const result = await readVenueMenuAgreement(client, await readVenueMenuScope(client, order, eventId))
+    await assertSeatingToken(request)
+    return result
+  }))
+  app.post(menuAgreementPath, { preHandler: app.requireConsent, schema: { params: menuParams,
+    body: ref('VenueBanquetMenuAction'), response: { 200: ref('VenueBanquetMenuAgreement') } },
+  }, request => {
+    const { eventId } = request.params as { eventId: string }
+    const body = request.body as BanquetMenuAction
+    let venue: Awaited<ReturnType<typeof readVenueMenuScope>>
+    return mutate(request, client => changeVenueMenuAgreement(client, venue, body),
+      async (client, _scope, order) => {
+        assertBanquetMenuAction(order, body)
+        venue = await readVenueMenuScope(client, order, eventId)
+      },
+      client => readVenueMenuAgreement(client, venue), () => assertSeatingToken(request), false)
+  })
   const deliveryOptions = options(ref('OrderDeliveryWrite'))
   app.post('/deals/:dealId/order/delivery', { ...deliveryOptions,
     schema: { ...deliveryOptions.schema, response: { 200: ref('OrderDeliveryReceipt') } } }, request => {

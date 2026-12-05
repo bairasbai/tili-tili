@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 372. */
+ * Схем: 377. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -16062,6 +16062,256 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "VenueBanquetMenuAction": {
+          "type": "object",
+          "required": [
+              "action"
+          ],
+          "additionalProperties": false,
+          "properties": {
+              "action": {
+                  "type": "string",
+                  "enum": [
+                      "approve",
+                      "send",
+                      "revoke",
+                      "confirm"
+                  ]
+              },
+              "previewRevision": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+              },
+              "versionId": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "acceptLate": {
+                  "type": "boolean"
+              }
+          },
+          "oneOf": [
+              {
+                  "required": [
+                      "previewRevision"
+                  ],
+                  "properties": {
+                      "action": {
+                          "enum": [
+                              "approve"
+                          ]
+                      }
+                  },
+                  "not": {
+                      "anyOf": [
+                          {
+                              "required": [
+                                  "versionId"
+                              ]
+                          },
+                          {
+                              "required": [
+                                  "acceptLate"
+                              ]
+                          }
+                      ]
+                  }
+              },
+              {
+                  "required": [
+                      "versionId",
+                      "acceptLate"
+                  ],
+                  "properties": {
+                      "action": {
+                          "enum": [
+                              "send"
+                          ]
+                      }
+                  },
+                  "not": {
+                      "required": [
+                          "previewRevision"
+                      ]
+                  }
+              },
+              {
+                  "required": [
+                      "versionId"
+                  ],
+                  "properties": {
+                      "action": {
+                          "enum": [
+                              "revoke",
+                              "confirm"
+                          ]
+                      }
+                  },
+                  "not": {
+                      "anyOf": [
+                          {
+                              "required": [
+                                  "previewRevision"
+                              ]
+                          },
+                          {
+                              "required": [
+                                  "acceptLate"
+                              ]
+                          }
+                      ]
+                  }
+              }
+          ]
+      },
+      "VenueBanquetMenuAgreement": {
+          "type": "object",
+          "required": [
+              "role",
+              "event",
+              "recipient",
+              "sendWindow",
+              "approved",
+              "pending",
+              "confirmed"
+          ],
+          "properties": {
+              "role": {
+                  "type": "string",
+                  "enum": [
+                      "couple",
+                      "vendor"
+                  ]
+              },
+              "event": {
+                  "$ref": "contract#/definitions/VenueBanquetMenuEvent"
+              },
+              "recipient": {
+                  "$ref": "contract#/definitions/VenueBanquetMenuRecipient"
+              },
+              "sendWindow": {
+                  "type": "string",
+                  "enum": [
+                      "regular",
+                      "late",
+                      "closed",
+                      "unscheduled"
+                  ]
+              },
+              "approved": {
+                  "$ref": "contract#/definitions/VenueBanquetMenuVersion"
+              },
+              "pending": {
+                  "$ref": "contract#/definitions/VenueBanquetMenuVersion"
+              },
+              "confirmed": {
+                  "$ref": "contract#/definitions/VenueBanquetMenuVersion"
+              }
+          }
+      },
+      "VenueBanquetMenuEvent": {
+          "type": "object",
+          "required": [
+              "id",
+              "name",
+              "date",
+              "timeZone"
+          ],
+          "properties": {
+              "id": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "name": {
+                  "type": "string"
+              },
+              "date": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date"
+              },
+              "timeZone": {
+                  "type": [
+                      "string",
+                      "null"
+                  ]
+              }
+          }
+      },
+      "VenueBanquetMenuRecipient": {
+          "type": "object",
+          "required": [
+              "id",
+              "name"
+          ],
+          "properties": {
+              "id": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "name": {
+                  "type": "string"
+              }
+          }
+      },
+      "VenueBanquetMenuVersion": {
+          "type": [
+              "object",
+              "null"
+          ],
+          "required": [
+              "id",
+              "event",
+              "recipient",
+              "summary",
+              "approvedAt",
+              "sentAt",
+              "confirmedAt",
+              "late",
+              "needsApproval"
+          ],
+          "properties": {
+              "id": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "event": {
+                  "$ref": "contract#/definitions/VenueBanquetMenuEvent"
+              },
+              "recipient": {
+                  "$ref": "contract#/definitions/VenueBanquetMenuRecipient"
+              },
+              "summary": {
+                  "$ref": "contract#/definitions/BanquetMenuSummary"
+              },
+              "approvedAt": {
+                  "type": "string",
+                  "format": "date-time"
+              },
+              "sentAt": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date-time"
+              },
+              "confirmedAt": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date-time"
+              },
+              "late": {
+                  "type": "boolean"
+              },
+              "needsApproval": {
+                  "type": "boolean"
+              }
+          }
+      },
       "VerificationDecision": {
           "type": "object",
           "description": "Что записано по заявке. Ответ подтверждает решение, а не состояние подрядчика целиком.",
@@ -18615,6 +18865,11 @@ export type ContractSchemaName =
   | "VendorStaffVersionInput"
   | "VendorUpsert"
   | "VenueArrival"
+  | "VenueBanquetMenuAction"
+  | "VenueBanquetMenuAgreement"
+  | "VenueBanquetMenuEvent"
+  | "VenueBanquetMenuRecipient"
+  | "VenueBanquetMenuVersion"
   | "VerificationDecision"
   | "VerificationItem"
   | "VerificationPage"

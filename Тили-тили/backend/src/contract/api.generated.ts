@@ -21441,6 +21441,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/deals/{dealId}/order/events/{eventId}/banquet-menu/agreement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Состояние согласования меню действующей брони
+         * @description Пара видит утверждённый черновик. Площадка видит только отправленную и подтверждённую сводки своей действующей брони.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dealId: string;
+                    eventId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Актуальные версии меню для текущей роли */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VenueBanquetMenuAgreement"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        /**
+         * Утвердить, отправить, отозвать или подтвердить версию меню
+         * @description Пара утверждает увиденную ревизию, отправляет и отзывает версии. Площадка подтверждает полученную версию. При повторе проверяются текущие права и возвращается актуальное состояние.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "Idempotency-Key": string;
+                };
+                path: {
+                    dealId: string;
+                    eventId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["VenueBanquetMenuAction"];
+                };
+            };
+            responses: {
+                /** @description Актуальные версии меню для текущей роли */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VenueBanquetMenuAgreement"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+                422: components["responses"]["Validation"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/deals/{dealId}/order/delivery": {
         parameters: {
             query?: never;
@@ -25489,6 +25574,62 @@ export interface components {
             /** @description Число входящих, которые отметили прочитанными. */
             read: number;
         } | null;
+        VenueBanquetMenuEvent: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date */
+            date: string | null;
+            timeZone: string | null;
+        };
+        VenueBanquetMenuRecipient: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        VenueBanquetMenuVersion: {
+            /** Format: uuid */
+            id: string;
+            event: components["schemas"]["VenueBanquetMenuEvent"];
+            recipient: components["schemas"]["VenueBanquetMenuRecipient"];
+            summary: components["schemas"]["BanquetMenuSummary"];
+            /** Format: date-time */
+            approvedAt: string;
+            /** Format: date-time */
+            sentAt: string | null;
+            /** Format: date-time */
+            confirmedAt: string | null;
+            late: boolean;
+            needsApproval: boolean;
+        } | null;
+        VenueBanquetMenuAgreement: {
+            /** @enum {string} */
+            role: "couple" | "vendor";
+            event: components["schemas"]["VenueBanquetMenuEvent"];
+            recipient: components["schemas"]["VenueBanquetMenuRecipient"];
+            /** @enum {string} */
+            sendWindow: "regular" | "late" | "closed" | "unscheduled";
+            approved: components["schemas"]["VenueBanquetMenuVersion"];
+            pending: components["schemas"]["VenueBanquetMenuVersion"];
+            confirmed: components["schemas"]["VenueBanquetMenuVersion"];
+        };
+        VenueBanquetMenuAction: {
+            /** @enum {string} */
+            action: "approve" | "send" | "revoke" | "confirm";
+            previewRevision?: string;
+            /** Format: uuid */
+            versionId?: string;
+            acceptLate?: boolean;
+        } & ({
+            /** @enum {unknown} */
+            action?: "approve";
+        } | {
+            /** @enum {unknown} */
+            action?: "send";
+        } | {
+            /** @enum {unknown} */
+            action?: "revoke" | "confirm";
+        });
         AdditionalBanquetMenu: {
             /** Format: uuid */
             revision: string | null;
