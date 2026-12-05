@@ -12,6 +12,7 @@ export const EN: Record<string, string> = {
   'Открыть в рассадке': 'Open in seating',
   'Перенос схемы площадки': 'Import venue layout',
   'Схема зала недоступна': 'Hall layout unavailable',
+  'Подключитесь к интернету, чтобы проверить схему зала': 'Go online to check the hall layout',
   'Импорт доступен только в рассадку без столов': 'A layout can only be imported into an empty seating plan',
   'В рассадке появились столы. Схема не перенесена.': 'Tables were added while you were viewing the layout. The layout was not imported.',
   'Перенести столы': 'Import tables',

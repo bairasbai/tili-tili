@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api, ApiError } from '@/lib/api/client'
@@ -17,7 +17,7 @@ const plan: components['schemas']['PublicVenueHallPlan'] = {
 const assertCurrent = vi.fn()
 const captureAction = () => ({ assertCurrent, isCurrent: () => true })
 
-afterEach(() => { cleanup(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
 
 function renderImport(tableCount: number, selectedWedding = wedding) {
   setI18nLang('ru')
@@ -68,6 +68,57 @@ it('keeps the preview but hides the mutation when any table exists', async () =>
   expect(await screen.findByText('Зал «Свет»')).toBeTruthy()
   expect(screen.getByText('Импорт доступен только в рассадку без столов')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Перенести столы' })).toBeNull()
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('hides an unpublished scheme when focus returns to a seating plan with existing tables', async () => {
+  const { get, post } = renderImport(1)
+  expect(await screen.findByText('Зал «Свет»')).toBeTruthy()
+  let finish!: (plans: typeof plan[]) => void
+  get.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+
+  fireEvent.focus(window)
+  expect(screen.queryByText('Зал «Свет»')).toBeNull()
+  expect(screen.getByRole('status').textContent).toContain('Загружаем…')
+  await act(async () => { finish([]) })
+
+  expect(await screen.findByText('Схема зала недоступна')).toBeTruthy()
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('checks publication every 30 seconds while a scheme is visible', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  const { get, post } = renderImport(0)
+  await act(async () => {})
+  expect(screen.getByText('Зал «Свет»')).toBeTruthy()
+  get.mockRejectedValueOnce(new ApiError('http', 404, 'vendor_not_found', 'Площадка не найдена'))
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+
+  expect(screen.getByText('Схема зала недоступна')).toBeTruthy()
+  expect(screen.queryByText('Зал «Свет»')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Перенести столы' })).toBeNull()
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('hides the scheme offline and verifies it after reconnecting', async () => {
+  const { get, post } = renderImport(0)
+  expect(await screen.findByText('Зал «Свет»')).toBeTruthy()
+  fireEvent(window, new Event('offline'))
+  expect(screen.getByText('Подключитесь к интернету, чтобы проверить схему зала')).toBeTruthy()
+  expect(screen.queryByText('Зал «Свет»')).toBeNull()
+
+  let finish!: (plans: typeof plan[]) => void
+  get.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  fireEvent(window, new Event('online'))
+  expect(screen.queryByText('Зал «Свет»')).toBeNull()
+  await act(async () => { finish([plan]) })
+
+  expect(await screen.findByText('Зал «Свет»')).toBeTruthy()
+  expect(get).toHaveBeenCalledTimes(2)
   expect(post).not.toHaveBeenCalled()
 })
 
