@@ -157,6 +157,10 @@ describe.skipIf(!DB)('T012 дополнительные мероприятия: 
 
   it('считает блюда каждого дополнительного банкета по его текущему участию и приглашениям', async () => {
     const w = await setup('MenuScope')
+    expect((await guestEvents(w.tokenA)).json().events).toEqual([
+      expect.objectContaining({ event: expect.objectContaining({ id: w.e1 }), hasBanquetMenu: false }),
+      expect.objectContaining({ event: expect.objectContaining({ id: w.e2 }), hasBanquetMenu: false }),
+    ])
     const [guestId, otherGuest] = w.aIds as [string, string]
     const mainSummary = async () => (await app.inject({ method: 'GET', url: w.base + '/banquet-menu-summary', headers: w.headers })).json()
     const mainBefore = await mainSummary()
@@ -164,6 +168,9 @@ describe.skipIf(!DB)('T012 дополнительные мероприятия: 
     const second = await writeMenu(w, w.e2, null, ['Плов'])
     expect(first.statusCode, first.body).toBe(200)
     expect(second.statusCode, second.body).toBe(200)
+    expect((await guestEvents(w.tokenB)).json().events).toEqual([
+      expect.objectContaining({ event: expect.objectContaining({ id: w.e1 }), hasBanquetMenu: true }),
+    ])
     const menu = first.json(), otherMenu = second.json()
     expect((await readMenu(w, w.main)).statusCode).toBe(404)
     expect((await app.inject({ method: 'GET', url: guestMenuUrl(w.tokenB, w.e2) })).statusCode).toBe(404)

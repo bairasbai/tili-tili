@@ -237,6 +237,10 @@ describe.skipIf(!DB)('order HTTP contract, current access and transactional repl
 
   it('предпросмотр меню доступен паре только для действующей брони и её мероприятия', async () => {
     const f = await fixture('venue')
+    const weddingBookings = (user = f.owner) => app.inject({
+      url: '/weddings/' + f.wedding + '/banquet-menu-bookings', headers: user.headers,
+    })
+    const orderBookings = (user = f.vendorOwner) => app.inject({ url: f.path + '/banquet-menu-bookings', headers: user.headers })
     const preview = (eventId: string, user = f.owner) =>
       app.inject({ url: `${f.path}/events/${eventId}/banquet-menu/preview`, headers: user.headers })
     const main = await preview(f.main)
@@ -244,6 +248,14 @@ describe.skipIf(!DB)('order HTTP contract, current access and transactional repl
     expect(main.headers['cache-control']).toBe('no-store')
     expect(main.json()).toMatchObject({ event: { id: f.main, date: '2027-06-14', timeZone: 'Europe/Moscow' },
       recipient: { id: f.vendor, name: 'Synthetic studio' }, summary: { confirmedGuests: 0 }, revision: expect.any(String) })
+    const listed = await weddingBookings()
+    expect(listed.statusCode, listed.body).toBe(200)
+    expect(listed.headers['cache-control']).toBe('no-store')
+    expect(listed.json().bookings).toEqual([{ dealId: f.deal, event: main.json().event, recipient: main.json().recipient, isMain: true }])
+    expect((await orderBookings()).json()).toEqual(listed.json())
+    expectDenied(await weddingBookings(f.helper), 403)
+    expectDenied(await weddingBookings(f.coordinator), 403)
+    expectDenied(await orderBookings(f.otherVendorOwner), 404)
     expect((await preview(f.main)).json().revision).toBe(main.json().revision)
     const uppercase = await app.inject({ url: `/deals/${f.deal.toUpperCase()}/order/events/${f.main.toUpperCase()}/banquet-menu/preview`,
       headers: f.owner.headers })
@@ -262,6 +274,8 @@ describe.skipIf(!DB)('order HTTP contract, current access and transactional repl
     const prepared = await preview(f.secondEvent)
     expect(prepared.statusCode, prepared.body).toBe(200)
     expect(prepared.json()).toMatchObject({ event: { id: f.secondEvent }, recipient: { id: f.vendor }, summary: { dishes: [] } })
+    expect((await orderBookings()).json().bookings).toEqual([...listed.json().bookings,
+      { dealId: f.deal, event: prepared.json().event, recipient: prepared.json().recipient, isMain: false }])
     const saved = await app.inject({ method: 'PUT', url: `/weddings/${f.wedding}/events/${f.secondEvent}/banquet-menu`,
       headers: f.owner.headers, payload: { expectedRevision: null, options: ['Суп'] } })
     expect(saved.statusCode, saved.body).toBe(200)
@@ -277,6 +291,7 @@ describe.skipIf(!DB)('order HTTP contract, current access and transactional repl
     })
     expect(revoked.statusCode, revoked.body).toBe(200)
     expectDenied(await preview(f.secondEvent), 404)
+    expect((await orderBookings()).json()).toEqual(listed.json())
     await app.db!.query('update vendors set blocked_at=now() where id=$1', [f.vendor])
     expectDenied(await preview(f.main), 404)
     await app.db!.query('update vendors set blocked_at=null where id=$1', [f.vendor])

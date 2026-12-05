@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 377. */
+ * Схем: 378. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -3845,6 +3845,10 @@ export const CONTRACT_SCHEMAS = {
               "people"
           ],
           "properties": {
+              "hasBanquetMenu": {
+                  "type": "boolean",
+                  "description": "Для этого мероприятия сохранены варианты блюд."
+              },
               "event": {
                   "$ref": "contract#/definitions/WeddingEvent"
               },
@@ -16209,6 +16213,41 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "VenueBanquetMenuBookings": {
+          "type": "object",
+          "required": [
+              "bookings"
+          ],
+          "properties": {
+              "bookings": {
+                  "type": "array",
+                  "items": {
+                      "type": "object",
+                      "required": [
+                          "dealId",
+                          "event",
+                          "recipient",
+                          "isMain"
+                      ],
+                      "properties": {
+                          "dealId": {
+                              "type": "string",
+                              "format": "uuid"
+                          },
+                          "event": {
+                              "$ref": "contract#/definitions/VenueBanquetMenuEvent"
+                          },
+                          "recipient": {
+                              "$ref": "contract#/definitions/VenueBanquetMenuRecipient"
+                          },
+                          "isMain": {
+                              "type": "boolean"
+                          }
+                      }
+                  }
+              }
+          }
+      },
       "VenueBanquetMenuEvent": {
           "type": "object",
           "required": [
@@ -18867,6 +18906,7 @@ export type ContractSchemaName =
   | "VenueArrival"
   | "VenueBanquetMenuAction"
   | "VenueBanquetMenuAgreement"
+  | "VenueBanquetMenuBookings"
   | "VenueBanquetMenuEvent"
   | "VenueBanquetMenuRecipient"
   | "VenueBanquetMenuVersion"

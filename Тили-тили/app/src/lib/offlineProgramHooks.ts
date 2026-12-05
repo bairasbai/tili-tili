@@ -12,12 +12,17 @@ export function useProgramOnline(reconnect?: () => void): boolean {
   return online
 }
 
-export function useLiveAccess(reload: () => void): boolean {
+export function useLiveAccess(reload: () => void, recheckVisibility = false): boolean {
   const online = useProgramOnline(reload)
   useEffect(() => {
     window.addEventListener('focus', reload)
-    return () => window.removeEventListener('focus', reload)
-  }, [reload])
+    const resume = () => { if (document.visibilityState === 'visible') reload() }
+    if (recheckVisibility) document.addEventListener('visibilitychange', resume)
+    return () => {
+      window.removeEventListener('focus', reload)
+      if (recheckVisibility) document.removeEventListener('visibilitychange', resume)
+    }
+  }, [recheckVisibility, reload])
   return online
 }
 

@@ -12065,6 +12065,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/weddings/{weddingId}/banquet-menu-bookings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Банкетные мероприятия с действующей бронью площадки для пары */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Банкеты и действующие получатели */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VenueBanquetMenuBookings"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/weddings/{weddingId}/banquet-menu-summary": {
         parameters: {
             query?: never;
@@ -21383,6 +21424,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/deals/{dealId}/order/banquet-menu-bookings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Банкетные мероприятия действующей брони площадки */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dealId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Банкеты текущего заказа */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VenueBanquetMenuBookings"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/deals/{dealId}/order/events/{eventId}/banquet-menu/preview": {
         parameters: {
             query?: never;
@@ -25583,6 +25665,15 @@ export interface components {
             /** @description Число входящих, которые отметили прочитанными. */
             read: number;
         } | null;
+        VenueBanquetMenuBookings: {
+            bookings: {
+                /** Format: uuid */
+                dealId: string;
+                event: components["schemas"]["VenueBanquetMenuEvent"];
+                recipient: components["schemas"]["VenueBanquetMenuRecipient"];
+                isMain: boolean;
+            }[];
+        };
         VenueBanquetMenuEvent: {
             /** Format: uuid */
             id: string;
@@ -25934,6 +26025,8 @@ export interface components {
         };
         /** @description Одно дополнительное мероприятие семьи со сроком и ответами её персон (T012). */
         GuestRsvpEvent: {
+            /** @description Для этого мероприятия сохранены варианты блюд. */
+            hasBanquetMenu?: boolean;
             event: components["schemas"]["WeddingEvent"];
             deadline: components["schemas"]["EventRsvpDeadline"];
             people: components["schemas"]["EventRsvpPerson"][];

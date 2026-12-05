@@ -9019,6 +9019,23 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '409':
           $ref: '#/components/responses/Conflict'
+  /weddings/{weddingId}/banquet-menu-bookings:
+    get:
+      tags: [catering]
+      summary: Банкетные мероприятия с действующей бронью площадки для пары
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+      responses:
+        '200':
+          description: Банкеты и действующие получатели
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VenueBanquetMenuBookings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /weddings/{weddingId}/banquet-menu-summary:
     get:
       tags:
@@ -15581,6 +15598,23 @@ paths:
               schema: {$ref: '#/components/schemas/VendorOrderNextAction'}
         '404':
           description: Заказ недоступен текущему подрядчику.
+  /deals/{dealId}/order/banquet-menu-bookings:
+    get:
+      tags: [catering]
+      summary: Банкетные мероприятия действующей брони площадки
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: dealId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Банкеты текущего заказа
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VenueBanquetMenuBookings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /deals/{dealId}/order/events/{eventId}/banquet-menu/preview:
     get:
       tags: [catering]
@@ -23175,6 +23209,20 @@ components:
           type: integer
           minimum: 0
           description: Число входящих, которые отметили прочитанными.
+    VenueBanquetMenuBookings:
+      type: object
+      required: [bookings]
+      properties:
+        bookings:
+          type: array
+          items:
+            type: object
+            required: [dealId, event, recipient, isMain]
+            properties:
+              dealId: { type: string, format: uuid }
+              event: { $ref: '#/components/schemas/VenueBanquetMenuEvent' }
+              recipient: { $ref: '#/components/schemas/VenueBanquetMenuRecipient' }
+              isMain: { type: boolean }
     VenueBanquetMenuEvent:
       type: object
       required: [id, name, date, timeZone]
@@ -23801,6 +23849,9 @@ components:
         - deadline
         - people
       properties:
+        hasBanquetMenu:
+          type: boolean
+          description: Для этого мероприятия сохранены варианты блюд.
         event:
           $ref: '#/components/schemas/WeddingEvent'
         deadline:

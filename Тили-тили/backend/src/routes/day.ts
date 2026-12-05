@@ -24,6 +24,7 @@ import { expectedTimelineVersion, lockTimeline, lockTimelineForRequest, sendTime
 import { assertSeatingToken, lockGuestReadAccess, lockSeatingAccess } from '../wedding/access.js'
 import { readWeddingCompletion } from '../wedding/completion.js'
 import { loadBanquetMenuSummary } from '../wedding/banquet-menu.js'
+import { listVenueBanquetBookings } from '../orders/banquet-menu.js'
 import { guestReviewTeam } from '../reviews/guest-team.js'
 import { planningProperties, prepareTimelinePlanning, readTimelinePlanning, replaceTimelineRelations, type TimelinePlanning } from '../timeline/planning.js'
 
@@ -813,6 +814,15 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
   })
 
   /* ── меню ─────────────────────────────────────────────────────────── */
+  app.get('/weddings/:weddingId/banquet-menu-bookings', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    return db().tx(async client => {
+      await lockGuestReadAccess(client, request)
+      const bookings = await listVenueBanquetBookings(client, request.member!.weddingId)
+      await assertSeatingToken(request)
+      return bookings
+    })
+  })
   app.get('/weddings/:weddingId/banquet-menu-summary', async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
     return db().tx(async client => {

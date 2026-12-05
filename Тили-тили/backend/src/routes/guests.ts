@@ -1489,7 +1489,8 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
   )
 
   /* ── T012: дополнительные мероприятия по токену семьи ────────────────── */
-  app.get('/rsvp/:guestToken/events', async (request) => {
+  app.get('/rsvp/:guestToken/events', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
     const { guestToken } = request.params as { guestToken: string }
     const initial = await guestByToken(db(), guestToken)
     const events = await db().tx((client) => guestRsvpEvents(client, { weddingId: initial.weddingId, partyId: initial.partyId, token: guestToken }))

@@ -26,7 +26,7 @@ import { lockExternalContact, patchExternalContact, validateExternalContact } fr
 import { assertSeatingToken } from '../wedding/access.js'
 import { previewOfferPriceChange } from '../offers/price-breakdown.js'
 import { loadOrderPriceBreakdown, quoteOrderPriceAmendment } from '../orders/price-amendment.js'
-import { applyVenueMenuAction, previewVenueBanquetMenu, readVenueMenuAgreement,
+import { applyVenueMenuAction, listVenueBanquetBookings, previewVenueBanquetMenu, readVenueMenuAgreement,
   readVenueMenuScope, type BanquetMenuAction } from '../orders/banquet-menu.js'
 import type { components } from '../contract/api.generated.js'
 
@@ -144,6 +144,15 @@ export async function orderRoutes(app: FastifyInstance): Promise<void> {
     const scope = await input(client, request)
     const result = await readDelivery(client, await lockOrderReadContext(client, scope.weddingId, scope.dealId, scope.actor),
       scope.actor.userId, app.managedMedia?.canUploadDelivery(app.appConfig.env) ?? false)
+    await assertSeatingToken(request)
+    return result
+  }))
+  app.get('/deals/:dealId/order/banquet-menu-bookings', { preHandler: app.requireConsent, schema: {
+    params, response: { 200: ref('VenueBanquetMenuBookings') },
+  } }, request => db().tx(async client => {
+    const scope = await input(client, request)
+    const order = await lockOrderReadContext(client, scope.weddingId, scope.dealId, scope.actor)
+    const result = await listVenueBanquetBookings(client, order.weddingId, order.dealId)
     await assertSeatingToken(request)
     return result
   }))

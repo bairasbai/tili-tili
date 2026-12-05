@@ -8,6 +8,7 @@ import { loadBanquetMenuSummary } from '../wedding/banquet-menu.js'
 import type { OrderContext } from './context.js'
 
 interface VenueBanquet {
+  deal_id: string
   id: string
   name: string
   date: string | null
@@ -21,33 +22,39 @@ interface VenueBanquet {
   assignment_version: string | null
 }
 
-/** The caller holds the current wedding, order, slot, actor and consent locks. */
-async function readVenueBanquet(client: Queryable, order: OrderContext, eventId: string): Promise<VenueBanquet> {
-  if (order.categoryId !== 'venue' || !order.vendorId || !OPEN_BOOKINGS.some(state => state === order.state)) {
-    throw notFound('Действующая бронь площадки не найдена')
-  }
-  const { rows: [event] } = await client.query<VenueBanquet>(
-    `select e.id,e.name,e.date::text,e.time_zone,e.is_main,e.banquet_schedule_revision::text as schedule_revision,
+/** Call after pinning current wedding access and, for a venue, current order access. */
+async function venueBanquets(client: Queryable, weddingId: string, dealId: string | null, eventId: string | null) {
+  const { rows } = await client.query<VenueBanquet>(
+    `select d.id as deal_id,e.id,e.name,e.date::text,e.time_zone,e.is_main,e.banquet_schedule_revision::text as schedule_revision,
             v.id as vendor_id,v.name as vendor_name,v.user_id as vendor_user_id,
             assignment.id as assignment_id,assignment.version::text as assignment_version
-       from slots s
-       join wedding_events e on e.wedding_id=s.wedding_id and e.id=$5
-       join vendors v on v.id=$4 and v.blocked_at is null
+       from deals d
+       join weddings w on w.id=d.wedding_id and w.archived_at is null and w.cancelled_at is null
+       join slots s on s.wedding_id=d.wedding_id and s.id=d.slot_id and s.deal_id=d.id
+       join wedding_events e on e.wedding_id=s.wedding_id and ($3::uuid is null or e.id=$3)
+       join vendors v on v.id=d.vendor_id and v.blocked_at is null
        join users u on u.id=v.user_id and u.deleted_at is null
        left join lateral (
          select a.id,a.version
            from order_assignments a
            join slots target on target.id=a.slot_id and target.wedding_id=a.wedding_id
-          where a.wedding_id=s.wedding_id and a.deal_id=$3 and a.program_event_id=e.id and a.cancelled_at is null
-            and target.category_id=s.category_id and (target.deal_id is null or target.deal_id=$3)
+          where a.wedding_id=s.wedding_id and a.deal_id=d.id and a.program_event_id=e.id and a.cancelled_at is null
+            and target.category_id=s.category_id and (target.deal_id is null or target.deal_id=d.id)
             and (target.program_event_id=e.id or (target.program_event_id is null and target.id=s.id))
           order by a.id limit 1 for share of a,target
        ) assignment on (s.program_event_id=e.id or (s.program_event_id is null and e.is_main)) is not true
-      where s.wedding_id=$1 and s.id=$2 and s.deal_id=$3
+      where d.wedding_id=$1 and ($2::uuid is null or d.id=$2)
+        and d.state=any($4::text[]) and s.category_id='venue'
         and (s.program_event_id=e.id or (s.program_event_id is null and e.is_main) or assignment.id is not null)
-        for share of e,v,u`,
-    [order.weddingId, order.slotId, order.dealId, order.vendorId, eventId],
+      order by e.date nulls last,e.id,d.id
+      for share of d,s,e,v,u`,
+    [weddingId, dealId, eventId, OPEN_BOOKINGS],
   )
+  return rows
+}
+
+async function readVenueBanquet(client: Queryable, order: OrderContext, eventId: string): Promise<VenueBanquet> {
+  const [event] = await venueBanquets(client, order.weddingId, order.dealId, eventId)
   if (!event) throw notFound('Банкет в заказе не найден')
   return event
 }
@@ -58,6 +65,13 @@ function menuEvent(event: VenueBanquet) {
 
 function menuRecipient(event: VenueBanquet) {
   return { id: event.vendor_id, name: event.vendor_name }
+}
+
+export async function listVenueBanquetBookings(client: Queryable, weddingId: string, dealId: string | null = null) {
+  const rows = await venueBanquets(client, weddingId, dealId, null)
+  return { bookings: rows.map(event => ({
+    dealId: event.deal_id, event: menuEvent(event), recipient: menuRecipient(event), isMain: event.is_main,
+  })) }
 }
 
 async function loadPreview(client: Queryable, order: OrderContext, event: VenueBanquet) {

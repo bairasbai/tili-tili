@@ -13,6 +13,7 @@ import {
   joinShuttle, postGuestDayMessage, saveGuestToken, sendFamilyRsvp, sendRsvp, voteMenu, type RsvpPrivateNotes,
 } from '@/lib/api/guest'
 import { getGuestEventRsvp, requestGuestEventChange, saveGuestEventAnswers, type EventRsvpPerson, type EventRsvpRequest, type GuestRsvpEvent } from '@/lib/api/eventRsvp'
+import { GuestBanquetMenu } from '@/components/GuestBanquetMenu'
 import { dressPalettes } from '@/lib/dressPalettes'
 import { ArrivalDetails } from '@/components/ArrivalDetails'
 import { GuestTelegram } from '@/components/GuestTelegram'
@@ -1162,6 +1163,8 @@ function GuestEventRsvpCardInner({ token, ev, online, refreshing, onChanged, onA
           ))}
         </div>
       )}
+      {ev.hasBanquetMenu && <GuestBanquetMenu key={token + '/' + ev.event.id} token={token} eventId={ev.event.id}
+        participation={JSON.stringify(people.map(person => [person.guestId, person.version]))} checking={!online || refreshing || sending} />}
     </section>
   )
 }
