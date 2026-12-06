@@ -392,11 +392,7 @@ type ResponseOwner = {
   read: <T>(consume: (response: Response) => Promise<T>) => Promise<T>
   dispose: () => Promise<void>
 }
-type ResponseLifetime = { signal: AbortSignal; close: () => void }
-const responseLifetimes = new WeakMap<Response, ResponseLifetime>()
-
-function waitWithAbort<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return pending
+function waitWithAbort<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     const abort = () => { signal.removeEventListener('abort', abort); reject(signal.reason) }
     signal.addEventListener('abort', abort, { once: true })
@@ -405,45 +401,42 @@ function waitWithAbort<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T>
   })
 }
 
-async function fetchOwned(path: string, init: RequestInit, timeoutMs = TIMEOUT_MS): Promise<Response> {
+function startDeadline(timeoutMs: number, external?: AbortSignal) {
   const ctrl = new AbortController()
-  const external = init.signal
   const abort = () => ctrl.abort(external?.reason)
   const timer = setTimeout(() => {
     ctrl.abort(new ApiError('timeout', 0, 'timeout', 'Сервер не ответил вовремя'))
   }, timeoutMs)
-  const close = () => {
-    clearTimeout(timer)
-    external?.removeEventListener('abort', abort)
-  }
   external?.addEventListener('abort', abort, { once: true })
   if (external?.aborted) abort()
+  return {
+    signal: ctrl.signal,
+    close() {
+      clearTimeout(timer)
+      external?.removeEventListener('abort', abort)
+    },
+  }
+}
+
+async function fetchResponse(path: string, init: RequestInit & { signal: AbortSignal }): Promise<Response> {
   try {
-    ctrl.signal.throwIfAborted()
-    const response = await fetch(BASE + path, { ...init, signal: ctrl.signal })
-    responseLifetimes.set(response, { signal: ctrl.signal, close })
-    return response
+    init.signal.throwIfAborted()
+    return await fetch(BASE + path, init)
   } catch (cause) {
-    close()
-    ctrl.signal.throwIfAborted()
+    init.signal.throwIfAborted()
     const error = new ApiError('network', 0, 'network', 'Нет связи с сервером')
     error.cause = cause
     throw error
   }
 }
 
-function ownResponse(response: Response): ResponseOwner {
+function ownResponse(response: Response, signal: AbortSignal): ResponseOwner {
   // A read attempt belongs to this response even for null-body 204/205, where
   // native bodyUsed remains false. A failed read is not retried or called done.
   let readAttempted = false
-  const lifetime = responseLifetimes.get(response)
   const read = async <T>(consume: (response: Response) => Promise<T>): Promise<T> => {
     readAttempted = true
-    try {
-      return await waitWithAbort(consume(response), lifetime?.signal)
-    } finally {
-      lifetime?.close()
-    }
+    return await waitWithAbort(consume(response), signal)
   }
   return {
     response, read,
@@ -457,8 +450,8 @@ function responseDisposalFailure(primary: unknown, disposal: unknown): Aggregate
   return new AggregateError([primary, disposal], primary instanceof Error ? primary.message : String(primary), { cause: primary })
 }
 
-async function withOwnedResponse<T>(response: Response, work: (owned: ResponseOwner) => Promise<T>, assertCurrent?: () => void): Promise<T> {
-  const owned = ownResponse(response)
+async function withOwnedResponse<T>(response: Response, signal: AbortSignal, work: (owned: ResponseOwner) => Promise<T>, assertCurrent?: () => void): Promise<T> {
+  const owned = ownResponse(response, signal)
   try {
     const value = await work(owned)
     await owned.dispose()
@@ -469,9 +462,6 @@ async function withOwnedResponse<T>(response: Response, work: (owned: ResponseOw
       if (primary !== disposal) throw responseDisposalFailure(primary, disposal)
     }
     throw primary
-  } finally {
-    responseLifetimes.get(response)?.close()
-    responseLifetimes.delete(response)
   }
 }
 
@@ -484,14 +474,16 @@ async function refreshTokens(): Promise<RefreshResult> {
     /* Тот же потолок ожидания, что у всех запросов (D6-08): зависший на
        прокси refresh без него держал `refreshing` навсегда, и все следующие
        401 ждали тот же промис — приложение «висело» без единой ошибки. */
+    const deadline = startDeadline(TIMEOUT_MS)
     try {
       owner.assertCurrent()
-      const res = await fetchOwned('/auth/refresh', {
+      const res = await fetchResponse('/auth/refresh', {
         method: 'POST',
+        signal: deadline.signal,
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ refreshToken: current.refreshToken }),
       })
-      return await withOwnedResponse<RefreshResult>(res, async owned => {
+      return await withOwnedResponse<RefreshResult>(res, deadline.signal, async owned => {
         owner.assertCurrent()
         if (!res.ok) {
           /* Отказ на refresh не всегда значит «вход кончился». Вторая вкладка
@@ -512,7 +504,7 @@ async function refreshTokens(): Promise<RefreshResult> {
           if (error.code === 'refresh_superseded') {
             /* Соседняя вкладка обменяла тот же refresh и, возможно, ещё пишет
                новую пару в хранилище — см. SUPERSEDED_GRACE_MS. */
-            await sleep(SUPERSEDED_GRACE_MS)
+            await waitWithAbort(sleep(SUPERSEDED_GRACE_MS), deadline.signal)
             owner.assertCurrent()
             const later = readTokens()
             if (later && later.refreshToken !== current.refreshToken) return { ok: true, tokens: later }
@@ -540,6 +532,7 @@ async function refreshTokens(): Promise<RefreshResult> {
       error.cause = e
       return { ok: false, why: 'down', error }
     } finally {
+      deadline.close()
       owner.close()
       refreshing = null
     }
@@ -578,8 +571,10 @@ interface Options extends EventWriteOptions {
   assertCurrent?: () => void
 }
 
-function raw(method: Method, path: string, body: unknown, token: string | null, opts: Options): Promise<Response> {
-  return fetchOwned(path, {
+type RequestOptions = Options & { signal: AbortSignal }
+
+function raw(method: Method, path: string, body: unknown, token: string | null, opts: RequestOptions): Promise<Response> {
+  return fetchResponse(path, {
     method,
     signal: opts.signal,
     headers: {
@@ -590,7 +585,7 @@ function raw(method: Method, path: string, body: unknown, token: string | null, 
       ...(opts.programEventContext ? { 'X-Program-Event-Context': JSON.stringify(opts.programEventContext) } : {}),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  }, opts.timeoutMs)
+  })
 }
 
 async function request<T>(method: Method, path: string, body?: unknown, opts?: Options): Promise<T> {
@@ -598,13 +593,18 @@ async function request<T>(method: Method, path: string, body?: unknown, opts?: O
   // A refresh started after A's late401 must never acquire B's credentials.
   const inherited = opts?.assertCurrent
   const owner = opts?.auth === false ? null : beginLocalSessionAction()
-  const assertCurrent = () => { inherited?.(); owner?.assertCurrent(); opts?.signal?.throwIfAborted() }
+  // The caller's budget covers the first response, refresh wait and retry.
+  const deadline = startDeadline(opts?.timeoutMs ?? TIMEOUT_MS, opts?.signal)
+  const assertCurrent = () => { inherited?.(); owner?.assertCurrent(); deadline.signal.throwIfAborted() }
   try {
-    return await ownedRequest<T>(method, path, body, { ...opts, assertCurrent }, inherited)
-  } finally { owner?.close() }
+    return await ownedRequest<T>(method, path, body, { ...opts, assertCurrent, signal: deadline.signal }, inherited)
+  } finally {
+    deadline.close()
+    owner?.close()
+  }
 }
 
-async function ownedRequest<T>(method: Method, path: string, body: unknown, opts: Options, inherited?: () => void): Promise<T> {
+async function ownedRequest<T>(method: Method, path: string, body: unknown, opts: RequestOptions, inherited?: () => void): Promise<T> {
   opts?.assertCurrent?.()
   const tokens = opts?.auth === false ? null : readTokens()
   const res = await raw(method, path, body, tokens?.accessToken ?? null, opts)
@@ -632,7 +632,7 @@ async function ownedRequest<T>(method: Method, path: string, body: unknown, opts
       else if (method === 'GET' && /^\/vendor\/programs(?:\?|$)/.test(path)) forgetOfflinePrograms({ registeredOnly: true }, responseError)
       const external = /^\/guest-vendor\/([^/?]+)(?:\/(?:timeline(?:\/ack)?|messages))?\/?$/.exec(path)
       if (external) {
-        const namespace = await externalProgramNamespace(decodeURIComponent(external[1]!))
+        const namespace = await waitWithAbort(externalProgramNamespace(decodeURIComponent(external[1]!)), opts.signal)
         opts?.assertCurrent?.()
         forgetOfflinePrograms(namespace ? { namespace } : { externalOnly: true }, responseError)
       }
@@ -675,7 +675,7 @@ async function ownedRequest<T>(method: Method, path: string, body: unknown, opts
     return (text ? JSON.parse(text) : undefined) as T
   }
 
-  return await withOwnedResponse(res, async owned => {
+  return await withOwnedResponse(res, opts.signal, async owned => {
     opts?.assertCurrent?.()
     /* Dispose the actual original 401 before refresh or replacing its owner. */
     if (res.status === 401 && tokens) {
@@ -687,11 +687,11 @@ async function ownedRequest<T>(method: Method, path: string, body: unknown, opts
       // Intentional expiry clears this request's tokens. Preserve its typed
       // session_expired result; an explicit caller lifetime still takes priority.
       inherited?.()
-      opts.signal?.throwIfAborted()
+      opts.signal.throwIfAborted()
       if (refreshed.ok) {
         opts?.assertCurrent?.()
         const retry = await raw(method, path, body, refreshed.tokens.accessToken, opts)
-        return await withOwnedResponse(retry, finalResponse, opts?.assertCurrent)
+        return await withOwnedResponse(retry, opts.signal, finalResponse, opts?.assertCurrent)
       } else if (refreshed.why === 'expired') {
         throw new ApiError('http', 401, 'session_expired', SESSION_EXPIRED)
       } else if (refreshed.why === 'scope-changed') {

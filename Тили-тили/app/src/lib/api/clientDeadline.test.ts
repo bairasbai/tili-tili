@@ -103,5 +103,39 @@ it('cancels one caller while the shared refresh remains available to another', a
   await expect(active).resolves.toEqual({ id: 'account' })
   expect(fetcher).toHaveBeenCalledTimes(4)
   await vi.advanceTimersByTimeAsync(timeoutMs)
-  expect(fetcher.mock.calls.map(([, init]) => init?.signal?.aborted)).toEqual([false, false, false, false])
+  expect(fetcher.mock.calls.map(([, init]) => init?.signal?.aborted)).toEqual([true, false, false, false])
+})
+
+it('expires a caller during refresh without retrying it or cancelling another caller', async () => {
+  vi.useFakeTimers()
+  saveTokens(credentials(0))
+  const renewed = credentials(1)
+  const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (input === '/api/auth/refresh') {
+      await new Promise(resolve => setTimeout(resolve, 2_000))
+      return Response.json(renewed)
+    }
+    if (new Headers(init?.headers).get('authorization') === `Bearer ${renewed.accessToken}`) {
+      return Response.json([])
+    }
+    if (input === '/api/users/me') await new Promise(resolve => setTimeout(resolve, 14_000))
+    return Response.json({ error: { code: 'unauthorized' } }, { status: 401 })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const original = api.get('/users/me').catch((error: unknown) => error)
+  await vi.advanceTimersByTimeAsync(14_500)
+  const other = api.get('/weddings')
+  await vi.advanceTimersByTimeAsync(500)
+
+  expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+  expect(await original).toMatchObject(timeout)
+  expect(fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/users/me', '/api/auth/refresh', '/api/weddings'])
+  expect(fetcher.mock.calls[1]?.[1]?.signal?.aborted).toBe(false)
+
+  await vi.advanceTimersByTimeAsync(1_000)
+  await expect(other).resolves.toEqual([])
+  expect(fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/users/me', '/api/auth/refresh', '/api/weddings', '/api/weddings'])
+  await vi.advanceTimersByTimeAsync(timeoutMs)
+  expect(fetcher.mock.calls.map(([, init]) => init?.signal?.aborted)).toEqual([true, false, false, false])
+  expect(vi.getTimerCount()).toBe(0)
 })

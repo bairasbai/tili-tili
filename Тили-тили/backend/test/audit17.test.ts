@@ -263,6 +263,71 @@ describe.skipIf(!live)('блок 4: сбой одной строки не глу
     for (const id of recipients) expect(await countTitled(id, title)).toBe(1)
   })
 
+  it('RSVP retry keeps the scheduled date and response window after the original reply ages out', async () => {
+    const user = await newUser()
+    const weddingId = await newWedding(user.token)
+    const { rows: [scheduled] } = await app.db!.query<{ occurrence: Date }>(`select
+      (date_trunc('day', now() at time zone 'UTC') - interval '14 hours') at time zone 'UTC' as occurrence`)
+    const occurrence = scheduled!.occurrence
+    const originalReply = new Date(occurrence.getTime() - 23 * 60 * 60 * 1000)
+    const key = `rsvp:${weddingId}:${occurrence.toISOString().slice(0, 10)}`
+    const title = 'Ответы гостей за сутки'
+    const marks = () => app.db!.query('select key from job_marks where key like $1', [`rsvp:${weddingId}:%`])
+    const addReply = async (name: string, rsvp: 'yes' | 'no', at: Date) => {
+      const guest = await app.inject({ method: 'POST', url: `/weddings/${weddingId}/guests`, headers: auth(user.token), payload: { name } })
+      expect(guest.statusCode, guest.body).toBe(201)
+      await app.db!.query('update guests set rsvp=$2,rsvp_at=$3 where id=$1', [guest.json().id, rsvp, at])
+    }
+
+    await addReply('Ответ накануне запуска', 'yes', originalReply)
+    await withTrigger('notifications', 'insert', `if new.user_id='${user.userId}' and new.title='${title}' then
+        raise exception 'fault injected by audit17'; end if;`, async () => {
+      await expect(rsvpDigest(app, true, occurrence)).rejects.toThrow('rsvp-digest:')
+    })
+    expect((await marks()).rows).toEqual([])
+    expect(await countTitled(user.userId, title)).toBe(0)
+    const { rows } = await app.db!.query('select $1::timestamptz > now() - interval \'24 hours\' as eligible', [originalReply])
+    expect(rows).toEqual([{ eligible: false }])
+
+    await addReply('Ответ после запуска', 'no', new Date(occurrence.getTime() + 60 * 1000))
+    await Promise.all([rsvpDigest(app, true, occurrence), rsvpDigest(app, true, occurrence)])
+    expect((await marks()).rows).toEqual([{ key }])
+    const notices = await app.db!.query('select body from notifications where user_id=$1 and title=$2', [user.userId, title])
+    expect(notices.rows).toEqual([{ body: 'Придут: 1. Не смогут: 0.' }])
+  })
+
+  it('RSVP catches up the skipped Tuesday window after a Monday job starts on Wednesday', async () => {
+    const user = await newUser()
+    const weddingId = await newWedding(user.token)
+    const monday = new Date(2026, 10, 16, 10)
+    const tuesday = new Date(2026, 10, 17, 10)
+    const wednesdayEarly = new Date(2026, 10, 18, 8)
+    const wednesday = new Date(2026, 10, 18, 10)
+    const addReply = async (name: string, rsvp: 'yes' | 'no', at: Date) => {
+      const guest = await app.inject({ method: 'POST', url: `/weddings/${weddingId}/guests`, headers: auth(user.token), payload: { name } })
+      expect(guest.statusCode, guest.body).toBe(201)
+      await app.db!.query('update guests set rsvp=$2,rsvp_at=$3 where id=$1', [guest.json().id, rsvp, at])
+    }
+    const marks = async () => (await app.db!.query('select key from job_marks where key like $1 order by key', [`rsvp:${weddingId}:%`])).rows
+    const notices = async () => (await app.db!.query(`select body from notifications
+      where user_id=$1 and title='Ответы гостей за сутки'`, [user.userId])).rows
+
+    await addReply('Ответ в понедельник', 'yes', monday)
+    await addReply('Ответ во вторник', 'no', new Date(2026, 10, 17, 9))
+    await addReply('Ответ после вторничной сводки', 'yes', new Date(tuesday.getTime() + 1))
+
+    await Promise.all([rsvpDigest(app, true, monday, wednesdayEarly), rsvpDigest(app, true, monday, wednesdayEarly)])
+    const mark = (at: Date) => ({ key: `rsvp:${weddingId}:${at.toISOString().slice(0, 10)}` })
+    expect(await marks()).toEqual([mark(monday), mark(tuesday)])
+    expect(await notices()).toEqual(expect.arrayContaining([{ body: 'Придут: 1. Не смогут: 0.' }, { body: 'Придут: 0. Не смогут: 1.' }]))
+    expect(await notices()).toHaveLength(2)
+
+    await rsvpDigest(app, true, wednesday, wednesday)
+    expect(await marks()).toEqual([mark(monday), mark(tuesday), mark(wednesday)])
+    expect(await notices()).toHaveLength(3)
+    expect((await notices()).filter(({ body }) => body === 'Придут: 0. Не смогут: 1.')).toHaveLength(1)
+  })
+
   it('после свадьбы: сбой годовщины откатывает весь шаг и запускает повтор, итоги другой свадьбы доставляются один раз', async () => {
     const left = await newUser(), right = await newUser(), healthy = await newUser()
     const anniversaryWedding = await newWedding(left.token), healthyWedding = await newWedding(healthy.token)

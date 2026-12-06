@@ -1196,8 +1196,8 @@ function assertMigrationInventory(entries, approved) {
   assert.equal(entries.filter(row => row.kind === 'migration').length, 150)
   assert.equal(entries.filter(row => row.kind === 'data').length, 2)
   const files = entries.filter(row => row.kind === 'migration')
-  assert.equal(files.at(-1).name, `${HALL_PLANS_MIGRATION}.cjs`)
-  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= HALL_PLANS_LATEST))
+  assert.equal(files.at(-1).name, `${EVENT_COORDINATION_MIGRATION}.cjs`)
+  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= EVENT_COORDINATION_LATEST))
 }
 function migrationManifest() {
   assert(lstatSync(migrationsDir).isDirectory() && !lstatSync(migrationsDir).isSymbolicLink())
@@ -2221,7 +2221,9 @@ async function withHistoricalMoveCancelRuntime(action, { sourceAdmissionOnly = f
       && !key.toUpperCase().startsWith('DOTENV_') && !key.toUpperCase().startsWith('NODE_CONFIG'), 'Historical runtime rejects inherited override: ' + key)
   }
   const pins = [
-    ['src/orders/event-moves.ts','0BA31442C9A85E6016ADD1A4DE9A5B9893DA59E0AD997881887CBDABBEF76D8F'],
+    // A17 moved export into the caller's snapshot; lockMoveCustomer and
+    // cancelEventMove remain byte-identical to the reviewed main baseline.
+    ['src/orders/event-moves.ts','FD1E94D9591F5579FC2C8F8AEB3C185197E94A641714D519F128667D6B4E6C81'],
     ['src/deals/book.ts','E051DFA01376F174F4D89E8B8BA915836E8A087693903297AD3D8503C1AC80E1'],
     ['src/orders/context.ts','D132B741DCC7F43F3A18F0F26C96E0A850D4165CE0A9B1F17C52D6648D82EB7F'],
     ['src/auth/consent.ts','DE77885E4E83946EFF31CF4B6457707B303C0B91F81D0CBD02F92FD8F0308278'],
@@ -2247,7 +2249,7 @@ async function withHistoricalMoveCancelRuntime(action, { sourceAdmissionOnly = f
       '  await prepareLegacyCalendarScope(client, { weddingIds: [input.weddingId], actor: input.actor })\n']) {
       assert.equal(baseline.split(line).length, 2); baseline = baseline.replace(line,'')
     }
-    assert.equal(hash(baseline), '25CA77BA9A8414AFEB34FC88A835A41C4B2F4E30E00E67BA3D66063FE3864506')
+    assert.equal(hash(baseline), '01058D3BF4FA2822660790864CF73A0B3F40006BD807537BAA029D1D7B204B7F')
     return extract(baseline,'lockMoveCustomer')
   }
   const oldLock = admit()

@@ -609,6 +609,44 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     expect(second.options[1]?.id).toBe('o2')
   })
 
+  it('напоминание до завершения GET сохраняет принятый опрос после отказа нового GET', async () => {
+    let reads = 0
+    const pending = gate()
+    const reminder = `${MENU}/remind`
+    const unavailable = { __status: 503, body: { error: { code: 'unavailable' } }, headers: {} }
+    const calls = serve(base({
+      [MENU]: (call: Call) => {
+        if (call.method === 'PUT') return WITH_FISH
+        reads += 1
+        if (reads === 1) return POLL
+        if (reads === 2) return pending.reply
+        return unavailable
+      },
+      [reminder]: { __status: 202, body: { broadcastId: 'b1', recipients: 1, notified: 1, debounced: false }, headers: {} },
+    }))
+    renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
+    await screen.findByText('Мясо')
+    openForm()
+    typeOption('Рыба')
+    fireEvent.click(screen.getByText('Добавить'))
+    await waitFor(() => expect(reads).toBe(2))
+    expect(disabled('Напомнить')).toBe(false)
+    fireEvent.click(screen.getByText('Напомнить'))
+    await waitFor(() => expect(reads).toBe(3))
+    expect(posts(calls, reminder)).toHaveLength(1)
+    expect((await screen.findByRole('alert')).textContent).toContain('Сервер недоступен')
+    pending.release(WITH_FISH)
+
+    openForm()
+    typeOption('Суп')
+    expect(disabled('Добавить')).toBe(false)
+    fireEvent.click(screen.getByText('Добавить'))
+    await waitFor(() => expect(puts(calls, MENU)).toHaveLength(2))
+    expect(puts(calls, MENU)[1]!.body).toMatchObject({ revision: WITH_FISH.revision, options: [
+      { id: 'o1', name: 'Мясо' }, { id: 'o2', name: 'Рыба' }, { name: 'Суп' },
+    ] })
+  })
+
   it('после конфликта показывает свежие блюда и сохраняет черновик для явного повтора', async () => {
     let reads = 0
     let writes = 0

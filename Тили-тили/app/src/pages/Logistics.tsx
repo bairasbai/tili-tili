@@ -552,7 +552,7 @@ function CateringPoll({ weddingId }: { weddingId: string | null }) {
     setReminded(null)
     const res = await remindMenuPoll(weddingId!, action.assertCurrent)
     action.assertCurrent()
-    if (q.data) setAccepted(null)
+    if (accepted && q.data && !recent) setAccepted(null)
     setReminded(res?.debounced
       ? t('Команде уже сообщали меньше минуты назад — повторно не пишем.')
       : `${broadcastSummary(res)} · ${t('гостям пока не доставляется — напомните сами')}`)
@@ -590,7 +590,7 @@ function CateringPoll({ weddingId }: { weddingId: string | null }) {
         </div>
         {adding ? (
           <div className="mt-4 flex gap-2">
-            <input value={optName} onChange={e => setOptName(e.target.value)} placeholder={t('Название блюда')} className="flex-1 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
+            <input value={optName} onChange={e => setOptName(e.target.value)} placeholder={t('Название блюда')} className="flex-1 min-w-0 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
             <button disabled={busy || q.loading || q.refreshing || !poll?.revision || !optName.trim()} onClick={addOption} className="press h-11 px-5 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold disabled:opacity-50">{t('Добавить')}</button>
           </div>
         ) : (

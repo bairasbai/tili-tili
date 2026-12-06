@@ -1,5 +1,5 @@
 import { prepareLegacyCalendarScope } from '../resources/legacy-calendar-scope.js'
-import { Queue, Worker, type Job } from 'bullmq'
+import { getNextMillis, Queue, Worker, type Job } from 'bullmq'
 import type { FastifyInstance } from 'fastify'
 import type { Queryable } from '../plugins/db.js'
 import { lockOtpPhone, RESTORE_WINDOW_DAYS } from '../auth/otp.js'
@@ -32,6 +32,7 @@ import { createRecoveryMailGateway } from './recovery-mail-gateway.js'
  * работы очереди с повторами при падении.
  */
 const QUEUE = 'tili'
+const RSVP_DIGEST_PATTERN = '0 10 * * *'
 
 export interface JobStats {
   push: { sent: number; dropped: number }
@@ -650,15 +651,30 @@ export async function announceDealEvents(app: FastifyInstance, limit = 200, retr
  * полторы сотни гостей, и уведомление на каждый ответ — это способ
  * заставить пару выключить уведомления совсем.
  */
-export async function rsvpDigest(app: FastifyInstance, retryFailed = false): Promise<number> {
+export async function rsvpDigest(app: FastifyInstance, retryFailed = false, occurrence = new Date(), processedAt = occurrence): Promise<number> {
+  const pass = startPass('rsvp-digest')
+  const through = Math.max(occurrence.getTime(), processedAt.getTime())
+  let sent = 0
+  // BullMQ advances from the processing time after downtime. Process the
+  // original slot and any complete slots it thereby skipped, using its cron.
+  for (let slot: number | undefined = occurrence.getTime(); slot !== undefined && slot <= through;
+    slot = getNextMillis(slot, { pattern: RSVP_DIGEST_PATTERN })) {
+    sent += await rsvpDigestWindow(app, pass, new Date(slot))
+  }
+  reportPass(app, pass, retryFailed)
+  return sent
+}
+
+async function rsvpDigestWindow(app: FastifyInstance, pass: Pass, occurrence: Date): Promise<number> {
   const db = app.db!
-  const day = new Date().toISOString().slice(0, 10)
+  const day = occurrence.toISOString().slice(0, 10)
+  const start = new Date(occurrence.getTime() - 24 * 60 * 60 * 1000)
+  const window = 'g.rsvp_at > $2 and g.rsvp_at <= $3'
   const { rows } = await db.query<{ wedding_id: string }>(
     `select distinct w.id as wedding_id from guests g join weddings w on w.id=g.wedding_id
-      where g.rsvp_at > now()-interval '1 day' and w.archived_at is null and w.cancelled_at is null
-        and not exists (select 1 from job_marks where key='rsvp:'||w.id::text||':'||$1)`, [day],
+      where ${window} and w.archived_at is null and w.cancelled_at is null
+        and not exists (select 1 from job_marks where key='rsvp:'||w.id::text||':'||$1)`, [day, start, occurrence],
   )
-  const pass = startPass('rsvp-digest')
   let sent = 0
   for (const row of rows) {
     const committed = await isolated(app, pass, { weddingId: row.wedding_id }, 'не удалось отправить сводку ответов гостей', () =>
@@ -666,7 +682,7 @@ export async function rsvpDigest(app: FastifyInstance, retryFailed = false): Pro
         if (!await lockJobWedding(client, row.wedding_id)) return false
         const { rows: [counts] } = await client.query<{ yes: string; no: string }>(`select
             count(*) filter (where rsvp='yes')::text as yes,count(*) filter (where rsvp='no')::text as no
-          from guests where wedding_id=$1 and rsvp_at>now()-interval '1 day' having count(*)>0`, [row.wedding_id])
+          from guests g where g.wedding_id=$1 and ${window} having count(*)>0`, [row.wedding_id, start, occurrence])
         if (!counts || !await claimJobKey(client, `rsvp:${row.wedding_id}:${day}`)) return false
         await notifyJobWedding(client, row.wedding_id, {
           kind: 'guest',
@@ -679,7 +695,6 @@ export async function rsvpDigest(app: FastifyInstance, retryFailed = false): Pro
     )
     if (committed) sent += 1
   }
-  reportPass(app, pass, retryFailed)
   return sent
 }
 
@@ -836,7 +851,7 @@ export async function cateringSummary(app: FastifyInstance, retryFailed = false)
   return sent
 }
 
-async function runTick(app: FastifyInstance, name: string): Promise<unknown> {
+async function runTick(app: FastifyInstance, name: string, occurrence?: Date): Promise<unknown> {
   if (!app.db) return { skipped: 'нет базы' }
   if (name === 'account-recovery') {
     const recovery = app.appConfig.accountRecovery
@@ -867,7 +882,7 @@ async function runTick(app: FastifyInstance, name: string): Promise<unknown> {
   if (name === 'digest') return weeklyDigest(app, true)
   if (name === 'task-reminders') return sendTaskReminders(app)
   if (name === 'deal-events') return announceDealEvents(app, 200, true)
-  if (name === 'rsvp-digest') return rsvpDigest(app, true)
+  if (name === 'rsvp-digest') return rsvpDigest(app, true, occurrence, new Date())
   if (name === 'ratings') return recomputeAllRatings(app.db)
   if (name === 'after') return afterWedding(app, true)
   if (name === 'catering') return cateringSummary(app, true)
@@ -894,7 +909,7 @@ const SCHEDULE: { name: string; every?: number; pattern?: string }[] = [
   // Смена статуса сделки — новость срочная: дата уплывает.
   { name: 'deal-events', every: 60_000 },
   // Ответы гостей — сводкой раз в день, в 10 утра.
-  { name: 'rsvp-digest', pattern: '0 10 * * *' },
+  { name: 'rsvp-digest', pattern: RSVP_DIGEST_PATTERN },
   /* Затухание рейтинга идёт по времени, а не по событиям: без ночного
    * пересчёта у подрядчика без новых отзывов число застывает навсегда. */
   { name: 'ratings', pattern: '30 3 * * *' },
@@ -922,7 +937,8 @@ export async function registerJobs(app: FastifyInstance): Promise<void> {
 
   const worker = new Worker(
     QUEUE,
-    async (job: Job) => runTick(app, job.name),
+    // The scheduler persists the occurrence in prevMillis. timestamp is when it queued the job.
+    async (job: Job) => runTick(app, job.name, new Date(job.opts.prevMillis ?? job.timestamp)),
     {
       connection,
       // Падение — три повтора с растущей задержкой (раздел 5), потом
@@ -949,8 +965,18 @@ export async function registerJobs(app: FastifyInstance): Promise<void> {
     else await queue.removeJobScheduler(`repeat:${name}`)
   }
   for (const item of schedule) {
+    const schedulerId = `repeat:${item.name}`
+    if (item.name === 'rsvp-digest') {
+      const existing = await queue.getJobScheduler(schedulerId)
+      if (existing?.name === item.name && existing.pattern === item.pattern && !existing.tz && existing.next) {
+        // Upserting an unchanged cron can delete a waiting occurrence. Keep
+        // it as the catch-up anchor, while still repairing missing jobs.
+        const state = await queue.getJobState(`repeat:${schedulerId}:${existing.next}`)
+        if (state === 'delayed' || state === 'waiting' || state === 'active') continue
+      }
+    }
     await queue.upsertJobScheduler(
-      `repeat:${item.name}`,
+      schedulerId,
       item.pattern ? { pattern: item.pattern } : { every: item.every! },
       {
         name: item.name,

@@ -3,11 +3,13 @@ import type { FastifyInstance, InjectOptions } from 'fastify'
 import type { QueryResultRow } from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { buildApp } from '../src/app.js'
+import { hashCode } from '../src/auth/otp.js'
 import { signAccessToken } from '../src/auth/tokens.js'
 import type { Queryable } from '../src/plugins/db.js'
 
 const DATABASE = process.env.TEST_DATABASE_URL
 const SECRET = 'audit-remediation-access-only'.repeat(3)
+const REFRESH_SECRET = 'audit-remediation-refresh-only'.repeat(3)
 const POLICY = '2026-09-02'
 const EXPORT = '/users/me/export'
 const CONSENT = '/users/me/consent'
@@ -21,11 +23,12 @@ describe.skipIf(!DATABASE)('invitation issuance, consent and export on PostgreSQ
   let afterQuery: QueryHook | undefined
   const users: string[] = []
   const weddings: string[] = []
+  const otpCodes: string[] = []
 
   beforeAll(async () => {
     app = await buildApp({
       env: 'test', databaseUrl: DATABASE!, redisUrl: null, sentryDsn: null, corsOrigins: [],
-      jwtAccessSecret: SECRET, jwtRefreshSecret: 'audit-remediation-refresh-only'.repeat(3), policyVersion: POLICY,
+      jwtAccessSecret: SECRET, jwtRefreshSecret: REFRESH_SECRET, policyVersion: POLICY,
     })
     await app.ready()
     const db = app.db!
@@ -50,6 +53,7 @@ describe.skipIf(!DATABASE)('invitation issuance, consent and export on PostgreSQ
     if (!app) return
     try {
       const db = app.db!
+      await db.query('delete from otp_codes where id=any($1::uuid[])', [otpCodes])
       await db.query('delete from weddings where id=any($1::uuid[])', [weddings])
       // The audit is append-only, including synthetic test actors.
       await db.query('delete from users where id=any($1::uuid[])', [users])
@@ -82,6 +86,18 @@ describe.skipIf(!DATABASE)('invitation issuance, consent and export on PostgreSQ
   const call = (actor: Actor, method: InjectOptions['method'], url: string, payload?: Record<string, unknown>) =>
     app.inject({ method, url, headers: actor.headers, ...(payload ? { payload } : {}) })
   const consent = (actor: Actor) => call(actor, 'POST', CONSENT, { policyVersion: POLICY, adult: true })
+  async function otpLogin(actor: Actor) {
+    const { rows: [account] } = await app.db!.query<{ phone: string }>('select phone from users where id=$1', [actor.id])
+    const id = randomUUID(), code = '1234'
+    otpCodes.push(id)
+    // Only the SMS transport is omitted; verification and restoration use the actual route.
+    await app.db!.query(`insert into otp_codes(id,phone,code_hash,expires_at)
+      values($1,$2,$3,statement_timestamp()+interval '5 minutes')`, [id, account!.phone, hashCode(REFRESH_SECRET, account!.phone, code)])
+    const response = await app.inject({ method: 'POST', url: '/auth/otp/verify', payload: { phone: account!.phone, code } })
+    expect(response.statusCode, response.body).toBe(200)
+    expect(response.json().user.id).toBe(actor.id)
+    return response
+  }
   const invitePath = (code: string) => '/invites/' + encodeURIComponent(code)
   async function invite(actor: Actor, teamPath: string, role: 'helper' | 'couple', label: string) {
     const response = await call(actor, 'POST', teamPath + '/invites', { role, label })
@@ -170,6 +186,81 @@ describe.skipIf(!DATABASE)('invitation issuance, consent and export on PostgreSQ
     const current = await invite(owner, teamPath, 'couple', 'Synthetic replacement authority')
     expect((await call(partner, 'POST', invitePath(current) + '/accept')).statusCode).toBe(200)
     expect((await app.inject({ method: 'GET', url: invitePath(previous) })).statusCode).toBe(410)
+  })
+
+  it('does not reactivate a retained pre-fix invite when its withdrawn issuer signs in again', async () => {
+    const { owner, partner, weddingId, teamPath } = await team()
+    const recipient = await user()
+    const previous = await invite(partner, teamPath, 'couple', 'Synthetic retained account authority')
+    const unrelated = await invite(owner, teamPath, 'helper', 'Synthetic unaffected issuer')
+    expect((await call(partner, 'DELETE', CONSENT)).statusCode).toBe(204)
+    // Pre-fix withdrawals retained this invitation even though the account was deleted.
+    await app.db!.query('update invites set revoked_at=null where code=$1', [previous])
+    expect((await app.inject({ method: 'GET', url: invitePath(previous) })).statusCode).toBe(410)
+
+    const restored = await otpLogin(partner)
+    expect(restored.json().consentRequired).toBe(true)
+    const preview = await app.inject({ method: 'GET', url: invitePath(previous) })
+    const accepted = await call(recipient, 'POST', invitePath(previous) + '/accept')
+    expect.soft(preview.statusCode, preview.body).toBe(410)
+    expect.soft(accepted.statusCode, accepted.body).toBe(410)
+    expect.soft((await app.db!.query('select role from wedding_members where wedding_id=$1 and user_id=$2',
+      [weddingId, recipient.id])).rows).toEqual([])
+    expect((await app.inject({ method: 'GET', url: invitePath(unrelated) })).statusCode).toBe(200)
+  })
+
+  it('keeps an active issuer\u2019s invitations during an ordinary OTP login', async () => {
+    const { owner, teamPath, weddingId } = await team()
+    const recipient = await user()
+    const active = await invite(owner, teamPath, 'helper', 'Synthetic active account authority')
+    const login = await otpLogin(owner)
+    expect(login.json().consentRequired).toBe(false)
+    expect((await app.inject({ method: 'GET', url: invitePath(active) })).statusCode).toBe(200)
+    const accepted = await call(recipient, 'POST', invitePath(active) + '/accept')
+    expect(accepted.statusCode, accepted.body).toBe(200)
+    expect(accepted.json()).toMatchObject({ weddingId, role: 'helper' })
+  })
+
+  it('rejects a legacy invite from before an already completed account restoration', async () => {
+    const { owner, partner, teamPath, weddingId } = await team()
+    const previousRecipient = await user(), currentRecipient = await user()
+    const previous = await invite(partner, teamPath, 'couple', 'Synthetic pre-restoration grant')
+    const unrelated = await invite(owner, teamPath, 'helper', 'Synthetic unchanged issuer')
+    expect((await call(partner, 'DELETE', CONSENT)).statusCode).toBe(204)
+    // Restore the exact legacy state: the old OTP route cleared the deletion
+    // and wrote user.restored, but neither legacy route revoked the invitation.
+    await app.db!.tx(async client => {
+      await client.query('update users set deleted_at=null where id=$1', [partner.id])
+      await client.query('update invites set revoked_at=null where code=$1', [previous])
+      await client.query(`insert into audit_log(actor_id,action,entity,entity_id)
+        values ($1,'user.restored','user',$1)`, [partner.id])
+    })
+    const login = await otpLogin(partner)
+    const current = { ...partner, headers: { authorization: 'Bearer ' + login.json<{ accessToken: string }>().accessToken } }
+    expect((await consent(current)).statusCode).toBe(201)
+    const fresh = await invite(current, teamPath, 'helper', 'Synthetic post-restoration grant')
+
+    expect.soft((await app.inject({ method: 'GET', url: invitePath(previous) })).statusCode).toBe(410)
+    const listed = await call(current, 'GET', teamPath + '/invites')
+    expect(listed.statusCode, listed.body).toBe(200)
+    const listedCodes = listed.json<{ code: string }[]>().map(({ code }) => code)
+    expect.soft(listedCodes).toEqual(expect.arrayContaining([fresh, unrelated]))
+    expect.soft(listedCodes).not.toContain(previous)
+    const exported = await call(current, 'GET', EXPORT)
+    expect(exported.statusCode, exported.body).toBe(200)
+    const exportedInvites = exported.json<{ invites: { label: string; code?: string }[] }>().invites
+    const previousExport = exportedInvites.find(({ label }) => label === 'Synthetic pre-restoration grant')
+    expect.soft(previousExport).toBeDefined()
+    expect.soft(previousExport).not.toHaveProperty('code')
+    expect.soft(exportedInvites.find(({ label }) => label === 'Synthetic post-restoration grant')).toHaveProperty('code', fresh)
+    expect.soft((await call(previousRecipient, 'POST', invitePath(previous) + '/accept')).statusCode).toBe(410)
+    expect.soft((await app.db!.query('select role from wedding_members where wedding_id=$1 and user_id=$2',
+      [weddingId, previousRecipient.id])).rows).toEqual([])
+    expect((await app.inject({ method: 'GET', url: invitePath(unrelated) })).statusCode).toBe(200)
+    expect((await app.inject({ method: 'GET', url: invitePath(fresh) })).statusCode).toBe(200)
+    const accepted = await call(currentRecipient, 'POST', invitePath(fresh) + '/accept')
+    expect(accepted.statusCode, accepted.body).toBe(200)
+    expect(accepted.json()).toMatchObject({ weddingId, role: 'helper' })
   })
 
   it('does not persist the consent when writing its audit fails', async () => {
