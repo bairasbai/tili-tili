@@ -7,6 +7,14 @@ import { EN_MEDIA } from './i18n.en.media'
 
 /* Английский словарь. Ключ = русская строка-источник. */
 export const EN: Record<string, string> = {
+  'Папка Дня X': 'Wedding day brief',
+  'Скачать PDF Дня X': 'Download wedding day PDF',
+  'Папка не скачана. Проверьте данные и повторите.': 'The brief was not downloaded. Check the details and try again.',
+  'PDF формируется на устройстве. Проверьте состав перед передачей другим людям.': 'The PDF is generated on your device. Check its contents before sharing.',
+  'Тайминг Дня X': 'Wedding day schedule',
+  'Тайминг пока не заполнен': 'The schedule is empty',
+  'Контакты команды и подрядчиков': 'Team and vendor contacts',
+  'Команда подрядчиков пока не назначена': 'No vendors are assigned yet',
   ...EN_MEDIA,
   'Схемы залов': 'Hall layouts',
   'Добавить схему': 'Add a layout',
