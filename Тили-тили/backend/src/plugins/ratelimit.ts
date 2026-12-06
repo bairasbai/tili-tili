@@ -32,6 +32,16 @@ const SKIP = /^\/health/
  */
 const GUEST_IP_FACTOR = 10
 
+// Expiry and increment are committed together even when their reply is lost.
+// An existing counter from the previous implementation may have no TTL.
+const INCREMENT_WINDOW = `
+  local count = redis.call('INCR', KEYS[1])
+  if redis.call('PTTL', KEYS[1]) < 0 then
+    redis.call('EXPIRE', KEYS[1], ARGV[1])
+  end
+  return count
+`
+
 /** Путь, где гостевой токен что-то значит: в адресе или в списке гостевых путей свадьбы. */
 function isGuestRoute(request: FastifyRequest): boolean {
   const url = request.routeOptions?.url
@@ -100,10 +110,7 @@ export async function registerRateLimit(app: FastifyInstance, config: Config): P
     for (const { key, max } of checks) {
       let count: number
       try {
-        count = await withRedisTimeout(app.redis!.incr(key))
-        // Срок ставим только на первом запросе окна: лишний EXPIRE на каждый
-        // запрос — лишний поход в Redis без всякой пользы.
-        if (count === 1) await withRedisTimeout(app.redis!.expire(key, windowSeconds + 1))
+        count = await withRedisTimeout(app.redis!.eval(INCREMENT_WINDOW, 1, key, windowSeconds + 1)) as number
       } catch (err) {
         // Redis прилёг — пропускаем. Ограничитель защищает от перегрузки,
         // а не наоборот: превращать его сбой в отказ всему сервису нельзя.

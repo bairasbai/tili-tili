@@ -117,6 +117,8 @@ const PRE_PARTY_LATEST = 1765740000000
 const PRE_PARTY_MIGRATION = '1765740000000_wedding_pre_party_plans'
 const HALL_PLANS_LATEST = 1765750000000
 const HALL_PLANS_MIGRATION = '1765750000000_vendor_hall_plans'
+const EVENT_COORDINATION_LATEST = 1765770000000
+const EVENT_COORDINATION_MIGRATION = '1765770000000_event_coordination_scope'
 const FAMILY_SIDE_LATEST = 1765670000000
 const FAMILY_SIDE_MIGRATION = '1765670000000_budget_family_contribution_sides'
 const TELEGRAM_GUEST_LATEST = 1765680000000
@@ -436,6 +438,53 @@ async function runHallPlansCycle(vendorId) {
   assert.deepEqual(await snapshot(), populated)
 }
 
+async function runEventCoordinationScopeCycle(fixture) {
+  const scope = async upgraded => (await db.query(`select e.id,e.location,
+      encode(sha256(convert_to(jsonb_build_array(e.id,e.date,e.time_zone,
+        extract(epoch from ${upgraded ? 'case when es.event_id is null then e.modified_at else es.scope_at end' : 'e.modified_at'}),
+        h.current_version_id,d.vendor_id,d.external_name)::text,'UTF8')),'hex') as key
+      from deals d join wedding_events e on e.wedding_id=d.wedding_id and e.is_main
+      left join deal_day_scope_heads h on h.wedding_id=d.wedding_id and h.deal_id=d.id
+      ${upgraded ? 'left join wedding_event_coordination_scopes es on es.event_id=e.id' : ''}
+      where d.wedding_id=$1 and d.id=$2`, [fixture.wedding, fixture.deal])).rows[0]
+  const legacy = await scope(false)
+  assert(legacy?.key)
+  await write(`insert into dayx_vendor_status(wedding_id,deal_id,scope_key,revision,arrived_at,arrived_by,ready_at,ready_by)
+    values($1,$2,$3,$4,now(),$5,now(),$5)`, [fixture.wedding, fixture.deal, legacy.key, randomUUID(), fixture.owner])
+  const before = await snapshot()
+  await migrate('up', EVENT_COORDINATION_LATEST)
+  const installed = await snapshot()
+  assert.deepEqual(installed.data.wedding_event_coordination_scopes, [])
+  for (const [table, rows] of Object.entries(before.data)) {
+    const actual = table === 'pgmigrations'
+      ? installed.data.pgmigrations.filter(row => row.name !== EVENT_COORDINATION_MIGRATION) : installed.data[table]
+    assert.deepEqual(actual, rows, 'Coordination scope upgrade changed prior data in ' + table)
+  }
+  assert.deepEqual(await scope(true), legacy)
+  await migrate('up', EVENT_COORDINATION_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', EVENT_COORDINATION_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', EVENT_COORDINATION_LATEST)
+
+  await write(`update wedding_events set name='Synthetic event editorial name' where id=$1`, [legacy.id])
+  assert.deepEqual(await scope(true), legacy, 'Existing acknowledgements survive editorial changes')
+  const location = 'Synthetic event coordination location'
+  assert.notEqual(location, legacy.location)
+  await write('update weddings set venue=$2 where id=$1', [fixture.wedding, location])
+  const moved = await scope(true)
+  assert.notEqual(moved.key, legacy.key)
+  await write('update weddings set venue=$2 where id=$1', [fixture.wedding, legacy.location])
+  const returned = await scope(true)
+  assert.equal(returned.location, legacy.location)
+  assert.notEqual(returned.key, legacy.key)
+  assert.notEqual(returned.key, moved.key)
+  const populated = await snapshot()
+  assert.deepEqual(populated.data.dayx_vendor_status, before.data.dayx_vendor_status)
+  await migrate('down', EVENT_COORDINATION_MIGRATION, 'event_coordination_scope_preserving_down', true)
+  assert.deepEqual(await snapshot(), populated)
+}
+
 async function runServicePlanPriceCycle(checkPublishedGuard) {
   const before = await snapshot()
   await migrate('up', SERVICE_PLAN_LATEST)
@@ -569,6 +618,7 @@ const expectedOwn = [
   GUEST_ARRIVALS_MIGRATION,
   PRE_PARTY_MIGRATION,
   HALL_PLANS_MIGRATION,
+  EVENT_COORDINATION_MIGRATION,
 ]
 function validateUrl(raw) {
   assert(raw, 'Both explicit database URLs are required')
@@ -1129,6 +1179,7 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765730000000_guest_arrivals.cjs","kind":"migration","sha256":"693ee4ff3e39669c79c10729ad2f51509920a77698fc8287787905cfb3545ff7"},
   {"name":"1765740000000_wedding_pre_party_plans.cjs","kind":"migration","sha256":"cdbe85878863514aaf095ee52069b1e302ba75cf8341c7b3f3ae8cc4f16e7cb5"},
   {"name":"1765750000000_vendor_hall_plans.cjs","kind":"migration","sha256":"8507225c7f8be092c45734088f5e047513c63fb887cee3d02513abc383c03e19"},
+  {"name":"1765770000000_event_coordination_scope.cjs","kind":"migration","sha256":"a5977520b4fe800a51c308e422a53302901702079df8069086d5bc88a44ff281"},
   {
     "name": "data/categories.json",
     "kind": "data",
@@ -1141,8 +1192,8 @@ const APPROVED_MIGRATION_INPUTS = [
   }
 ]
 function assertMigrationInventory(entries, approved) {
-  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 149 regular CJS files and data/ with exactly two pinned regular JSON inputs')
-  assert.equal(entries.filter(row => row.kind === 'migration').length, 149)
+  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 150 regular CJS files and data/ with exactly two pinned regular JSON inputs')
+  assert.equal(entries.filter(row => row.kind === 'migration').length, 150)
   assert.equal(entries.filter(row => row.kind === 'data').length, 2)
   const files = entries.filter(row => row.kind === 'migration')
   assert.equal(files.at(-1).name, `${HALL_PLANS_MIGRATION}.cjs`)
@@ -4118,6 +4169,7 @@ try {
   await runGuestArrivalsCycle(f)
   await runPrePartyCycle(f)
   await runHallPlansCycle(f.vendor)
+  await runEventCoordinationScopeCycle(f)
   // Current application erasure requires the complete schema.
   await eraseCurrentVendorFixture()
   assert.equal((await db.query(`${totalSql} and deal_id=$1`, [f.deal])).rows[0].paid, '24000000', 'Original 20m + 7m - 3m remains intact after the additional erasure fixture')
@@ -4130,7 +4182,7 @@ try {
   console.log(`Resource-plan checks passed: ${planNegativeCount} actual SQL refusals including deferred orphan COMMIT; immutable bytes, safe projection, scoped heads/schema2 terms, no inferred/reserved capacity and rollback-contained whole-wedding cascade`)
   console.log(`Resource-commitment checks passed: ${commitmentNegativeCount} actual SQL refusals; distinct synthetic historical proof, immutable origin/replacement/member/allocation facts, inherited baseline/shared whole-window counters, one-way matching release, foreign conflict and rollback-contained complete wedding cascade; no real human or public booking acceptance claim`)
   console.log(`Guarded-down checks passed: ${atomicDownCount} actual CLI failures with exact guard messages and complete row/journal/schema preservation`)
-  console.log(`Verified ${expectedOwn.length} own migrations through ${HALL_PLANS_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
+  console.log(`Verified ${expectedOwn.length} own migrations through ${EVENT_COORDINATION_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
   console.log(`Evidence source SHA-256: ${createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex')}; migration manifest SHA-256: ${createHash('sha256').update(JSON.stringify(manifest)).digest('hex')}`)
   console.log('Snapshot covers public rows/journal and relation/column/type/constraint/index/trigger/function/sequence-definition metadata, extension ownership/members/operator classes/families/operators, ACLs and comments; runtime sequence counters are nontransactional and excluded')
   console.log('ECOSYSTEM_MIGRATION_DRILL_PASSED')

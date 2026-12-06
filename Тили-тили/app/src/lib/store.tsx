@@ -8,7 +8,6 @@ import { setI18nLang, type Lang } from './i18n'
 import { accessTokenForWs, beginLocalSessionAction, isAuthorized, onSessionChanged, onSessionExpired } from './api/client'
 import { offlineScope } from './offlineAccess'
 import { useProgramOnline } from './offlineProgramHooks'
-import { forgetReferenceDrafts } from './weddingMoodboard'
 import { reconcileOfflineDay } from './offlineDay'
 import { forgetLocally } from './api/auth'
 import { confirmWeddingReschedule, listMyWeddings, pickMyWedding, setWeddingDateOnServer, type MyWedding, type WeddingDateConfirmation } from './api/wedding'
@@ -54,6 +53,10 @@ interface Store {
    * `forgetLocally()`: сначала устройство, потом память.
    */
   forgetSession: () => void
+  /** Changes when rendered private screens must discard the old account's state. */
+  sessionRevision: number
+  /** Changes on a wedding selection made in another tab. */
+  weddingSelectionRevision: number
   /**
    * Идентификатор активной свадьбы на сервере. Null — свадьбы ещё нет
    * или человек не вошёл.
@@ -141,6 +144,28 @@ type SlotsSnapshot = { weddingId: string; list: ServerSlot[]; state: 'ready' | '
 const NO_SLOTS: ServerSlot[] = []
 
 const Ctx = createContext<Store | null>(null)
+const WEDDING_SELECTION_KEY = 'tt_wedding_id'
+// Older installed clients expect a bare ISO string under tt_wedding_date.
+const WEDDING_DATE_KEY = 'tt_wedding_date_v2'
+type WeddingDateCache = { weddingId: string | null; date: string } | null
+
+function readWeddingDateCache(): WeddingDateCache {
+  try {
+    const value: unknown = JSON.parse(safeGet(WEDDING_DATE_KEY) ?? 'null')
+    if (value && typeof value === 'object' && 'weddingId' in value && 'date' in value
+      && (typeof value.weddingId === 'string' || value.weddingId === null) && typeof value.date === 'string') {
+      return { weddingId: value.weddingId, date: value.date }
+    }
+  } catch { /* Invalid or unavailable storage. */ }
+  return null
+}
+
+function storedWeddingSelection(): string | null {
+  try {
+    const id: unknown = JSON.parse(safeGet(WEDDING_SELECTION_KEY) ?? 'null')
+    return typeof id === 'string' && id ? id : null
+  } catch { return null }
+}
 
 /** Local read origin only; the server still decides membership and permissions. */
 function beginStoreRead(active: () => boolean) {
@@ -172,7 +197,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
      выполняются в фазе рендера, и SecurityError от заблокированных данных сайта
      положил бы всё приложение на экран ошибки без выхода. */
   const [onboarded, setOnboarded] = useState(() => safeGet('tt_onboarded') === '1')
-  const [weddingId, setWeddingIdState, clearWeddingId] = usePersist<string | null>('tt_wedding_id', null)
+  const [weddingId, setWeddingIdState, , replaceWeddingId] = usePersist<string | null>(WEDDING_SELECTION_KEY, null)
+  const [weddingSelectionRevision, setWeddingSelectionRevision] = useState(0)
   const selectedWedding = useRef(weddingId)
   useLayoutEffect(() => { selectedWedding.current = weddingId }, [weddingId])
   const mounted = useRef(false)
@@ -244,8 +270,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (selectedWedding.current === remembered.current) reconcileOfflineDay(list, offlineScope(accessTokenForWs()))
         setWeddingIdState(prev => {
           if (!alive || !current() || prev !== remembered.current) return prev
-          if (prev && list.some(w => w.id === prev)) return prev
-          const picked = pickMyWedding(list)
+          const rememberedId = prev ?? storedWeddingSelection()
+          const picked = rememberedId && list.some(wedding => wedding.id === rememberedId) ? rememberedId : pickMyWedding(list)
           selectedWedding.current = picked
           return picked
         })
@@ -271,10 +297,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     })
     setWeddingsState('ready')
   }, [setWeddingIdState])
-  /* Дата хранится строкой `YYYY-MM-DD` — тем же видом, что принимает сервер.
-   * Объект Date в localStorage превращается в строку с часовым поясом, и
-   * свадьба «14 июня» у человека восточнее Москвы читалась бы как 13-е. */
-  const [weddingDate, setWeddingDateState, clearWeddingDate] = usePersist<string | null>('tt_wedding_date', null)
+  // A matching scoped cache may be used before the server responds.
+  const [cachedDate, replaceWeddingDate] = useState(readWeddingDateCache)
+  const weddingDate = cachedDate?.weddingId === weddingId ? cachedDate.date : null
+  const setWeddingDateState = useCallback((wedding: string | null, date: string | null) => {
+    const cache = date === null ? null : { weddingId: wedding, date }
+    safeSet(WEDDING_DATE_KEY, JSON.stringify(cache))
+    replaceWeddingDate(cache)
+  }, [replaceWeddingDate])
+  useLayoutEffect(() => {
+    const syncSelection = (event: StorageEvent) => {
+      if (event.key !== WEDDING_SELECTION_KEY || event.storageArea !== localStorage || !isAuthorized()) return
+      // Reread shared storage because this event may have been queued before a second selection.
+      const id = storedWeddingSelection()
+      if (id === selectedWedding.current && event.oldValue === event.newValue) return
+      selectedWedding.current = id
+      replaceWeddingId(id)
+      const cache = readWeddingDateCache()
+      replaceWeddingDate(cache?.weddingId === id ? cache : null)
+      setWeddingSelectionRevision(value => value + 1)
+    }
+    window.addEventListener('storage', syncSelection)
+    return () => window.removeEventListener('storage', syncSelection)
+  }, [replaceWeddingId])
   /*
    * Дата свадьбы — общая, а не настройка устройства.
    *
@@ -298,20 +343,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (hadWedding.current) {
         hadWedding.current = false
         void Promise.resolve().then(() => {
-          if (mounted.current && sessionEpoch.current === sessionRevision && selectedWedding.current === null) setWeddingDateState(null)
+          if (mounted.current && sessionEpoch.current === sessionRevision && selectedWedding.current === null && storedWeddingSelection() === null) setWeddingDateState(null, null)
         })
       }
       return
     }
     hadWedding.current = true
     if (!isAuthorized() || !online) return
-    const read = beginStoreRead(() => mounted.current && sessionEpoch.current === sessionRevision && selectedWedding.current === weddingId)
+    const read = beginStoreRead(() => mounted.current && sessionEpoch.current === sessionRevision && selectedWedding.current === weddingId
+      && storedWeddingSelection() === weddingId)
     void getWedding(weddingId, { assertCurrent: read.assertCurrent })
-      .then(w => { if (read.isCurrent() && w?.date !== undefined) setWeddingDateState(prev => read.isCurrent() ? w.date ?? null : prev) })
+      .then(w => {
+        if (read.isCurrent() && w?.date !== undefined) setWeddingDateState(weddingId, w.date ?? null)
+      })
       .catch(() => { /* сервер недоступен — покажем последнюю известную дату */ })
     return read.close
-  }, [online, sessionRevision, weddingId, setWeddingDateState])
-  const [quiz, setQuiz, clearQuiz] = usePersist<QuizAnswers>('tt_quiz', EMPTY_QUIZ)
+  }, [online, sessionRevision, weddingSelectionRevision, weddingId, setWeddingDateState])
+  const [quiz, setQuiz, , replaceQuiz] = usePersist<QuizAnswers>('tt_quiz', EMPTY_QUIZ)
   /*
    * Мозаика команды приходит с сервера.
    *
@@ -497,12 +545,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setSessionRevision(sessionEpoch.current)
     hadWedding.current = false
     selectedWedding.current = null
-    clearWeddingId()
-    clearWeddingDate()
-    clearQuiz()
-    for (const key of ['tt_fav', 'tt_onboarded', 'tt_dayx_offline']) {
-      try { localStorage.removeItem(key) } catch { /* private mode */ }
-    }
+    replaceWeddingId(null)
+    replaceWeddingDate(null)
+    replaceQuiz(EMPTY_QUIZ)
     setSlotsSnap(null)
     currentFavorites.current = []
     latestFavorite.current.clear()
@@ -512,19 +557,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     /* Промис сверки — про прежний аккаунт: следующему входу он не годится. */
     myWeddings.current?.read?.close()
     myWeddings.current = null
-  }, [clearWeddingId, clearWeddingDate, clearQuiz])
+  }, [replaceWeddingId, replaceWeddingDate, replaceQuiz])
   useLayoutEffect(() => {
     let wasAuthorized = isAuthorized()
-    let monitor = beginLocalSessionAction()
-    const change = () => {
-      forgetReferenceDrafts()
+    return onSessionChanged(origin => {
       const authorized = isAuthorized()
       if (wasAuthorized) {
-        /* Tokens already belong to the new principal; forgetLocally would erase them. */
-        /* Logout navigation and reset must commit together. Account switches
-           clear private memory urgently; guards retire synchronously in both. */
-        if (authorized) forgetSession()
-        else startTransition(() => forgetSession())
+        // Keep same-tab logout navigation in the same transition as the reset.
+        if (authorized || origin === 'external') forgetSession()
+        else startTransition(forgetSession)
       } else {
         /* First sign-in keeps the guest quiz draft, but starts a fresh membership read. */
         sessionEpoch.current += 1
@@ -534,16 +575,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       remembered.current = selectedWedding.current
       wasAuthorized = authorized
-      monitor.close()
-      monitor = beginLocalSessionAction()
-    }
-    const stop = onSessionChanged(change)
-    const storage = (event: StorageEvent) => {
-      if (event.storageArea !== localStorage || (event.key !== null && event.key !== 'tt_auth')) return
-      try { monitor.assertCurrent() } catch { change() }
-    }
-    window.addEventListener('storage', storage)
-    return () => { stop(); monitor.close(); window.removeEventListener('storage', storage) }
+    })
   }, [forgetSession])
   /*
    * Смерть сессии (сервер отверг refresh: выход с другого устройства, 30 дней
@@ -568,28 +600,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     forgetLocally()
     startTransition(() => forgetSession())
   }), [forgetSession])
-  /*
-   * Выход в соседней вкладке того же браузера (ERR-0277/R-277, третья дверь).
-   *
-   * `storage` — событие только ЧУЖИХ документов того же источника: своя
-   * вкладка его никогда не получает (стандарт), поэтому кнопка «Выйти» и
-   * отказ refresh в этой же вкладке идут своими путями выше и повторно сюда
-   * не заходят. `forgetLocally()` здесь не нужен — устройство уже пусто (его
-   * очистила чужая вкладка, хранилище общее на источник); не хватает только
-   * сброса памяти: без него мозаика, свадьба и телефоны подрядчиков
-   * оставались на экране этой вкладки до `F5`. `key === null` — чужая вкладка
-   * вызвала `localStorage.clear()` целиком (кнопка «Выйти»); `key === 'tt_auth'`
-   * — точечное снятие токена (смерть сессии в той вкладке). Проверка
-   * `!isAuthorized()` — на случай постороннего события с тем же именем ключа:
-   * своя вкладка убирает память, только если сама уже не авторизована.
-   */
-  useEffect(() => {
-    const onStorage = (e: StorageEvent) => {
-      if ((e.key === null || e.key === 'tt_auth') && !isAuthorized()) forgetSession()
-    }
-    window.addEventListener('storage', onStorage)
-    return () => window.removeEventListener('storage', onStorage)
-  }, [forgetSession])
 
   const value = useMemo<Store>(() => ({
     onboarded,
@@ -598,6 +608,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     weddingsState,
     adoptWeddings,
     forgetSession,
+    sessionRevision,
+    weddingSelectionRevision,
     saveQuizDraft: (answers: QuizAnswers) => {
       setQuiz(answers)
     },
@@ -606,7 +618,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // Раньше они терялись между последним «Далее» и главным экраном.
       if (answers) {
         setQuiz(answers)
-        if (answers.date) setWeddingDateState(answers.date)
+        if (answers.date) setWeddingDateState(selectedWedding.current, answers.date)
       }
       safeSet('tt_onboarded', '1')
       setOnboarded(true)
@@ -622,7 +634,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         await confirmWeddingReschedule(weddingId, iso, confirmation)
         confirmation.assertCurrent()
       } else if (iso && weddingId && isAuthorized()) await setWeddingDateOnServer(weddingId, iso)
-      setWeddingDateState(iso)
+      if (selectedWedding.current === weddingId && storedWeddingSelection() === weddingId) {
+        setWeddingDateState(weddingId, iso)
+      }
     },
     quiz,
     slots,
@@ -771,7 +785,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
      * и два гостя спокойно занимали одну вещь, каждый в своей копии списка.
      * Экраны подарков ходят на сервер напрямую (`lib/api/gifts.ts`).
      */
-  }), [sessionRevision, onboarded, weddingId, setWeddingIdState, weddingsState, adoptWeddings, forgetSession, weddingDate, setWeddingDateState, quiz, setQuiz, slots, slotsPhase, refreshSlots, needWedding, beginSlotWrite, favorites, lang, city, cityRegion, theme])
+  }), [sessionRevision, weddingSelectionRevision, onboarded, weddingId, setWeddingIdState, weddingsState, adoptWeddings, forgetSession, weddingDate, setWeddingDateState, quiz, setQuiz, slots, slotsPhase, refreshSlots, needWedding, beginSlotWrite, favorites, lang, city, cityRegion, theme])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

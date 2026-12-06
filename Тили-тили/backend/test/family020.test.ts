@@ -322,32 +322,52 @@ describe.skipIf(!live)('020: family invitations and separate people', () => {
     })]))
   })
 
-  it('rechecks the role for private guest exports after reading the wedding list', async () => {
+  it('pins the role and one snapshot for private guest exports while a demotion waits', async () => {
     const f = await family(undefined, 'Гость при смене роли', false)
     const member = await newUser()
     const db = app.db!
     await db.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'couple')", [f.weddingId, member.id])
-    const original = db.query.bind(db)
-    let changed = false
-    const query = vi.spyOn(db, 'query').mockImplementation(async (sql, values) => {
-      const result = await original(sql, values)
-      if (!changed && values?.[0] === member.id && sql.includes('w.guests_planned, w.budget_total')) {
-        changed = true
-        await original("update wedding_members set role='helper' where wedding_id=$1 and user_id=$2", [f.weddingId, member.id])
-        await original("update guests set child_needs='Новая личная заметка после отзыва' where id=$1", [f.primaryId])
-      }
-      return result
-    })
+    await db.query("update guests set child_needs='Личная заметка до снимка' where id=$1", [f.primaryId])
+    const reached = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>()
+    const originalTx = db.tx.bind(db)
+    let paused = false
+    const transaction = vi.spyOn(db, 'tx').mockImplementation(action => originalTx(client => action({
+      query: async (sql, values) => {
+        const result = await client.query(sql, values)
+        if (!paused && values?.[0] === member.id && sql.includes('w.guests_planned, w.budget_total')) {
+          paused = true
+          reached.resolve()
+          await resume.promise
+        }
+        return result
+      },
+    })))
+    const exporting = app.inject({ method: 'GET', url: '/users/me/export', headers: auth(member.token) })
+    let demotion: Promise<unknown> | undefined
     try {
-      const exported = await app.inject({ method: 'GET', url: '/users/me/export', headers: auth(member.token) })
+      await Promise.race([reached.promise, exporting.then(() => { throw new Error('Export did not reach its snapshot read') })])
+      demotion = app.inject({ method: 'PATCH', url: `/weddings/${f.weddingId}/members/${member.id}`,
+        headers: auth(f.token), payload: { role: 'helper' } }).then(response => {
+        expect(response.statusCode, response.body).toBe(200)
+      })
+      await db.query("update guests set child_needs='Новая личная заметка после снимка' where id=$1", [f.primaryId])
+      resume.resolve()
+      const exported = await exporting
       expect(exported.statusCode, exported.body).toBe(200)
-      expect(changed).toBe(true)
-      const guest = exported.json().guests.find((row: { name: string }) => row.name === 'Гость при смене роли')
-      expect(guest).toBeDefined()
-      expect(guest).not.toHaveProperty('child_needs')
-      expect(exported.body).not.toContain('Новая личная заметка после отзыва')
+      expect(paused).toBe(true)
+      expect(exported.json().guests.find((row: { name: string }) => row.name === 'Гость при смене роли'))
+        .toMatchObject({ child_needs: 'Личная заметка до снимка' })
+      expect(exported.body).not.toContain('Новая личная заметка после снимка')
+      await demotion
+      const later = await app.inject({ method: 'GET', url: '/users/me/export', headers: auth(member.token) })
+      expect(later.statusCode, later.body).toBe(200)
+      expect(later.json().guests.find((row: { name: string }) => row.name === 'Гость при смене роли'))
+        .not.toHaveProperty('child_needs')
+      expect(later.body).not.toContain('Новая личная заметка после снимка')
     } finally {
-      query.mockRestore()
+      resume.resolve()
+      await Promise.allSettled([exporting, ...(demotion ? [demotion] : [])])
+      transaction.mockRestore()
     }
   })
 

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify'
-import { AppError, notFound } from '../errors.js'
+import { AppError, notFound, validationFailed } from '../errors.js'
+import { isSupportedPushEndpoint } from '../notify/push-endpoint.js'
 import { uuidv7, isUuid } from '../ids.js'
 import { pruneTaskNotifications } from '../notify/task-notifications.js'
 import { PUSH_MAX_AGE_MS, pushConfiguration } from '../notify/push.js'
@@ -162,6 +163,10 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
       const body = request.body as { endpoint: string; keys: Record<string, string>; applicationServerKey?: string }
       if (body.applicationServerKey !== undefined && body.applicationServerKey !== channel.vapid.publicKey) {
         throw new AppError(409, 'push_configuration_changed', 'Настройки Web Push изменились — обновите состояние и повторите действие')
+      }
+      if (!isSupportedPushEndpoint(body.endpoint)) {
+        throw validationFailed({ endpoint: 'Этот сервис push-уведомлений не поддерживается' },
+          'Этот сервис push-уведомлений не поддерживается. Уведомления доступны в приложении.')
       }
       // Один и тот же браузер переподписывается тем же endpoint — это
       // не второй телефон, а тот же самый.

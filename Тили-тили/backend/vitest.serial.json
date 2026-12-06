@@ -92,5 +92,8 @@
   "test/additionalEventSnapshotValidation.test.ts",
   "test/audit22Privacy.test.ts",
   "test/mediaManagedApi.test.ts",
-  "test/guestTelegram.test.ts"
+  "test/guestTelegram.test.ts",
+  "test/auditRemediationAccess.test.ts",
+  "test/auditRemediationDomain.test.ts",
+  "test/auditRemediationPush.test.ts"
 ]

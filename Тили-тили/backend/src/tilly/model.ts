@@ -1,4 +1,5 @@
 import type { FastifyBaseLogger } from 'fastify'
+import { redactContacts } from './contact-redaction.js'
 
 /*
  * Языковая модель за Тилем (фича 010).
@@ -146,7 +147,10 @@ export class OpenAiCompatibleModel implements TillyModel {
   async complete(request: TillyRequest): Promise<TillyReply> {
     const body: Record<string, unknown> = {
       model: this.model,
-      messages: [{ role: 'system', content: request.system }, ...request.messages],
+      messages: [
+        { role: 'system', content: redactContacts(request.system) },
+        ...request.messages.map(({ role, content }) => ({ role, content: redactContacts(content) })),
+      ],
       max_tokens: request.maxTokens,
       temperature: request.temperature,
       stream: false,

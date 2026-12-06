@@ -47,17 +47,20 @@ import { clearGuestDayRefusal, clearGuestEventRefusal, guestDayGeneration, guest
  * со свадьбы.
  */
 
+function escapeCalendarText(value: string) {
+  return value.replace(/\\/g, '\\\\').replace(/\r\n|\r|\n/g, '\\n').replace(/([;,])/g, '\\$1')
+}
+
 /** Скачивание .ics: событие календаря у гостя. */
 function downloadICS(title: string, date: string, location: string) {
   const day = date.replace(/-/g, '')
   const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//TiliTili//RU', 'BEGIN:VEVENT',
     `UID:${day}-${Math.round(Date.now() / 1000)}@tili-tili.ru`,
     `DTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d{3}/g, '').slice(0, 15)}Z`,
-    /* Дата без времени: часа церемонии контракт гостю не отдаёт, а выдуманный
-       час в календаре хуже отсутствующего — по нему выедут из дома. */
-    `DTSTART;VALUE=DATE:${day}`, `DTEND;VALUE=DATE:${day}`,
-    `SUMMARY:${title}`, `LOCATION:${location}`,
-    'END:VEVENT', 'END:VCALENDAR'].join('\r\n')
+    /* По RFC 5545 событие с DTSTART типа DATE без DTEND занимает один день. */
+    `DTSTART;VALUE=DATE:${day}`,
+    `SUMMARY:${escapeCalendarText(title)}`, `LOCATION:${escapeCalendarText(location)}`,
+    'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n')
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }))
   a.download = 'svadba.ics'

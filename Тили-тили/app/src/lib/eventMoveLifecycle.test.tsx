@@ -195,7 +195,7 @@ function assertWire(call: Call, door: Door, actor = A, currentVersion = '"move-v
 }
 beforeEach(() => {
   active = null; localStorage.clear(); sessionStorage.clear(); setI18nLang('ru'); saveTokens(A)
-  localStorage.setItem('tt_wedding_id', JSON.stringify(W)); localStorage.setItem('tt_wedding_date', JSON.stringify('2030-06-14')); localStorage.setItem('tt_onboarded', '1')
+  localStorage.setItem('tt_wedding_id', JSON.stringify(W)); localStorage.setItem('tt_wedding_date_v2', JSON.stringify({ weddingId: W, date: '2030-06-14' })); localStorage.setItem('tt_onboarded', '1')
 })
 afterEach(async () => {
   cleanup()
@@ -383,7 +383,7 @@ describe('additional-event move rendered lifecycle through real client', () => {
     await prepare('accept'); fireEvent.click(button('accept'))
     await waitFor(() => expect(h.writes()).toHaveLength(1)); assertWire(h.writes()[0]!, 'accept')
     expect(h.calls.filter(c => c.method === 'POST' && c.path.endsWith('/apply'))).toHaveLength(0)
-    expect(JSON.parse(localStorage.getItem('tt_wedding_date')!)).toBe('2030-06-14')
+    expect(JSON.parse(localStorage.getItem('tt_wedding_date_v2')!)).toEqual({ weddingId: W, date: '2030-06-14' })
   })
   it('first-date proposal begins with an empty date field and never submits the main date', async () => {
     const h = mountPage('propose', true); await readyPage(h, 'propose')

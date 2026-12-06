@@ -1,5 +1,5 @@
-import type { FastifyInstance } from 'fastify'
-import { AppError, notFound } from '../errors.js'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
+import { AppError, conflict, notFound } from '../errors.js'
 import { UUID_ID, uuidv7 } from '../ids.js'
 import { REFRESH_TTL_SECONDS } from '../auth/tokens.js'
 import { knownTimeZone } from '../notify/quiet.js'
@@ -7,6 +7,7 @@ import { clientIp } from './auth.js'
 import type { Queryable } from '../plugins/db.js'
 import { lockAccountSession, lockProfileMutation } from '../auth/profile-access.js'
 import { assertSeatingToken } from '../wedding/access.js'
+import { LIVE_INVITER_SQL, revokeUnacceptedInvites } from '../wedding/invite-authority.js'
 import { financialAmendmentExport } from '../payments/amendments.js'
 import { eventMoveExport } from '../orders/event-moves.js'
 import { lockOrderPrincipal } from '../orders/context.js'
@@ -128,15 +129,21 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
           `Текст обновился. Перечитайте и подтвердите редакцию ${app.appConfig.policyVersion}.`,
         )
       }
-      await db().query(
-        'insert into consents (id, user_id, policy_version, ip, adult) values ($1, $2, $3, $4, $5)',
-        [uuidv7(), request.caller!.userId, policyVersion, clientIp(request), adult],
-      )
-      await db().query(
-        `insert into audit_log (actor_id, action, entity, entity_id, diff)
-         values ($1, 'consent.given', 'user', $1, $2)`,
-        [request.caller!.userId, JSON.stringify({ policyVersion, adult })],
-      )
+      const { userId } = request.caller!
+      await db().tx(async client => {
+        await lockAccountSession(client, request)
+        await assertSeatingToken(request)
+        await client.query(
+          'insert into consents (id, user_id, policy_version, ip, adult) values ($1, $2, $3, $4, $5)',
+          [uuidv7(), userId, policyVersion, clientIp(request), adult],
+        )
+        await client.query(
+          `insert into audit_log (actor_id, action, entity, entity_id, diff)
+           values ($1, 'consent.given', 'user', $1, $2)`,
+          [userId, JSON.stringify({ policyVersion, adult })],
+        )
+        await assertSeatingToken(request)
+      })
       return reply.code(201).send()
     },
   )
@@ -167,6 +174,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         userId,
       ])
       await client.query('update users set deleted_at = now() where id = $1 and deleted_at is null', [userId])
+      await revokeUnacceptedInvites(client, userId, null)
       await client.query('update sessions set revoked_at = now() where user_id = $1 and revoked_at is null', [userId])
       await client.query('delete from account_recovery_challenges where user_id = $1', [userId])
       await client.query(
@@ -347,6 +355,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         )
       }
       await client.query('update users set deleted_at = now() where id = $1 and deleted_at is null', [userId])
+      await revokeUnacceptedInvites(client, userId, null)
       await client.query('update sessions set revoked_at = now() where user_id = $1 and revoked_at is null', [userId])
       await client.query('delete from account_recovery_challenges where user_id = $1', [userId])
       await client.query(
@@ -464,14 +473,33 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
   )
 
   /* ── экспорт данных (152-ФЗ) ──────────────────────────────────────── */
-  app.get('/users/me/export', { preHandler: app.requireConsent }, async (request) => {
-    const userId = request.caller!.userId
-    const profile = await loadProfile(userId)
-    const { rows: consents } = await db().query(
+  async function exportAccount(request: FastifyRequest, client: Queryable) {
+    // Membership writers take the wedding roots first. Pin the same roots in
+    // ID order, then the requesting account, session, consent, and seats.
+    await client.query('set transaction isolation level repeatable read')
+    const actor = { ...request.caller!, policyVersion: app.appConfig.policyVersion }
+    const { rows: candidates } = await client.query<{ id: string }>(
+      `select w.id from weddings w where w.id in (
+         select wedding_id from wedding_members where user_id=$1
+         union
+         select d.wedding_id from deals d join vendors v on v.id=d.vendor_id where v.user_id=$1
+       ) order by w.id for share of w`, [actor.userId],
+    )
+    const candidateIds = candidates.map(row => row.id)
+    await lockOrderPrincipal(client, actor)
+    const { rows: seats } = await client.query<{ wedding_id: string }>(`select wedding_id from wedding_members
+      where wedding_id=any($2::uuid[]) and user_id=$1 order by wedding_id for share`, [actor.userId, candidateIds])
+    const seatIds = seats.map(seat => seat.wedding_id)
+    const { rows: [company] } = await client.query<{ id: string; blocked_at: Date | null }>(
+      'select id,blocked_at from vendors where user_id=$1 for share', [actor.userId],
+    )
+    const { userId } = actor
+    const profile = await loadProfile(userId, client)
+    const { rows: consents } = await client.query(
       'select policy_version, given_at, withdrawn_at from consents where user_id = $1 order by given_at',
       [userId],
     )
-    const { rows: sessions } = await db().query(
+    const { rows: sessions } = await client.query(
       'select device, created_at, revoked_at from sessions where user_id = $1 order by created_at',
       [userId],
     )
@@ -486,7 +514,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
      * лежат в базе со всем содержимым, и «всё, что принадлежит пользователю»
      * без них было бы неправдой.
      */
-    const { rows: weddingRows } = await db().query<{ id: string; role: string; budget_total: string | null }>(
+    const { rows: weddingRows } = await client.query<{ id: string; role: string; budget_total: string | null }>(
       `select w.id, w.title, w.date::text as date, w.tz, w.style, w.venue, w.format, w.planner,
               w.guests_planned, w.budget_total::text as budget_total, w.currency,
               w.archived_at, w.cancelled_at,
@@ -494,9 +522,9 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
          from wedding_members m
          join weddings w on w.id = m.wedding_id
          left join cities c on c.id = w.city_id
-        where m.user_id = $1 and m.role in ('couple', 'helper', 'coordinator')
+        where m.user_id = $1 and m.wedding_id=any($2::uuid[]) and m.role in ('couple', 'helper', 'coordinator')
         order by m.joined_at`,
-      [userId],
+      [userId, seatIds],
     )
     /* Деньги — только по свадьбам, где человек в роли «пара». Помощник и
      * координатор не видят сумм НИГДЕ (§6, матрица доступа закрывает им
@@ -513,14 +541,12 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     // означает пустые выборки, а не выгрузку всей базы.
     const byWeddings = async <T extends Record<string, unknown>>(ids: string[], sql: string): Promise<T[]> => {
       if (ids.length === 0) return []
-      const { rows } = await db().query<T>(sql, [ids])
+      const { rows } = await client.query<T>(sql, [ids])
       return rows
     }
     const allIds = [...coupleIds, ...otherIds]
 
-    /* Проверяем роль в том же чтении, которое выдаёт личные поля гостя.
-     * За время выгрузки роль из weddingRows уже могла измениться. */
-    const { rows: guestRows } = await db().query(
+    const { rows: guestRows } = await client.query(
       `select g.wedding_id, g.party_id, g.party_position, g.is_placeholder, g.name, g.rsvp,
               g.plus_one, g.group_name, g.diet, g.transfer, g.created_at, m.role,
               case when m.role='couple' then g.phone end as phone,
@@ -556,7 +582,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         where s.wedding_id = any($1) order by r.created_at`,
     )
     const offerRequestIds = offerRequests.map((r) => r.id as string)
-    const offers = offerRequestIds.length === 0 ? [] : (await db().query(
+    const offers = offerRequestIds.length === 0 ? [] : (await client.query(
       `select o.request_id, o.kind, o.title, o.price::text as price, o.currency, o.includes, o.message,
               o.valid_until::text as valid_until, o.comparison_terms, o.superseded_at, o.accepted_at, o.created_at,
               pricing.components as price_components
@@ -635,7 +661,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
               funded::text as funded, created_at
          from gifts where wedding_id = any($1) order by created_at`,
     )
-    const { rows: taskRows } = await db().query<Record<string, unknown> & { excluded_reason: string | null }>(
+    const { rows: taskRows } = await client.query<Record<string, unknown> & { excluded_reason: string | null }>(
       `select t.wedding_id, t.title, t.period, t.due::text as due, t.done_at, t.source, t.excluded_reason
          from tasks t join wedding_members m on m.wedding_id=t.wedding_id and m.user_id=$2
         where t.wedding_id=any($1::uuid[]) and (t.excluded_reason is null or m.role='couple') order by t.sort`,
@@ -644,66 +670,71 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     const tasks = taskRows.map(({ excluded_reason, ...task }) =>
       excluded_reason === null ? task : { ...task, excluded_reason })
     // Приглашения в команду, которые выдал он сам. Кто принял — чужой идентификатор, его нет.
-    const { rows: invites } = await db().query(
-      `select code, wedding_id, role, label, created_at, expires_at, accepted_at, revoked_at
-         from invites where created_by = $1 order by created_at`,
-      [userId],
+    const { rows: inviteRows } = await client.query<{ code: string | null }>(
+      `select i.wedding_id, i.role, i.label, i.created_at, i.expires_at, i.accepted_at, i.revoked_at,
+              case when i.wedding_id=any($2::uuid[]) and w.archived_at is null and i.accepted_at is null
+                     and i.revoked_at is null and i.expires_at>statement_timestamp() and ${LIVE_INVITER_SQL}
+                   then i.code end as code
+         from invites i join weddings w on w.id=i.wedding_id
+        where i.created_by = $1 order by i.created_at`,
+      [userId, coupleIds],
     )
+    const invites = inviteRows.map(({ code, ...metadata }) => code === null ? metadata : { ...metadata, code })
     // Записи журнала сделок, где действовал он: смены статуса и суммы его рукой.
-    const { rows: dealEvents } = await db().query(
+    const { rows: dealEvents } = await client.query(
       `select deal_id, from_state, to_state, kind, note, at
          from deal_events where actor_id = $1 order by at`,
       [userId],
     )
 
     // Личное, не зависящее от свадьбы.
-    const { rows: notifications } = await db().query(
+    const { rows: notifications } = await client.query(
       `select kind, title, body, link, read_at, created_at
          from notifications where user_id = $1 order by created_at`,
       [userId],
     )
     // Только СВОИ сообщения: чужие реплики — чужие персональные данные.
-    const { rows: messages } = await db().query(
+    const { rows: messages } = await client.query(
       `select chat_id, text, created_at from messages where sender_id = $1 order by created_at`,
       [userId],
     )
     /* Отметки «прочитано» — тоже его след: когда он открывал какой чат.
      * Таблица завелась после первой версии выгрузки и в ней не значилась —
      * «все свои данные» без неё были неправдой (фича 014, A12). */
-    const { rows: chatReads } = await db().query(
+    const { rows: chatReads } = await client.query(
       'select chat_id, read_at from chat_reads where user_id = $1 order by read_at',
       [userId],
     )
     // Заметки, которые написал он (фича 014): чужие заметки команды — чужие слова.
-    const { rows: notes } = await db().query(
+    const { rows: notes } = await client.query(
       'select wedding_id, text, created_at from notes where author_id = $1 order by created_at',
       [userId],
     )
-    const { rows: favorites } = await db().query(
+    const { rows: favorites } = await client.query(
       'select vendor_id, created_at from favorites where user_id = $1 order by created_at',
       [userId],
     )
-    const { rows: inspirationLikes } = await db().query(
+    const { rows: inspirationLikes } = await client.query(
       'select story_id, created_at from inspiration_likes where user_id = $1 order by created_at',
       [userId],
     )
     // Адрес подписки — его устройство; ключи шифрования канала — нет: это не сведения о человеке, а секрет доставки.
-    const { rows: pushSubscriptions } = await db().query(
+    const { rows: pushSubscriptions } = await client.query(
       'select endpoint from push_subscriptions where user_id = $1 order by created_at',
       [userId],
     )
-    const { rows: conciergeRequests } = await db().query(
+    const { rows: conciergeRequests } = await client.query(
       `select r.category_id, c.name as city, r.budget::text as budget, r.currency, r.comment, r.status, r.created_at
          from concierge_requests r left join cities c on c.id = r.city_id
         where r.user_id = $1 order by r.created_at`,
       [userId],
     )
-    const { rows: referral } = await db().query(
+    const { rows: referral } = await client.query(
       'select code, created_at from referrals where owner_id = $1',
       [userId],
     )
     // Чужой код, который применил он сам. Кто пришёл по ЕГО коду — чужие люди, их здесь нет.
-    const { rows: referralUses } = await db().query(
+    const { rows: referralUses } = await client.query(
       `select code, applied_at, earned::text as earned, currency
          from referral_uses where invited_id = $1 order by applied_at`,
       [userId],
@@ -713,7 +744,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
      * заполнил. Документы верификации — без ссылки на файл: скан паспорта
      * лежит в хранилище по служебному адресу, и выдавать адрес наружу
      * значило бы раздать ключ от него. */
-    const { rows: vendor } = await db().query<{ id: string }>(
+    const { rows: vendor } = await client.query<{ id: string }>(
       `select v.id, v.name, v.about, v.category_id, v.artist_genre, v.artist_set_duration, v.artist_rider,
               c.name as city, c.region, v.phone, v.photo_url,
               v.price_from::text as price_from, v.currency, v.years,
@@ -725,7 +756,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     const vendorId = vendor[0]?.id ?? null
     const byVendor = async <T extends Record<string, unknown>>(sql: string): Promise<T[]> => {
       if (!vendorId) return []
-      const { rows } = await db().query<T>(sql, [vendorId])
+      const { rows } = await client.query<T>(sql, [vendorId])
       return rows
     }
     const vendorVerifications = await byVendor(
@@ -744,7 +775,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
          from offer_requests r where r.vendor_id = $1 order by r.created_at`,
     )
     const vendorRequestIds = vendorOfferRequests.map((r) => r.id as string)
-    const vendorOffers = vendorRequestIds.length === 0 ? [] : (await db().query(
+    const vendorOffers = vendorRequestIds.length === 0 ? [] : (await client.query(
       `select o.request_id, o.kind, o.title, o.price::text as price, o.currency, o.includes, o.message,
               o.valid_until::text as valid_until, o.comparison_terms, o.superseded_at, o.accepted_at, o.created_at,
               pricing.components as price_components
@@ -756,78 +787,70 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     const vendorBusyDates = await byVendor(
       `select date::text as date from vendor_busy_dates where vendor_id = $1 and source <> 'deal' order by date`,
     )
-    const managedMedia = await app.managedMedia!.export(request)
-    const actor = { ...request.caller!, policyVersion: app.appConfig.policyVersion }
-    const assertCurrent = () => assertSeatingToken(request)
-    const amendments = await financialAmendmentExport(db(), actor, assertCurrent)
-    const eventMoves = await eventMoveExport(db(), actor, assertCurrent)
-    const { guestThanks, receivedGifts, familyContributions, purchases, weddingItems, prePartyPlans, supportCases, complaints, complaintAppeals, reviews, contractActions } = await db().tx(async client => {
-      const { rows: weddings } = await client.query<{ id: string }>(`select w.id from weddings w
-        join wedding_members m on m.wedding_id=w.id where m.user_id=$1 and m.role='couple'
-        order by w.id for share of w`, [userId])
-      await lockOrderPrincipal(client, actor)
-      const { rows } = await client.query(`select b.id,b.wedding_id as "weddingId",b.body as text,
-        b.recipient_count as "recipientCount",b.sent_at as "sentAt"
-        from guest_thanks_batches b join wedding_members m on m.wedding_id=b.wedding_id
-        where b.wedding_id=any($2::uuid[]) and b.actor_id=$1 and m.user_id=$1 and m.role='couple'
-        order by b.sent_at,b.id for share of m`, [userId, weddings.map(wedding => wedding.id)])
-      const { rows: familyContributions } = await client.query(`select f.wedding_id,f.id,f.version,f.label,f.side,
-        f.promised_amount::text,f.received_amount::text,'RUB' as currency,f.archived,f.recorded_at
-        from budget_family_contribution_versions f join wedding_members m on m.wedding_id=f.wedding_id
-        where f.wedding_id=any($2::uuid[]) and m.user_id=$1 and m.role='couple'
-        order by f.wedding_id,f.id,f.version for share of m`, [userId, weddings.map(wedding => wedding.id)])
-      const { rows: receivedGifts } = await client.query(`select g.wedding_id,g.id,g.version,g.giver_name,g.gift_name,
-        g.cash_amount::text,'RUB' as currency,g.thanked,g.archived,g.recorded_at
-        from received_wedding_gift_versions g join wedding_members m on m.wedding_id=g.wedding_id
-        where g.wedding_id=any($2::uuid[]) and g.recorded_by=$1 and m.user_id=$1 and m.role='couple'
-        order by g.wedding_id,g.id,g.version for share of m`, [userId, weddings.map(wedding => wedding.id)])
-      const { rows: purchases } = await client.query(`select p.wedding_id,p.id,p.version,p.title,p.quantity::text,p.unit,p.category_id,
-        p.estimated_amount::text,p.agreed_amount::text,p.seller,p.seller_url,p.due_on::text,p.event_id,p.linked_deal_id,
-        p.status,p.status_changed,p.recorded_at,p.rental_pickup_on::text,p.rental_return_on::text,
-        p.deposit_expected::text,p.deposit_paid::text,p.deposit_refunded::text,p.deposit_disputed::text,p.rental_changed
-        from wedding_purchase_versions p
-        join wedding_members m on m.wedding_id=p.wedding_id
-        where p.wedding_id=any($2::uuid[]) and m.user_id=$1 and m.role='couple'
-        order by p.wedding_id,p.id,p.version for share of m`, [userId, weddings.map(wedding => wedding.id)])
-      const { rows: weddingItems } = await client.query(`select i.wedding_id,i.id,i.version,i.title,i.kit,i.purchase_id,
-        i.archived,i.recorded_at,case when i.holder_user_id=$1 then true else false end as held_by_requester,
-        case when i.deliverer_user_id=$1 then true else false end as delivered_by_requester
-        from wedding_item_versions i join wedding_members m on m.wedding_id=i.wedding_id
-        where i.wedding_id=any($2::uuid[]) and m.user_id=$1 and m.role='couple'
-        order by i.wedding_id,i.id,i.version for share of m`, [userId, weddings.map(wedding => wedding.id)])
-      const { rows: prePartyPlans } = await client.query(`
-        select p.wedding_id as "weddingId", jsonb_build_object('kind',p.kind,'date',p.party_on::text,
-          'venue',p.venue,'budgetAmount',p.budget_amount,'participants',p.participants) as plan
-        from wedding_pre_party_plans p join wedding_members m using(wedding_id,user_id)
-        where p.user_id=$1 and p.wedding_id=any($2::uuid[]) and m.role='couple'
-        order by p.wedding_id for share of m`, [userId, weddings.map(wedding => wedding.id)])
-      const supportCases = await readOwnedSupportExport(client, userId)
-      const complaints = await exportOwnComplaints(client, userId)
-      const complaintAppeals = await exportComplaintAppeals(client, userId)
-      // The author survives wedding archive cleanup. Legacy rows without a recorded author cannot be attributed.
-      const { rows: reviews } = await client.query(`select vendor_id,stars,text,created_at from reviews
-        where author_user_id=$1 and source='couple' order by created_at,id`, [userId])
-      const { rows: contractActions } = await client.query(`select doc.id as "documentId",d.id as "dealId",doc.version,
-        receipt.action,receipt.side,receipt.recorded_at as "recordedAt"
-        from contract_agreements a join documents doc on doc.id=a.document_id
-        join deals d on d.id=doc.deal_id
-        cross join lateral (values
-          (a.proposed_by,'proposed',a.proposed_side,a.proposed_at),
-          (a.couple_by,'agreed','couple',a.couple_at),
-          (a.vendor_by,'agreed','vendor',a.vendor_at)
-        ) receipt(actor_id,action,side,recorded_at)
-        where (a.proposed_by=$1 or a.couple_by=$1 or a.vendor_by=$1)
-          and receipt.actor_id=$1
-          and ((receipt.side='couple' and exists(select 1 from wedding_members m
-            where m.wedding_id=d.wedding_id and m.user_id=$1 and m.role='couple'))
-            or (receipt.side='vendor' and exists(select 1 from vendors v
-              where v.id=d.vendor_id and v.user_id=$1)))
-        order by receipt.recorded_at,doc.id,receipt.action`, [userId])
-      await assertCurrent()
-      return { guestThanks: rows, receivedGifts, familyContributions, purchases, weddingItems, prePartyPlans, supportCases, complaints, complaintAppeals, reviews, contractActions }
-    })
+    const managedMedia = await app.managedMedia!.export(client, company?.id ?? null)
+    const amendments = await financialAmendmentExport(client, userId, coupleIds)
+    const eventMoves = await eventMoveExport(client, candidateIds, coupleIds, company?.blocked_at === null ? company.id : null)
+    const { rows: guestThanks } = await client.query(`select b.id,b.wedding_id as "weddingId",b.body as text,
+      b.recipient_count as "recipientCount",b.sent_at as "sentAt"
+      from guest_thanks_batches b join wedding_members m on m.wedding_id=b.wedding_id
+      where b.wedding_id=any($2::uuid[]) and b.actor_id=$1 and m.user_id=$1 and m.role='couple'
+      order by b.sent_at,b.id`, [userId, coupleIds])
+    const { rows: familyContributions } = await client.query(`select f.wedding_id,f.id,f.version,f.label,f.side,
+      f.promised_amount::text,f.received_amount::text,'RUB' as currency,f.archived,f.recorded_at
+      from budget_family_contribution_versions f join wedding_members m on m.wedding_id=f.wedding_id
+      where f.wedding_id=any($2::uuid[]) and m.user_id=$1 and m.role='couple'
+      order by f.wedding_id,f.id,f.version`, [userId, coupleIds])
+    const { rows: receivedGifts } = await client.query(`select g.wedding_id,g.id,g.version,g.giver_name,g.gift_name,
+      g.cash_amount::text,'RUB' as currency,g.thanked,g.archived,g.recorded_at
+      from received_wedding_gift_versions g join wedding_members m on m.wedding_id=g.wedding_id
+      where g.wedding_id=any($2::uuid[]) and g.recorded_by=$1 and m.user_id=$1 and m.role='couple'
+      order by g.wedding_id,g.id,g.version`, [userId, coupleIds])
+    const { rows: purchases } = await client.query(`select p.wedding_id,p.id,p.version,p.title,p.quantity::text,p.unit,p.category_id,
+      p.estimated_amount::text,p.agreed_amount::text,p.seller,p.seller_url,p.due_on::text,p.event_id,p.linked_deal_id,
+      p.status,p.status_changed,p.recorded_at,p.rental_pickup_on::text,p.rental_return_on::text,
+      p.deposit_expected::text,p.deposit_paid::text,p.deposit_refunded::text,p.deposit_disputed::text,p.rental_changed
+      from wedding_purchase_versions p
+      join wedding_members m on m.wedding_id=p.wedding_id
+      where p.wedding_id=any($2::uuid[]) and m.user_id=$1 and m.role='couple'
+      order by p.wedding_id,p.id,p.version`, [userId, coupleIds])
+    const { rows: weddingItems } = await client.query(`select i.wedding_id,i.id,i.version,i.title,i.kit,i.purchase_id,
+      i.archived,i.recorded_at,case when i.holder_user_id=$1 then true else false end as held_by_requester,
+      case when i.deliverer_user_id=$1 then true else false end as delivered_by_requester
+      from wedding_item_versions i join wedding_members m on m.wedding_id=i.wedding_id
+      where i.wedding_id=any($2::uuid[]) and m.user_id=$1 and m.role='couple'
+      order by i.wedding_id,i.id,i.version`, [userId, coupleIds])
+    const { rows: prePartyPlans } = await client.query(`
+      select p.wedding_id as "weddingId", jsonb_build_object('kind',p.kind,'date',p.party_on::text,
+        'venue',p.venue,'budgetAmount',p.budget_amount,'participants',p.participants) as plan
+      from wedding_pre_party_plans p join wedding_members m using(wedding_id,user_id)
+      where p.user_id=$1 and p.wedding_id=any($2::uuid[]) and m.role='couple'
+      order by p.wedding_id`, [userId, coupleIds])
+    const supportCases = await readOwnedSupportExport(client, userId)
+    const complaints = await exportOwnComplaints(client, userId)
+    const complaintAppeals = await exportComplaintAppeals(client, userId)
+    // The author survives wedding archive cleanup. Legacy rows without a recorded author cannot be attributed.
+    const { rows: reviews } = await client.query(`select vendor_id,stars,text,created_at from reviews
+      where author_user_id=$1 and source='couple' order by created_at,id`, [userId])
+    const { rows: contractActions } = await client.query(`select doc.id as "documentId",d.id as "dealId",doc.version,
+      receipt.action,receipt.side,receipt.recorded_at as "recordedAt"
+      from contract_agreements a join documents doc on doc.id=a.document_id
+      join deals d on d.id=doc.deal_id
+      cross join lateral (values
+        (a.proposed_by,'proposed',a.proposed_side,a.proposed_at),
+        (a.couple_by,'agreed','couple',a.couple_at),
+        (a.vendor_by,'agreed','vendor',a.vendor_at)
+      ) receipt(actor_id,action,side,recorded_at)
+      where (a.proposed_by=$1 or a.couple_by=$1 or a.vendor_by=$1)
+        and receipt.actor_id=$1
+        and ((receipt.side='couple' and exists(select 1 from wedding_members m
+          where m.wedding_id=d.wedding_id and m.user_id=$1 and m.role='couple'))
+          or (receipt.side='vendor' and exists(select 1 from vendors v
+            where v.id=d.vendor_id and v.user_id=$1)))
+      order by receipt.recorded_at,doc.id,receipt.action`, [userId])
+    const { rows: [snapshot] } = await client.query<{ at: Date }>('select transaction_timestamp() as at')
+    await assertSeatingToken(request)
     return {
-      exportedAt: new Date().toISOString(),
+      exportedAt: snapshot!.at.toISOString(),
       managedMedia,
       profile,
       consents,
@@ -880,5 +903,16 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       vendorBusyDates,
       reviews,
     }
+  }
+
+  app.get('/users/me/export', { preHandler: app.requireConsent }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    return db().tx(client => exportAccount(request, client)).catch((error: unknown) => {
+      // PostgreSQL refuses to lock a row changed after the snapshot began.
+      if (error && typeof error === 'object' && 'code' in error && error.code === '40001') {
+        throw conflict('export_scope_changed', 'Доступ изменился во время выгрузки — запросите её заново')
+      }
+      throw error
+    })
   })
 }

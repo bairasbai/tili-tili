@@ -12,6 +12,7 @@ import { rescheduleWedding } from '../wedding/reschedule.js'
 import { finishMainDayChange, observeMainDayChange, prepareMainDayChange } from '../deals/day-scope-write.js'
 import { assertSeatingToken, lockGuestReadAccess, requireRole, type Role } from '../wedding/access.js'
 import { readWeddingCompletion } from '../wedding/completion.js'
+import { revokeUnacceptedInvites } from '../wedding/invite-authority.js'
 import type { Queryable } from '../plugins/db.js'
 import { lockOrderPrincipal, type OrderActor } from '../orders/context.js'
 import { prepareLegacyCalendarScope } from '../resources/legacy-calendar-scope.js'
@@ -501,12 +502,13 @@ export async function weddingRoutes(app: FastifyInstance): Promise<void> {
         const dayChange = body.date !== undefined || body.tz !== undefined || cityTz !== null
           ? await prepareMainDayChange(client, weddingId) : null
         const effectiveDate = body.date !== undefined ? body.date as string : dayChange?.date
-        const effectiveTz = body.tz ?? cityTz ?? dayChange?.timeZone
+        const effectiveTz = (body.tz as string | undefined) ?? cityTz ?? dayChange?.timeZone
         if (dayChange && (effectiveDate !== dayChange.date || effectiveTz !== dayChange.timeZone)) {
           await observeMainDayChange(client, dayChange)
         }
         if (body.date !== undefined) {
-          await rescheduleWedding(client, weddingId, body.date as string, request.caller!.userId, emissions, dayChange ?? undefined)
+          await rescheduleWedding(client, weddingId, body.date as string, request.caller!.userId, emissions, dayChange ?? undefined,
+            undefined, effectiveTz)
         }
         if (app.appConfig.servicePlanAccessEnforced && body.budgetTotal !== undefined) {
           const current = await client.query<{ budget_total: string | null }>(
@@ -570,6 +572,7 @@ export async function weddingRoutes(app: FastifyInstance): Promise<void> {
       const left = await client.query(`delete from wedding_members
         where wedding_id=$1 and user_id=$2 and role::text=any($3::text[])`, [weddingId, actor.userId, departingRoles])
       if (!left.rowCount) throw conflict('calendar_scope_changed', 'Состав команды изменился — обновите участников и повторите действие')
+      await revokeUnacceptedInvites(client, actor.userId, weddingId)
       await scope.assertCurrent()
       await assertSeatingToken(request)
     })
@@ -606,12 +609,19 @@ export async function weddingRoutes(app: FastifyInstance): Promise<void> {
           { ...request.caller!, policyVersion: app.appConfig.policyVersion })
         await client.query('select id from weddings where id = $1 for update', [weddingId])
         await setTimelineActor(client, request.caller!.userId)
-        const result = await client.query(
-          `update wedding_members m set role = $3
+        const result = await client.query<{ previous_role: Role }>(
+          `with previous as (select role from wedding_members where wedding_id=$1 and user_id=$2)
+           update wedding_members m set role = $3 from previous
             where m.wedding_id = $1 and m.user_id = $2
-              and ($3 = 'couple' or m.role <> 'couple' or exists (${OTHER_LIVE_COUPLE_SQL}))`,
+              and ($3 = 'couple' or m.role <> 'couple' or exists (${OTHER_LIVE_COUPLE_SQL}))
+            returning previous.role as previous_role`,
           [weddingId, userId, role],
         )
+        // A promotion must also invalidate any legacy links left by an older demotion.
+        const previous = result.rows[0]
+        if (previous && (role !== 'couple' || previous.previous_role !== 'couple')) {
+          await revokeUnacceptedInvites(client, userId, weddingId)
+        }
         await calendar.assertCurrent(); await assertSeatingToken(request)
         return result
       })
@@ -644,6 +654,7 @@ export async function weddingRoutes(app: FastifyInstance): Promise<void> {
               and (m.role <> 'couple' or exists (${OTHER_LIVE_COUPLE_SQL}))`,
           [weddingId, userId],
         )
+        if (result.rowCount) await revokeUnacceptedInvites(client, userId, weddingId)
         await calendar.assertCurrent(); await assertSeatingToken(request)
         return result
       })

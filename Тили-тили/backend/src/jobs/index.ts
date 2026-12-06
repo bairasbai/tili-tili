@@ -5,12 +5,12 @@ import type { Queryable } from '../plugins/db.js'
 import { lockOtpPhone, RESTORE_WINDOW_DAYS } from '../auth/otp.js'
 import { sendDuePushes } from '../notify/push.js'
 import { sendTaskReminders } from '../notify/task-notifications.js'
-import { notify, notifyWedding } from '../notify/notify.js'
+import { notify, notifyJobWedding } from '../notify/notify.js'
 import { recomputeAllRatings } from '../reviews/rating.js'
 import { reportJobFailure } from '../plugins/sentry.js'
 import { uuidv7 } from '../ids.js'
 import { plural } from '../text/plural.js'
-import { personCount } from '../routes/guests.js'
+import { readWeddingMenu } from '../wedding/menu.js'
 import { prepareUserResourceErasure, prepareWeddingResourceErasure } from '../resources/erasure.js'
 import { releasePreparedDealResources } from '../resources/commitments.js'
 import { readCompletionReminderCandidates } from '../wedding/completion.js'
@@ -394,48 +394,41 @@ export async function expireStaleHolds(app: FastifyInstance): Promise<number> {
  * Отметка `opened_notified_at` обязательна: без неё ежечасная задача звала
  * бы в чат каждый час до самой свадьбы.
  */
-export async function announceOpenedDayChats(app: FastifyInstance): Promise<number> {
+export async function announceOpenedDayChats(app: FastifyInstance, retryFailed = false): Promise<number> {
   const db = app.db!
   const { rows } = await db.query<{ id: string; wedding_id: string }>(
-    `update chats set opened_notified_at = now()
+    `select id,wedding_id from chats
       where kind = 'day' and opens_at is not null and opens_at <= now() and opened_notified_at is null
-      returning id, wedding_id`,
+      order by wedding_id,id`,
   )
   const pass = startPass('dayx-open')
+  let sent = 0
   for (const chat of rows) {
-    await isolated(app, pass, { chatId: chat.id }, 'не удалось объявить открытие чата дня X', () =>
-      notifyWedding(db, chat.wedding_id, null, {
-        kind: 'system',
-        title: 'Чат дня X открыт',
-        body: 'Команда теперь на связи — можно писать; гости пишут в него по своей ссылке',
-        link: `/chats/${chat.id}`,
-        // День X критичен: тихие часы его не держат.
-        critical: true,
+    const committed = await isolated(app, pass, { chatId: chat.id }, 'не удалось объявить открытие чата дня X', () =>
+      db.tx(async client => {
+        if (!await lockJobWedding(client, chat.wedding_id)) return false
+        const claimed = await client.query(`update chats set opened_notified_at=now()
+          where id=$1 and wedding_id=$2 and kind='day' and opens_at<=now() and opened_notified_at is null`,
+          [chat.id, chat.wedding_id])
+        if (!claimed.rowCount) return false
+        await notifyJobWedding(client, chat.wedding_id, {
+          kind: 'system',
+          title: 'Чат дня X открыт',
+          body: 'Команда теперь на связи — можно писать; гости пишут в него по своей ссылке',
+          link: `/chats/${chat.id}`,
+          critical: true,
+        })
+        return true
       }),
     )
+    if (committed) sent += 1
   }
-  reportPass(app, pass)
-  return rows.length
+  reportPass(app, pass, retryFailed)
+  return sent
 }
 
-/**
- * Одна строка списка — одна попытка.
- *
- * Все задачи ниже устроены одинаково: сначала пометить строки как
- * обработанные (`returning`), потом пройти по ним и разослать. Без изоляции
- * первый же сбой — стёртый между выборкой и записью пользователь, упавшая
- * вставка уведомления — выбрасывал исключение из цикла, а помеченные строки
- * после него не получали ничего и уже никогда: повтор задачи их не видит.
- * Найдено аудитом 2026-09-07: `weeklyDigest` падал на внешнем ключе
- * `digest_sent`, когда `eraseDeletedUsers` стирал аккаунт параллельно.
- * Сбой уходит в лог со своим ключом, остальные строки идут дальше.
- *
- * Сбои при этом СЧИТАЮТСЯ по проходу (`Pass`), и итог уходит в Sentry:
- * помеченные строки повтор задачи уже не увидит (R-199), и систематический
- * сбой — `notify()` падает у всех — раньше не доходил никуда: задача была
- * «успешна», события сделок за проход помечены и потеряны, а обнаружилось бы
- * это через сутки по тому, что перестали приходить push (D4-12).
- */
+/** Each candidate owns a transaction. One failure leaves it pending and the
+ * rest of the pass proceeds. Scheduled jobs then retry the partial failure. */
 interface Pass {
   job: string
   total: number
@@ -444,30 +437,36 @@ interface Pass {
 
 const startPass = (job: string): Pass => ({ job, total: 0, failed: 0 })
 
-async function isolated(
+async function isolated<T>(
   app: FastifyInstance,
   pass: Pass,
   context: Record<string, string>,
   message: string,
-  fn: () => Promise<unknown>,
-): Promise<boolean> {
+  fn: () => Promise<T>,
+): Promise<T | undefined> {
   pass.total += 1
   try {
-    await fn()
-    return true
+    return await fn()
   } catch (err) {
     pass.failed += 1
     app.log.error({ err, ...context }, message)
-    return false
+    return undefined
   }
 }
 
 /** Итог прохода: были сбои — инцидент с числом, как у падения задачи целиком. */
-function reportPass(app: FastifyInstance, pass: Pass): void {
+function reportPass(app: FastifyInstance, pass: Pass, retryFailed = false): void {
   if (pass.failed === 0) return
   const summary = `${pass.job}: ${pass.failed} из ${pass.total} строк не обработаны — см. лог задачи`
   app.log.error({ opsEvent: 'job_failure', job: pass.job, failed: pass.failed, total: pass.total }, 'фоновая задача прошла со сбоями')
+  if (retryFailed) throw new Error(summary)
   reportJobFailure(pass.job, new Error(summary))
+}
+
+async function lockJobWedding(client: Queryable, weddingId: string, activeOnly = true): Promise<boolean> {
+  const wedding = await client.query(`select id from weddings where id=$1
+    and (not $2 or (archived_at is null and cancelled_at is null)) for share`, [weddingId, activeOnly])
+  return Boolean(wedding.rowCount)
 }
 
 /**
@@ -476,41 +475,36 @@ function reportPass(app: FastifyInstance, pass: Pass): void {
  * Без него пара узнаёт об истечении постфактум — дата уже свободна, и её
  * успел занять кто-то другой. Раздел 5 называет это отдельной задачей.
  */
-export async function remindExpiringHolds(app: FastifyInstance): Promise<number> {
+export async function remindExpiringHolds(app: FastifyInstance, retryFailed = false): Promise<number> {
   const db = app.db!
+  const due = `state='negotiating' and hold_reminded_at is null
+    and negotiating_until between now() and now()+interval '12 hours'`
   const { rows } = await db.query<{ id: string; wedding_id: string }>(
-    `update deals set hold_reminded_at = now()
-      where state = 'negotiating' and hold_reminded_at is null
-        and negotiating_until is not null
-        and negotiating_until between now() and now() + interval '12 hours'
-      returning id, wedding_id`,
+    `select id,wedding_id from deals where ${due} order by wedding_id,id`,
   )
   const pass = startPass('holds')
+  let sent = 0
   for (const deal of rows) {
-    await isolated(app, pass, { dealId: deal.id }, 'не удалось напомнить об истечении брони', () =>
-      notifyWedding(
-        db,
-        deal.wedding_id,
-        null,
-        {
+    const committed = await isolated(app, pass, { dealId: deal.id }, 'не удалось напомнить об истечении брони', () =>
+      db.tx(async client => {
+        if (!await lockJobWedding(client, deal.wedding_id)) return false
+        const claimed = await client.query(`update deals set hold_reminded_at=now()
+          where id=$1 and wedding_id=$2 and ${due}`, [deal.id, deal.wedding_id])
+        if (!claimed.rowCount) return false
+        await notifyJobWedding(client, deal.wedding_id, {
           kind: 'deal',
           title: 'Бронь скоро истечёт',
           body: 'Осталось меньше 12 часов — подтвердите или отпустите дату',
-          /* Со сделкой, а не «куда-то в сделки»: экран открывается по её
-             идентификатору, и без него нажатие уводило бы в общий список. */
           link: `/deal/${deal.id}`,
-          // Деньги и дата: ждать утра нельзя, к утру дату займут.
           critical: true,
-        },
-        new Date(),
-        false,
-        // Сделки по §18.6 — новость пары; помощнику и координатору они не адресованы.
-        DEAL_AUDIENCE,
-      ),
+        }, { roles: DEAL_AUDIENCE })
+        return true
+      }),
     )
+    if (committed) sent += 1
   }
-  reportPass(app, pass)
-  return rows.length
+  reportPass(app, pass, retryFailed)
+  return sent
 }
 
 /**
@@ -519,7 +513,7 @@ export async function remindExpiringHolds(app: FastifyInstance): Promise<number>
  * ОДНО уведомление с задачами недели, а не по одному на задачу (План §18.6):
  * десять писем про десять дел человек не читает, он их выключает.
  */
-export async function weeklyDigest(app: FastifyInstance): Promise<number> {
+export async function weeklyDigest(app: FastifyInstance, retryFailed = false): Promise<number> {
   const db = app.db!
   /* Уже получившие дайджест этой недели и удалённые аккаунты отсекаются в
    * выборке: иначе каждый повтор задачи перебирал бы всех подряд и ставил
@@ -542,26 +536,28 @@ export async function weeklyDigest(app: FastifyInstance): Promise<number> {
   let sent = 0
   const pass = startPass('digest')
   for (const row of rows) {
-    const ok = await isolated(app, pass, { userId: row.user_id }, 'не удалось отправить дайджест недели', async () => {
-      // Ключ по неделе делает повтор задачи пустым: вторая строка не встанет,
-      // и второго дайджеста не будет, сколько раз задачу ни перезапусти.
-      const claimed = await db.query(
-        'insert into digest_sent (user_id, week) values ($1,$2) on conflict do nothing',
-        [row.user_id, row.week],
-      )
-      if (claimed.rowCount === 0) return false
-      await notify(db, {
-        userId: row.user_id,
-        kind: 'task',
-        title: 'Задачи недели',
-        body: `На этой неделе ${Number(row.tasks)} ${plural(Number(row.tasks), 'задача', 'задачи', 'задач')} — загляните в чек-лист`,
-        link: '/checklist',
-      })
-      return true
-    })
-    if (ok) sent += 1
+    const committed = await isolated(app, pass, { userId: row.user_id }, 'не удалось отправить дайджест недели', () =>
+      db.tx(async client => {
+        const user = await client.query('select id from users where id=$1 and deleted_at is null for share', [row.user_id])
+        if (!user.rowCount) return false
+        const claimed = await client.query(
+          'insert into digest_sent (user_id, week) values ($1,$2) on conflict do nothing', [row.user_id, row.week],
+        )
+        if (!claimed.rowCount) return false
+        await client.query('select user_id from notification_prefs where user_id=$1 for share', [row.user_id])
+        await notify(client, {
+          userId: row.user_id,
+          kind: 'task',
+          title: 'Задачи недели',
+          body: `На этой неделе ${row.tasks} ${plural(Number(row.tasks), 'задача', 'задачи', 'задач')} — загляните в чек-лист`,
+          link: '/checklist',
+        })
+        return true
+      }),
+    )
+    if (committed) sent += 1
   }
-  reportPass(app, pass)
+  reportPass(app, pass, retryFailed)
   return sent
 }
 
@@ -596,7 +592,7 @@ const STATE_TITLE: Record<string, string> = {
  * Каждый переход и так пишется в `deal_events`. Рассылаем по журналу:
  * один путь на все четыре, отметка `notified_at` делает повтор пустым.
  */
-export async function announceDealEvents(app: FastifyInstance, limit = 200): Promise<number> {
+export async function announceDealEvents(app: FastifyInstance, limit = 200, retryFailed = false): Promise<number> {
   const db = app.db!
   /* Событие старше двух суток помечается БЕЗ рассылки: push о позавчерашней
    * смене статуса — не новость, а шум. Раньше такие строки не помечались
@@ -608,59 +604,43 @@ export async function announceDealEvents(app: FastifyInstance, limit = 200): Pro
   )
   if (stale.rowCount) app.log.warn({ stale: stale.rowCount }, 'события сделок старше двух суток помечены без рассылки')
 
-  const { rows } = await db.query<{
-    deal_id: string
-    wedding_id: string
-    vendor_user_id: string | null
-    to_state: string
-    kind: string
-    actor_id: string | null
-    note: string | null
-  }>(
-    `update deal_events e set notified_at = now()
-      where e.id in (
-        select id from deal_events
-         where notified_at is null and at > now() - interval '2 days'
-         order by at limit $1
-      )
-      returning e.deal_id,
-                (select d.wedding_id from deals d where d.id = e.deal_id) as wedding_id,
-                (select v.user_id from deals d join vendors v on v.id = d.vendor_id
-                  where d.id = e.deal_id) as vendor_user_id,
-                e.to_state, e.kind, e.actor_id, e.note`,
+  const { rows } = await db.query<{ id: string; deal_id: string; wedding_id: string }>(
+    `select e.id,d.id as deal_id,d.wedding_id from deal_events e join deals d on d.id=e.deal_id
+      where e.notified_at is null and e.at>now()-interval '2 days'
+      order by e.at,e.id limit $1`,
     [limit],
   )
   const pass = startPass('deal-events')
-  for (const event of rows) {
-    if (!event.wedding_id) continue
-    const item = {
-      kind: 'deal' as const,
-      /* Смена цены не меняет состояние, и заголовок по состоянию объявил
-       * бы «сделка забронирована» на правку сметы. Вид записи в журнале
-       * различает эти два события. */
-      title: event.kind === 'price' ? 'Изменилась сумма сделки' : (STATE_TITLE[event.to_state] ?? 'Статус сделки изменился'),
-      body: event.note ?? 'Загляните в карточку сделки',
-      // Та самая сделка, а не список: экран открывается по идентификатору.
-      link: `/deal/${event.deal_id}`,
-      // Деньги и дата: §18.6 относит сделки к неотключаемым.
-      critical: true,
-    }
-    await isolated(app, pass, { dealId: event.deal_id }, 'не удалось разослать событие сделки', async () => {
-      /* Тому, кто сам нажал кнопку, сообщать нечего. Из команды — только паре:
-       * `note` несёт суммы («Сумма изменена: 50 000 ₽ → 80 000 ₽») и свободный
-       * текст, а помощнику и координатору деньги закрыты везде (D4-02/D1-05). */
-      await notifyWedding(db, event.wedding_id!, event.actor_id, item, new Date(), false, DEAL_AUDIENCE)
-      /* Подрядчик ЭТОЙ сделки, а не «все забронированные на свадьбе».
-       * Снятая мягкая бронь — новость того, чью дату держали, и состояние
-       * сделки к этому моменту уже не `booked`: фильтр по забронированным
-       * отсёк бы ровно тот случай, ради которого уведомление и нужно. */
-      if (event.vendor_user_id && event.vendor_user_id !== event.actor_id) {
-        await notify(db, { ...item, userId: event.vendor_user_id })
-      }
-    })
+  let sent = 0
+  for (const candidate of rows) {
+    const committed = await isolated(app, pass, { dealId: candidate.deal_id }, 'не удалось разослать событие сделки', () =>
+      db.tx(async client => {
+        // Notifications of cancellation are still delivered for an archived wedding.
+        if (!await lockJobWedding(client, candidate.wedding_id, false)) return false
+        const { rows: [deal] } = await client.query<{ vendor_user_id: string | null }>(
+          `select v.user_id as vendor_user_id from deals d left join vendors v on v.id=d.vendor_id
+            where d.id=$1 and d.wedding_id=$2 for share of d`, [candidate.deal_id, candidate.wedding_id])
+        if (!deal) return false
+        const { rows: [event] } = await client.query<{
+          to_state: string; kind: string; actor_id: string | null; note: string | null
+        }>(`update deal_events set notified_at=now()
+             where id=$1 and deal_id=$2 and notified_at is null and at>now()-interval '2 days'
+             returning to_state,kind,actor_id,note`, [candidate.id, candidate.deal_id])
+        if (!event) return false
+        await notifyJobWedding(client, candidate.wedding_id, {
+          kind: 'deal',
+          title: event.kind === 'price' ? 'Изменилась сумма сделки' : (STATE_TITLE[event.to_state] ?? 'Статус сделки изменился'),
+          body: event.note ?? 'Загляните в карточку сделки',
+          link: `/deal/${candidate.deal_id}`,
+          critical: true,
+        }, { roles: DEAL_AUDIENCE, exceptUserId: event.actor_id, extraUserId: deal.vendor_user_id })
+        return true
+      }),
+    )
+    if (committed) sent += 1
   }
-  reportPass(app, pass)
-  return rows.length
+  reportPass(app, pass, retryFailed)
+  return sent
 }
 
 /**
@@ -670,36 +650,37 @@ export async function announceDealEvents(app: FastifyInstance, limit = 200): Pro
  * полторы сотни гостей, и уведомление на каждый ответ — это способ
  * заставить пару выключить уведомления совсем.
  */
-export async function rsvpDigest(app: FastifyInstance): Promise<number> {
+export async function rsvpDigest(app: FastifyInstance, retryFailed = false): Promise<number> {
   const db = app.db!
-  const { rows } = await db.query<{ wedding_id: string; yes: string; no: string }>(
-    `select w.id as wedding_id,
-            count(*) filter (where g.rsvp = 'yes')::text as yes,
-            count(*) filter (where g.rsvp = 'no')::text as no
-       from guests g join weddings w on w.id = g.wedding_id
-      where g.rsvp_at is not null and g.rsvp_at > now() - interval '1 day'
-        and w.archived_at is null and w.cancelled_at is null
-      group by w.id`,
+  const day = new Date().toISOString().slice(0, 10)
+  const { rows } = await db.query<{ wedding_id: string }>(
+    `select distinct w.id as wedding_id from guests g join weddings w on w.id=g.wedding_id
+      where g.rsvp_at > now()-interval '1 day' and w.archived_at is null and w.cancelled_at is null
+        and not exists (select 1 from job_marks where key='rsvp:'||w.id::text||':'||$1)`, [day],
   )
   const pass = startPass('rsvp-digest')
-  /* Ключ задачи на свадьбу и сутки: без него два одновременных прохода
-   * фоновых задач (перезапуск, два экземпляра сервера) рассылают одну и ту же
-   * сводку дважды — всей команде свадьбы (F-RL3-03, ревью 016). Тот же
-   * приём, что у `after:` и `catering:` ниже: первый вставивший ключ и шлёт. */
-  const day = new Date().toISOString().slice(0, 10)
+  let sent = 0
   for (const row of rows) {
-    await isolated(app, pass, { weddingId: row.wedding_id }, 'не удалось отправить сводку ответов гостей', async () => {
-      if (!(await claimJobKey(db, `rsvp:${row.wedding_id}:${day}`))) return false
-      return notifyWedding(db, row.wedding_id, null, {
-        kind: 'guest',
-        title: 'Ответы гостей за сутки',
-        body: `Придут: ${row.yes}. Не смогут: ${row.no}.`,
-        link: '/guests',
-      })
-    })
+    const committed = await isolated(app, pass, { weddingId: row.wedding_id }, 'не удалось отправить сводку ответов гостей', () =>
+      db.tx(async client => {
+        if (!await lockJobWedding(client, row.wedding_id)) return false
+        const { rows: [counts] } = await client.query<{ yes: string; no: string }>(`select
+            count(*) filter (where rsvp='yes')::text as yes,count(*) filter (where rsvp='no')::text as no
+          from guests where wedding_id=$1 and rsvp_at>now()-interval '1 day' having count(*)>0`, [row.wedding_id])
+        if (!counts || !await claimJobKey(client, `rsvp:${row.wedding_id}:${day}`)) return false
+        await notifyJobWedding(client, row.wedding_id, {
+          kind: 'guest',
+          title: 'Ответы гостей за сутки',
+          body: `Придут: ${counts.yes}. Не смогут: ${counts.no}.`,
+          link: '/guests',
+        })
+        return true
+      }),
+    )
+    if (committed) sent += 1
   }
-  reportPass(app, pass)
-  return rows.length
+  reportPass(app, pass, retryFailed)
+  return sent
 }
 
 /**
@@ -722,15 +703,14 @@ async function claimJobKey(db: Queryable, key: string): Promise<boolean> {
  * Получатель — пара: отзывы и итоги пишет она (§6, деньги и оценки — не
  * помощнику).
  */
-export async function afterWedding(app: FastifyInstance): Promise<number> {
+export async function afterWedding(app: FastifyInstance, retryFailed = false): Promise<number> {
   const db = app.db!
   const candidates = await readCompletionReminderCandidates(db)
   const pass = startPass('after')
   let sent = 0
   for (const candidate of candidates) {
-    let committed = 0
-    const ok = await isolated(app, pass, { weddingId: candidate.id }, 'не удалось обработать план завершения', async () => {
-      committed = await db.tx(async client => {
+    const committed = await isolated(app, pass, { weddingId: candidate.id }, 'не удалось обработать план завершения', () =>
+      db.tx(async client => {
         // Event and timeline writers take the same wedding lock before mutation.
         await client.query('select id from weddings where id=$1 for update', [candidate.id])
         const [w] = await readCompletionReminderCandidates(client, candidate.id)
@@ -801,11 +781,11 @@ export async function afterWedding(app: FastifyInstance): Promise<number> {
           placed += 1
         }
         return placed
-      })
-    })
-    if (ok) sent += committed
+      }),
+    )
+    sent += committed ?? 0
   }
-  reportPass(app, pass)
+  reportPass(app, pass, retryFailed)
   return sent
 }
 
@@ -817,63 +797,42 @@ export async function afterWedding(app: FastifyInstance): Promise<number> {
  * её и передают. Второй срез (−7) — «новая версия сводки» из плана: ответы
  * гостей к тому времени меняются.
  */
-export async function cateringSummary(app: FastifyInstance): Promise<number> {
+export async function cateringSummary(app: FastifyInstance, retryFailed = false): Promise<number> {
   const db = app.db!
-  const { rows } = await db.query<{ id: string; date: string; days: number }>(
-    `select w.id, to_char(w.date, 'YYYY-MM-DD') as date, (w.date - current_date)::int as days
-       from weddings w
-      where w.date in (current_date + 14, current_date + 7)
-        and w.archived_at is null and w.cancelled_at is null`,
+  const { rows } = await db.query<{ id: string }>(
+    `select id from weddings where date in (current_date+14,current_date+7)
+      and archived_at is null and cancelled_at is null`,
   )
   const pass = startPass('catering')
   let sent = 0
-  for (const w of rows) {
-    const ok = await isolated(app, pass, { weddingId: w.id }, 'не удалось отправить сводку кейтерингу', async () => {
-      if (!(await claimJobKey(db, `catering:${w.id}:${w.date}:${w.days}`))) return false
-      const { rows: guests } = await db.query<{
-        status: string
-        plus_one: boolean
-        diet: string | null
-        transfer: string | null
-      }>('select rsvp as status, plus_one, diet, transfer from guests where wedding_id = $1', [w.id])
-      const portions = personCount(guests.map((g) => ({ status: g.status, plusOne: g.plus_one })))
-      const { rows: options } = await db.query<{ name: string; votes: string }>(
-        `select o.name, (select count(*)::text from menu_votes v where v.option_id = o.id) as votes
-           from menu_options o where o.wedding_id = $1 order by o.sort, o.name`,
-        [w.id],
-      )
-      const coming = guests.filter((g) => g.status === 'yes')
-      const diets = coming.filter((g) => g.diet).length
-      const transfer = coming.filter((g) => g.transfer === 'need').length
-      const dishes = options
-        .filter((o) => Number(o.votes) > 0)
-        .map((o) => `${o.name} — ${o.votes}`)
-        .join(', ')
-      const parts = [
-        `Порций: ${portions}`,
-        dishes ? `по опросу: ${dishes}` : 'опрос меню без ответов',
-        `особое питание: ${diets}`,
-        `трансфер нужен: ${transfer}`,
-      ]
-      await notifyWedding(
-        db,
-        w.id,
-        null,
-        {
+  for (const { id } of rows) {
+    const committed = await isolated(app, pass, { weddingId: id }, 'не удалось отправить сводку кейтерингу', () =>
+      db.tx(async client => {
+        const { rows: [w] } = await client.query<{ date: string; days: number }>(
+          `select to_char(date,'YYYY-MM-DD') as date,date-current_date as days from weddings
+           where id=$1 and date in (current_date+14,current_date+7)
+             and archived_at is null and cancelled_at is null for share`, [id])
+        if (!w || !await claimJobKey(client, `catering:${id}:${w.date}:${w.days}`)) return false
+        const menu = await readWeddingMenu(client, id)
+        const dishes = menu.options.filter(o => o.votes > 0).map(o => `${o.name} — ${o.votes}`).join(', ')
+        const parts = [
+          `Порций: ${menu.confirmedGuests}`,
+          dishes ? `по опросу: ${dishes}` : 'опрос меню без ответов',
+          `особое питание: ${menu.guestsWithDietaryNotes}`,
+          `трансфер нужен: ${menu.guestsNeedingTransfer}`,
+        ]
+        await notifyJobWedding(client, id, {
           kind: 'system',
           title: w.days === 14 ? 'Сводка для кейтеринга' : 'Сводка для кейтеринга — свежая версия',
           body: `${parts.join(' · ')}. Передайте кейтерингу с экрана меню`,
           link: '/catering',
-        },
-        new Date(),
-        false,
-        ['couple', 'coordinator'],
-      )
-      return true
-    })
-    if (ok) sent += 1
+        }, { roles: ['couple', 'coordinator'] })
+        return true
+      }),
+    )
+    if (committed) sent += 1
   }
-  reportPass(app, pass)
+  reportPass(app, pass, retryFailed)
   return sent
 }
 
@@ -903,15 +862,15 @@ async function runTick(app: FastifyInstance, name: string): Promise<unknown> {
   if (name === 'cleanup') return cleanup(app)
   if (name === 'media-cleanup') return app.appConfig.mediaStorage && app.managedMedia
     ? app.managedMedia.collect() : { skipped: 'media disabled' }
-  if (name === 'holds') return { expired: await expireStaleHolds(app), reminded: await remindExpiringHolds(app) }
-  if (name === 'dayx-open') return announceOpenedDayChats(app)
-  if (name === 'digest') return weeklyDigest(app)
+  if (name === 'holds') return { expired: await expireStaleHolds(app), reminded: await remindExpiringHolds(app, true) }
+  if (name === 'dayx-open') return announceOpenedDayChats(app, true)
+  if (name === 'digest') return weeklyDigest(app, true)
   if (name === 'task-reminders') return sendTaskReminders(app)
-  if (name === 'deal-events') return announceDealEvents(app)
-  if (name === 'rsvp-digest') return rsvpDigest(app)
+  if (name === 'deal-events') return announceDealEvents(app, 200, true)
+  if (name === 'rsvp-digest') return rsvpDigest(app, true)
   if (name === 'ratings') return recomputeAllRatings(app.db)
-  if (name === 'after') return afterWedding(app)
-  if (name === 'catering') return cateringSummary(app)
+  if (name === 'after') return afterWedding(app, true)
+  if (name === 'catering') return cateringSummary(app, true)
   return { skipped: name }
 }
 

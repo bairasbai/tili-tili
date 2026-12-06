@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify'
 import { AppError, conflict, gone, notFound } from '../errors.js'
-import { assertSeatingToken, requireRole, type Role } from '../wedding/access.js'
+import { assertSeatingToken, lockGuestReadAccess, type Role } from '../wedding/access.js'
 import { inviteCode, normalizeCode, referralCode } from '../wedding/codes.js'
 import { lockOrderPrincipal } from '../orders/context.js'
 import { prepareLegacyCalendarScope } from '../resources/legacy-calendar-scope.js'
+import { LIVE_INVITER_SQL, revokeUnacceptedInvites } from '../wedding/invite-authority.js'
 
 const INVITE_TTL_DAYS = 7
 
@@ -32,49 +33,44 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
       },
     },
     async (request, reply) => {
-      requireRole(request, 'couple')
       const weddingId = request.member!.weddingId
       const { role, label } = request.body as { role: Role; label?: string }
 
-      // Коллизия кода почти невозможна, но «почти» на уникальном ключе — это
-      // 500 у живого человека. Три попытки закрывают вопрос.
-      let code = ''
-      for (let attempt = 0; attempt < 3; attempt++) {
-        code = inviteCode(role)
-        const res = await db().query(
-          `insert into invites (code, wedding_id, role, label, created_by, expires_at)
-           values ($1, $2, $3, $4, $5, now() + ($6 || ' days')::interval)
-           on conflict (code) do nothing`,
-          [code, weddingId, role, label ?? null, request.caller!.userId, String(INVITE_TTL_DAYS)],
-        )
-        if (res.rowCount === 1) break
-        code = ''
-      }
-      if (!code) throw new AppError(503, 'code_collision', 'Не удалось выдать код, попробуйте ещё раз')
-
-      const { rows } = await db().query<{ expires_at: Date }>('select expires_at from invites where code = $1', [code])
-      return reply.code(201).send({
-        code,
-        url: publicUrl(code),
-        role,
-        label: label ?? null,
-        expiresAt: rows[0]!.expires_at.toISOString(),
-        used: false,
+      const invite = await db().tx(async client => {
+        // Актуальная роль под тем же замком свадьбы, который берёт отзыв.
+        await lockGuestReadAccess(client, request)
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const code = inviteCode(role)
+          const { rows: [row] } = await client.query<{ expires_at: Date }>(
+            `insert into invites (code, wedding_id, role, label, created_by, created_at, expires_at)
+             values ($1, $2, $3, $4, $5, statement_timestamp(), statement_timestamp() + make_interval(days => $6))
+             on conflict (code) do nothing returning expires_at`,
+            [code, weddingId, role, label ?? null, request.caller!.userId, INVITE_TTL_DAYS],
+          )
+          if (row) {
+            await assertSeatingToken(request)
+            return { code, url: publicUrl(code), role, label: label ?? null, expiresAt: row.expires_at.toISOString(), used: false }
+          }
+        }
+        throw new AppError(503, 'code_collision', 'Не удалось выдать код, попробуйте ещё раз')
       })
+      return reply.code(201).send(invite)
     },
   )
 
   /* ── список активных ──────────────────────────────────────────────── */
-  app.get('/weddings/:weddingId/invites', async (request) => {
-    const { rows } = await db().query<{
+  app.get('/weddings/:weddingId/invites', async (request) => db().tx(async client => {
+    const role = await lockGuestReadAccess(client, request)
+    const { rows } = await client.query<{
       code: string
       role: Role
       label: string | null
       expires_at: Date
       accepted_at: Date | null
     }>(
-      `select code, role, label, expires_at, accepted_at from invites
-        where wedding_id = $1 and revoked_at is null and expires_at > now()
+      `select code, role, label, expires_at, accepted_at from invites i
+        where wedding_id = $1 and revoked_at is null and expires_at > statement_timestamp()
+          and (i.accepted_at is not null or ${LIVE_INVITER_SQL})
         order by created_at desc`,
       [request.member!.weddingId],
     )
@@ -82,7 +78,8 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
     // может им воспользоваться. Приглашение с ролью couple в руках помощника
     // означает, что он в один клик становится парой и видит все деньги.
     // Матрица разрешает ему СМОТРЕТЬ список — значит, из списка убран ключ.
-    const seesCodes = request.member!.role === 'couple'
+    await assertSeatingToken(request)
+    const seesCodes = role === 'couple'
     return rows.map((r) => ({
       ...(seesCodes ? { code: r.code, url: publicUrl(r.code) } : {}),
       role: r.role,
@@ -90,7 +87,7 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
       expiresAt: r.expires_at.toISOString(),
       used: r.accepted_at !== null,
     }))
-  })
+  }))
 
   /* ── просмотр приглашения (экран /join/:code) ─────────────────────── */
   app.get('/invites/:code', async (request) => {
@@ -108,7 +105,7 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
          from invites i
          join weddings w on w.id = i.wedding_id and w.archived_at is null
          left join users u on u.id = i.created_by
-        where i.code = $1`,
+        where i.code = $1 and ${LIVE_INVITER_SQL}`,
       [code],
     )
     const invite = rows[0]
@@ -130,16 +127,25 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
 
   app.delete('/invites/:code', { preHandler: app.requireConsent }, async (request, reply) => {
     const code = normalizeCode((request.params as { code: string }).code)
-    // Отозвать может только пара этой свадьбы. Проверка запросом, а не хуком:
-    // путь не содержит weddingId, матрица доступа его не покрывает.
-    const res = await db().query(
-      `update invites i set revoked_at = now()
-         where i.code = $1 and i.revoked_at is null
-           and exists (select 1 from wedding_members m
-                        where m.wedding_id = i.wedding_id and m.user_id = $2 and m.role = 'couple')`,
-      [code, request.caller!.userId],
-    )
-    if (res.rowCount === 0) throw notFound('Приглашение не найдено')
+    await db().tx(async client => {
+      // Путь без weddingId: сначала находим свадьбу, затем проверяем роль под замком.
+      const { rows: [located] } = await client.query<{ wedding_id: string }>(
+        'select wedding_id from invites where code=$1 and revoked_at is null', [code],
+      )
+      if (!located) throw notFound('Приглашение не найдено')
+      await client.query('select id from weddings where id=$1 for share', [located.wedding_id])
+      const actor = { ...request.caller!, policyVersion: app.appConfig.policyVersion }
+      await lockOrderPrincipal(client, actor)
+      const res = await client.query(
+        `update invites i set revoked_at = statement_timestamp()
+           where i.code = $1 and i.revoked_at is null and i.wedding_id = $3
+             and exists (select 1 from wedding_members m
+                          where m.wedding_id = i.wedding_id and m.user_id = $2 and m.role = 'couple')`,
+        [code, actor.userId, located.wedding_id],
+      )
+      if (res.rowCount === 0) throw notFound('Приглашение не найдено')
+      await assertSeatingToken(request)
+    })
     return reply.code(204).send()
   })
 
@@ -165,8 +171,9 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
       // даёт «Вы в команде!» и 404 на всём (D1-26).
       const claimed = await client.query<{ wedding_id: string; role: Role }>(
         `update invites i set accepted_by = $2, accepted_at = now()
-          where i.code = $1 and i.accepted_at is null and i.revoked_at is null and i.expires_at > now()
+          where i.code = $1 and i.accepted_at is null and i.revoked_at is null and i.expires_at > statement_timestamp()
             and exists (select 1 from weddings w where w.id = i.wedding_id and w.archived_at is null)
+            and ${LIVE_INVITER_SQL}
           returning i.wedding_id, i.role`,
         [code, userId],
       )
@@ -190,21 +197,26 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
       )
       const membership = upserted.rows[0]
       if (!membership) throw conflict('already_member', 'Вы уже в команде этой свадьбы')
+      // The recipient just joined or changed a non-couple seat. Retire any
+      // legacy invitations from a previous grant before it can be restored.
+      await revokeUnacceptedInvites(client, userId, invite.wedding_id)
 
       await client.query(
         `insert into audit_log (actor_id, action, entity, entity_id, diff)
          values ($1, $2, 'wedding', $3, $4)`,
         [userId, membership.inserted ? 'invite.accepted' : 'member.role_changed', invite.wedding_id, JSON.stringify({ role: invite.role })],
       )
-      await calendar.assertCurrent(); await assertSeatingToken(request)
-      return { ...await member(userId, membership.role, membership.joined_at), weddingId: invite.wedding_id }
+      const { rows } = await client.query<{ name: string | null }>('select name from users where id = $1', [userId])
+      await calendar.assertCurrent()
+      await assertSeatingToken(request)
+      return {
+        user: { id: userId, name: rows[0]?.name ?? '' },
+        role: membership.role,
+        joinedAt: membership.joined_at.toISOString(),
+        weddingId: invite.wedding_id,
+      }
     })
   })
-
-  async function member(userId: string, role: Role, joinedAt: Date) {
-    const { rows } = await db().query<{ name: string | null }>('select name from users where id = $1', [userId])
-    return { user: { id: userId, name: rows[0]?.name ?? '' }, role, joinedAt: joinedAt.toISOString() }
-  }
 
   /* ── реферальная программа ────────────────────────────────────────── */
   app.get('/users/me/referral', { preHandler: app.requireConsent }, async (request) => {

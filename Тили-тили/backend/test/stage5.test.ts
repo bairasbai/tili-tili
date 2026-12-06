@@ -372,6 +372,7 @@ describe.skipIf(!live)('этап 5: гости, RSVP, рассадка, логи
     expect(poll.statusCode).toBe(200)
     const [fish, meat] = poll.json().options as { id: string }[]
     const guest = await newGuest(w)
+    expect((await app.inject({ method: 'POST', url: `/rsvp/${guest.token}`, payload: { status: 'yes' } })).statusCode).toBe(200)
 
     for (const optionId of [fish!.id, meat!.id, fish!.id]) {
       const res = await app.inject({

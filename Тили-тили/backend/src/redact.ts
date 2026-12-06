@@ -11,7 +11,7 @@ import { CONTRACT_OPERATIONS } from './contract/paths.generated.js'
  */
 
 /** Имя параметра, значение которого — секрет: `guestToken`, `token`, `code`, `shareCode`. */
-const SECRET_PARAM = /token|code/i
+const SECRET_PARAM = /token|code|endpoint/i
 
 /**
  * Первые сегменты путей, у которых секрет стоит вторым, СОБИРАЮТСЯ ИЗ КОНТРАКТА,
@@ -29,11 +29,11 @@ const SECRET_PARAM = /token|code/i
  * без правки этого файла.
  */
 const SECRET_AT_SECOND_SEGMENT: ReadonlySet<string> = new Set(
-  CONTRACT_OPERATIONS.flatMap((op) => {
+  ['i', ...CONTRACT_OPERATIONS.flatMap((op) => {
     const parts = op.url.split('/')
     const param = parts[2] ?? ''
     return parts.length > 2 && param.startsWith(':') && SECRET_PARAM.test(param) ? [parts[1] ?? ''] : []
-  }),
+  })],
 )
 
 export function maskUrl(url: string): string {

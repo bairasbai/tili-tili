@@ -11,7 +11,7 @@ import { render, cleanup, waitFor, fireEvent, screen, act } from '@testing-libra
 import { MemoryRouter, Route, Routes, useParams } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { projectFile } from '@/test/projectFiles'
-import { api, ApiError, SESSION_EXPIRED } from '@/lib/api/client'
+import { api, ApiError, saveTokens, SESSION_EXPIRED } from '@/lib/api/client'
 import { useServerHealth } from '@/lib/api/health'
 import { StoreProvider, useStore } from './store'
 import { LEGAL_TEXT_VERSION } from './legal'
@@ -551,6 +551,125 @@ describe('D6-13: таймер повторной отправки — от Retry
     await waitFor(() => expect(screen.getByText('Отправить код повторно')).toBeTruthy())
     fireEvent.click(screen.getByText('Отправить код повторно'))
     await waitFor(() => expect(screen.getByText(/Отправить код повторно · 60:00/)).toBeTruthy())
+  })
+})
+
+describe('A02: владение сессией от проверки OTP до завершения входа', () => {
+  const authTokens = (account: string, revision = 0) => ({
+    accessToken: `header.${btoa(JSON.stringify({ sub: account, sid: `session-${account}`, revision }))}.synthetic`,
+    refreshToken: `refresh-${account}-${revision}`,
+  })
+  const a = authTokens('a'), b = authTokens('b')
+  const aResponse = () => Response.json({ ...a, user: { id: 'account-a' } })
+  const consentFailed = () => Response.json({ error: { code: 'consent_unavailable', message: 'Consent write failed' } }, { status: 503 })
+  const wedding = { id: 'w1', title: 'Свадьба после входа', role: 'couple' }
+
+  function holdEndpoint(endpoint: string) {
+    const fetcher = globalThis.fetch
+    let release!: (response: Response) => void
+    const held = new Promise<Response>(resolve => { release = resolve })
+    const arrived = vi.fn()
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === `/api${endpoint}`) { arrived(new Headers(init?.headers)); return held }
+      return fetcher(input, init)
+    }))
+    return { release, arrived }
+  }
+
+  beforeEach(() => { localStorage.clear(); sessionStorage.clear() })
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  it.each(['/auth/otp/verify', '/users/me/consent'])('late %s leaves the account from another tab and its selected wedding intact', async endpoint => {
+    const { calls } = await openAuth({ ...authRoutes([wedding]), '/auth/otp/verify': { ...a, user: { id: 'account-a' } } })
+    const { release, arrived } = holdEndpoint(endpoint)
+    await signInThrough()
+    await waitFor(() => expect(arrived).toHaveBeenCalledTimes(1))
+    if (endpoint === '/users/me/consent') expect((arrived.mock.calls[0]![0] as Headers).get('authorization')).toBe(`Bearer ${a.accessToken}`)
+
+    await act(async () => {
+      const oldValue = localStorage.getItem('tt_auth'), newValue = JSON.stringify(b)
+      localStorage.setItem('tt_auth', newValue)
+      localStorage.setItem('tt_wedding_id', JSON.stringify(wedding.id))
+      window.dispatchEvent(Object.assign(new Event('storage'), { key: 'tt_auth', oldValue, newValue, storageArea: localStorage }))
+    })
+    await waitFor(() => expect(calls.some(call => call.path === '/weddings' && call.headers.authorization === `Bearer ${b.accessToken}`)).toBe(true))
+    await act(async () => release(endpoint === '/auth/otp/verify' ? aResponse() : consentFailed()))
+    expect(storedTokens()).toEqual(b)
+    expect(localStorage.getItem('tt_wedding_id')).toBe(JSON.stringify(wedding.id))
+    expect((phoneInput() as HTMLInputElement).value).toBe('')
+    expect(screen.queryByText('ГЛАВНАЯ')).toBeNull()
+    expect(calls.some(call => call.path === '/users/me/consent' || call.method === 'PATCH')).toBe(false)
+  })
+
+  it.each([true, false])('keeps or rolls back the owned session after same-session renewal (confirmed=%s)', async accepted => {
+    const renewed = authTokens('a', 1)
+    const { calls } = await openAuth({ ...authRoutes([wedding]), '/auth/otp/verify': { ...a, user: { id: 'account-a' } } })
+    const { release, arrived } = holdEndpoint('/users/me/consent')
+    await signInThrough()
+    await waitFor(() => expect(arrived).toHaveBeenCalledTimes(1))
+    await act(async () => saveTokens(renewed))
+    await act(async () => release(accepted ? new Response(null, { status: 204 }) : consentFailed()))
+    if (accepted) {
+      await screen.findByText('ГЛАВНАЯ')
+      expect(storedTokens()).toEqual(renewed)
+      expect(calls.find(call => call.path === '/users/me' && call.method === 'PATCH')?.headers.authorization).toBe(`Bearer ${renewed.accessToken}`)
+    } else {
+      expect((await screen.findByRole('alert')).textContent).toContain('Сервер недоступен')
+      expect(storedTokens()).toBeNull()
+      expect(screen.queryByText('ГЛАВНАЯ')).toBeNull()
+    }
+  })
+})
+
+describe('A18: SMS с неподтверждённой доставкой', () => {
+  beforeEach(() => { localStorage.clear(); sessionStorage.clear() })
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  it('принимает пришедший код и соблюдает серверный срок повторной отправки', async () => {
+    const { calls } = await openAuth({
+      ...authRoutes([]),
+      '/auth/otp': withStatus(502, 'sms_delivery_unknown', 'Сбой ответа от шлюза', { 'retry-after': '125' }),
+    })
+    await waitFor(() => expect(checkbox().hasAttribute('disabled')).toBe(false))
+    fireEvent.change(phoneInput(), { target: { value: '9171234567' } })
+    fireEvent.click(checkbox()); fireEvent.click(adultBox())
+    fireEvent.click(screen.getByRole('button', { name: 'Получить код' }))
+    await screen.findByRole('heading', { name: 'Код из SMS' })
+    expect(screen.getByRole('status').textContent).toBe('Доставка SMS не подтверждена. Если код пришёл, введите его.')
+    expect((screen.getByRole('button', { name: 'Отправить код повторно · 2:05' }) as HTMLButtonElement).disabled).toBe(true)
+    for (let index = 0; index < 4; index++) fireEvent.change(document.getElementById(`otp-${index}`)!, { target: { value: String(index + 1) } })
+    fireEvent.click(screen.getByRole('button', { name: 'Войти' }))
+    await screen.findByText('Кто вы?')
+    expect(calls.find(call => call.path === '/auth/otp/verify')?.body).toMatchObject({ phone: '+79171234567', code: '1234' })
+  })
+
+  it('при повторной попытке сохраняет введённые цифры и снова ограничивает отправку', async () => {
+    let sends = 0
+    await openAuth({
+      ...authRoutes([]),
+      '/auth/otp': () => (++sends === 1 ? { resendAfter: 0 } : withStatus(502, 'sms_delivery_unknown', 'Сбой ответа от шлюза', { 'retry-after': '125' })),
+    })
+    await waitFor(() => expect(checkbox().hasAttribute('disabled')).toBe(false))
+    fireEvent.change(phoneInput(), { target: { value: '9171234567' } })
+    fireEvent.click(checkbox()); fireEvent.click(adultBox())
+    fireEvent.click(screen.getByRole('button', { name: 'Получить код' }))
+    const resend = await screen.findByRole('button', { name: 'Отправить код повторно' })
+    const digit = document.getElementById('otp-0') as HTMLInputElement
+    fireEvent.change(digit, { target: { value: '1' } })
+    fireEvent.click(resend)
+    await screen.findByText('Доставка SMS не подтверждена. Если код пришёл, введите его.')
+    expect(digit.value).toBe('1')
+    expect((screen.getByRole('button', { name: 'Отправить код повторно · 2:05' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('оставляет ввод номера при определённом отказе в отправке', async () => {
+    await openAuth({ ...authRoutes([]), '/auth/otp': withStatus(502, 'sms_failed', 'Отправка отклонена') })
+    await waitFor(() => expect(checkbox().hasAttribute('disabled')).toBe(false))
+    fireEvent.change(phoneInput(), { target: { value: '9171234567' } })
+    fireEvent.click(checkbox()); fireEvent.click(adultBox())
+    fireEvent.click(screen.getByRole('button', { name: 'Получить код' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Сервер недоступен')
+    expect(screen.queryByRole('heading', { name: 'Код из SMS' })).toBeNull()
   })
 })
 

@@ -770,12 +770,20 @@ export interface paths {
                 };
                 422: components["responses"]["Validation"];
                 429: components["responses"]["TooManyRequests"];
-                /** @description SMS-провайдер не ответил или отказал — код не отправлен (sms_failed) */
+                /**
+                 * @description `sms_failed` — подтверждённый отказ отправки. `sms_delivery_unknown` —
+                 *     отправка не подтверждена шлюзом; если SMS пришла, код остаётся пригодным
+                 *     до истечения срока. Попытка учитывается в лимитах; повтор после Retry-After.
+                 */
                 502: {
                     headers: {
+                        /** @description Секунды до повтора при sms_delivery_unknown. */
+                        "Retry-After"?: number;
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
             };
         };
@@ -1378,7 +1386,9 @@ export interface paths {
         head?: never;
         /**
          * Обновить (дата, город, бюджет, стиль)
-         * @description Правка `date` — это ПЕРЕНОС: она проходит тот же путь, что
+         * @description При переносе основной даты исторический блок с некорректным интервалом даёт
+         *     409 `reschedule_timeline_invalid_interval`; требуется исправить указанный блок.
+         *     Правка `date` — это ПЕРЕНОС: она проходит тот же путь, что
          *     `POST /weddings/{weddingId}/reschedule`, и тянет за собой занятость
          *     в календарях подрядчиков, сроки задач чек-листа, время блоков тайминга
          *     и час открытия чата дня X. Если кто-то из забронированной команды занят
@@ -2253,7 +2263,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description `gone` — истёк или отозван */
+                /** @description `gone` — истёк, отозван или автор утратил полномочия */
                 410: {
                     headers: {
                         [name: string]: unknown;
@@ -2337,7 +2347,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description `gone` — истёк, отозван или уже использован */
+                /** @description `gone` — истёк, отозван, использован или автор утратил полномочия */
                 410: {
                     headers: {
                         [name: string]: unknown;
@@ -4006,8 +4016,9 @@ export interface paths {
         };
         /**
          * Бюджет (статьи + автосуммы из слотов)
-         * @description Коды: 409 money_out_of_range (итог оплат вне точного диапазона — цены сделок порядка
-         *     10¹⁶ копеек), financial_history_too_large (больше 10 000 строк истории оплат). Сводка
+         * @description Коды: 409 money_out_of_range (сумма бюджета или оплат превышает точный диапазон
+         *     целых копеек JSON: ±9 007 199 254 740 991), financial_history_too_large
+         *     (больше 10 000 строк истории оплат). Сводка
          *     оплат считается вместе с бюджетом, и её отказ — отказ всего ответа (ревью 018, M-06).
          */
         get: {
@@ -4088,6 +4099,15 @@ export interface paths {
                 401: components["responses"]["Unauthorized"];
                 403: components["responses"]["Forbidden"];
                 404: components["responses"]["NotFound"];
+                /** @description `money_out_of_range` — сумма бюджета вне точного числового диапазона */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         put?: never;
@@ -4111,6 +4131,7 @@ export interface paths {
          * @description Версия из `view=home` защищает решение другой стороны пары. Повтор с тем же
          *     результатом успешен. При `state: null` подсказка возвращается на главную.
          *     Конфликт версий возвращает `stale_tip_decision` и требует перечитать главную.
+         *     Оценка бюджета может вернуть 409 `money_out_of_range` при выходе итогов за точный числовой диапазон.
          */
         put: {
             parameters: {
@@ -12153,7 +12174,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": components["schemas"]["MenuPoll"];
+                    "application/json": components["schemas"]["MenuPollWrite"];
                 };
             };
             responses: {
@@ -12167,6 +12188,15 @@ export interface paths {
                     };
                 };
                 403: components["responses"]["Forbidden"];
+                /** @description stale_menu_poll — перечитайте опрос перед повторным сохранением. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         post?: never;
@@ -13602,7 +13632,11 @@ export interface paths {
         };
         /**
          * Экспорт моих данных
-         * @description 152-ФЗ, право на получение данных. JSON со всем, что принадлежит пользователю.
+         * @description JSON со своими данными в одном согласованном снимке и при действующих правах.
+         *     При конфликте проверки полномочий возвращается 409 `export_scope_changed`;
+         *     повторите выгрузку целиком. Поле `code` у созданного пользователем приглашения
+         *     присутствует только для действующей неиспользованной ссылки при сохраняющейся
+         *     роли автора couple; в остальных случаях экспортируются безопасные метаданные.
          */
         get: {
             parameters: {
@@ -13686,6 +13720,17 @@ export interface paths {
                         } & {
                             [key: string]: unknown;
                         };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                /** @description `export_scope_changed` — права изменились при подготовке снимка; повторите экспорт */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
                     };
                 };
             };
@@ -14024,7 +14069,11 @@ export interface paths {
         put?: never;
         /**
          * Зарегистрировать подписку Web Push
-         * @description Клиент получает публичный ключ в GET /notifications/channels. При наличии
+         * @description endpoint — непрозрачный HTTPS-адрес поддерживаемого сервиса: fcm.googleapis.com,
+         *     updates.push.services.mozilla.com, поддомен push.apple.com или notify.windows.com.
+         *     Пользователь/пароль в URL, нестандартный порт, фрагмент и неоднозначный адрес
+         *     запрещены (422 validation_failed). Сохранённые подписки проверяются перед доставкой.
+         *     Клиент получает публичный ключ в GET /notifications/channels. При наличии
          *     `applicationServerKey` сервер сверяет его с текущим. Смена ключа даёт
          *     409 `push_configuration_changed`. Старые клиенты могут опустить поле.
          *
@@ -15087,7 +15136,9 @@ export interface paths {
         head?: never;
         /**
          * Изменить мероприятие
-         * @description Только пара; старая версия отклоняется до мутации. Основные дата/пояс/место
+         * @description При переносе основной даты исторический блок с некорректным интервалом даёт
+         *     409 `reschedule_timeline_invalid_interval`; требуется исправить указанный блок.
+         *     Только пара; старая версия отклоняется до мутации. Основные дата/пояс/место
          *     синхронизированы с контекстом свадьбы; назначенная основная дата не снимается.
          *     Перенос основной даты двигает только её non-fixed программу, не блоки
          *     независимо датированных мероприятий. Изменение даты/пояса отдельного
@@ -17947,6 +17998,15 @@ export interface paths {
                 401: components["responses"]["Unauthorized"];
                 403: components["responses"]["Forbidden"];
                 404: components["responses"]["NotFound"];
+                /** @description `reschedule_timeline_invalid_interval` — исправьте указанный исторический блок с некорректным интервалом; данные не изменены */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 422: components["responses"]["Validation"];
             };
         };
@@ -17972,7 +18032,12 @@ export interface paths {
          *     даты в календарях подрядчиков и захватывает новые в одной транзакции.
          *     Срок задачи, совпадающий с расчётом системного шаблона от прежней даты,
          *     пересчитывается по шаблону от новой даты. Остальные относительные сроки
-         *     и подвижные блоки тайминга сдвигаются на разницу в днях. Фиксированные сроки сохраняются.
+         *     и подвижные блоки основного мероприятия сдвигаются по местной календарной дате.
+         *     Сохраняются местное время начала и фактическая длительность; при переходе
+         *     на летнее время отсутствующее местное время сдвигается вперёд, а повторяющееся
+         *     время выбирается во втором вхождении. Фиксированные и дополнительные блоки сохраняются.
+         *     Исторический блок с некорректным интервалом останавливает перенос: 409
+         *     `reschedule_timeline_invalid_interval` с ID блока, без изменений данных.
          *
          *     Тот же перенос делает `PATCH /weddings/{weddingId}` с полем `date` —
          *     это один код, а не два похожих. Разница только в ответе: здесь
@@ -18021,7 +18086,7 @@ export interface paths {
                     };
                 };
                 400: components["responses"]["BadRequest"];
-                /** @description `team_busy` — кто-то из забронированной команды занят на новую дату, не меняется ничего; `date_taken` — дата уже занята у подрядчика; `idempotency_key_reused`/`idempotency_in_progress`, `reschedule_preview_changed`/`reschedule_preview_blocked` — см. описание */
+                /** @description `team_busy` — кто-то из забронированной команды занят на новую дату, не меняется ничего; `date_taken` — дата уже занята у подрядчика; `idempotency_key_reused`/`idempotency_in_progress`, `reschedule_preview_changed`/`reschedule_preview_blocked`/`reschedule_timeline_invalid_interval` — см. описание */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -25397,23 +25462,42 @@ export interface components {
             }[];
         };
         MenuPoll: {
-            question?: string;
+            /** @description Версия вопроса и списка блюд. Не меняется при голосовании, ответе RSVP и напоминании. */
+            revision: string;
+            question: string;
             /**
              * Format: date-time
              * @description Когда команда записала напоминание о меню. До первого напоминания значение null.
              */
-            readonly sentAt?: string | null;
-            /**
-             * @description На сколько ПЕРСОН готовить. Считается по подтвердившим гостям:
-             *     запись с «+1» — двое. Кейтерингу нужны порции, а не строки
-             *     списка, и считать их на клиенте значит получить два разных
-             *     ответа на разных экранах.
-             */
-            readonly expectedPortions?: number;
+            readonly sentAt: string | null;
+            /** @description Число подтвердивших персон. Каждый член семьи учитывается по своему RSVP. */
+            expectedPortions: number;
+            /** @description Число подтвердивших персон без выбранного блюда из текущего опроса. */
+            unselectedGuests: number;
             options: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                icon: string | null;
+                /** @description Число подтвердивших персон, выбравших это блюдо. */
+                votes: number;
+            }[];
+        };
+        MenuPollWrite: {
+            /** @description Версия из GET или успешного PUT. Без версии доступна только первая запись блюд. */
+            revision?: string;
+            question?: string;
+            /** @description Поле совместимости со старыми клиентами. Дату напоминания задаёт сервер. */
+            sentAt?: string | null;
+            options: {
+                /**
+                 * Format: uuid
+                 * @description Идентификатор сохранённого блюда. Новое блюдо передаётся без id.
+                 */
                 id?: string;
-                name?: string;
-                icon?: string;
+                name: string;
+                icon?: string | null;
+                /** @description Поле совместимости со старыми клиентами. Голоса учитывает сервер. */
                 votes?: number;
             }[];
         };

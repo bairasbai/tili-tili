@@ -10,7 +10,7 @@ import { noteVendorUpdate } from '../vendor/updates.js'
 import { setTimelineActor } from '../timeline/version.js'
 import { assertLegacyDateBookingAllowed, lockLegacyBookingCompanies } from '../resources/booking-boundary.js'
 import { rescheduledTaskDueSql } from './checklist-dates.js'
-import { rescheduleVendorBusySql } from './reschedule-preview.js'
+import { invalidRescheduleTimeline, invalidRescheduleTimelineSql, rescheduledTimelineSql, rescheduleVendorBusySql } from './reschedule-preview.js'
 import { TASK_TEMPLATE } from './templates.js'
 
 const dateTask = TASK_TEMPLATE.find(task => task.planPriority === 'date')!
@@ -39,7 +39,7 @@ export async function rescheduleWedding(
   date: string,
   /** Кто перенёс: ему самому новость не шлём. */
   actorId: string | null = null, emissions?: EnrolledEmission, deferredDayChange?: MainDayChange,
-  assertPreview?: (client: Queryable) => Promise<void>,
+  assertPreview?: (client: Queryable) => Promise<void>, targetTimeZone?: string | null,
 ): Promise<RescheduleReport> {
   await prepareLegacyCalendarScope(client, { weddingIds: [weddingId], extraAccountIds: actorId ? [actorId] : [] })
   /* `for update` на строке свадьбы: два переноса подряд с двух устройств
@@ -54,9 +54,14 @@ export async function rescheduleWedding(
   const oldDate = w[0]?.date ?? null
   /* Пояс площадки: время тайминга местное, а не UTC. Без пояса «сборы в 08:00»
      превращаются в 13:00 у пары в Уфе. */
-  const tz = w[0]?.tz ?? 'Europe/Moscow'
+  const sourceZone = w[0]?.tz ?? 'Europe/Moscow'
+  const targetZone = targetTimeZone === undefined ? sourceZone : targetTimeZone ?? 'Europe/Moscow'
   await assertPreview?.(client)
   if (oldDate === date) return { free: [], busy: [] }
+  const { rows: [invalidBlock] } = await client.query<{ id: string }>(`with timeline_context as (
+    select $1::uuid as wedding_id,$2::date as old_date
+  ) ${invalidRescheduleTimelineSql}`, [weddingId, oldDate])
+  if (invalidBlock) throw invalidRescheduleTimeline(invalidBlock.id)
   // Resource promises retain their agreed UTC spans. Until the explicit
   // reagreement flow is integrated, a DATE-only move cannot claim success.
   const resources = await client.query(`select c.deal_id from deal_resource_commitments c join deals d on d.id=c.deal_id
@@ -68,7 +73,7 @@ export async function rescheduleWedding(
   await setTimelineActor(client, actorId)
 
   // In the same transaction: a later team_busy refusal also rolls this back.
-  await closeWeddingOfferRequests(client, weddingId, tz, 'date_changed', emissions)
+  await closeWeddingOfferRequests(client, weddingId, sourceZone, 'date_changed', emissions)
 
   /* Кто из забронированной команды свободен на новую дату, а кто нет.
    * Ответ нужен целиком: пара решает, отменять ли занятого, а не получает
@@ -136,31 +141,15 @@ export async function rescheduleWedding(
     [weddingId, date, oldDate, dateTask.sort, dateTask.period],
   )
 
-  if (!oldDate) {
-    // Origin belongs to the persistent block, not its current list position.
-    // Unknown historical/custom origins and unknown durations stay unknown.
-    await client.query(
-      `update timeline_events
-          set starts_at = (($2::date + template_day_offset) + template_start) at time zone $3,
-              ends_at = case when duration_minutes is null then null
-                else ((($2::date + template_day_offset) + template_start) at time zone $3)
-                  + make_interval(secs => duration_minutes*60) end
-        where wedding_id=$1 and starts_at is null and not fixed and template_start is not null
-          and program_event_id=(select id from wedding_events where wedding_id=$1 and is_main)`,
-      [weddingId, date, tz],
-    )
-  } else {
-    // `date - date` даёт целое число дней, а к timestamptz целое прибавить
-    // нельзя — нужен интервал.
-    await client.query(
-      `update timeline_events
-          set starts_at = starts_at + make_interval(days => ($2::date - $3::date)),
-              ends_at = ends_at + make_interval(days => ($2::date - $3::date))
-        where wedding_id = $1 and not fixed
-          and program_event_id=(select id from wedding_events where wedding_id=$1 and is_main)`,
-      [weddingId, date, oldDate],
-    )
-  }
+  await client.query(
+    `with timeline_context as (
+       select $1::uuid as wedding_id,$2::date as new_date,$3::date as old_date,$4::text as source_zone,$5::text as target_zone
+     ), timeline as (${rescheduledTimelineSql})
+     update timeline_events t set starts_at=timeline.next_start,ends_at=timeline.next_end
+     from timeline where t.id=timeline.id and t.wedding_id=$1
+       and row(t.starts_at,t.ends_at) is distinct from row(timeline.next_start,timeline.next_end)`,
+    [weddingId, date, oldDate, sourceZone, targetZone],
+  )
 
   /* Перенос — новость для всех, кого он двигает, а не только запись в базе.
    *

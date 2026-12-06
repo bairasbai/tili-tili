@@ -749,8 +749,8 @@ describe.skipIf(!live)('ревью старого кода: чаты, гости
 
   it('D4-10: DELETE push-subscriptions?endpoint= снимает только подписку этого устройства', async () => {
     const user = await newUser()
-    const phone = `https://push.example/${RUN}/phone`
-    const laptop = `https://push.example/${RUN}/laptop`
+    const phone = `https://fcm.googleapis.com/fcm/send/${RUN}/phone`
+    const laptop = `https://fcm.googleapis.com/fcm/send/${RUN}/laptop`
     for (const endpoint of [phone, laptop]) {
       await app.db!.query('insert into push_subscriptions (id, user_id, endpoint, keys) values ($1,$2,$3,$4)', [
         randomUUID(),

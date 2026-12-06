@@ -12,7 +12,7 @@ import {
   maskPhone,
   normalizePhone,
 } from '../auth/otp.js'
-import { codeMessage } from '../auth/sms.js'
+import { codeMessage, SmsDeliveryError } from '../auth/sms.js'
 import { DELETE_OLD_SMS_RESERVATIONS, reserveSmsCode } from '../auth/sms-budget.js'
 import { eraseUser } from '../jobs/index.js'
 import type { Queryable } from '../plugins/db.js'
@@ -148,13 +148,17 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
       try {
         await app.sms.send(phone, codeMessage(code))
-      } catch {
-        /* SMS не ушла — строки кода быть не должно: иначе отказ провайдера
-         * считался бы отправкой в паузе между кодами и в лимитах на номер, и
-         * человек без единой SMS упирался бы в 429 (ревью 015). */
-        await db().query('delete from otp_codes where id = $1', [codeId]).catch(() => undefined)
-        request.log.error({ phone: maskPhone(phone) }, 'не удалось отправить код')
-        throw new AppError(502, 'sms_failed', 'Не удалось отправить SMS. Попробуйте ещё раз через минуту.')
+      } catch (error) {
+        const rejected = error instanceof SmsDeliveryError && error.rejected
+        // При потере ответа SMS могла уйти. Учитываем попытку и сохраняем
+        // возможность войти по коду, если он всё-таки придёт.
+        request.log.error({ phone: maskPhone(phone), rejected }, 'отправка кода не подтверждена')
+        if (rejected) {
+          await db().query('delete from otp_codes where id = $1', [codeId]).catch(() => undefined)
+          throw new AppError(502, 'sms_failed', 'Не удалось отправить SMS. Попробуйте ещё раз через минуту.')
+        }
+        reply.header('Retry-After', String(RESEND_AFTER_SECONDS))
+        throw new AppError(502, 'sms_delivery_unknown', 'Шлюз не подтвердил отправку SMS. Если код придёт, его можно ввести.')
       }
 
       // Ответ одинаков и для нового номера, и для известного: иначе перебором

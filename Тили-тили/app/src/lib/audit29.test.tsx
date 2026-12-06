@@ -85,7 +85,7 @@ const couple = () => {
   localStorage.setItem('tt_onboarded', '1')
   localStorage.setItem('tt_auth', JSON.stringify({ accessToken: 'a', refreshToken: 'r' }))
   localStorage.setItem('tt_wedding_id', JSON.stringify('w1'))
-  localStorage.setItem('tt_wedding_date', JSON.stringify('2027-06-14'))
+  localStorage.setItem('tt_wedding_date_v2', JSON.stringify({ weddingId: WEDDING.id, date: WEDDING.date }))
 }
 
 /** Подрядчик без свадьбы на устройстве: кабинет читает только свои пути. */
@@ -246,6 +246,42 @@ describe('список категории: «Показать ещё» по ку
     expect(await screen.findByText('Слишком часто — подождите минуту')).toBeTruthy()
     expect(r.container.textContent ?? '').toContain('Анкета 30')
     expect(screen.getByText('Показать ещё')).toBeTruthy()
+  })
+
+  it('после загрузки даты использует курсор новой выдачи вместо курсора списка без даты', async () => {
+    localStorage.removeItem('tt_wedding_date_v2')
+    localStorage.setItem('tt_wedding_date', JSON.stringify('2027-06-01'))
+    let releaseWedding!: (value: typeof WEDDING) => void
+    const pendingWedding = new Promise<typeof WEDDING>(resolve => { releaseWedding = resolve })
+    let releasePage!: (value: { items: ReturnType<typeof page>; nextCursor: string }) => void
+    const pendingPage = new Promise<{ items: ReturnType<typeof page>; nextCursor: string }>(resolve => { releasePage = resolve })
+    const queries: URLSearchParams[] = []
+    serve({
+      ...BASE,
+      '/weddings/w1': pendingWedding,
+      '/catalog/categories': CATS,
+      '/catalog/vendors': (call: Call) => {
+        const query = new URL(call.url, 'http://test').searchParams
+        queries.push(query)
+        if (query.get('cursor') === 'dated-page') return { items: page(1, 61), nextCursor: null }
+        if (query.get('date') === WEDDING.date) return pendingPage
+        return { items: page(30, 1), nextCursor: 'undated-page' }
+      },
+    })
+    await open('/search/photo', 'Анкета 30')
+    expect(await screen.findByRole('button', { name: 'Показать ещё' })).toBeTruthy()
+    expect(queries[0]?.has('date')).toBe(false)
+
+    await act(async () => releaseWedding(WEDDING))
+    await waitFor(() => expect(queries.some(query => query.get('date') === WEDDING.date && !query.has('cursor'))).toBe(true))
+    expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull()
+    expect(screen.queryByText('первые 30', { exact: false })).toBeNull()
+
+    await act(async () => releasePage({ items: page(30, 31), nextCursor: 'dated-page' }))
+    await screen.findByText('Анкета 60')
+    fireEvent.click(await screen.findByRole('button', { name: 'Показать ещё' }))
+    await screen.findByText('Анкета 61')
+    expect(queries.filter(query => query.has('cursor')).map(query => [query.get('date'), query.get('cursor')])).toEqual([[WEDDING.date, 'dated-page']])
   })
 
   it('при смене жанра и возврате к нему не добавляет запоздавшую страницу прежней выдачи', async () => {

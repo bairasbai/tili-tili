@@ -11,7 +11,7 @@ const principal = (actor: Actor) => ({ userId: actor.id, sessionId: actor.sid, p
 const errorCode = (reply: Reply) => reply.json<{ error: { code: string } }>().error.code
 type Wedding = { wedding: string; pair: Actor }
 type Guest = { id: string; party: string; token: string }
-type Poll = { options: { id: string; name: string; icon: string | null; votes: number }[] }
+type Poll = { revision: string; options: { id: string; name: string; icon: string | null; votes: number }[] }
 type Tip = { kind: string; categoryId?: string; title: string; body: string; link: string }
 
 // Actual registered Fastify routes and native PostgreSQL rows/counters. Root
@@ -143,13 +143,15 @@ describe('audit22 domain regressions: BE04–07 / SQLD-F01–02', () => {
       payload: { options: [{ name: 'Рыба' }, { name: 'Мясо' }] } }))
     const [fish, meat] = initial.options; assert(fish && meat)
     for (const [person, option] of [[a, fish], [b, meat]] as const) {
+      const confirmed = await h.app.inject({ method: 'POST', url: `/rsvp/${person.token}`, payload: { status: 'yes' } })
+      expect(confirmed.statusCode, confirmed.body).toBe(200)
       const voted = await h.app.inject({ method: 'POST', url: `/join/${person.token}/menu-vote`, payload: { optionId: option.id } })
       expect(voted.statusCode, voted.body).toBe(200)
     }
     const before = ok<Poll>(await h.call('A22_MENU_BEFORE', w.pair, { method: 'GET', url }))
     expect(before.options.map(o => o.votes)).toEqual([1, 1])
     const saved = ok<Poll>(await h.call('A22_MENU_SAVE', w.pair, { method: 'PUT', url,
-      payload: { options: [{ id: fish.id, name: 'Рыба запечённая', votes: 999 }, { name: 'Салат', votes: 999 }] } }))
+      payload: { revision: before.revision, options: [{ id: fish.id, name: 'Рыба запечённая', votes: 999 }, { name: 'Салат', votes: 999 }] } }))
     expect(saved.options.find(o => o.id === fish.id)).toMatchObject({ name: 'Рыба запечённая', votes: 1 })
     expect(saved.options.find(o => o.id !== fish.id)).toMatchObject({ name: 'Салат', votes: 0 })
     expect(ok<Poll>(await h.call('A22_MENU_AFTER', w.pair, { method: 'GET', url })).options).toEqual(saved.options)

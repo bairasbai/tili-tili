@@ -22,7 +22,7 @@ export function safeSet(key: string, value: string): void {
 }
 
 /** useState с автосохранением в localStorage (мок до появления бэкенда). */
-export function usePersist<T>(key: string, initial: T): [T, (v: T | ((p: T) => T)) => void, () => void] {
+export function usePersist<T>(key: string, initial: T): [T, (v: T | ((p: T) => T)) => void, () => void, (v: T) => void] {
   const revision = useRef(0)
   const [value, setValue] = useState<T>(() => {
     try {
@@ -42,12 +42,16 @@ export function usePersist<T>(key: string, initial: T): [T, (v: T | ((p: T) => T
       return next
     })
   }, [key])
+  // Adopt a value already saved by another tab, invalidating queued local writes.
+  const replace = useCallback((v: T) => {
+    revision.current += 1
+    setValue(v)
+  }, [])
   /* Logout clears storage at invocation. Its state reset must never enqueue a
      persistence write: React can replay that update after the logout cleanup. */
   const clear = useCallback(() => {
-    revision.current += 1
     try { localStorage.removeItem(key) } catch { /* storage disabled */ }
-    setValue(initial)
-  }, [key, initial])
-  return [value, set, clear]
+    replace(initial)
+  }, [key, initial, replace])
+  return [value, set, clear, replace]
 }

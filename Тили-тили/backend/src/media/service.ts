@@ -367,12 +367,12 @@ export class ManagedMediaService {
       return rows.map(albumPhotoDto)
     }, false)
   }
-  async export(request: FastifyRequest) {
-    return this.owner(request, async (q, vendor) => {
-      const rows = vendor ? (await q.query<Asset>('select * from media_uploads where vendor_id=$1 order by created_at,id', [vendor])).rows : []
-      const at = await now(q)
-      return rows.map(a => dto(a, at))
-    }, { blocked: true, rights: false, missing: true })
+  /** Account export already pins the owner and vendor in its snapshot. */
+  async export(client: Queryable, vendorId: string | null) {
+    if (!vendorId) return []
+    const { rows } = await client.query<Asset>('select * from media_uploads where vendor_id=$1 order by created_at,id', [vendorId])
+    const at = await now(client)
+    return rows.map(a => dto(a, at))
   }
   async remove(request: FastifyRequest, id: string) {
     return this.owner(request, async (q, vendor) => {

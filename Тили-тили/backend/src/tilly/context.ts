@@ -3,6 +3,7 @@ import { loadSlots } from '../deals/repo.js'
 import { loadBudget } from '../wedding/budget.js'
 import { isUuid } from '../ids.js'
 import { loadTaskBlockers, type ChecklistTaskIdentity } from '../wedding/checklist-dependencies.js'
+import { redactContacts } from './contact-redaction.js'
 
 /*
  * Контекст свадьбы для модели (фича 010, План §18 «в LLM уходят только данные
@@ -28,9 +29,6 @@ const GUEST_NAMES_MAX = 40
 const rub = (minor: number | string | null): string =>
   minor === null ? '—' : `${Math.round(Number(minor) / 100).toLocaleString('ru-RU')} ₽`
 
-/** Телефон в свободном тексте: от 10 цифр с разделителями, с «+» или без. */
-const PHONE_RE = /\+?\d[\d\s().-]{8,}\d/g
-const EMAIL_RE = /[\w.+-]+@[\w-]+\.[\w.-]+/g
 /** Сколько знаков свободного текста уходит модели за одно поле. */
 const FREE_TEXT_MAX = 160
 
@@ -49,10 +47,7 @@ export function safeText(raw: string | null | undefined): string {
   if (!raw) return ''
   // \p{Cc} — управляющие знаки (U+0000–U+001F, U+007F–U+009F) плюс разделители строк Unicode.
   const flat = raw.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').replace(/\s+/g, ' ').trim()
-  // Дата «2027-06-14» под шаблон тоже подходит — телефоном считается только строка с 10+ цифрами.
-  const clean = flat
-    .replace(EMAIL_RE, '[e-mail скрыт]')
-    .replace(PHONE_RE, (m) => (m.replace(/\D/g, '').length >= 10 ? '[номер скрыт]' : m))
+  const clean = redactContacts(flat)
   return clean.length > FREE_TEXT_MAX ? `${clean.slice(0, FREE_TEXT_MAX - 1)}…` : clean
 }
 

@@ -106,14 +106,20 @@ function mount(kind: Kind, holdSecond = false) {
   const view = render(tree())
   const rerender = async (change: () => void) => { await act(async () => { change(); view.rerender(tree()) }) }
   const setOffer = (offerId: string) => { const full = acceptance.request as OfferRequest; acceptance = { ...acceptance, request: { ...full, offer: { ...full.offer!, id: offerId } } } }
+  function selectSharedWeddingFor(tokens: typeof A) {
+    saveTokens(tokens)
+    expect(localStorage.getItem('tt_wedding_id')).toBeNull()
+    // The caller has revalidated this wedding for the incoming account and selected it again.
+    localStorage.setItem('tt_wedding_id', JSON.stringify(W))
+  }
   async function boundary(name: Boundary) {
     if (name === 'unmount') { view.unmount(); return }
     if (name === 'actor' || name === 'same-user-new-session') {
-      await act(async () => { saveTokens(name === 'actor' ? B : SAME_USER_NEW_SESSION) })
+      await act(async () => { selectSharedWeddingFor(name === 'actor' ? B : SAME_USER_NEW_SESSION) })
       expect(JSON.parse(localStorage.getItem('tt_wedding_id')!)).toBe(W)
       return
     }
-    if (name === 'A-B-A') { await act(async () => { saveTokens(B) }); await act(async () => { saveTokens(A) }); return }
+    if (name === 'A-B-A') { await act(async () => { selectSharedWeddingFor(B) }); await act(async () => { selectSharedWeddingFor(A) }); return }
     if (name === 'storage-A-B-A') {
       // The storage is A again; queued events still prove the observed detour.
       for (const [oldValue, newValue] of [[A, B], [B, A]]) await act(async () => {

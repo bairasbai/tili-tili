@@ -1,4 +1,5 @@
 import { paymentOverview } from '../payments/read.js'
+import { asMoney } from '../payments/model.js'
 import { conflict, notFound } from '../errors.js'
 import type { Queryable } from '../plugins/db.js'
 import { COMMITTED_WITH_HOLD } from '../deals/state.js'
@@ -6,7 +7,7 @@ import { CURRENT_PURCHASES, PURCHASE_COUNTS_IN_BUDGET } from './purchase-budget.
 import { rentalDepositSummary } from './rental-deposits.js'
 import { BUDGET_BY_VENDOR_CATEGORY, BUDGET_CATEGORIES, BUDGET_FALLBACK } from './templates.js'
 
-const rub = (amount: number) => ({ amount, currency: 'RUB' })
+const roundedShare = (amount: bigint, basisPoints: number) => (amount * BigInt(basisPoints) + 5_000n) / 10_000n
 const ACTIVE_DEAL = `d.state = any($2)
   and (d.state <> 'negotiating' or d.negotiating_until is null or d.negotiating_until > now())`
 const DEAL_LABEL = "concat_ws(' · ',s.label,coalesce(v.name,d.external_name))"
@@ -34,7 +35,7 @@ type PurchaseCost = { id: string; title: string; category_id: string; agreed_amo
   deposit_refunded: string | null; deposit_disputed: string | null }
 
 const budgetItem = (row: BudgetItemRow) => ({
-  id: row.id, title: row.title, amount: rub(Number(row.amount)), categoryId: row.category_id, custom: !row.from_purchase,
+  id: row.id, title: row.title, amount: asMoney(row.amount), categoryId: row.category_id, custom: !row.from_purchase,
   linkedDealId: row.linked_deal_id, linkedDealLabel: row.linked_deal_label,
   ...(row.from_purchase ? { purchaseId: row.id } : { dealLinkVersion: row.deal_link_version }),
 })
@@ -116,11 +117,11 @@ async function loadBudgetCosts(db: Queryable, weddingId: string) {
       where ${PURCHASE_COUNTS_IN_BUDGET} or p.rental_pickup_on is not null
     ) c),'[]'::jsonb) as purchases`, [weddingId, COMMITTED_WITH_HOLD])
 
-  const fromSlots = new Map<string, number>()
+  const fromSlots = new Map<string, bigint>()
   const unknownPrices = new Map<string, number>()
   const liveNames = new Map<string, string[]>()
-  const manual = new Map<string, number>()
-  const estimates = new Map<string, number>()
+  const manual = new Map<string, bigint>()
+  const estimates = new Map<string, bigint>()
   const unknownPurchases = new Map<string, number>()
   for (const row of snapshot!.deals) {
     const category = BUDGET_BY_VENDOR_CATEGORY[row.category_id] ?? BUDGET_FALLBACK
@@ -128,7 +129,7 @@ async function loadBudgetCosts(db: Queryable, weddingId: string) {
       unknownPrices.set(category, (unknownPrices.get(category) ?? 0) + 1)
       continue
     }
-    fromSlots.set(category, (fromSlots.get(category) ?? 0) + Number(row.amount))
+    fromSlots.set(category, (fromSlots.get(category) ?? 0n) + BigInt(row.amount))
     if (row.vendor) {
       const names = liveNames.get(category) ?? []
       names.push(row.vendor)
@@ -143,11 +144,11 @@ async function loadBudgetCosts(db: Queryable, weddingId: string) {
     } else if (!purchase.linked_deal_id) {
       const category = purchase.category_id
       if (purchase.estimated_amount === null) unknownPurchases.set(category, (unknownPurchases.get(category) ?? 0) + 1)
-      else estimates.set(category, (estimates.get(category) ?? 0) + Number(purchase.estimated_amount))
+      else estimates.set(category, (estimates.get(category) ?? 0n) + BigInt(purchase.estimated_amount))
     }
   }
   for (const row of items) {
-    if (row.linked_deal_id === null) manual.set(row.category_id, (manual.get(row.category_id) ?? 0) + Number(row.amount))
+    if (row.linked_deal_id === null) manual.set(row.category_id, (manual.get(row.category_id) ?? 0n) + BigInt(row.amount))
   }
   return { fromSlots, unknownPrices, liveNames, manual, items, estimates, unknownPurchases,
     rentalDeposits: rentalDepositSummary(snapshot!.purchases),
@@ -174,7 +175,7 @@ export async function loadBudget(db: Queryable, weddingId: string) {
       'select budget_total::text as budget_total, currency from weddings where id = $1',
       [weddingId],
     )
-    const total = Number(wedding[0]?.budget_total ?? 0)
+    const total = BigInt(wedding[0]?.budget_total ?? 0)
     const { rows: settings } = await db.query<{ reserve_bps: number; version: number }>(
       'select reserve_bps, version from wedding_budget_settings where wedding_id = $1', [weddingId],
     )
@@ -192,19 +193,19 @@ export async function loadBudget(db: Queryable, weddingId: string) {
 
     const categories = BUDGET_CATEGORIES.map((c) => {
       const mine = items.filter((i) => i.category_id === c.id)
-      const auto = fromSlots.get(c.id) ?? 0
+      const auto = fromSlots.get(c.id) ?? 0n
       return {
         id: c.id,
         title: c.title,
         color: c.color,
         // План — доля от общего бюджета пары: лимиты мока заданы под свадьбу
         // за 1,5 млн, а у каждой пары бюджет свой.
-        planned: rub(limits.has(c.id) ? Number(limits.get(c.id)!.amount) : Math.round(total * c.share)),
+        planned: asMoney(limits.get(c.id)?.amount ?? roundedShare(total, Math.round(c.share * 10_000))),
         limitCustom: limits.has(c.id),
         limitVersion: limitStates.get(c.id)?.version ?? 0,
-        fromSlots: auto,
-        committed: rub(auto + (manual.get(c.id) ?? 0)),
-        ...(estimates.has(c.id) ? { estimatedPurchases: rub(estimates.get(c.id)!) } : {}),
+        fromSlots: asMoney(auto).amount,
+        committed: asMoney(auto + (manual.get(c.id) ?? 0n)),
+        ...(estimates.has(c.id) ? { estimatedPurchases: asMoney(estimates.get(c.id)!) } : {}),
         unknownPurchaseCosts: unknownPurchases.get(c.id) ?? 0,
         unknownPrices: unknownPrices.get(c.id) ?? 0,
         live: liveNames.get(c.id)?.join(' · ') ?? null,
@@ -215,12 +216,12 @@ export async function loadBudget(db: Queryable, weddingId: string) {
     })
 
     const spent =
-      [...fromSlots.values(), ...manual.values()].reduce((a, b) => a + b, 0)
+      [...fromSlots.values(), ...manual.values()].reduce((a, b) => a + b, 0n)
 
     const { summary: paymentSummary } = await paymentOverview(db, weddingId)
     return {
-      paymentSummary, total: rub(total), spent: rub(spent),
-      reserve: rub(Math.round(total * reserveBps / 10000)),
+      paymentSummary, total: asMoney(total), spent: asMoney(spent),
+      reserve: asMoney(roundedShare(total, reserveBps)),
       reserveBps, settingsVersion, categories, dealChoices, rentalDeposits,
     }
 }

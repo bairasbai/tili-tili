@@ -179,12 +179,21 @@ export async function eventRoutes(app: FastifyInstance): Promise<void> {
       if (dayChange) await observeMainDayChange(client, dayChange)
       if (before.is_main) {
         if (patch.date === null && before.date !== null) throw validationFailed({ date: 'назначенную основную дату нельзя снять; используйте перенос' })
-        if (patch.date !== undefined && patch.date !== null) await rescheduleWedding(client, weddingId, patch.date, request.caller!.userId, emissions, dayChange ?? undefined)
-        if (patch.timeZone !== undefined) await client.query('update weddings set tz=$2 where id=$1', [weddingId, patch.timeZone])
-        if (patch.location !== undefined) await client.query('update weddings set venue=$2 where id=$1', [weddingId, patch.location])
+        if (patch.date && patch.date !== before.date) {
+          await rescheduleWedding(client, weddingId, patch.date, request.caller!.userId, emissions, dayChange ?? undefined,
+            undefined, patch.timeZone)
+        }
+        if (patch.timeZone !== undefined && patch.timeZone !== before.time_zone) {
+          await client.query('update weddings set tz=$2 where id=$1', [weddingId, patch.timeZone])
+        }
+        if (patch.location !== undefined && patch.location !== before.location) {
+          await client.query('update weddings set venue=$2 where id=$1', [weddingId, patch.location])
+        }
       }
       const current = await event(client, weddingId, id)
-      await client.query('update wedding_events set name=$3,kind=$4,date=$5,time_zone=$6,location=$7,rsvp_deadline=$8,arrival=$9 where wedding_id=$1 and id=$2',
+      await client.query(`update wedding_events set name=$3,kind=$4,date=$5,time_zone=$6,location=$7,rsvp_deadline=$8,arrival=$9
+        where wedding_id=$1 and id=$2 and row(name,kind,date,time_zone,location,rsvp_deadline,arrival)
+          is distinct from row($3::text,$4::text,$5::date,$6::text,$7::text,$8::date,$9::jsonb)`,
         [weddingId, id, patch.name?.trim() ?? current.name, patch.kind ?? current.kind,
           before.is_main || patch.date === undefined ? current.date : patch.date,
           before.is_main || patch.timeZone === undefined ? current.time_zone : patch.timeZone,

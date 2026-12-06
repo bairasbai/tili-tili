@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Тили-тили API
-  version: 0.144.0
+  version: 0.145.0
   description: >
     Контракт бэкенда для PWA «Тили-тили» (tili-tili.ru) — свадебный планировщик.
 
@@ -602,7 +602,17 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '502':
-          description: SMS-провайдер не ответил или отказал — код не отправлен (sms_failed)
+          description: |
+            `sms_failed` — подтверждённый отказ отправки. `sms_delivery_unknown` —
+            отправка не подтверждена шлюзом; если SMS пришла, код остаётся пригодным
+            до истечения срока. Попытка учитывается в лимитах; повтор после Retry-After.
+          headers:
+            Retry-After:
+              description: Секунды до повтора при sms_delivery_unknown.
+              schema: {type: integer, minimum: 1}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /auth/otp/verify:
     post:
       tags:
@@ -1037,6 +1047,8 @@ paths:
         - weddings
       summary: Обновить (дата, город, бюджет, стиль)
       description: |
+        При переносе основной даты исторический блок с некорректным интервалом даёт
+        409 `reschedule_timeline_invalid_interval`; требуется исправить указанный блок.
         Правка `date` — это ПЕРЕНОС: она проходит тот же путь, что
         `POST /weddings/{weddingId}/reschedule`, и тянет за собой занятость
         в календарях подрядчиков, сроки задач чек-листа, время блоков тайминга
@@ -1542,7 +1554,7 @@ paths:
                     type: string
                     format: date-time
         '410':
-          description: '`gone` — истёк или отозван'
+          description: '`gone` — истёк, отозван или автор утратил полномочия'
           content:
             application/json:
               schema:
@@ -1597,7 +1609,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '410':
-          description: '`gone` — истёк, отозван или уже использован'
+          description: '`gone` — истёк, отозван, использован или автор утратил полномочия'
           content:
             application/json:
               schema:
@@ -2965,8 +2977,9 @@ paths:
         - budget
       summary: Бюджет (статьи + автосуммы из слотов)
       description: |
-        Коды: 409 money_out_of_range (итог оплат вне точного диапазона — цены сделок порядка
-        10¹⁶ копеек), financial_history_too_large (больше 10 000 строк истории оплат). Сводка
+        Коды: 409 money_out_of_range (сумма бюджета или оплат превышает точный диапазон
+        целых копеек JSON: ±9 007 199 254 740 991), financial_history_too_large
+        (больше 10 000 строк истории оплат). Сводка
         оплат считается вместе с бюджетом, и её отказ — отказ всего ответа (ревью 018, M-06).
       security:
         - bearerAuth: []
@@ -3026,6 +3039,9 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: '`money_out_of_range` — сумма бюджета вне точного числового диапазона'
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
   /weddings/{weddingId}/tips/{tipId}/decision:
     put:
       x-service-plan-access: wedding
@@ -3035,6 +3051,7 @@ paths:
         Версия из `view=home` защищает решение другой стороны пары. Повтор с тем же
         результатом успешен. При `state: null` подсказка возвращается на главную.
         Конфликт версий возвращает `stale_tip_decision` и требует перечитать главную.
+        Оценка бюджета может вернуть 409 `money_out_of_range` при выходе итогов за точный числовой диапазон.
       security:
         - bearerAuth: []
       parameters:
@@ -9099,7 +9116,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/MenuPoll'
+              $ref: '#/components/schemas/MenuPollWrite'
       responses:
         '403': {$ref: '#/components/responses/Forbidden'}
         '200':
@@ -9108,6 +9125,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MenuPoll'
+        '409':
+          description: stale_menu_poll — перечитайте опрос перед повторным сохранением.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /weddings/{weddingId}/menu-poll/remind:
     post:
       x-service-plan-access: wedding
@@ -9958,7 +9981,12 @@ paths:
       tags:
         - auth
       summary: Экспорт моих данных
-      description: 152-ФЗ, право на получение данных. JSON со всем, что принадлежит пользователю.
+      description: |
+        JSON со своими данными в одном согласованном снимке и при действующих правах.
+        При конфликте проверки полномочий возвращается 409 `export_scope_changed`;
+        повторите выгрузку целиком. Поле `code` у созданного пользователем приглашения
+        присутствует только для действующей неиспользованной ссылки при сохраняющейся
+        роли автора couple; в остальных случаях экспортируются безопасные метаданные.
       security:
         - bearerAuth: []
       responses:
@@ -10046,6 +10074,11 @@ paths:
                         text: { type: string }
                         recipientCount: { type: integer, minimum: 1, maximum: 500 }
                         sentAt: { type: string, format: date-time }
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409':
+          description: '`export_scope_changed` — права изменились при подготовке снимка; повторите экспорт'
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
   /support/cases:
     get:
       tags: [support]
@@ -10166,6 +10199,10 @@ paths:
         - notifications
       summary: Зарегистрировать подписку Web Push
       description: |
+        endpoint — непрозрачный HTTPS-адрес поддерживаемого сервиса: fcm.googleapis.com,
+        updates.push.services.mozilla.com, поддомен push.apple.com или notify.windows.com.
+        Пользователь/пароль в URL, нестандартный порт, фрагмент и неоднозначный адрес
+        запрещены (422 validation_failed). Сохранённые подписки проверяются перед доставкой.
         Клиент получает публичный ключ в GET /notifications/channels. При наличии
         `applicationServerKey` сервер сверяет его с текущим. Смена ключа даёт
         409 `push_configuration_changed`. Старые клиенты могут опустить поле.
@@ -10926,6 +10963,8 @@ paths:
         - timeline
       summary: Изменить мероприятие
       description: |
+        При переносе основной даты исторический блок с некорректным интервалом даёт
+        409 `reschedule_timeline_invalid_interval`; требуется исправить указанный блок.
         Только пара; старая версия отклоняется до мутации. Основные дата/пояс/место
         синхронизированы с контекстом свадьбы; назначенная основная дата не снимается.
         Перенос основной даты двигает только её non-fixed программу, не блоки
@@ -12857,6 +12896,12 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: '`reschedule_timeline_invalid_interval` — исправьте указанный исторический блок с некорректным интервалом; данные не изменены'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/Validation'
   /weddings/{weddingId}/reschedule:
@@ -12870,7 +12915,12 @@ paths:
         даты в календарях подрядчиков и захватывает новые в одной транзакции.
         Срок задачи, совпадающий с расчётом системного шаблона от прежней даты,
         пересчитывается по шаблону от новой даты. Остальные относительные сроки
-        и подвижные блоки тайминга сдвигаются на разницу в днях. Фиксированные сроки сохраняются.
+        и подвижные блоки основного мероприятия сдвигаются по местной календарной дате.
+        Сохраняются местное время начала и фактическая длительность; при переходе
+        на летнее время отсутствующее местное время сдвигается вперёд, а повторяющееся
+        время выбирается во втором вхождении. Фиксированные и дополнительные блоки сохраняются.
+        Исторический блок с некорректным интервалом останавливает перенос: 409
+        `reschedule_timeline_invalid_interval` с ID блока, без изменений данных.
 
         Тот же перенос делает `PATCH /weddings/{weddingId}` с полем `date` —
         это один код, а не два похожих. Разница только в ответе: здесь
@@ -12925,7 +12975,7 @@ paths:
           description: >-
             `team_busy` — кто-то из забронированной команды занят на новую дату, не меняется ничего; `date_taken` — дата
             уже занята у подрядчика; `idempotency_key_reused`/`idempotency_in_progress`,
-            `reschedule_preview_changed`/`reschedule_preview_blocked` — см. описание
+            `reschedule_preview_changed`/`reschedule_preview_blocked`/`reschedule_timeline_invalid_interval` — см. описание
           content:
             application/json:
               schema:
@@ -23182,9 +23232,12 @@ components:
               portions: {type: integer, minimum: 0}
     MenuPoll:
       type: object
-      required:
-        - options
+      required: [revision, question, sentAt, expectedPortions, unselectedGuests, options]
       properties:
+        revision:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+          description: Версия вопроса и списка блюд. Не меняется при голосовании, ответе RSVP и напоминании.
         question:
           type: string
         sentAt:
@@ -23195,25 +23248,71 @@ components:
           description: Когда команда записала напоминание о меню. До первого напоминания значение null.
         expectedPortions:
           type: integer
-          readOnly: true
-          description: |
-            На сколько ПЕРСОН готовить. Считается по подтвердившим гостям:
-            запись с «+1» — двое. Кейтерингу нужны порции, а не строки
-            списка, и считать их на клиенте значит получить два разных
-            ответа на разных экранах.
+          minimum: 0
+          description: Число подтвердивших персон. Каждый член семьи учитывается по своему RSVP.
+        unselectedGuests:
+          type: integer
+          minimum: 0
+          description: Число подтвердивших персон без выбранного блюда из текущего опроса.
         options:
           type: array
           items:
             type: object
+            required: [id, name, icon, votes]
             properties:
               id:
                 type: string
+                format: uuid
               name:
                 type: string
               icon:
                 type: string
+                nullable: true
               votes:
                 type: integer
+                minimum: 0
+                description: Число подтвердивших персон, выбравших это блюдо.
+    MenuPollWrite:
+      type: object
+      required: [options]
+      additionalProperties: false
+      properties:
+        revision:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+          description: Версия из GET или успешного PUT. Без версии доступна только первая запись блюд.
+        question:
+          type: string
+          minLength: 1
+          maxLength: 200
+        sentAt:
+          type: string
+          nullable: true
+          description: Поле совместимости со старыми клиентами. Дату напоминания задаёт сервер.
+        options:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            required: [name]
+            additionalProperties: false
+            properties:
+              id:
+                type: string
+                format: uuid
+                description: Идентификатор сохранённого блюда. Новое блюдо передаётся без id.
+              name:
+                type: string
+                minLength: 1
+                maxLength: 120
+              icon:
+                type: string
+                maxLength: 16
+                nullable: true
+              votes:
+                type: integer
+                description: Поле совместимости со старыми клиентами. Голоса учитывает сервер.
     UserProfile:
       type: object
       properties:

@@ -14,9 +14,11 @@ import { useStore } from '@/lib/store'
 import type { Slot } from '@/lib/types'
 import type { components } from '@/lib/api/schema'
 import { useApi, explainError, noWedding } from '@/lib/api/useApi'
-import { getBuses, getGuests, getHotels, getMenuPoll, getWeddingEvents } from '@/lib/api/weddingData'
-import { addBus, addHotel, deleteBus, deleteHotel, notifyPickup, patchBus, putMenuPoll, remindMenuPoll, type BroadcastResult, type MenuOptionDraft, type ShuttleTripFields } from '@/lib/api/weddingWrite'
+import { getBuses, getHotels, getMenuPoll, getWeddingEvents } from '@/lib/api/weddingData'
+import { addBus, addHotel, deleteBus, deleteHotel, notifyPickup, patchBus, putMenuPoll, remindMenuPoll, type BroadcastResult, type ShuttleTripFields } from '@/lib/api/weddingWrite'
 import { shortWeddingDate } from '@/lib/weddingDate'
+import { ApiError } from '@/lib/api/client'
+import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { parseWholeRubles } from '@/lib/paymentAmount'
 
 type BusRoute = components['schemas']['BusRoute']
@@ -485,6 +487,12 @@ export function Logistics() {
 
 export function Catering() {
   const { weddingId } = useStore()
+  const scope = useLegacySessionKey(weddingId ?? '')
+  return <CateringPoll key={scope} weddingId={weddingId} />
+}
+
+function CateringPoll({ weddingId }: { weddingId: string | null }) {
+  const begin = useLegacyActionScope(weddingId ?? '', weddingId)
   const [adding, setAdding] = useState(false)
   const [optName, setOptName] = useState('')
   /* Итог напоминания — словами из ответа сервера (см. `remind`). */
@@ -492,70 +500,59 @@ export function Catering() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
-  /*
-   * Опрос живёт на сервере вместе с голосами гостей.
-   *
-   * Раньше он лежал в `tt_menu_poll` на телефоне пары с тремя выдуманными
-   * блюдами и готовыми голосами (4 / 2 / 1). Гость голосовал у себя, пара
-   * видела свои цифры — два разных ответа на один вопрос, и оба неверные.
-   */
   const q = useApi(() => weddingId ? getMenuPoll(weddingId) : noWedding(), [weddingId])
-  const poll = q.data
+  type Poll = NonNullable<typeof q.data>
+  const [accepted, setAccepted] = useState<{ poll: Poll; priorRead: Poll | null } | null>(null)
+  // A successful write owns its server IDs and revision even if the refresh is unavailable.
+  const recent = accepted && (q.data ? q.data === accepted.priorRead : q.loading || q.failure?.isDown)
+  const poll = recent ? accepted.poll : q.data
   const options = poll?.options ?? []
-  const answered = options.reduce((a, o) => a + (o.votes ?? 0), 0)
+  const attending = poll?.expectedPortions
+  const pending = poll?.unselectedGuests
+  const answered = attending !== undefined && pending !== undefined ? attending - pending : undefined
 
-  /*
-   * Порции и голоса — разные единицы, и сравнивать их нельзя.
-   *
-   * `expectedPortions` сервер считает по персонам: запись с «+1» это двое.
-   * Голос же один на запись гостя. «1 из 2 ответили» при одном госте с парой
-   * читается как «половина молчит», хотя ответили все. Поэтому голоса
-   * сравниваем с числом гостей, а порции показываем отдельной строкой — их
-   * ждёт кейтеринг.
-   */
-  const portions = poll?.expectedPortions ?? 0
-  const gq = useApi(() => weddingId ? getGuests(weddingId) : noWedding(), [weddingId])
-  const attending = (gq.data ?? []).filter(g => g.status === 'yes').length
-  const pending = Math.max(0, attending - answered)
-
-  const write = async (fn: () => Promise<unknown>) => {
-    if (!weddingId) { setErr(t('Сначала создайте свадьбу — опрос живёт в ней')); return }
+  const write = async (fn: (action: ReturnType<typeof begin>) => Promise<void>) => {
+    if (!weddingId || busy) return
+    const action = begin()
     setBusy(true)
     setErr(null)
-    try { await fn(); q.reload() } catch (e) { setErr(explainError(e)) } finally { setBusy(false) }
+    try {
+      action.assertCurrent()
+      await fn(action)
+      if (action.isCurrent()) q.reload()
+    } catch (cause) {
+      if (action.isCurrent()) {
+        if (cause instanceof ApiError && cause.code === 'stale_menu_poll') {
+          setAccepted(null)
+          q.reload()
+        }
+        setErr(explainError(cause))
+      }
+    } finally {
+      if (action.isCurrent()) setBusy(false)
+    }
   }
 
-  /*
-   * Последний опрос, который сервер принял, и ответ, что был на экране в тот
-   * момент. Пока свежий ответ его не заменил — или пропал, если перечитывание
-   * сорвалось, — следующий PUT строится отсюда: опрос на экране в это окно
-   * прежний, и PUT из него удалял только что добавленный вариант, а из пустого
-   * экрана — все варианты вместе с голосами (ревью R3-02).
-   */
-  const [sent, setSent] = useState<{ weddingId: string; question: string; options: MenuOptionDraft[]; shown: typeof poll } | null>(null)
-  const accepted = sent && sent.weddingId === weddingId && (sent.shown === poll || poll === null) ? sent : null
-
-  /* Опрос заменяется целиком: отдельного пути «добавить вариант» нет, и
-     отправлять надо все прежние варианты — пропущенный сервер поймёт как
-     удалённый вместе с голосами за него. */
-  const addOption = () => void write(async () => {
-    if (!optName.trim()) return
-    const question = accepted ? accepted.question : (poll?.question || t('Что приготовить на горячее?'))
-    const kept = accepted ? accepted.options : options.map(o => ({ id: o.id, name: o.name ?? '' }))
-    const next = [...kept, { name: optName.trim() }]
-    await putMenuPoll(weddingId!, question, next)
-    setSent({ weddingId: weddingId!, question, options: next, shown: poll })
-    setOptName(''); setAdding(false)
+  const addOption = () => void write(async action => {
+    const name = optName.trim()
+    if (!name || !poll || q.refreshing) return
+    const canonical = await putMenuPoll(weddingId!, {
+      revision: poll.revision,
+      question: poll.question,
+      options: [...options.map(({ id, name, icon }) => ({ id, name, icon })), { name }],
+    }, action.assertCurrent)
+    action.assertCurrent()
+    setAccepted({ poll: canonical, priorRead: q.data })
+    setOptName('')
+    setAdding(false)
   })
 
-  /*
-   * «Напомнить» уведомляет команду в приложении — гостям не уходит ничего:
-   * SMS и почты нет, очереди доставки тоже. До ревью D3-06 кнопка отвечала
-   * «В очереди ✓», обещая доставку, которой нет. Говорим по ответу сервера.
-   */
-  const remind = () => void write(async () => {
+  // The reminder reports delivery to the team in the app.
+  const remind = () => void write(async action => {
     setReminded(null)
-    const res = await remindMenuPoll(weddingId!)
+    const res = await remindMenuPoll(weddingId!, action.assertCurrent)
+    action.assertCurrent()
+    if (q.data) setAccepted(null)
     setReminded(res?.debounced
       ? t('Команде уже сообщали меньше минуты назад — повторно не пишем.')
       : `${broadcastSummary(res)} · ${t('гостям пока не доставляется — напомните сами')}`)
@@ -573,8 +570,8 @@ export function Catering() {
           <div className="flex-1">
             {/* «Опрос ещё не составлен» и «0 из 0 ответили» — утверждения об
                 опросе, а без ответа сервера об опросе неизвестно ничего. */}
-            <b className="text-[13.5px]">{ready(q) ? (poll?.question || t('Опрос ещё не составлен')) : t('Опрос гостей')}</b>
-            <p className="text-[11px] text-[var(--soft)] mt-0.5">{ready(q) && ready(gq) ? `${answered} ${t('из')} ${attending} ${t('ответили · опрос в приглашении')}` : '—'}</p>
+            <b className="text-[13.5px]">{poll ? (poll.question || t('Опрос ещё не составлен')) : t('Опрос гостей')}</b>
+            <p className="text-[11px] text-[var(--soft)] mt-0.5">{answered !== undefined ? `${answered} ${t('из')} ${attending} ${t('ответили · опрос в приглашении')}` : '—'}</p>
           </div>
         </div>
         <div className="mt-4 space-y-2.5">
@@ -594,11 +591,7 @@ export function Catering() {
         {adding ? (
           <div className="mt-4 flex gap-2">
             <input value={optName} onChange={e => setOptName(e.target.value)} placeholder={t('Название блюда')} className="flex-1 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
-            {/* Закрыта и пока опрос перечитывается: PUT из прежнего опроса
-                удалил бы только что добавленный вариант. И когда опроса нет
-                вовсе (первый GET упал, принятой копии нет): PUT из пустого
-                экрана стёр бы варианты вместе с голосами. */}
-            <button disabled={busy || q.refreshing || (poll === null && !accepted)} onClick={addOption} className="press h-11 px-5 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold disabled:opacity-50">{t('Добавить')}</button>
+            <button disabled={busy || q.loading || q.refreshing || !poll?.revision || !optName.trim()} onClick={addOption} className="press h-11 px-5 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold disabled:opacity-50">{t('Добавить')}</button>
           </div>
         ) : (
           <button onClick={() => setAdding(true)} className="press mt-4 w-full card-s py-3 text-[12px] font-semibold flex items-center justify-center gap-2"><Plus size={14} />{t('Добавить вариант блюда')}</button>
@@ -606,7 +599,7 @@ export function Catering() {
       </div>
 
       <div className="px-5 mt-3 space-y-2.5">
-        {pending > 0 && (
+        {pending !== undefined && pending > 0 && (
           <div className="card-s px-4 py-3">
             <div className="flex items-center gap-3">
               <span className="w-9 h-9 rounded-full bg-[var(--peach)] flex items-center justify-center shrink-0"><Users size={15} className="text-[var(--ink2)]" /></span>
@@ -632,7 +625,7 @@ export function Catering() {
                 рассылки нет, а дата в ней не зависела от даты свадьбы. */}
             {/* Порции — то, что нужно кейтерингу: гость с «+1» это две тарелки.
                 Считает их сервер, здесь только показ. */}
-            <p className="text-[12px] mt-2.5">{t('Готовить на')} <b>{portions}</b> {plural(portions, t('персону'), t('персоны'), t('персон'))}</p>
+            {attending !== undefined && <p className="text-[12px] mt-2.5">{t('Готовить на')} <b>{attending}</b> {plural(attending, t('персону'), t('персоны'), t('персон'))}</p>}
             <p className="text-[10.5px] text-[var(--soft2)] mt-3 leading-relaxed">{t('Порции по ответам подтвердивших гостей доступны паре в сводке для ресторана.')}</p>
           </div>
         )}

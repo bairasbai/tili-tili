@@ -202,25 +202,17 @@ export async function amendmentHistory(tx: Queryable, context: AmendmentContext,
     before: tuple(r, 'before'), after: tuple(r, 'after'), ...(type === 'payment' ? { reason: r.reason } : {}) })), nextCursor: page.nextCursor }
 }
 
-/** Account export reads its own fresh couple scope, including archived financial history.
- * Locks are held for both queries; the initial account-export wedding list is not authority. */
-export async function financialAmendmentExport(db: Db, actor: AmendmentActor, afterRead: () => Promise<void>) {
-  return db.tx(async tx => {
-    const candidates = (await tx.query<{ wedding_id: string }>("select wedding_id from wedding_members where user_id=$1 and role='couple' order by wedding_id", [actor.userId])).rows.map(r => r.wedding_id)
-    await tx.query('select id from weddings where id=any($1::uuid[]) order by id for share', [candidates])
-    await lockOrderPrincipal(tx, actor)
-    const ids = (await tx.query<{ wedding_id: string }>("select wedding_id from wedding_members where wedding_id=any($1::uuid[]) and user_id=$2 and role='couple' order by wedding_id for share", [candidates, actor.userId])).rows.map(r => r.wedding_id)
-    const paymentCorrections = (await tx.query(`select h.id,h.wedding_id,h.deal_id,h.payment_id,h.before_version,h.after_version,h.currency,h.created_at,
-      h.before_amount_known,h.after_amount_known,h.before_amount::text,h.after_amount::text,h.before_paid_on::text,h.after_paid_on::text,
-      h.before_payment_method,h.after_payment_method,h.reason,u.id as actor_id,u.name as actor_name
-      from payment_corrections h left join users u on u.id=h.actor_id and u.deleted_at is null and u.id=$2
-      where h.wedding_id=any($1::uuid[]) order by h.created_at,h.id`, [ids, actor.userId])).rows
-    const paymentInstallmentEdits = (await tx.query(`select h.id,h.wedding_id,h.deal_id,h.installment_id,h.before_version,h.after_version,h.currency,h.created_at,
-      h.before_title,h.after_title,h.before_amount::text,h.after_amount::text,h.before_due::text,h.after_due::text,
-      h.before_cancelled_at,h.after_cancelled_at,h.before_cancel_reason,h.after_cancel_reason,u.id as actor_id,u.name as actor_name
-      from payment_installment_edits h left join users u on u.id=h.actor_id and u.deleted_at is null and u.id=$2
-      where h.wedding_id=any($1::uuid[]) order by h.created_at,h.id`, [ids, actor.userId])).rows
-    await afterRead()
-    return { paymentCorrections, paymentInstallmentEdits }
-  })
+/** Use the parent account export's live couple seats and snapshot, including archived history. */
+export async function financialAmendmentExport(client: Queryable, userId: string, coupleIds: readonly string[]) {
+  const paymentCorrections = (await client.query(`select h.id,h.wedding_id,h.deal_id,h.payment_id,h.before_version,h.after_version,h.currency,h.created_at,
+    h.before_amount_known,h.after_amount_known,h.before_amount::text,h.after_amount::text,h.before_paid_on::text,h.after_paid_on::text,
+    h.before_payment_method,h.after_payment_method,h.reason,u.id as actor_id,u.name as actor_name
+    from payment_corrections h left join users u on u.id=h.actor_id and u.deleted_at is null and u.id=$2
+    where h.wedding_id=any($1::uuid[]) order by h.created_at,h.id`, [coupleIds, userId])).rows
+  const paymentInstallmentEdits = (await client.query(`select h.id,h.wedding_id,h.deal_id,h.installment_id,h.before_version,h.after_version,h.currency,h.created_at,
+    h.before_title,h.after_title,h.before_amount::text,h.after_amount::text,h.before_due::text,h.after_due::text,
+    h.before_cancelled_at,h.after_cancelled_at,h.before_cancel_reason,h.after_cancel_reason,u.id as actor_id,u.name as actor_name
+    from payment_installment_edits h left join users u on u.id=h.actor_id and u.deleted_at is null and u.id=$2
+    where h.wedding_id=any($1::uuid[]) order by h.created_at,h.id`, [coupleIds, userId])).rows
+  return { paymentCorrections, paymentInstallmentEdits }
 }

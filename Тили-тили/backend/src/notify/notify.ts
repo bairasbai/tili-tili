@@ -172,6 +172,49 @@ export async function notify(db: Queryable, item: NewNotification, now = new Dat
   return hasTx(db) ? db.tx(place) : place(db)
 }
 
+function weddingRecipients(db: Queryable, weddingId: string, withVendors: boolean, roles: readonly string[] | null) {
+  return db.query<{ user_id: string; tz: string | null }>(
+    `select m.user_id, w.tz from wedding_members m join weddings w on w.id = m.wedding_id
+      where m.wedding_id = $1 and ($3::text[] is null or m.role = any($3))
+      union
+     select v.user_id, w.tz from deals d join vendors v on v.id = d.vendor_id join weddings w on w.id = d.wedding_id
+      where d.wedding_id = $1 and $2 and d.state in ('booked','paid_deposit','done')`,
+    [weddingId, withVendors, roles],
+  )
+}
+
+/** Job owners pin the wedding/domain and claim a marker in this same transaction.
+ * Lock all account/preference parents before acquiring the sorted quota-key batch. */
+export async function notifyJobWedding(client: Queryable, weddingId: string, item: Omit<NewNotification, 'userId'>,
+  { roles = null, exceptUserId = null, extraUserId = null }: {
+    roles?: readonly string[] | null; exceptUserId?: string | null; extraUserId?: string | null
+  } = {}): Promise<number> {
+  const { rows } = await weddingRecipients(client, weddingId, false, roles)
+  const audience = new Map(rows.map(row => [row.user_id, row.tz]))
+  if (extraUserId && !audience.has(extraUserId)) audience.set(extraUserId, null)
+  if (exceptUserId) audience.delete(exceptUserId)
+  if (audience.size === 0) return 0
+  const { rows: users } = await client.query<{ id: string }>(
+    'select id from users where id=any($1::uuid[]) and deleted_at is null order by id for share',
+    [[...audience.keys()]],
+  )
+  await client.query('select user_id from notification_prefs where user_id=any($1::uuid[]) order by user_id for share',
+    [users.map(user => user.id)])
+  const captured: CapturedNotification[] = []
+  const now = new Date()
+  for (const { id } of users) {
+    const notice = await captureNotification(client, { ...item, userId: id }, now, audience.get(id) ?? null)
+    if (notice) captured.push(notice)
+  }
+  const { rows: keys } = await client.query<{ key: number }>(
+    'select distinct hashtext(u) as key from unnest($1::text[]) u order by key',
+    [captured.filter(notice => notice.pushRequested).map(notice => notice.item.userId)],
+  )
+  for (const { key } of keys) await client.query('select pg_advisory_xact_lock($1::int,$2::int)', [NOTIFY_LIMIT_LOCK, key])
+  for (const notice of captured) await placeCapturedNotification(client, notice, true)
+  return captured.length
+}
+
 /**
  * Всем участникам свадьбы, кроме автора события.
  *
@@ -194,14 +237,7 @@ export async function notifyWedding(
   withVendors = false,
   roles: readonly string[] | null = null,
 ): Promise<number> {
-  const { rows } = await db.query<{ user_id: string; tz: string | null }>(
-    `select m.user_id, w.tz from wedding_members m join weddings w on w.id = m.wedding_id
-      where m.wedding_id = $1 and ($3::text[] is null or m.role = any($3))
-      union
-     select v.user_id, w.tz from deals d join vendors v on v.id = d.vendor_id join weddings w on w.id = d.wedding_id
-      where d.wedding_id = $1 and $2 and d.state in ('booked','paid_deposit','done')`,
-    [weddingId, withVendors, roles],
-  )
+  const { rows } = await weddingRecipients(db, weddingId, withVendors, roles)
   let sent = 0
   for (const row of rows) {
     if (row.user_id === exceptUserId) continue

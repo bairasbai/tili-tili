@@ -1,5 +1,6 @@
 import { createECDH, randomUUID } from 'node:crypto'
 import { Agent } from 'node:https'
+import { isSupportedPushEndpoint } from './push-endpoint.js'
 import webpush from 'web-push'
 import type { Config } from '../config.js'
 import { AppError } from '../errors.js'
@@ -236,6 +237,12 @@ export async function sendDuePushes(db: Db, config: Config, limit = 200): Promis
     if (item) item = await ready()
     if (!item) {
       await resolveUnsent()
+      continue
+    }
+    // Revalidate legacy subscriptions at the final outbound boundary too.
+    // Invalid endpoints settle without opening a socket; the inbox remains.
+    if (!isSupportedPushEndpoint(item.endpoint)) {
+      await finish('permanent_failure', 'unsupported_endpoint', 0, db, true)
       continue
     }
     const remaining = Math.floor(PUSH_PASS_BUDGET_MS-(performance.now()-started))

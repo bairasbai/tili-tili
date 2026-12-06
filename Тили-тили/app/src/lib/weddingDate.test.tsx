@@ -165,7 +165,7 @@ describe('квиз', () => {
     /* Раньше `finishOnboarding` только ставил флаг: что человек выбрал,
      * исчезало между последним «Далее» и главным экраном. */
     await waitFor(() => {
-      const saved = JSON.parse(localStorage.getItem('tt_wedding_date') ?? 'null') as string | null
+      const saved = (JSON.parse(localStorage.getItem('tt_wedding_date_v2') ?? 'null') as { date: string } | null)?.date
       expect(saved).toMatch(/^\d{4}-\d{2}-\d{2}$/)
       expect(saved!.endsWith('-20')).toBe(true)
       // И весь остальной опрос тоже: он и есть план свадьбы.
@@ -282,7 +282,7 @@ describe('телефон подрядчика', () => {
 
 describe('смена даты позже', () => {
   it('на экране «Мы» дата открывает календарь и меняется', () => {
-    localStorage.setItem('tt_wedding_date', JSON.stringify('2027-06-14'))
+    localStorage.setItem('tt_wedding_date_v2', JSON.stringify({ weddingId: null, date: '2027-06-14' }))
     renderPage(<Us />)
     // Подсказка квиза «дату можно изменить позже» должна быть выполнимой.
     fireEvent.click(screen.getByText(/14 июня 2027/))
@@ -290,7 +290,7 @@ describe('смена даты позже', () => {
 
     const day = screen.getAllByRole('button').find(b => b.textContent === '21' && !(b as HTMLButtonElement).disabled)
     fireEvent.click(day!)
-    expect(JSON.parse(localStorage.getItem('tt_wedding_date')!)).toBe('2027-06-21')
+    expect(JSON.parse(localStorage.getItem('tt_wedding_date_v2')!)).toMatchObject({ date: '2027-06-21' })
   })
 
   it('без даты экран зовёт её выбрать, а не показывает пустоту', () => {

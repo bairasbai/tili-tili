@@ -717,7 +717,7 @@ describe('D3-06 рассылки говорят правду: команда у�
 
   it('меню: «Напомнить» — команда уведомлена, а не «В очереди»', async () => {
     serve(base({
-      '/weddings/w1/menu-poll': { question: 'Что на горячее?', options: [{ id: 'o1', name: 'Мясо', votes: 0 }], expectedPortions: 1 },
+      '/weddings/w1/menu-poll': { revision: 'a'.repeat(64), question: 'Что на горячее?', sentAt: null, options: [{ id: 'o1', name: 'Мясо', icon: null, votes: 0 }], expectedPortions: 1, unselectedGuests: 1 },
       '/weddings/w1/guests': [{ id: 'g1', name: 'Ольга', status: 'yes', plusOne: false }],
       '/weddings/w1/menu-poll/remind': { broadcastId: 'y', recipients: 1, notified: 1, debounced: false },
     }))

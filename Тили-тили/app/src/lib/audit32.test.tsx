@@ -250,12 +250,12 @@ describe('T10: «Разослать точки сбора» и «Напомни�
 
   it('меню: «Напомнить» — те же два числа из 202', async () => {
     serve(base({
-      '/weddings/w1/menu-poll': { question: 'Что на горячее?', options: [{ id: 'o1', name: 'Мясо', votes: 0 }], expectedPortions: 1 },
-      '/weddings/w1/guests': [{ id: 'g1', name: 'Ольга', status: 'yes', plusOne: false }],
+      '/weddings/w1/menu-poll': { revision: 'a'.repeat(64), question: 'Что на горячее?', sentAt: null, options: [{ id: 'o1', name: 'Мясо', icon: null, votes: 0 }], expectedPortions: 1, unselectedGuests: 1 },
       '/weddings/w1/menu-poll/remind': { __status: 202, body: { broadcastId: 'y', recipients: 4, notified: 1, debounced: false }, headers: {} },
     }))
     const r = renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
     await waitFor(() => expect(text(r)).toContain('Мясо'), { timeout: 4000 })
+    expect(text(r)).toContain('0 из 1 ответили · опрос в приглашении')
     fireEvent.click(screen.getByText('Напомнить'))
     await waitFor(() => expect(text(r)).toContain('Команде ушло: 1'), { timeout: 4000 })
     expect(text(r)).toContain('касается гостей: 4')

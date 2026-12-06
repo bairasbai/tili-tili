@@ -25,11 +25,13 @@ const performerRows = (client: Queryable, weddingId: string, dealId?: string, lo
            case when d.vendor_id is null then d.external_phone end as phone,
            e.name as event_name,e.date::text as event_date,e.time_zone as event_zone,
            case when e.date is not null and e.time_zone is not null then
-             encode(sha256(convert_to(jsonb_build_array(e.id,e.date,e.time_zone,extract(epoch from e.modified_at),
+             encode(sha256(convert_to(jsonb_build_array(e.id,e.date,e.time_zone,
+               extract(epoch from case when es.event_id is null then e.modified_at else es.scope_at end),
                h.current_version_id,d.vendor_id,d.external_name)::text,'UTF8')),'hex') end as scope_key
       from slots s join deals d on d.wedding_id=s.wedding_id and d.id=s.deal_id
       left join vendors v on v.id=d.vendor_id
       left join wedding_events e on e.wedding_id=s.wedding_id and (e.id=s.program_event_id or (s.program_event_id is null and e.is_main))
+      left join wedding_event_coordination_scopes es on es.event_id=e.id
       left join deal_day_scope_heads h on h.wedding_id=d.wedding_id and h.deal_id=d.id
      where s.wedding_id=$1 and d.state in ('booked','paid_deposit','done') and ($2::uuid is null or d.id=$2)
      ${lockDeal ? 'for share of d' : ''}

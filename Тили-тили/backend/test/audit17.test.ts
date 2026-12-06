@@ -4,21 +4,15 @@ import type { FastifyInstance } from 'fastify'
 import { buildApp } from '../src/app.js'
 import { hashCode } from '../src/auth/otp.js'
 import { uuidv7 } from '../src/ids.js'
-import { announceDealEvents, remindExpiringHolds, weeklyDigest } from '../src/jobs/index.js'
+import { afterWedding, announceDealEvents, announceOpenedDayChats, cateringSummary, remindExpiringHolds, rsvpDigest, weeklyDigest } from '../src/jobs/index.js'
+import { completeMainProgramFixture, withMainDayFixture } from './helpers/dayFixture.js'
 
 /**
  * Регрессии аудита 2026-09-07, блок 4 (попутная находка на бэкенде).
  *
- * Фоновые задачи устроены одинаково: пометить строки как обработанные,
- * пройти по ним и разослать. Первый же сбой в цикле — стёртый между выборкой
- * и записью аккаунт, упавшая вставка уведомления — выбрасывал исключение из
- * задачи целиком, а помеченные строки после него не получали ничего и уже
- * никогда. Нашлось на общей базе: `weeklyDigest` падал на внешнем ключе
- * `digest_sent`, пока `eraseDeletedUsers` из соседнего теста стирал аккаунт.
- *
  * Сбой воспроизводится триггером в базе, а не подменой функции: задача
- * должна пережить настоящую ошибку Postgres, а не её имитацию (R-166 —
- * без опоры на соседей, каждый сценарий на своих пользователях).
+ * продолжает обработку остальных строк. При повторе сбойная операция
+ * доставляет все свои уведомления благодаря откату ключа и вставок.
  */
 const DB = process.env.TEST_DATABASE_URL
 const live = Boolean(DB)
@@ -144,6 +138,9 @@ describe.skipIf(!live)('блок 4: сбой одной строки не глу
     expect(await countTitled(gone.userId, 'Задачи недели')).toBe(0)
     const { rows } = await app.db!.query('select 1 from digest_sent where user_id = $1', [gone.userId])
     expect(rows).toHaveLength(0)
+    await weeklyDigest(app)
+    await weeklyDigest(app)
+    expect(await countTitled(gone.userId, 'Задачи недели')).toBe(1)
   })
 
   it('события сделок: сбой на одном событии не оставляет следующие без уведомления', async () => {
@@ -151,6 +148,7 @@ describe.skipIf(!live)('блок 4: сбой одной строки не глу
     const aWedding = await newWedding(a.token)
     const b = await newUser()
     const bWedding = await newWedding(b.token)
+    const eventIds: string[] = []
     /* Два события, наше первое по времени — старше всего, что могло остаться
        в окне двух суток от других тестов: порядок обхода известен. */
     for (const [user, weddingId, hoursAgo] of [[a, aWedding, 47], [b, bWedding, 46]] as const) {
@@ -160,10 +158,12 @@ describe.skipIf(!live)('блок 4: сбой одной строки не глу
          values ($1,$2,$3,'booked',1000000,'RUB','Свой подрядчик')`,
         [dealId, weddingId, await firstSlot(user.token, weddingId)],
       )
+      const eventId = uuidv7()
+      eventIds.push(eventId)
       await app.db!.query(
         `insert into deal_events (id, deal_id, from_state, to_state, note, at)
          values ($1,$2,'negotiating','booked','аудит', now() - make_interval(hours => $3))`,
-        [uuidv7(), dealId, hoursAgo],
+        [eventId, dealId, hoursAgo],
       )
     }
 
@@ -172,11 +172,16 @@ describe.skipIf(!live)('блок 4: сбой одной строки не глу
       'insert',
       `if new.user_id = '${a.userId}' then raise exception 'fault injected by audit17'; end if;`,
       async () => {
-        await expect(announceDealEvents(app)).resolves.toBeGreaterThanOrEqual(2)
+        await expect(announceDealEvents(app, 200, true)).rejects.toThrow('deal-events:')
       },
     )
     expect(await countTitled(b.userId, 'Дата забронирована')).toBe(1)
     expect(await countTitled(a.userId, 'Дата забронирована')).toBe(0)
+    expect((await app.db!.query('select notified_at from deal_events where id=$1', [eventIds[0]])).rows).toEqual([{ notified_at: null }])
+    await announceDealEvents(app)
+    await announceDealEvents(app)
+    expect(await countTitled(a.userId, 'Дата забронирована')).toBe(1)
+    expect(await countTitled(b.userId, 'Дата забронирована')).toBe(1)
   })
 
   it('напоминание об истечении брони: сбой на одной сделке не глушит остальные', async () => {
@@ -184,6 +189,9 @@ describe.skipIf(!live)('блок 4: сбой одной строки не глу
     const aWedding = await newWedding(a.token)
     const b = await newUser()
     const bWedding = await newWedding(b.token)
+    const other = await newUser()
+    const recipients = [a.userId, other.userId].sort()
+    await app.db!.query(`insert into wedding_members(wedding_id,user_id,role) values($1,$2,'couple')`, [aWedding, other.userId])
     for (const [user, weddingId] of [[a, aWedding], [b, bWedding]] as const) {
       await app.db!.query(
         `insert into deals (id, wedding_id, slot_id, state, price, currency, negotiating_until, external_name)
@@ -195,12 +203,92 @@ describe.skipIf(!live)('блок 4: сбой одной строки не глу
     await withTrigger(
       'notifications',
       'insert',
-      `if new.user_id = '${a.userId}' then raise exception 'fault injected by audit17'; end if;`,
+      `if new.user_id = '${recipients[1]}' and new.title='Бронь скоро истечёт' then
+         raise exception 'fault injected by audit17'; end if;`,
       async () => {
-        await expect(remindExpiringHolds(app)).resolves.toBeGreaterThanOrEqual(2)
+        await expect(remindExpiringHolds(app, true)).rejects.toThrow('holds:')
       },
     )
     expect(await countTitled(b.userId, 'Бронь скоро истечёт')).toBe(1)
-    expect(await countTitled(a.userId, 'Бронь скоро истечёт')).toBe(0)
+    for (const id of recipients) expect(await countTitled(id, 'Бронь скоро истечёт')).toBe(0)
+    expect((await app.db!.query('select hold_reminded_at from deals where wedding_id=$1', [aWedding])).rows)
+      .toEqual([{ hold_reminded_at: null }])
+    await Promise.all([remindExpiringHolds(app), remindExpiringHolds(app)])
+    for (const id of recipients) expect(await countTitled(id, 'Бронь скоро истечёт')).toBe(1)
+    expect(await countTitled(b.userId, 'Бронь скоро истечёт')).toBe(1)
+  })
+
+  it('дайджест недели повторяет запись уведомления после отказа вставки', async () => {
+    const user = await newUser()
+    const weddingId = await newWedding(user.token)
+    await app.db!.query('update tasks set due=current_date+2,done_at=null where wedding_id=$1', [weddingId])
+    await withTrigger('notifications', 'insert', `if new.user_id='${user.userId}' and new.title='Задачи недели' then
+        raise exception 'fault injected by audit17'; end if;`, async () => {
+      await expect(weeklyDigest(app, true)).rejects.toThrow('digest:')
+    })
+    expect((await app.db!.query('select 1 from digest_sent where user_id=$1', [user.userId])).rows).toEqual([])
+    expect(await countTitled(user.userId, 'Задачи недели')).toBe(0)
+    await Promise.all([weeklyDigest(app), weeklyDigest(app)])
+    expect(await countTitled(user.userId, 'Задачи недели')).toBe(1)
+  })
+
+  it.each([
+    ['rsvp', 'Ответы гостей за сутки', rsvpDigest],
+    ['catering', 'Сводка для кейтеринга', cateringSummary],
+    ['dayx-open', 'Чат дня X открыт', announceOpenedDayChats],
+  ] as const)('%s rolls back its marker and all recipients as a unit', async (job, title, run) => {
+    const left = await newUser(), right = await newUser()
+    const weddingId = await newWedding(left.token)
+    const recipients = [left.userId, right.userId].sort()
+    await app.db!.query(`insert into wedding_members(wedding_id,user_id,role) values($1,$2,'couple')`, [weddingId, right.userId])
+    if (job === 'catering') await app.db!.query('update weddings set date=current_date+14 where id=$1', [weddingId])
+    if (job === 'rsvp') {
+      const guest = await app.inject({ method: 'POST', url: `/weddings/${weddingId}/guests`, headers: auth(left.token), payload: { name: 'Синтетический гость' } })
+      expect(guest.statusCode, guest.body).toBe(201)
+      await app.db!.query("update guests set rsvp='yes',rsvp_at=now() where id=$1", [guest.json().id])
+    }
+    if (job === 'dayx-open') await app.db!.query(`update chats set opens_at=now()-interval '1 minute'
+      where wedding_id=$1 and kind='day'`, [weddingId])
+    await withTrigger('notifications', 'insert', `if new.user_id='${recipients[1]}' and new.title='${title}' then
+        raise exception 'fault injected by audit17'; end if;`, async () => {
+      await expect(run(app, true)).rejects.toThrow(job === 'rsvp' ? 'rsvp-digest:' : job + ':')
+    })
+    const marked = () => job === 'dayx-open'
+      ? app.db!.query("select 1 from chats where wedding_id=$1 and kind='day' and opened_notified_at is not null", [weddingId])
+      : app.db!.query("select 1 from job_marks where key like $1", [`${job}:${weddingId}:%`])
+    expect((await marked()).rows).toEqual([])
+    for (const id of recipients) expect(await countTitled(id, title)).toBe(0)
+    await Promise.all([run(app), run(app)])
+    expect((await marked()).rows).toHaveLength(1)
+    for (const id of recipients) expect(await countTitled(id, title)).toBe(1)
+  })
+
+  it('после свадьбы: сбой годовщины откатывает весь шаг и запускает повтор, итоги другой свадьбы доставляются один раз', async () => {
+    const left = await newUser(), right = await newUser(), healthy = await newUser()
+    const anniversaryWedding = await newWedding(left.token), healthyWedding = await newWedding(healthy.token)
+    await app.db!.query(`insert into wedding_members(wedding_id,user_id,role) values($1,$2,'couple')`, [anniversaryWedding, right.userId])
+    await withMainDayFixture(app, anniversaryWedding, async client => {
+      await client.query('update timeline_events set starts_at=null,ends_at=null where wedding_id=$1', [anniversaryWedding])
+      await client.query(`update weddings set tz='UTC',
+        date=((statement_timestamp() at time zone 'UTC')::date-interval '4 years')::date where id=$1`, [anniversaryWedding])
+    })
+    await completeMainProgramFixture(app, healthyWedding, 14)
+    const { rows: recipients } = await app.db!.query<{ id: string }>(
+      'select id from users where id=any($1::uuid[]) order by hashtext(id::text),id', [[left.userId, right.userId]],
+    )
+    const anniversary = 'С годовщиной — 4 года!', results = 'Итоги свадьбы'
+    const marks = (weddingId: string) => app.db!.query('select key from job_marks where key like $1', [`after:${weddingId}:%`])
+    await withTrigger('notifications', 'insert', `if new.user_id='${recipients[1]!.id}' and new.title='${anniversary}' then
+        raise exception 'fault injected by audit17'; end if;`, async () => {
+      await expect(afterWedding(app, true)).rejects.toThrow('after:')
+    })
+    expect((await marks(anniversaryWedding)).rows).toEqual([])
+    for (const { id } of recipients) expect(await countTitled(id, anniversary)).toBe(0)
+    expect((await marks(healthyWedding)).rows).toEqual([{ key: `after:${healthyWedding}:results` }])
+    expect(await countTitled(healthy.userId, results)).toBe(1)
+    await Promise.all([afterWedding(app, true), afterWedding(app, true)])
+    expect((await marks(anniversaryWedding)).rows).toEqual([{ key: `after:${anniversaryWedding}:anniversary:4` }])
+    for (const { id } of recipients) expect(await countTitled(id, anniversary)).toBe(1)
+    expect(await countTitled(healthy.userId, results)).toBe(1)
   })
 })

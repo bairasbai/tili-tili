@@ -34,27 +34,30 @@ vi.mock('@/lib/api/legal', () => ({
  * запрос, а состояние, в котором остаётся человек: вошедший без согласия
  * упирается в 403 на каждом экране и починить это не может.
  */
-vi.mock('@/lib/api/client', async (orig) => ({
-  ...await orig<object>(),
-  saveTokens: (v: unknown) => { transport.tokens = v },
-  api: {
-    get: async () => undefined,
-    post: async (path: string, body?: unknown) => {
-      transport.calls.push(path)
-      if (path === '/users/me/consent') transport.consentBody = body
-      if (path === '/auth/otp') return { resendAfter: 60 }
-      if (path === '/auth/otp/verify') return { accessToken: 'a', refreshToken: 'r' }
-      if (path === '/users/me/consent') {
-        if (transport.consentFails) throw new Error('редакция разошлась')
+vi.mock('@/lib/api/client', async orig => {
+  const client = await orig<typeof import('@/lib/api/client')>()
+  return {
+    ...client,
+    saveTokens: (tokens: Parameters<typeof client.saveTokens>[0]) => { transport.tokens = tokens; client.saveTokens(tokens) },
+    api: {
+      get: async () => undefined,
+      post: async (path: string, body?: unknown) => {
+        transport.calls.push(path)
+        if (path === '/users/me/consent') transport.consentBody = body
+        if (path === '/auth/otp') return { resendAfter: 60 }
+        if (path === '/auth/otp/verify') return { accessToken: 'a', refreshToken: 'r' }
+        if (path === '/users/me/consent') {
+          if (transport.consentFails) throw new Error('редакция разошлась')
+          return undefined
+        }
         return undefined
-      }
-      return undefined
+      },
+      put: async () => undefined,
+      patch: async () => undefined,
+      delete: async () => undefined,
     },
-    put: async () => undefined,
-    patch: async () => undefined,
-    delete: async () => undefined,
-  },
-}))
+  }
+})
 
 const { Auth } = await import('@/pages/Account')
 const { Offer, Privacy } = await import('@/pages/Legal')

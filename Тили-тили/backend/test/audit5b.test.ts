@@ -259,13 +259,14 @@ describe.skipIf(!live)('перепроверка этапа 5, второй пр
     })
     const [fish, meat] = poll.json().options as { id: string; name: string }[]
     const guest = await newGuest(w)
+    expect((await app.inject({ method: 'POST', url: `/rsvp/${guest.token}`, payload: { status: 'yes' } })).statusCode).toBe(200)
     await app.inject({ method: 'POST', url: `/join/${guest.token}/menu-vote`, payload: { optionId: fish!.id } })
 
     const edited = await app.inject({
       method: 'PUT',
       url: `/weddings/${w.weddingId}/menu-poll`,
       headers: auth(w.token),
-      payload: { options: [{ id: fish!.id, name: 'Рыба на гриле' }, { id: meat!.id, name: 'Мясо' }] },
+      payload: { revision: poll.json().revision, options: [{ id: fish!.id, name: 'Рыба на гриле' }, { id: meat!.id, name: 'Мясо' }] },
     })
     expect(edited.statusCode).toBe(200)
 

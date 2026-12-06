@@ -4,7 +4,7 @@ import type { components } from '../contract/api.generated.js'
 import { freshCalendarConfirmationSql } from '../catalog/external-calendar.js'
 import { activeHoldDaysSql } from '../catalog/holds.js'
 import { OPEN_BOOKINGS } from '../deals/state.js'
-import { conflict, notFound } from '../errors.js'
+import { AppError, conflict, notFound } from '../errors.js'
 import type { Queryable } from '../plugins/db.js'
 import { rescheduledTaskDueSql } from './checklist-dates.js'
 import { TASK_TEMPLATE } from './templates.js'
@@ -31,9 +31,37 @@ export const rescheduleVendorBusySql = `exists (
   select 1 from vendor_external_calendar_periods p where p.vendor_id=d.vendor_id and p.days @> $2::date
 )`
 
+const mainTimelineSql = `from timeline_context w join timeline_events t on t.wedding_id=w.wedding_id
+  join wedding_events e on e.id=t.program_event_id and e.wedding_id=t.wedding_id and e.is_main`
+const movableBlockSql = `not t.fixed and (w.old_date is not null or (t.starts_at is null and t.template_start is not null))`
+// This check was installed NOT VALID on databases with historical invalid intervals.
+const invalidIntervalSql = `t.ends_at is not null and
+  (t.starts_at is null or t.ends_at<t.starts_at or t.ends_at-t.starts_at>interval '7 days')`
+export const invalidRescheduleTimelineSql = `
+  select t.id ${mainTimelineSql} where ${movableBlockSql} and (${invalidIntervalSql}) order by t.id limit 1`
+export const invalidRescheduleTimeline = (blockId: string) => new AppError(409, 'reschedule_timeline_invalid_interval',
+  'Исправьте время блока в тайминге перед переносом свадьбы', { blockId })
+
+/** Both callers supply timeline_context (old/new DATE and source/target zone).
+ * Shift the local start by calendar days. PostgreSQL resolves a nonexistent
+ * local time forward by the gap and resolves an ambiguous local time to the
+ * later occurrence. Keep elapsed duration, even for a block spanning a DST
+ * transition. Pass the duration as seconds so the session zone cannot change it. */
+export const rescheduledTimelineSql = `
+  select t.id,t.name,t.starts_at,t.ends_at,moved.next_start,
+    moved.next_start + make_interval(secs => case when w.old_date is null then t.duration_minutes*60
+      else extract(epoch from (t.ends_at-t.starts_at)) end) as next_end
+  ${mainTimelineSql}
+  cross join lateral (
+    select (case when w.old_date is not null then
+      (t.starts_at at time zone w.source_zone) + make_interval(days=>w.new_date-w.old_date)
+      else (w.new_date+t.template_day_offset)+t.template_start end) at time zone w.target_zone as next_start
+  ) moved
+  where ${movableBlockSql} and not (${invalidIntervalSql})`
+
 /** One statement gives the preview a consistent snapshot without taking the calendar write prefix. */
 async function readSnapshot(db: Queryable, { weddingId, date }: ReschedulePreviewOrigin) {
-  const { rows: [snapshot] } = await db.query<Snapshot>(`
+  const { rows: [row] } = await db.query<Snapshot & { invalidBlockId: string | null }>(`
     with wedding as (
       select date,coalesce(tz,'Europe/Moscow') as tz, date is distinct from $2::date as changed
       from weddings where id=$1 and archived_at is null and cancelled_at is null
@@ -43,18 +71,10 @@ async function readSnapshot(db: Queryable, { weddingId, date }: ReschedulePrevie
       where t.wedding_id=$1 and w.changed and t.due_mode='relative'
         and not (w.date is null and t.source='system' and t.kind='checklist'
           and t.sort=$4 and t.period=$5 and t.excluded_reason is null)
-    ), timeline as (
-      select t.id,t.name,t.starts_at,t.ends_at,
-        case when w.date is not null then t.starts_at+make_interval(days=>($2::date-w.date))
-          else (($2::date+t.template_day_offset)+t.template_start) at time zone w.tz end as next_start,
-        case when w.date is not null then t.ends_at+make_interval(days=>($2::date-w.date))
-          else ((($2::date+t.template_day_offset)+t.template_start) at time zone w.tz)
-            + make_interval(secs=>t.duration_minutes*60) end as next_end
-      from wedding w cross join timeline_events t
-      join wedding_events e on e.id=t.program_event_id and e.wedding_id=t.wedding_id and e.is_main
-      where t.wedding_id=$1 and w.changed and not t.fixed
-        and (w.date is not null or (t.starts_at is null and t.template_start is not null))
-    ), bookings as (
+    ), timeline_context as (
+      select $1::uuid as wedding_id,w.date as old_date,$2::date as new_date,w.tz as source_zone,w.tz as target_zone
+      from wedding w where w.changed
+    ), timeline as (${rescheduledTimelineSql}), bookings as (
       select d.id,coalesce(v.name,d.external_name,s.label) as name,e.id as event_id,
         (s.program_event_id is null or coalesce(e.is_main,false)) as moves,
         case
@@ -79,6 +99,7 @@ async function readSnapshot(db: Queryable, { weddingId, date }: ReschedulePrevie
         and (s.program_event_id is null or e.is_main or c.deal_id is not null)
     )
     select w.date::text as "currentDate",$2::text as "newDate",w.tz as "timeZone",
+      (${invalidRescheduleTimelineSql}) as "invalidBlockId",
       coalesce((select jsonb_agg(jsonb_build_object('id',id,'title',title,'before',due,'after',next_due) order by id)
         from deadlines where due is distinct from next_due),'[]'::jsonb) as tasks,
       coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',name,'beforeStart',starts_at,'afterStart',next_start,
@@ -92,7 +113,9 @@ async function readSnapshot(db: Queryable, { weddingId, date }: ReschedulePrevie
       coalesce((select jsonb_agg(r.id order by r.id) from offer_requests r join slots s on s.id=r.slot_id
         where s.wedding_id=$1 and r.status='open' and w.changed),'[]'::jsonb) as "requestIds"
     from wedding w`, [weddingId, date, OPEN_BOOKINGS, dateTask.sort, dateTask.period])
-  if (!snapshot) throw notFound('Свадьба не найдена')
+  if (!row) throw notFound('Свадьба не найдена')
+  const { invalidBlockId, ...snapshot } = row
+  if (invalidBlockId) throw invalidRescheduleTimeline(invalidBlockId)
   return snapshot
 }
 
