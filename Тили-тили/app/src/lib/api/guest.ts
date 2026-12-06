@@ -46,9 +46,15 @@ export interface GuestWedding {
  * ровно один раз, поэтому сохраняем его сразу — иначе гость, закрывший
  * вкладку, потеряет доступ к своей странице навсегда.
  */
+let latestInviteExchange = 0
+
 export async function redeemInvite(shareCode: string): Promise<{ guestName?: string; wedding?: GuestWedding }> {
+  const exchange = ++latestInviteExchange
   const res = await api.get(url('/invite/{shareCode}', { shareCode }), { auth: false })
-  if (res?.guestToken) saveGuestToken(res.guestToken)
+  if (exchange !== latestInviteExchange) throw new ApiError('http', 410, 'guest_link_changed', 'Ссылка больше не действует')
+  if (!res?.guestToken) throw new ApiError('http', 503, 'guest_token_missing', 'Сервер недоступен. Попробуйте позже')
+  saveGuestToken(res.guestToken)
+  if (guestToken() !== res.guestToken) throw new ApiError('http', 503, 'guest_token_unavailable', 'Сервер недоступен. Попробуйте позже')
   return { guestName: res?.guestName, wedding: res?.wedding }
 }
 

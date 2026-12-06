@@ -78,7 +78,7 @@ async function changeContext(h: ReturnType<typeof network>, next: Context) {
 }
 let active: ReturnType<typeof network> | null = null
 beforeEach(() => {
-  localStorage.clear(); saveTokens(A); localStorage.setItem('tt_wedding_id', JSON.stringify(W)); localStorage.setItem('tt_wedding_date', JSON.stringify(MAIN_DATE)); setI18nLang('ru')
+  localStorage.clear(); saveTokens(A); localStorage.setItem('tt_wedding_id', JSON.stringify(W)); localStorage.setItem('tt_wedding_date_v2', JSON.stringify({ weddingId: W, date: MAIN_DATE })); setI18nLang('ru')
   // Honolulu is still June14; Kiritimati is already June15. Real timers stay live.
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2030-06-14T10:30:00.000Z'))
 })
@@ -100,7 +100,7 @@ describe('R0 real Store and mounted SlotDetail event context', () => {
     expect(screen.queryByText('На прежнюю дату — запросите заново')).toBeNull()
     await screen.findByRole('button', { name: 'Принять предложение: Условия дополнительной церемонии' })
     expect(screen.getByTestId('selected-slot').textContent).toBe(S)
-    expect(JSON.parse(localStorage.getItem('tt_wedding_date')!)).toBe(MAIN_DATE)
+    expect(JSON.parse(localStorage.getItem('tt_wedding_date_v2')!)).toEqual({ weddingId: W, date: MAIN_DATE })
     expect(storeSlots().find(s => s.id === S2)?.programEvent?.date).toBe('2030-06-16')
   })
   it('expires in the explicit event timezone at the real date boundary rather than the main wedding timezone', async () => {
@@ -116,7 +116,7 @@ describe('R0 real Store and mounted SlotDetail event context', () => {
     const request = screen.queryByRole('button', { name: 'Запросить предложение' })
     if (request) expect((request as HTMLButtonElement).disabled).toBe(_label !== 'unknown date')
     if (_label === 'unknown timezone') expect(screen.queryByText('Срок предложения истёк')).toBeNull()
-    expect(JSON.parse(localStorage.getItem('tt_wedding_date')!)).toBe(MAIN_DATE)
+    expect(JSON.parse(localStorage.getItem('tt_wedding_date_v2')!)).toEqual({ weddingId: W, date: MAIN_DATE })
   })
   it('a known historical snapshot governs expiry in its saved timezone even when the actual event timezone is unknown', async () => {
     const h = serve({ programEvent: context({ date: MAIN_DATE, timeZone: null }),
@@ -126,7 +126,7 @@ describe('R0 real Store and mounted SlotDetail event context', () => {
     expect(screen.queryByRole('button', { name: /^Принять предложение:/ })).toBeNull()
     expect(h.writes()).toHaveLength(0); expect(h.refreshes()).toHaveLength(0)
     expect(storeSlots().find(s => s.id === S)?.programEvent?.timeZone).toBeNull()
-    expect(JSON.parse(localStorage.getItem('tt_wedding_date')!)).toBe(MAIN_DATE)
+    expect(JSON.parse(localStorage.getItem('tt_wedding_date_v2')!)).toEqual({ weddingId: W, date: MAIN_DATE })
   })
   it('retires an actual held401 accept on event date update before refresh/retry, with no stale follow-up UI', async () => {
     const h = serve({ programEvent: context({ date: MAIN_DATE }), requestDate: MAIN_DATE, hold: 'accept' }); mount()

@@ -98,7 +98,7 @@ const last = <T,>(items: T[]) => items[items.length - 1]
 
 beforeEach(() => {
   localStorage.clear(); sessionStorage.clear(); setI18nLang('ru')
-  localStorage.setItem('tt_wedding_id', JSON.stringify(W)); localStorage.setItem('tt_wedding_date', JSON.stringify(MAIN_DATE)); localStorage.setItem('tt_onboarded', '1')
+  localStorage.setItem('tt_wedding_id', JSON.stringify(W)); localStorage.setItem('tt_wedding_date_v2', JSON.stringify({ weddingId: W, date: MAIN_DATE })); localStorage.setItem('tt_onboarded', '1')
   saveTokens({ accessToken: `header.${btoa(JSON.stringify({ sub: id(90), sid: id(91) }))}.signature`, refreshToken: 'synthetic-routes-refresh' })
   // Same instant: June14 in Honolulu, June15 in Kiritimati; real timers stay live.
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2030-06-14T10:30:00.000Z'))
@@ -127,7 +127,7 @@ describe('R0 selected event through real Compare and catalogue/profile routes', 
     const h = mount('/search/photo')
     await ready(); await screen.findByRole('button', { name: new RegExp(vendor.name) })
     await waitFor(() => expect(last(catalogue(h))?.query.get('date')).toBe(MAIN_DATE))
-    expect(JSON.parse(localStorage.getItem('tt_wedding_date')!)).toBe(MAIN_DATE)
+    expect(JSON.parse(localStorage.getItem('tt_wedding_date_v2')!)).toEqual({ weddingId: W, date: MAIN_DATE })
     const before = catalogue(h).length
     fireEvent.click(screen.getByRole('button', { name: 'Каталог дополнительной позиции' }))
     await waitFor(() => expect(catalogue(h).length).toBeGreaterThan(before))
@@ -173,7 +173,7 @@ describe('R0 selected event through real Compare and catalogue/profile routes', 
       expect(h.calls.slice(committed).filter(c => c.path.endsWith('/shortlist'))).toEqual([])
       expect(h.calls.filter(c => c.path.endsWith('/shortlist'))).toEqual([])
       expect(catalogue(h).some(c => c.query.has('date'))).toBe(false)
-      expect(JSON.parse(localStorage.getItem('tt_wedding_date')!)).toBe(MAIN_DATE)
+      expect(JSON.parse(localStorage.getItem('tt_wedding_date_v2')!)).toEqual({ weddingId: W, date: MAIN_DATE })
     },
   )
 
@@ -204,6 +204,6 @@ describe('R0 selected event through real Compare and catalogue/profile routes', 
     await waitFor(() => expect(last(catalogue(h))?.query.get('date')).toBe(EXTRA_DATE))
     expect(h.calls.filter(c => c.path.endsWith('/shortlist')).every(c => c.path === `/weddings/${W}/slots/${EXTRA}/shortlist`)).toBe(true)
     expect(screen.getByLabelText('Текущий адрес').textContent).toBe(`/vendor/${V}?replaceSlot=${EXTRA}`)
-    expect(JSON.parse(localStorage.getItem('tt_wedding_date')!)).toBe(MAIN_DATE)
+    expect(JSON.parse(localStorage.getItem('tt_wedding_date_v2')!)).toEqual({ weddingId: W, date: MAIN_DATE })
   })
 })

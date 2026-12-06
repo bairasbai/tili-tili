@@ -24,6 +24,7 @@ const BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/
 const TIMEOUT_MS = 15_000
 
 const TOKENS_KEY = 'tt_auth'
+const SESSION_CACHE_KEYS = ['tt_wedding_id', 'tt_wedding_date', 'tt_wedding_date_v2', 'tt_quiz', 'tt_fav', 'tt_onboarded', 'tt_dayx_offline']
 
 type Tokens = { accessToken: string; refreshToken: string }
 
@@ -50,6 +51,11 @@ export function saveTokens(t: Tokens | null): void {
     forgetReferenceDrafts()
   }
   try {
+    // Only the credential writer clears shared account caches. Another tab may
+    // observe this change after the new account has already selected a wedding.
+    if (changed && previous) {
+      for (const key of SESSION_CACHE_KEYS) localStorage.removeItem(key)
+    }
     if (t) localStorage.setItem(TOKENS_KEY, JSON.stringify(t))
     else localStorage.removeItem(TOKENS_KEY)
   } catch { /* см. readTokens */ }
@@ -77,28 +83,32 @@ function storedSessionScope(raw: string | null): string | null {
     return tokens?.accessToken && tokens.refreshToken ? tokenSessionScope(tokens.accessToken) : null
   } catch { return null }
 }
-export function onSessionChanged(listener: () => void): () => void {
+type SessionChangeOrigin = 'local' | 'external'
+
+export function onSessionChanged(listener: (origin: SessionChangeOrigin) => void): () => void {
   let scope = localSessionScope()
-  const observe = () => {
+  const observe = (origin: SessionChangeOrigin) => {
     const current = localSessionScope()
-    if (current !== scope) { scope = current; listener() }
+    if (current !== scope) { scope = current; listener(origin) }
   }
+  const local = () => observe('local')
+  const resume = () => observe('external')
   const storage = (event: StorageEvent) => {
     if (event.storageArea !== localStorage || (event.key !== TOKENS_KEY && event.key !== null)) return
     // A queued A→B event is still a boundary when storage already returned to A.
     // Same-user/session token renewal has the same scope in both event values.
     const crossed = event.key === null || storedSessionScope(event.oldValue) !== scope || storedSessionScope(event.newValue) !== scope
-    if (crossed) { scope = localSessionScope(); listener() } else observe()
+    if (crossed) { scope = localSessionScope(); listener('external') } else resume()
   }
-  scopeObservers.add(observe)
+  scopeObservers.add(local)
   window.addEventListener('storage', storage)
-  window.addEventListener('focus', observe)
-  document.addEventListener('visibilitychange', observe)
+  window.addEventListener('focus', resume)
+  document.addEventListener('visibilitychange', resume)
   return () => {
-    scopeObservers.delete(observe)
+    scopeObservers.delete(local)
     window.removeEventListener('storage', storage)
-    window.removeEventListener('focus', observe)
-    document.removeEventListener('visibilitychange', observe)
+    window.removeEventListener('focus', resume)
+    document.removeEventListener('visibilitychange', resume)
   }
 }
 
@@ -382,15 +392,51 @@ type ResponseOwner = {
   read: <T>(consume: (response: Response) => Promise<T>) => Promise<T>
   dispose: () => Promise<void>
 }
-const responseCleanups = new WeakMap<Response, () => void>()
+function waitWithAbort<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => { signal.removeEventListener('abort', abort); reject(signal.reason) }
+    signal.addEventListener('abort', abort, { once: true })
+    if (signal.aborted) abort()
+    void pending.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+  })
+}
 
-function ownResponse(response: Response): ResponseOwner {
+function startDeadline(timeoutMs: number, external?: AbortSignal) {
+  const ctrl = new AbortController()
+  const abort = () => ctrl.abort(external?.reason)
+  const timer = setTimeout(() => {
+    ctrl.abort(new ApiError('timeout', 0, 'timeout', 'Сервер не ответил вовремя'))
+  }, timeoutMs)
+  external?.addEventListener('abort', abort, { once: true })
+  if (external?.aborted) abort()
+  return {
+    signal: ctrl.signal,
+    close() {
+      clearTimeout(timer)
+      external?.removeEventListener('abort', abort)
+    },
+  }
+}
+
+async function fetchResponse(path: string, init: RequestInit & { signal: AbortSignal }): Promise<Response> {
+  try {
+    init.signal.throwIfAborted()
+    return await fetch(BASE + path, init)
+  } catch (cause) {
+    init.signal.throwIfAborted()
+    const error = new ApiError('network', 0, 'network', 'Нет связи с сервером')
+    error.cause = cause
+    throw error
+  }
+}
+
+function ownResponse(response: Response, signal: AbortSignal): ResponseOwner {
   // A read attempt belongs to this response even for null-body 204/205, where
   // native bodyUsed remains false. A failed read is not retried or called done.
   let readAttempted = false
   const read = async <T>(consume: (response: Response) => Promise<T>): Promise<T> => {
     readAttempted = true
-    return await consume(response)
+    return await waitWithAbort(consume(response), signal)
   }
   return {
     response, read,
@@ -404,19 +450,18 @@ function responseDisposalFailure(primary: unknown, disposal: unknown): Aggregate
   return new AggregateError([primary, disposal], primary instanceof Error ? primary.message : String(primary), { cause: primary })
 }
 
-async function withOwnedResponse<T>(response: Response, work: (owned: ResponseOwner) => Promise<T>, assertCurrent?: () => void): Promise<T> {
-  const owned = ownResponse(response)
+async function withOwnedResponse<T>(response: Response, signal: AbortSignal, work: (owned: ResponseOwner) => Promise<T>, assertCurrent?: () => void): Promise<T> {
+  const owned = ownResponse(response, signal)
   try {
     const value = await work(owned)
     await owned.dispose()
     assertCurrent?.()
     return value
   } catch (primary) {
-    try { await owned.dispose() } catch (disposal) { throw responseDisposalFailure(primary, disposal) }
+    try { await owned.dispose() } catch (disposal) {
+      if (primary !== disposal) throw responseDisposalFailure(primary, disposal)
+    }
     throw primary
-  } finally {
-    responseCleanups.get(response)?.()
-    responseCleanups.delete(response)
   }
 }
 
@@ -429,17 +474,16 @@ async function refreshTokens(): Promise<RefreshResult> {
     /* Тот же потолок ожидания, что у всех запросов (D6-08): зависший на
        прокси refresh без него держал `refreshing` навсегда, и все следующие
        401 ждали тот же промис — приложение «висело» без единой ошибки. */
-    const ctrl = new AbortController()
-    const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
+    const deadline = startDeadline(TIMEOUT_MS)
     try {
       owner.assertCurrent()
-      const res = await fetch(`${BASE}/auth/refresh`, {
+      const res = await fetchResponse('/auth/refresh', {
         method: 'POST',
-        signal: ctrl.signal,
+        signal: deadline.signal,
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ refreshToken: current.refreshToken }),
       })
-      return await withOwnedResponse<RefreshResult>(res, async owned => {
+      return await withOwnedResponse<RefreshResult>(res, deadline.signal, async owned => {
         owner.assertCurrent()
         if (!res.ok) {
           /* Отказ на refresh не всегда значит «вход кончился». Вторая вкладка
@@ -460,7 +504,7 @@ async function refreshTokens(): Promise<RefreshResult> {
           if (error.code === 'refresh_superseded') {
             /* Соседняя вкладка обменяла тот же refresh и, возможно, ещё пишет
                новую пару в хранилище — см. SUPERSEDED_GRACE_MS. */
-            await sleep(SUPERSEDED_GRACE_MS)
+            await waitWithAbort(sleep(SUPERSEDED_GRACE_MS), deadline.signal)
             owner.assertCurrent()
             const later = readTokens()
             if (later && later.refreshToken !== current.refreshToken) return { ok: true, tokens: later }
@@ -483,14 +527,12 @@ async function refreshTokens(): Promise<RefreshResult> {
         return { ok: false, why: 'scope-changed', error: e instanceof AggregateError ? e : changed instanceof Error ? changed : new Error('Аккаунт или сессия изменились — повторите действие') }
       }
       /* Сеть отвалилась или мы не дождались — токены не трогаем, попробуем в другой раз. */
-      if (e instanceof DOMException && e.name === 'AbortError') {
-        return { ok: false, why: 'down', error: new ApiError('timeout', 0, 'timeout', 'Сервер не ответил вовремя') }
-      }
+      if (e instanceof ApiError) return { ok: false, why: 'down', error: e }
       const error = new ApiError('network', 0, 'network', 'Нет связи с сервером')
       error.cause = e
       return { ok: false, why: 'down', error }
     } finally {
-      clearTimeout(timer)
+      deadline.close()
       owner.close()
       refreshing = null
     }
@@ -529,35 +571,21 @@ interface Options extends EventWriteOptions {
   assertCurrent?: () => void
 }
 
-async function raw(method: Method, path: string, body: unknown, token: string | null, opts?: Options): Promise<Response> {
-  const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), opts?.timeoutMs ?? TIMEOUT_MS)
-  const abort = () => ctrl.abort()
-  const stop = () => opts?.signal?.removeEventListener('abort', abort)
-  opts?.signal?.addEventListener('abort', abort, { once: true })
-  if (opts?.signal?.aborted) abort()
-  let response: Response | undefined
-  try {
-    response = await fetch(BASE + path, {
-      method,
-      signal: ctrl.signal,
-      headers: {
-        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-        ...(opts?.idempotencyKey ? { 'Idempotency-Key': opts.idempotencyKey } : {}),
-        ...(opts?.ifMatch ? { 'If-Match': opts.ifMatch } : {}),
-        ...(opts?.programEventContext ? { 'X-Program-Event-Context': JSON.stringify(opts.programEventContext) } : {}),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    })
-    // Keep external cancellation connected while the owned body is consumed,
-    // including the original401 disposal and a replacement response.
-    responseCleanups.set(response, stop)
-    return response
-  } finally {
-    clearTimeout(timer)
-    if (!response) stop()
-  }
+type RequestOptions = Options & { signal: AbortSignal }
+
+function raw(method: Method, path: string, body: unknown, token: string | null, opts: RequestOptions): Promise<Response> {
+  return fetchResponse(path, {
+    method,
+    signal: opts.signal,
+    headers: {
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(opts.idempotencyKey ? { 'Idempotency-Key': opts.idempotencyKey } : {}),
+      ...(opts.ifMatch ? { 'If-Match': opts.ifMatch } : {}),
+      ...(opts.programEventContext ? { 'X-Program-Event-Context': JSON.stringify(opts.programEventContext) } : {}),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
 }
 
 async function request<T>(method: Method, path: string, body?: unknown, opts?: Options): Promise<T> {
@@ -565,24 +593,21 @@ async function request<T>(method: Method, path: string, body?: unknown, opts?: O
   // A refresh started after A's late401 must never acquire B's credentials.
   const inherited = opts?.assertCurrent
   const owner = opts?.auth === false ? null : beginLocalSessionAction()
-  const assertCurrent = () => { inherited?.(); owner?.assertCurrent() }
+  // The caller's budget covers the first response, refresh wait and retry.
+  const deadline = startDeadline(opts?.timeoutMs ?? TIMEOUT_MS, opts?.signal)
+  const assertCurrent = () => { inherited?.(); owner?.assertCurrent(); deadline.signal.throwIfAborted() }
   try {
-    return await ownedRequest<T>(method, path, body, { ...opts, assertCurrent }, inherited)
-  } finally { owner?.close() }
+    return await ownedRequest<T>(method, path, body, { ...opts, assertCurrent, signal: deadline.signal }, inherited)
+  } finally {
+    deadline.close()
+    owner?.close()
+  }
 }
 
-async function ownedRequest<T>(method: Method, path: string, body: unknown, opts: Options, inherited?: () => void): Promise<T> {
+async function ownedRequest<T>(method: Method, path: string, body: unknown, opts: RequestOptions, inherited?: () => void): Promise<T> {
   opts?.assertCurrent?.()
   const tokens = opts?.auth === false ? null : readTokens()
-  let res: Response
-  try {
-    res = await raw(method, path, body, tokens?.accessToken ?? null, opts)
-  } catch (e) {
-    if (e instanceof DOMException && e.name === 'AbortError') {
-      throw new ApiError('timeout', 0, 'timeout', 'Сервер не ответил вовремя')
-    }
-    throw new ApiError('network', 0, 'network', 'Нет связи с сервером')
-  }
+  const res = await raw(method, path, body, tokens?.accessToken ?? null, opts)
 
   const finalResponse = async (owned: ResponseOwner): Promise<T> => {
     const res = owned.response
@@ -607,7 +632,7 @@ async function ownedRequest<T>(method: Method, path: string, body: unknown, opts
       else if (method === 'GET' && /^\/vendor\/programs(?:\?|$)/.test(path)) forgetOfflinePrograms({ registeredOnly: true }, responseError)
       const external = /^\/guest-vendor\/([^/?]+)(?:\/(?:timeline(?:\/ack)?|messages))?\/?$/.exec(path)
       if (external) {
-        const namespace = await externalProgramNamespace(decodeURIComponent(external[1]!))
+        const namespace = await waitWithAbort(externalProgramNamespace(decodeURIComponent(external[1]!)), opts.signal)
         opts?.assertCurrent?.()
         forgetOfflinePrograms(namespace ? { namespace } : { externalOnly: true }, responseError)
       }
@@ -650,25 +675,23 @@ async function ownedRequest<T>(method: Method, path: string, body: unknown, opts
     return (text ? JSON.parse(text) : undefined) as T
   }
 
-  return await withOwnedResponse(res, async owned => {
+  return await withOwnedResponse(res, opts.signal, async owned => {
     opts?.assertCurrent?.()
     /* Dispose the actual original 401 before refresh or replacing its owner. */
     if (res.status === 401 && tokens) {
       await owned.dispose()
       opts?.assertCurrent?.()
-      const refreshed = await refreshTokens()
+      // Refresh is shared, but this caller can stop waiting without cancelling
+      // the exchange that another active request may need.
+      const refreshed = await waitWithAbort(refreshTokens(), opts.signal)
       // Intentional expiry clears this request's tokens. Preserve its typed
       // session_expired result; an explicit caller lifetime still takes priority.
       inherited?.()
+      opts.signal.throwIfAborted()
       if (refreshed.ok) {
         opts?.assertCurrent?.()
-        let retry: Response
-        try {
-          retry = await raw(method, path, body, refreshed.tokens.accessToken, opts)
-        } catch {
-          throw new ApiError('network', 0, 'network', 'Нет связи с сервером')
-        }
-        return await withOwnedResponse(retry, finalResponse, opts?.assertCurrent)
+        const retry = await raw(method, path, body, refreshed.tokens.accessToken, opts)
+        return await withOwnedResponse(retry, opts.signal, finalResponse, opts?.assertCurrent)
       } else if (refreshed.why === 'expired') {
         throw new ApiError('http', 401, 'session_expired', SESSION_EXPIRED)
       } else if (refreshed.why === 'scope-changed') {

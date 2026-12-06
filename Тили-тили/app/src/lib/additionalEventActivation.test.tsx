@@ -206,7 +206,7 @@ function mountOffer(kind: 'request' | 'accept', extra = true) {
 beforeEach(() => {
   active = null; bridge = null
   localStorage.clear(); sessionStorage.clear(); setI18nLang('ru'); saveTokens(A)
-  localStorage.setItem('tt_wedding_id', JSON.stringify(W)); localStorage.setItem('tt_wedding_date', JSON.stringify(MAIN_DATE)); localStorage.setItem('tt_onboarded', '1')
+  localStorage.setItem('tt_wedding_id', JSON.stringify(W)); localStorage.setItem('tt_wedding_date_v2', JSON.stringify({ weddingId: W, date: MAIN_DATE })); localStorage.setItem('tt_onboarded', '1')
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2030-06-14T10:30:00.000Z'))
 })
 afterEach(async () => {
@@ -220,7 +220,7 @@ describe('additional activation context through real components/Store/client', (
   it.each(['book', 'external', 'advance', 'replace'] as const)('%s sends the exact selected additional precondition, not the first same-category main slot', async door => {
     const h = mountPage(door); await startPage(door)
     await waitFor(() => expect(h.writes()).toHaveLength(1)); assertWrite(h.writes()[0]!, h, event())
-    expect(JSON.parse(localStorage.getItem('tt_wedding_date')!)).toBe(MAIN_DATE)
+    expect(JSON.parse(localStorage.getItem('tt_wedding_date_v2')!)).toEqual({ weddingId: W, date: MAIN_DATE })
   })
   it.each(['request', 'accept'] as const)('%s sends exact context using the real offer component and does not resend quote money on accept', async kind => {
     const h = mountPage(kind); await startPage(kind); await waitFor(() => expect(h.writes()).toHaveLength(1))
@@ -365,14 +365,14 @@ describe('additional activation context through real components/Store/client', (
     })
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     expect(screen.queryByText('Проверяем выбранную позицию…')).toBeNull()
-    expect(JSON.parse(localStorage.getItem('tt_wedding_date')!)).toBeNull()
+    expect(JSON.parse(localStorage.getItem('tt_wedding_date_v2')!)).toBeNull()
     expect(screen.getByText('Дата не задана')).toBeTruthy()
     const add = screen.getByRole('button', { name: 'Добавить в свадьбу' }) as HTMLButtonElement
     expect(add.disabled, 'Current own-main NULL date must not block its established legacy acquisition').toBe(false)
     fireEvent.click(add); await waitFor(() => expect(h.writes()).toHaveLength(1))
     assertWrite(h.writes()[0]!, h, null)
     expect(h.calls.some(c => /(?:^|[?&])date=/.test(c.query))).toBe(false)
-    expect(JSON.parse(localStorage.getItem('tt_wedding_date')!)).toBeNull()
+    expect(JSON.parse(localStorage.getItem('tt_wedding_date_v2')!)).toBeNull()
   })
   it('P2b additional NULL-date context rejects a historical NULL quote snapshot instead of inheriting legacy-main consent', () => {
     const own = event({ date: null }), h = network('accept'), quote = offered(own)
@@ -393,7 +393,7 @@ describe('additional activation context through real components/Store/client', (
     assertWrite(h.writes()[0]!, h, own)
     expect(JSON.parse(h.writes()[0]!.headers.get('x-program-event-context')!)).toEqual({ id: EV, date: null, timeZone: 'Pacific/Kiritimati' })
     expect(h.calls.some(c => c.query.includes(`date=${MAIN_DATE}`))).toBe(false)
-    expect(JSON.parse(localStorage.getItem('tt_wedding_date')!)).toBe(MAIN_DATE)
+    expect(JSON.parse(localStorage.getItem('tt_wedding_date_v2')!)).toEqual({ weddingId: W, date: MAIN_DATE })
   })
   it.each(['request', 'accept'] as const)('undated %s keeps a live candidate actionable while showing calendar availability as unknown', async door => {
     const own = event({ date: null }), h = mountPage(door, false, own)
@@ -449,6 +449,6 @@ describe('additional activation context through real components/Store/client', (
       expect(screen.queryByRole('button', { name: /^Принять предложение:/ })).toBeNull()
       expect(h.writes()).toHaveLength(0)
     }
-    expect(JSON.parse(localStorage.getItem('tt_wedding_date')!)).toBe(MAIN_DATE)
+    expect(JSON.parse(localStorage.getItem('tt_wedding_date_v2')!)).toEqual({ weddingId: W, date: MAIN_DATE })
   })
 })

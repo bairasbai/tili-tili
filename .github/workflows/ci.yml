@@ -5,6 +5,16 @@ on:
   pull_request:
 
 jobs:
+  nginx-privacy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify release proxy headers and private URL logging
+        run: node deploy/test/nginx-privacy.mjs
+
   frontend:
     runs-on: ubuntu-latest
     defaults:

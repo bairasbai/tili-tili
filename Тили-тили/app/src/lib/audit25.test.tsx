@@ -101,14 +101,14 @@ const couple = () => {
   localStorage.setItem('tt_wedding_id', JSON.stringify('w1'))
   /* Кэш даты — тот, по которому главная считает «дней до». Живёт ровно
      столько же, сколько идентификатор: после отмены он обязан уйти. */
-  localStorage.setItem('tt_wedding_date', JSON.stringify('2027-11-06'))
+  localStorage.setItem('tt_wedding_date_v2', JSON.stringify({ weddingId: 'w1', date: '2027-11-06' }))
 }
 
 /** Что помнит устройство: `null` и «ключа нет» для нас одно и то же. */
 const rememberedWedding = (): string | null =>
   JSON.parse(localStorage.getItem('tt_wedding_id') ?? 'null') as string | null
 const rememberedDate = (): string | null =>
-  JSON.parse(localStorage.getItem('tt_wedding_date') ?? 'null') as string | null
+  (JSON.parse(localStorage.getItem('tt_wedding_date_v2') ?? 'null') as { date: string | null } | null)?.date ?? null
 
 const ME = { id: 'u1', name: 'Аня', phone: '+79990000000', push: {}, quietHours: null }
 

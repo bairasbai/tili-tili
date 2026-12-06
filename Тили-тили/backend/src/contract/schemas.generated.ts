@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 376. */
+ * Схем: 377. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -6108,9 +6108,19 @@ export const CONTRACT_SCHEMAS = {
       "MenuPoll": {
           "type": "object",
           "required": [
+              "revision",
+              "question",
+              "sentAt",
+              "expectedPortions",
+              "unselectedGuests",
               "options"
           ],
           "properties": {
+              "revision": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$",
+                  "description": "Версия вопроса и списка блюд. Не меняется при голосовании, ответе RSVP и напоминании."
+              },
               "question": {
                   "type": "string"
               },
@@ -6125,25 +6135,103 @@ export const CONTRACT_SCHEMAS = {
               },
               "expectedPortions": {
                   "type": "integer",
-                  "readOnly": true,
-                  "description": "На сколько ПЕРСОН готовить. Считается по подтвердившим гостям:\nзапись с «+1» — двое. Кейтерингу нужны порции, а не строки\nсписка, и считать их на клиенте значит получить два разных\nответа на разных экранах.\n"
+                  "minimum": 0,
+                  "description": "Число подтвердивших персон. Каждый член семьи учитывается по своему RSVP."
+              },
+              "unselectedGuests": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Число подтвердивших персон без выбранного блюда из текущего опроса."
               },
               "options": {
                   "type": "array",
                   "items": {
                       "type": "object",
+                      "required": [
+                          "id",
+                          "name",
+                          "icon",
+                          "votes"
+                      ],
                       "properties": {
                           "id": {
-                              "type": "string"
+                              "type": "string",
+                              "format": "uuid"
                           },
                           "name": {
                               "type": "string"
                           },
                           "icon": {
-                              "type": "string"
+                              "type": [
+                                  "string",
+                                  "null"
+                              ]
                           },
                           "votes": {
-                              "type": "integer"
+                              "type": "integer",
+                              "minimum": 0,
+                              "description": "Число подтвердивших персон, выбравших это блюдо."
+                          }
+                      }
+                  }
+              }
+          }
+      },
+      "MenuPollWrite": {
+          "type": "object",
+          "required": [
+              "options"
+          ],
+          "additionalProperties": false,
+          "properties": {
+              "revision": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$",
+                  "description": "Версия из GET или успешного PUT. Без версии доступна только первая запись блюд."
+              },
+              "question": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+              },
+              "sentAt": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "description": "Поле совместимости со старыми клиентами. Дату напоминания задаёт сервер."
+              },
+              "options": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 20,
+                  "items": {
+                      "type": "object",
+                      "required": [
+                          "name"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                          "id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "description": "Идентификатор сохранённого блюда. Новое блюдо передаётся без id."
+                          },
+                          "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 120
+                          },
+                          "icon": {
+                              "type": [
+                                  "string",
+                                  "null"
+                              ],
+                              "maxLength": 16
+                          },
+                          "votes": {
+                              "type": "integer",
+                              "description": "Поле совместимости со старыми клиентами. Голоса учитывает сервер."
                           }
                       }
                   }
@@ -18522,6 +18610,7 @@ export type ContractSchemaName =
   | "MediaUploadGrant"
   | "Member"
   | "MenuPoll"
+  | "MenuPollWrite"
   | "Message"
   | "ModerationVendor"
   | "ModerationVendorPage"

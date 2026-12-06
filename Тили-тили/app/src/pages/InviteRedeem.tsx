@@ -19,45 +19,30 @@ import { t } from '@/lib/i18n'
  */
 export default function InviteRedeem() {
   const { code } = useParams()
+  const [attempt, setAttempt] = useState(0)
+  return <Exchange key={JSON.stringify([code, attempt])} code={code} retry={() => setAttempt(value => value + 1)} />
+}
+
+function Exchange({ code, retry }: { code?: string; retry: () => void }) {
   const nav = useNavigate()
   const [err, setErr] = useState<string | null>(null)
   const [used, setUsed] = useState(false)
-
-  /*
-   * Обмен делается ровно один раз за жизнь экрана.
-   *
-   * Код одноразовый: второй вызов гасит уже погашенный и получает 410. В
-   * разработке React монтирует эффекты дважды — и гость, у которого обмен
-   * прошёл, видел «ссылка уже использована» вместо приглашения. Ref, а не
-   * состояние: он нужен до перерисовки, синхронно.
-   */
-  const started = useRef(false)
+  const started = useRef<ReturnType<typeof redeemInvite> | null>(null)
 
   useEffect(() => {
-    if (!code || started.current) return
-    started.current = true
-    /*
-     * Отмены по размонтированию здесь нет намеренно. Обычно ответ устаревшего
-     * запроса выбрасывают, но этот запрос необратим: код уже погашен, и
-     * второго шанса не будет. В разработке React размонтирует эффект сразу
-     * после монтирования — с отменой единственная попытка отбрасывалась, токен
-     * сохранялся, а гость навсегда оставался на «Открываем приглашение…».
-     */
-    void redeemInvite(code)
-      .then(() => nav('/invite', { replace: true }))
-      .catch((e: unknown) => {
-        /* 410 — код погашен: на другом устройстве или давно на этом. Это не
-           ошибка приложения, а конец жизни одноразовой ссылки, и говорить о нём
-           надо словами гостя, а не кодом состояния. Токен на устройстве при этом
-           может быть ЧУЖИМ — сестры, открывавшей своё приглашение с этого же
-           телефона: до ревью 015 экран молча уводил на него, и гость читал чужое
-           приглашение как своё. Теперь — слова и кнопка «открыть то, что есть». */
-        if (e instanceof ApiError && e.status === 410) { setUsed(true); return }
-        /* Сеть, таймаут, 5xx при токене на руках — по этой ссылке на этом
-           устройстве уже заходили: ведём на приглашение, а не в тупик. */
-        if (guestToken()) { nav('/invite', { replace: true }); return }
-        setErr(explainError(e))
-      })
+    if (!code) return
+    let active = true
+    // Keep the single-use exchange alive across Strict Mode's effect replay.
+    // The API saves a successful token; only the current screen may navigate.
+    const pending = started.current ??= redeemInvite(code)
+    void pending.then(() => {
+      if (active) nav('/invite', { replace: true })
+    }).catch((e: unknown) => {
+      if (!active) return
+      if (e instanceof ApiError && e.status === 410) setUsed(true)
+      else setErr(explainError(e))
+    })
+    return () => { active = false }
   }, [code, nav])
   const hasOther = used && !!guestToken()
 
@@ -83,7 +68,7 @@ export default function InviteRedeem() {
       {err && (
         <>
           <p role="alert" className="text-[13px] text-[var(--rose-ink)] leading-relaxed">{err}</p>
-          <button onClick={() => nav(0)} className="press mt-4 px-5 h-[42px] rounded-full card-s text-[12.5px] font-semibold">{t('Повторить')}</button>
+          <button onClick={retry} className="press mt-4 px-5 h-[42px] rounded-full card-s text-[12.5px] font-semibold">{t('Повторить')}</button>
         </>
       )}
     </div>

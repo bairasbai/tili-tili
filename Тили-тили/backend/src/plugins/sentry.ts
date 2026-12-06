@@ -3,11 +3,20 @@ import type { FastifyInstance } from 'fastify'
 import type { Config } from '../config.js'
 import { AppError } from '../errors.js'
 import { maskUrl } from '../redact.js'
+import { isSupportedPushEndpoint } from '../notify/push-endpoint.js'
 
 const telegramProviderUrl = (value: string) => URL.parse(value)?.hostname === 'api.telegram.org'
 const telegramBreadcrumb = ({ data, message }: Sentry.Breadcrumb) => [data?.url, message].some(value =>
   typeof value === 'string' && (telegramProviderUrl(value) || /\/bot\d+:[a-zA-Z0-9_-]+\//.test(value)))
-const sensitiveHeaders = new Set(['authorization', 'cookie', 'x-telegram-bot-api-secret-token'])
+const sensitiveHeaders = new Set(['authorization', 'cookie', 'referer', 'referrer', 'x-telegram-bot-api-secret-token'])
+const privateBreadcrumb = (breadcrumb: Sentry.Breadcrumb): Sentry.Breadcrumb | null => {
+  if (telegramBreadcrumb(breadcrumb) || [breadcrumb.data?.url, breadcrumb.message]
+    .some(value => typeof value === 'string' && isSupportedPushEndpoint(value))) return null
+  if (typeof breadcrumb.data?.url === 'string') {
+    return { ...breadcrumb, data: { ...breadcrumb.data, url: maskUrl(breadcrumb.data.url) } }
+  }
+  return breadcrumb
+}
 
 /**
  * Отправка ошибок в Sentry.
@@ -36,7 +45,7 @@ export function registerSentry(app: FastifyInstance, config: Config): void {
       ...defaults.filter(integration => integration.name !== 'NodeFetch'),
       Sentry.nativeNodeFetchIntegration({ ignoreOutgoingRequests: telegramProviderUrl }),
     ],
-    beforeBreadcrumb: breadcrumb => telegramBreadcrumb(breadcrumb) ? null : breadcrumb,
+    beforeBreadcrumb: privateBreadcrumb,
     /* Секреты не должны уехать в чужой сервис вместе с отчётом. Адрес
      * маскируется тем же кодом, что и в логе (ERR-0050): гостевой токен
      * стоит в пути, а токен живого канала — в строке запроса. */
@@ -47,7 +56,10 @@ export function registerSentry(app: FastifyInstance, config: Config): void {
           if (sensitiveHeaders.has(header.toLowerCase())) delete event.request.headers[header]
         }
       }
-      if (event.breadcrumbs) event.breadcrumbs = event.breadcrumbs.filter(breadcrumb => !telegramBreadcrumb(breadcrumb))
+      if (event.breadcrumbs) event.breadcrumbs = event.breadcrumbs.flatMap(breadcrumb => {
+        const safe = privateBreadcrumb(breadcrumb)
+        return safe ? [safe] : []
+      })
       if (event.request?.query_string) event.request.query_string = '***'
       /* Тело запроса — тоже секрет: у `/auth/otp/verify` там номер и код, у
        * `/auth/refresh` — refresh-токен, у любого пути — персональные данные.

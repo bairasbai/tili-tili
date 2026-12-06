@@ -122,4 +122,25 @@ describe('отправка ошибок', () => {
       await app.close()
     }
   })
+
+  it('не отправляет Referer, push endpoint и секреты HTTP breadcrumbs', async () => {
+    const app = await buildApp({ ...base, sentryDsn: 'https://key@sentry.example/1' })
+    await app.ready()
+    try {
+      const options = vi.mocked(Sentry.init).mock.lastCall![0]!
+      const push = { category: 'http', data: { url: 'https://fcm.googleapis.com/fcm/send/synthetic-secret' } }
+      const local = { category: 'http', data: { url: '/users/me/push-subscriptions?%65ndpoint=synthetic-secret' } }
+      expect(options.beforeBreadcrumb?.(push, {})).toBeNull()
+      expect(options.beforeBreadcrumb?.(local, {})).toEqual({ category: 'http', data: { url: '/users/me/push-subscriptions?%65ndpoint=***' } })
+      const event = await options.beforeSend?.({
+        request: { url: 'https://app.example/i/synthetic-secret',
+          headers: { Referer: 'https://app.example/join/synthetic-secret', Referrer: 'synthetic-secret', other: 'keep' } },
+        breadcrumbs: [push, local],
+      }, {})
+      expect(event?.request?.url).toBe('https://app.example/i/***')
+      expect(event?.request?.headers).toEqual({ other: 'keep' })
+      expect(JSON.stringify(event)).not.toContain('synthetic-secret')
+    } finally { await app.close() }
+  })
+
 })

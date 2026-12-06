@@ -1,6 +1,6 @@
 import { prepareLegacyCalendarScope } from '../resources/legacy-calendar-scope.js'
 import { createHash } from 'node:crypto'
-import type { Db, Queryable } from '../plugins/db.js'
+import type { Queryable } from '../plugins/db.js'
 import { conflict, notFound, validationFailed } from '../errors.js'
 import { uuidv7 } from '../ids.js'
 import { lockBookingActor } from '../deals/book.js'
@@ -213,33 +213,22 @@ async function audit(client: Queryable, input: MoveInput, action: string, id: st
     [input.actor.userId, action, 'event_move', id, JSON.stringify({ weddingId: input.weddingId, eventId: input.eventId, ...extra })])
 }
 
-/** Export re-reads the private seat under locks; the account handler's earlier
- * wedding list is not authority. Vendors never receive the bundle baseline. */
-export async function eventMoveExport(db: Db, actor: OrderActor, afterRead: () => Promise<void>) {
-  return db.tx(async client => {
-    const candidates = (await client.query<{ wedding_id: string }>(`select wedding_id from wedding_members where user_id=$1 and role='couple'
-      union select d.wedding_id from deals d join vendors v on v.id=d.vendor_id where v.user_id=$1 order by wedding_id`, [actor.userId])).rows.map(row => row.wedding_id)
-    await client.query('select id from weddings where id=any($1::uuid[]) order by id for share', [candidates])
-    await lockOrderPrincipal(client, actor)
-    const couple = (await client.query<{ wedding_id: string }>(`select wedding_id from wedding_members
-      where wedding_id=any($1::uuid[]) and user_id=$2 and role='couple' order by wedding_id for share`, [candidates, actor.userId])).rows.map(row => row.wedding_id)
-    const companies = (await client.query<{ id: string }>(`select v.id from vendors v join users u on u.id=v.user_id
-      where v.user_id=$1 and v.blocked_at is null and u.deleted_at is null order by v.id for share of v,u`, [actor.userId])).rows.map(row => row.id)
-    const eventMoveProposals = (await client.query(`select p.id,p.wedding_id,p.event_id,p.digest,p.target,p.created_by,p.session_id,p.policy_version,p.created_at,
-      jsonb_build_object('date',p.baseline->'event'->'date','timeZone',p.baseline->'event'->'time_zone','location',p.baseline->'event'->'location') as "from"
-      from event_move_proposals p where p.wedding_id=any($1::uuid[]) order by p.created_at,p.id`, [couple])).rows
-    const eventMoveRoots = (await client.query(`select r.proposal_id,r.deal_id,r.material,r.digest from event_move_roots r
-      where r.wedding_id=any($1::uuid[]) or (r.wedding_id=any($2::uuid[]) and r.vendor_id=any($3::uuid[])
-        and exists(select 1 from deals d where d.id=r.deal_id and d.wedding_id=r.wedding_id and d.vendor_id=r.vendor_id))
-      order by r.proposal_id,r.deal_id`, [couple, candidates, companies])).rows
-    const rootIds = eventMoveRoots.map(row => ({ proposalId: row.proposal_id, dealId: row.deal_id }))
-    const eventMoveReceipts = (await client.query(`select a.id,a.proposal_id,a.deal_id,a.party,a.user_id,a.session_id,a.digest,a.accepted_at
-      from event_move_receipts a where exists(select 1 from jsonb_to_recordset($1::jsonb) as r("proposalId" uuid,"dealId" uuid)
-        where r."proposalId"=a.proposal_id and r."dealId"=a.deal_id) order by a.accepted_at,a.id`, [JSON.stringify(rootIds)])).rows
-    const eventMoveEffects = (await client.query(`select e.id,e.proposal_id,e.action,e.actor_id,e.session_id,e.created_at
-      from event_move_effects e where exists(select 1 from jsonb_to_recordset($1::jsonb) as r("proposalId" uuid,"dealId" uuid)
-        where r."proposalId"=e.proposal_id) order by e.created_at,e.id`, [JSON.stringify(rootIds)])).rows
-    await afterRead()
-    return { eventMoveProposals, eventMoveRoots, eventMoveReceipts, eventMoveEffects }
-  })
+// The account export has pinned the live seats. Vendors receive only their own roots.
+export async function eventMoveExport(client: Queryable, candidateIds: readonly string[],
+  coupleIds: readonly string[], companyId: string | null) {
+  const eventMoveProposals = (await client.query(`select p.id,p.wedding_id,p.event_id,p.digest,p.target,p.created_by,p.session_id,p.policy_version,p.created_at,
+    jsonb_build_object('date',p.baseline->'event'->'date','timeZone',p.baseline->'event'->'time_zone','location',p.baseline->'event'->'location') as "from"
+    from event_move_proposals p where p.wedding_id=any($1::uuid[]) order by p.created_at,p.id`, [coupleIds])).rows
+  const eventMoveRoots = (await client.query(`select r.proposal_id,r.deal_id,r.material,r.digest from event_move_roots r
+    where r.wedding_id=any($1::uuid[]) or (r.wedding_id=any($2::uuid[]) and r.vendor_id=$3
+      and exists(select 1 from deals d where d.id=r.deal_id and d.wedding_id=r.wedding_id and d.vendor_id=r.vendor_id))
+    order by r.proposal_id,r.deal_id`, [coupleIds, candidateIds, companyId])).rows
+  const rootIds = eventMoveRoots.map(row => ({ proposalId: row.proposal_id, dealId: row.deal_id }))
+  const eventMoveReceipts = (await client.query(`select a.id,a.proposal_id,a.deal_id,a.party,a.user_id,a.session_id,a.digest,a.accepted_at
+    from event_move_receipts a where exists(select 1 from jsonb_to_recordset($1::jsonb) as r("proposalId" uuid,"dealId" uuid)
+      where r."proposalId"=a.proposal_id and r."dealId"=a.deal_id) order by a.accepted_at,a.id`, [JSON.stringify(rootIds)])).rows
+  const eventMoveEffects = (await client.query(`select e.id,e.proposal_id,e.action,e.actor_id,e.session_id,e.created_at
+    from event_move_effects e where exists(select 1 from jsonb_to_recordset($1::jsonb) as r("proposalId" uuid,"dealId" uuid)
+      where r."proposalId"=e.proposal_id) order by e.created_at,e.id`, [JSON.stringify(rootIds)])).rows
+  return { eventMoveProposals, eventMoveRoots, eventMoveReceipts, eventMoveEffects }
 }

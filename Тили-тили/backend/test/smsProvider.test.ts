@@ -1,7 +1,9 @@
 import type { FastifyBaseLogger } from 'fastify'
+import { randomInt } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { createSender } from '../src/auth/sms.js'
+import { RESEND_AFTER_SECONDS } from '../src/auth/otp.js'
 
 const phone = '+70000000000'
 const text = 'synthetic SMS content'
@@ -82,8 +84,9 @@ describe('SMS Aero single recipient', () => {
 })
 
 describe.skipIf(!database)('SMS Aero login', () => {
-  it('returns a retriable error and drops the unused code when the gateway cannot confirm submission', async () => {
+  it.each(['rejected', 'unknown'] as const)('applies the login reservation policy to a %s delivery result', async delivery => {
     const { fetchMock } = fixture()
+    const loginPhone = '+79' + randomInt(100_000_000, 1_000_000_000)
     const app = await buildApp({
       env: 'test', databaseUrl: database!, redisUrl: null, sentryDsn: null,
       jwtAccessSecret: 'a'.repeat(48), jwtRefreshSecret: 'b'.repeat(48),
@@ -92,24 +95,43 @@ describe.skipIf(!database)('SMS Aero login', () => {
       smsProvider: smsConfig.provider, smsAeroEmail: smsConfig.smsAeroEmail,
       smsAeroKey: smsConfig.smsAeroKey, smsAeroSign: smsConfig.smsAeroSign,
     })
-    const requestCode = () => app.inject({ method: 'POST', url: '/auth/otp', payload: { phone } })
-    const codeCount = async () => (await app.db!.query('select id from otp_codes where phone=$1', [phone])).rowCount
+    const requestCode = () => app.inject({ method: 'POST', url: '/auth/otp', payload: { phone: loginPhone } })
+    const codeCount = async () => (await app.db!.query('select id from otp_codes where phone=$1', [loginPhone])).rowCount
     try {
-      fetchMock.mockResolvedValueOnce(new Response(providerMessage))
+      let deliveredCode: string | undefined
+      fetchMock.mockImplementationOnce(async (_url, options) => {
+        if (delivery === 'rejected') return Response.json({ success: false, message: providerMessage })
+        // The local fixture accepts the message and then loses its reply.
+        const message = (options?.body as URLSearchParams).get('text')
+        deliveredCode = message?.match(/код (\d+)/)?.[1]
+        throw new TypeError(providerMessage)
+      })
       const failed = await requestCode()
       expect(failed.statusCode).toBe(502)
-      expect(failed.json().error.code).toBe('sms_failed')
       expect(failed.body).not.toContain(providerMessage)
-      expect(await codeCount()).toBe(0)
 
-      fetchMock.mockResolvedValueOnce(Response.json({ success: true, data: [{ id: 1, status: 0 }] }))
-      const retried = await requestCode()
-      expect(retried.statusCode, retried.body).toBe(200)
+      if (delivery === 'rejected') {
+        expect(failed.json().error.code).toBe('sms_failed')
+        expect(await codeCount()).toBe(0)
+        fetchMock.mockResolvedValueOnce(Response.json({ success: true, data: [{ id: 1, status: 0 }] }))
+        const retried = await requestCode()
+        expect(retried.statusCode, retried.body).toBe(200)
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+      } else {
+        expect(failed.json().error.code).toBe('sms_delivery_unknown')
+        expect(failed.headers['retry-after']).toBe(String(RESEND_AFTER_SECONDS))
+        expect(await codeCount()).toBe(1)
+        expect((await requestCode()).statusCode).toBe(429)
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        expect(deliveredCode).toMatch(/^\d{4}$/)
+        const login = await app.inject({ method: 'POST', url: '/auth/otp/verify', payload: { phone: loginPhone, code: deliveredCode } })
+        expect(login.statusCode, login.body).toBe(200)
+      }
       expect(await codeCount()).toBe(1)
-      expect(fetchMock).toHaveBeenCalledTimes(2)
     } finally {
       try {
-        await app.db!.query('delete from otp_codes where phone=$1', [phone])
+        await app.db!.query('delete from otp_codes where phone=$1', [loginPhone])
+        await app.db!.query('delete from users where phone=$1', [loginPhone])
       } finally {
         await app.close()
       }

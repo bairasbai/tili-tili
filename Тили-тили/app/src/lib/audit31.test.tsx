@@ -538,7 +538,9 @@ describe('R3-02: анти-вишлист — «Добавить» и крест�
 })
 
 const MENU = '/weddings/w1/menu-poll'
-const POLL = { question: 'Что на горячее?', options: [{ id: 'o1', name: 'Мясо', votes: 2 }], expectedPortions: 3 }
+const POLL = { revision: 'a'.repeat(64), question: 'Что на горячее?', sentAt: null,
+  options: [{ id: 'o1', name: 'Мясо', icon: null, votes: 2 }], expectedPortions: 3, unselectedGuests: 1 }
+const WITH_FISH = { ...POLL, revision: 'b'.repeat(64), options: [...POLL.options, { id: 'o2', name: 'Рыба', icon: null, votes: 0 }] }
 const optionNames = (c: Call) => (c.body as { options: { name: string }[] }).options.map(o => o.name)
 
 describe('R3-02: варианты меню — «Добавить» закрыта, пока опрос перечитывается; следующий PUT несёт все варианты', () => {
@@ -552,7 +554,7 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     let polls = 0
     const fresh = gate()
     const calls = serve(base({
-      [MENU]: (c: Call) => (c.method === 'PUT' ? c.body : ++polls === 1 ? POLL : fresh.reply),
+      [MENU]: (c: Call) => (c.method === 'PUT' ? WITH_FISH : ++polls === 1 ? POLL : fresh.reply),
       '/weddings/w1/guests': [],
     }))
     const r = renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
@@ -572,7 +574,7 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     await new Promise(resolve => setTimeout(resolve, 50))
     expect(puts(calls, MENU).length, 'второй PUT со старого опроса').toBe(1)
 
-    fresh.release({ ...POLL, options: [...POLL.options, { id: 'o2', name: 'Рыба', votes: 0 }] })
+    fresh.release(WITH_FISH)
     await waitFor(() => expect(text(r)).toContain('Рыба'))
     await waitFor(() => expect(disabled('Добавить')).toBe(false))
     fireEvent.click(screen.getByText('Добавить'))
@@ -583,7 +585,7 @@ describe('R3-02: варианты меню — «Добавить» закрыт
   it('перечитывание после PUT сорвалось — следующий PUT несёт принятые сервером вопрос и варианты', async () => {
     let polls = 0
     const calls = serve(base({
-      [MENU]: (c: Call) => (c.method === 'PUT' ? c.body : ++polls === 1 ? POLL : DOWN),
+      [MENU]: (c: Call) => (c.method === 'PUT' ? WITH_FISH : ++polls === 1 ? POLL : DOWN),
       '/weddings/w1/guests': [],
     }))
     const r = renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
@@ -600,9 +602,75 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     await waitFor(() => expect(disabled('Добавить')).toBe(false))
     fireEvent.click(screen.getByText('Добавить'))
     await waitFor(() => expect(puts(calls, MENU).length).toBe(2))
-    const second = puts(calls, MENU)[1]!.body as { question: string; options: { id?: string; name: string }[] }
+    const second = puts(calls, MENU)[1]!.body as { revision: string; question: string; options: { id?: string; name: string }[] }
     expect(second.options.map(o => o.name), 'PUT из пустого экрана стёр бы «Мясо» и «Рыба» вместе с голосами').toEqual(['Мясо', 'Рыба', 'Суп'])
     expect(second.question).toBe('Что на горячее?')
+    expect(second.revision).toBe(WITH_FISH.revision)
+    expect(second.options[1]?.id).toBe('o2')
+  })
+
+  it('напоминание до завершения GET сохраняет принятый опрос после отказа нового GET', async () => {
+    let reads = 0
+    const pending = gate()
+    const reminder = `${MENU}/remind`
+    const unavailable = { __status: 503, body: { error: { code: 'unavailable' } }, headers: {} }
+    const calls = serve(base({
+      [MENU]: (call: Call) => {
+        if (call.method === 'PUT') return WITH_FISH
+        reads += 1
+        if (reads === 1) return POLL
+        if (reads === 2) return pending.reply
+        return unavailable
+      },
+      [reminder]: { __status: 202, body: { broadcastId: 'b1', recipients: 1, notified: 1, debounced: false }, headers: {} },
+    }))
+    renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
+    await screen.findByText('Мясо')
+    openForm()
+    typeOption('Рыба')
+    fireEvent.click(screen.getByText('Добавить'))
+    await waitFor(() => expect(reads).toBe(2))
+    expect(disabled('Напомнить')).toBe(false)
+    fireEvent.click(screen.getByText('Напомнить'))
+    await waitFor(() => expect(reads).toBe(3))
+    expect(posts(calls, reminder)).toHaveLength(1)
+    expect((await screen.findByRole('alert')).textContent).toContain('Сервер недоступен')
+    pending.release(WITH_FISH)
+
+    openForm()
+    typeOption('Суп')
+    expect(disabled('Добавить')).toBe(false)
+    fireEvent.click(screen.getByText('Добавить'))
+    await waitFor(() => expect(puts(calls, MENU)).toHaveLength(2))
+    expect(puts(calls, MENU)[1]!.body).toMatchObject({ revision: WITH_FISH.revision, options: [
+      { id: 'o1', name: 'Мясо' }, { id: 'o2', name: 'Рыба' }, { name: 'Суп' },
+    ] })
+  })
+
+  it('после конфликта показывает свежие блюда и сохраняет черновик для явного повтора', async () => {
+    let reads = 0
+    let writes = 0
+    const calls = serve(base({
+      [MENU]: (call: Call) => {
+        if (call.method !== 'PUT') return ++reads === 1 ? POLL : WITH_FISH
+        if (++writes > 1) return WITH_FISH
+        return { __status: 409, body: { error: { code: 'stale_menu_poll', message: 'Опрос изменился' } }, headers: {} }
+      },
+    }))
+    renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
+    await screen.findByText('Мясо')
+    openForm()
+    typeOption('Суп')
+    fireEvent.click(screen.getByText('Добавить'))
+    expect((await screen.findByRole('alert')).textContent).toContain('Опрос изменился')
+    await waitFor(() => expect(disabled('Добавить')).toBe(false))
+    expect((screen.getByPlaceholderText('Название блюда') as HTMLInputElement).value).toBe('Суп')
+    expect(puts(calls, MENU)).toHaveLength(1)
+    fireEvent.click(screen.getByText('Добавить'))
+    await waitFor(() => expect(puts(calls, MENU)).toHaveLength(2))
+    expect(puts(calls, MENU)[1]!.body).toMatchObject({ revision: WITH_FISH.revision, options: [
+      { id: 'o1', name: 'Мясо' }, { id: 'o2', name: 'Рыба' }, { name: 'Суп' },
+    ] })
   })
 })
 

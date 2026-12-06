@@ -106,7 +106,7 @@ async function observedStorageRoundTrip() {
   })
   expect(JSON.parse(localStorage.getItem('tt_auth')!)).toEqual(A)
 }
-const privateStorage = () => ['tt_wedding_id', 'tt_wedding_date', 'tt_fav'].map(k => [k, localStorage.getItem(k)])
+const privateStorage = () => ['tt_wedding_id', 'tt_wedding_date_v2', 'tt_fav'].map(k => [k, localStorage.getItem(k)])
 function noLate(endpoint: Endpoint, from: number) {
   expect(JSON.stringify(snapshots.slice(from))).not.toContain(marker(endpoint))
   expect(JSON.stringify(privateStorage())).not.toContain(marker(endpoint))
@@ -120,7 +120,7 @@ let pendingBody: ReturnType<typeof streamed> | null = null
 beforeEach(() => {
   localStorage.clear(); sessionStorage.clear(); bridge = null; snapshots.length = 0; active = null; pendingBody = null
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-  saveTokens(A); localStorage.setItem('tt_wedding_id', JSON.stringify(WA.id)); localStorage.setItem('tt_wedding_date', JSON.stringify('2020-01-01'))
+  saveTokens(A); localStorage.setItem('tt_wedding_id', JSON.stringify(WA.id)); localStorage.setItem('tt_wedding_date_v2', JSON.stringify({ weddingId: WA.id, date: '2020-01-01' }))
 })
 afterEach(async () => {
   cleanup(); pendingBody?.finish(); active?.first.resolve(json([])); await flush()
@@ -193,7 +193,7 @@ describe('StoreProvider bootstrap origin across real client/fetch', () => {
     await waitFor(() => expect(h.calls.some(c => c.path === '/weddings' && c.headers.get('authorization') === `Bearer ${B.accessToken}`)).toBe(true))
     await waitFor(() => expect(state().wedding).toBe(WB.id)); await waitFor(() => expect(state().date).toBe(WB.date))
     await waitFor(() => expect(state().favorites).toEqual([id(31)])); expect(state().slots.map(s => s.id)).toEqual([id(21)])
-    expect(privateStorage()).toEqual([['tt_wedding_id', JSON.stringify(WB.id)], ['tt_wedding_date', JSON.stringify(WB.date)], ['tt_fav', JSON.stringify([id(31)])]])
+    expect(privateStorage()).toEqual([['tt_wedding_id', JSON.stringify(WB.id)], ['tt_wedding_date_v2', JSON.stringify({ weddingId: WB.id, date: WB.date })], ['tt_fav', JSON.stringify([id(31)])]])
   })
   it('saveTokens(B) then adoptWeddings(B) in one act retains newly owned B data and offline copy', async () => {
     network(); open(); await waitFor(() => expect(state().favorites).toEqual([id(30)]))
@@ -201,7 +201,7 @@ describe('StoreProvider bootstrap origin across real client/fetch', () => {
     await act(async () => { saveTokens(B); rememberDay(copy, offlineGeneration()); bridge!.adoptWeddings([WB]) })
     await waitFor(() => expect(state().date).toBe(WB.date)); await waitFor(() => expect(state().wedding).toBe(WB.id)); await flush()
     expect(recallDay(WB.id, offlineScope(B.accessToken))).toEqual(copy); expect(localStorage.getItem(OFFLINE_DAY_KEY)).not.toBeNull()
-    expect(localStorage.getItem('tt_wedding_id')).toBe(JSON.stringify(WB.id)); expect(localStorage.getItem('tt_wedding_date')).toBe(JSON.stringify(WB.date))
+    expect(localStorage.getItem('tt_wedding_id')).toBe(JSON.stringify(WB.id)); expect(localStorage.getItem('tt_wedding_date_v2')).toBe(JSON.stringify({ weddingId: WB.id, date: WB.date }))
   })
   it('logout clears private memory/storage and a late favorites body cannot restore them', async () => {
     const h = network('favorites'), body = pendingBody = streamed(lateBody('favorites')); open(); await arrived(h)

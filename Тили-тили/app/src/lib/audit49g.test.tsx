@@ -111,7 +111,7 @@ function otherTabSignedOut(eventInit: StorageEventInit) {
   const keep = ['tt_theme', 'tt_lang', 'tt_city', 'tt_city_region'].map(k => [k, localStorage.getItem(k)] as const)
   localStorage.clear()
   for (const [k, v] of keep) if (v !== null) localStorage.setItem(k, v)
-  window.dispatchEvent(new StorageEvent('storage', eventInit))
+  window.dispatchEvent(Object.assign(new Event('storage'), { ...eventInit, storageArea: localStorage }))
 }
 
 /** Общий сценарий T2/T3: смерть токена видна в соседней вкладке, различается

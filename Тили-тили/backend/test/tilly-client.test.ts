@@ -112,6 +112,84 @@ describe('фича 010: клиент OpenAI-совместимого прото�
     expect(call!.body).not.toHaveProperty('models')
   })
 
+  it('redacts contacts in the complete serialized prompt and both sides of chat history, including retries', async () => {
+    const bodies: string[] = []
+    const model = new OpenAiCompatibleModel({
+      provider: 'openai', baseUrl: 'https://model.example.invalid', apiKey: null, models: ['test'],
+      timeoutMs: 5_000, retryDelayMs: 0,
+      fetchImpl: async (_url, init) => {
+        bodies.push(String(init?.body))
+        return bodies.length === 1 ? new Response(null, { status: 503 }) : Response.json(okBody('План готов.'))
+      },
+    })
+    const input = {
+      ...request(),
+      system: 'Свадьба 2027-06-14.\nПлощадка: +7 (900) 555-01-23',
+      messages: [
+        { role: 'user' as const, content: 'Моя почта: пара@пример.рф.\nЧто уже готово?' },
+        { role: 'assistant' as const, content: 'Телефон подрядчика: 8‑900‑555‑01‑24' },
+        { role: 'user' as const, content: 'Уточни у cake+trial@example.invalid' },
+        { role: 'user' as const, content: 'Контакт ведущего: +7 (900)\n555-01-25\nПроверь план.' },
+        { role: 'assistant' as const, content: 'Ответить по +7 (900)\r\n555-01-26\r\nПосле встречи.' },
+      ],
+    }
+    await model.complete(input)
+    expect(bodies).toHaveLength(2)
+    for (const body of bodies) {
+      expect(body).not.toMatch(/555-01-2[356]|555‑01‑24|пара@пример|cake\+trial@example/)
+      expect(JSON.parse(body).messages).toEqual([
+        { role: 'system', content: 'Свадьба 2027-06-14.\nПлощадка: [номер скрыт]' },
+        { role: 'user', content: 'Моя почта: [e-mail скрыт].\nЧто уже готово?' },
+        { role: 'assistant', content: 'Телефон подрядчика: [номер скрыт]' },
+        { role: 'user', content: 'Уточни у [e-mail скрыт]' },
+        { role: 'user', content: 'Контакт ведущего: [номер скрыт]\nПроверь план.' },
+        { role: 'assistant', content: 'Ответить по [номер скрыт]\r\nПосле встречи.' },
+      ])
+    }
+    expect(input.messages[0]!.content).toContain('пара@пример.рф')
+  })
+
+  it.each([
+    { contact: '"team desk"@example.invalid', prefix: '' },
+    { contact: '"team\\"desk"@example.invalid', prefix: '' },
+    { contact: '"team desk"@example.invalid', prefix: 'email=' },
+    { contact: '"team\\"desk"@example.invalid', prefix: 'email=' },
+    { contact: '"team\\\\desk"@example.invalid', prefix: 'email=' },
+  ])(
+    'redacts quoted email $contact with prefix "$prefix" in the full serialized prompt, history and retry', async ({ contact, prefix }) => {
+      const bodies: string[] = []
+      const model = new OpenAiCompatibleModel({
+        provider: 'openai', baseUrl: 'https://model.example.invalid', apiKey: null, models: ['test'],
+        timeoutMs: 5_000, retryDelayMs: 0,
+        fetchImpl: async (_url, init) => {
+          bodies.push(String(init?.body))
+          return bodies.length === 1 ? new Response(null, { status: 503 }) : Response.json(okBody('План готов.'))
+        },
+      })
+      const input = {
+        ...request(),
+        system: 'Площадка: ' + prefix + contact,
+        messages: [
+          { role: 'user' as const, content: 'Моя почта: ' + prefix + contact },
+          { role: 'assistant' as const, content: 'Ответить по ' + prefix + contact },
+          { role: 'user' as const, content: 'Уточни у ' + prefix + contact },
+        ],
+      }
+      await model.complete(input)
+      expect(bodies).toHaveLength(2)
+      for (const body of bodies) {
+        expect(JSON.parse(body).messages).toEqual([
+          { role: 'system', content: 'Площадка: ' + prefix + '[e-mail скрыт]' },
+          { role: 'user', content: 'Моя почта: ' + prefix + '[e-mail скрыт]' },
+          { role: 'assistant', content: 'Ответить по ' + prefix + '[e-mail скрыт]' },
+          { role: 'user', content: 'Уточни у ' + prefix + '[e-mail скрыт]' },
+        ])
+      }
+      expect(input.system).toContain(contact)
+      expect(input.messages.every(message => message.content.includes(contact))).toBe(true)
+    },
+  )
+
   it('429 от провайдера — один повтор; второй 429 — TillyProviderError со статусом, третьего запроса нет', async () => {
     seen.length = 0
     queue.push({ status: 429, body: { error: { message: 'Синтетический текст повтора' } } })

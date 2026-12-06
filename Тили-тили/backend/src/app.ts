@@ -293,6 +293,7 @@ export async function buildApp(
   // разбирает три разных формы ошибки вместо одной.
   const integrationFailures = new Map([
     ['sms_failed', 'sms'],
+    ['sms_delivery_unknown', 'sms'],
     ['media_storage_unavailable', 'storage'],
     ['media_scanner_unavailable', 'scanner'],
   ])

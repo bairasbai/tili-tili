@@ -175,7 +175,7 @@ function consentGateFree(p: string): boolean {
 }
 
 function Shell() {
-  const { onboarded, theme, lang } = useStore()
+  const { onboarded, theme, lang, sessionRevision, weddingSelectionRevision } = useStore()
   const loc = useLocation()
   /*
    * Гейт устаревшего согласия (F4, RL-1): нет своего состояния — только
@@ -212,6 +212,9 @@ function Shell() {
   // новый экран — всегда с верха страницы (иначе на телефоне кажется, что «ничего не нажалось»)
   useEffect(() => { window.scrollTo(0, 0) }, [loc.pathname])
   const p = loc.pathname
+  const publicRoute = consentGateFree(p) || p === '/' || p === '/quiz' || p === '/auth'
+  const weddingScope = p.startsWith('/vendor-app') || p.startsWith('/admin') ? null : weddingSelectionRevision
+  const routeScope = publicRoute ? lang : JSON.stringify([lang, sessionRevision, weddingScope])
   const enterRecoveredAccount = p === '/auth' && loc.state?.recoveryLogin === true
   /* Гейт держит вошедшего с устаревшей подписью на любом несвободном пути —
      гостевые токены и документы не трогает (F4, RL-1). */
@@ -237,8 +240,8 @@ function Shell() {
   return (
     <div className={`app-shell${noTab ? ' no-tab' : ''}${p === '/' && !gated ? ' flex flex-col' : ''}`}>
       <OfflineBanner />
-      <Fragment key={lang}>
       <AppUpdate />
+      <Fragment key={routeScope}>
       {gated ? <ConsentGate onDone={bump} /> : (
       <Suspense fallback={<RouteLoading />}>
         <Routes>

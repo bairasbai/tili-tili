@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
- * Источник: Тили-тили_API_openapi.yaml (версия 0.144.0).
+ * Источник: Тили-тили_API_openapi.yaml (версия 0.145.0).
  * Операций: 434. Путей: 348. */
 
 export interface ContractOperation {

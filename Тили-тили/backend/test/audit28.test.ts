@@ -988,7 +988,7 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
         })
       ).statusCode,
     ).toBe(204)
-    const endpoint = `https://push.example/${RUN}-${++counter}`
+    const endpoint = `https://fcm.googleapis.com/fcm/send/${RUN}-${++counter}`
     await app.db!.query(
       `insert into push_subscriptions (id, user_id, endpoint, keys) values ($1, $2, $3, '{"p256dh":"secret","auth":"secret"}')`,
       [uuidv7(), user.userId, endpoint],
@@ -1025,7 +1025,11 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
     expect(rows('pushSubscriptions')).toEqual([{ endpoint }])
     expect((out['referral'] as Record<string, unknown>)['code']).toBe(referral.json().code)
     expect(Array.isArray(out['referralUses'])).toBe(true)
-    expect(rows('invites').map((i) => i['code'])).toContain(inviteCode)
+    // Cancellation keeps the invitation's historical metadata, never its bearer code.
+    expect(rows('invites')).toHaveLength(1)
+    expect(rows('invites')[0]).toHaveProperty('wedding_id', weddingId)
+    expect(rows('invites')[0]).not.toHaveProperty('code')
+    expect(JSON.stringify(rows('invites'))).not.toContain(inviteCode)
     expect(rows('complaints').map((c) => c['text'])).toContain('рассылка')
     // Санкция на третье лицо и заметка модератора — не данные жалобщика (RF-BE-07).
     for (const c of rows('complaints')) {

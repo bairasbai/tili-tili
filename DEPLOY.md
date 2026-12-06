@@ -134,7 +134,11 @@ TLS завершается перед nginx состава. Внешний HTTPS
 У исходящей календарной подписки секрет находится в пути
 `/api/calendar-feed/…`. Отключите запись исходного URL и кеширование для
 этого маршрута на внешнем HTTPS-прокси и в CDN. Включённый в состав nginx
-отдельно защищает журналы этого маршрута. Чтобы проверить проксирование
+отдельно защищает журналы этого маршрута. Обычный журнал прокси также не содержит пути,
+строки запроса и Referer; серверные ошибки nginx не записываются, поскольку
+их формат не позволяет маскировать эти поля. Диагностика приложения использует
+санитизированные журналы API. Внешний прокси и CDN должны применять такую же
+политику ко всем гостевым и командным ссылкам, а не только к календарю. Чтобы проверить проксирование
 синтетической ссылки, сначала создайте её в кабинете тестового подрядчика.
 
 ## 4. Запуск
@@ -175,7 +179,7 @@ node deploy/preflight-release.mjs --base-url https://stage.example --policy-vers
 | 2 | `curl -s -o /dev/null -w '%{http_code}' https://tili-tili.ru/api/health/ready` | `200` (`503` — база или Redis) |
 | 3 | Прямой заход `https://tili-tili.ru/wedding/guests` в чистом браузере | открывается приложение, маршрут обрабатывает SPA |
 | 4 | `curl -sI https://tili-tili.ru/assets/` любого файла из `index.html` | `Cache-Control: … immutable`; `curl -sI …/sw.js` → `no-cache` |
-| 5 | `curl -sI https://tili-tili.ru/` | `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` — тот же набор на `/assets/…`, `/sw.js`, `/manifest.webmanifest` (ERR-0283: каждый static location несёт их сам, nginx не наследует `add_header` частично) |
+| 5 | `curl -sI https://tili-tili.ru/` | `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` — тот же набор на `/assets/…`, `/sw.js`, `/manifest.webmanifest` (ERR-0283: каждый static location несёт их сам, nginx не наследует `add_header` частично) |
 | 6 | Вход по SMS с настоящего номера | код приходит; в логе `api` нет кода (он есть только без провайдера) |
 | 7 | Чат: открыть переписку на двух устройствах, написать | реплика приходит без перезагрузки (WebSocket через `/api/chats/{id}/ws`; при обрыве — опрос) |
 | 8 | Панель `/admin` сотрудником (`users.is_staff = true` руками в базе для первого сотрудника) | дашборд показывает показатели, не нули (R-178) |

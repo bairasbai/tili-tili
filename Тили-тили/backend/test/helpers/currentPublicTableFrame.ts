@@ -1,10 +1,11 @@
 import { expect } from 'vitest'
 
-export const CURRENT_PUBLIC_TABLE_COUNT = 173
+export const CURRENT_PUBLIC_TABLE_COUNT = 174
 
 const CURRENT_PUBLIC_TABLE_WITNESSES = [
   'wedding_pre_party_plans',
   'vendor_hall_plans',
+  'wedding_event_coordination_scopes',
   'guest_arrivals',
   'invitation_designs',
   'tilly_actions',

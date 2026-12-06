@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { randomInt, randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { buildApp } from '../src/app.js'
@@ -242,6 +242,34 @@ describe.skipIf(!live)('окно по умолчанию — 10 секунд: в
   })
 
   const windowOf = () => Math.floor(Date.now() / 1000 / WINDOW)
+
+  it('keeps a bounded Redis key when the reply to the first increment is lost', async () => {
+    const redis = app.redis!
+    const command = redis.eval.bind(redis)
+    const userId = randomUUID()
+    const token = await signAccessToken(SECRET_A, { sub: userId, sid: randomUUID() })
+    const send = () => app.inject({ method: 'GET', url: '/geo/cities?q=Ка', headers: { authorization: `Bearer ${token}` } })
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
+    const key = `rl:u:${userId}:${windowOf()}`
+    const response = vi.spyOn(redis, 'eval').mockImplementationOnce(async (...args) => {
+      await command(...args)
+      throw new Error('Synthetic Redis reply lost after the write')
+    })
+    try {
+      expect((await send()).statusCode).not.toBe(429)
+      expect(await redis.get(key)).toBe('1')
+      const initialTtl = await redis.pttl(key)
+      expect(initialTtl).toBeGreaterThan(0)
+      expect(initialTtl).toBeLessThanOrEqual((WINDOW + 1) * 1000)
+      expect((await send()).statusCode).not.toBe(429)
+      expect(await redis.get(key)).toBe('2')
+      expect(await redis.pttl(key)).toBeLessThanOrEqual(initialTtl)
+    } finally {
+      response.mockRestore()
+      clock.mockRestore()
+      await redis.del(key)
+    }
+  })
 
   it('пачка из 30 за доли секунды проходит целиком, 31-я — 429 с Retry-After не дальше конца окна', async () => {
     let held = false

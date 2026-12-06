@@ -12,7 +12,7 @@ import { useStore } from '@/lib/store'
 import { Check } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { getI18nLang, t, reloadToRoot } from '@/lib/i18n'
-import { api, ApiError, beginLocalSessionAction, clearConsentOutdated, isAuthorized, onSessionChanged, onSessionExpired, saveTokens, SESSION_EXPIRED } from '@/lib/api/client'
+import { accessTokenForWs, api, ApiError, beginLocalSessionAction, clearConsentOutdated, isAuthorized, onSessionChanged, onSessionExpired, saveTokens, SESSION_EXPIRED } from '@/lib/api/client'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { getPolicy } from '@/lib/api/legal'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
@@ -61,6 +61,16 @@ function takeJoinCode(): string | null {
 
 /* Вход: телефон → OTP → роль */
 export function Auth() {
+  const [revision, setRevision] = useState(0)
+  useLayoutEffect(() => onSessionChanged(origin => {
+    // The form itself installs and verifies a local OTP session. A change from
+    // another tab belongs to a different form, even when this route stays open.
+    if (origin === 'external') setRevision(value => value + 1)
+  }), [])
+  return <AuthForm key={revision} />
+}
+
+function AuthForm() {
   const nav = useNavigate()
   const loc = useLocation()
   const { adoptWeddings, finishOnboarding } = useStore()
@@ -69,6 +79,7 @@ export function Auth() {
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState(['', '', '', ''])
   const [sec, setSec] = useState(0)
+  const [smsUncertain, setSmsUncertain] = useState(false)
   const [busy, setBusy] = useState(false)
   /* Сюда привёл гейт согласия после смерти сессии (F4-F-G6r5-02): причина — словами `ErrorState`, первое действие её сменит. */
   const [err, setErr] = useState<string | null>(() => ((loc.state as Partial<typeof SESSION_EXPIRED_STATE> | null)?.sessionExpired ? t(SESSION_EXPIRED) : null))
@@ -96,6 +107,16 @@ export function Auth() {
    * повторить «Войти» нельзя, а повторить выбор пути — можно («Продолжить»).
    */
   const [signedIn, setSignedIn] = useState(false)
+  const confirmation = useRef<ReturnType<typeof beginLocalSessionAction> | null>(null)
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      confirmation.current?.close()
+      confirmation.current = null
+    }
+  }, [])
   const [joinCodeDraft, setJoinCodeDraft] = useState<string | null>(null)
   /*
    * Действующая редакция — с сервера, и СВЕРЯЕТСЯ с той, что лежит в сборке.
@@ -156,13 +177,20 @@ export function Auth() {
       : t('Что-то пошло не так')
 
   const requestCode = async () => {
-    if (!consentIsCurrent() || phone.length !== 10 || !consent || !adult || busy) return
+    if (!consentIsCurrent() || phone.length !== 10 || !consent || !adult || busy || sec > 0) return
     setBusy(true); setErr(null)
     try {
       const r = await api.post('/auth/otp', { phone: `+7${phone}` })
       setSec(r?.resendAfter ?? 60)
+      setSmsUncertain(false)
       setStep(1)
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'sms_delivery_unknown') {
+        setSec(e.retryAfter ?? 60)
+        setSmsUncertain(true)
+        setStep(1)
+        return
+      }
       setErr(explain(e))
       /* Ограничитель назвал срок (`Retry-After`, ревью D6-13) — таймер повтора
          считает от него, а не от выдуманных 60 секунд: сервер может просить час. */
@@ -185,8 +213,15 @@ export function Auth() {
    * своей свадьбы или к выбору роли.
    */
   const afterSignIn = async () => {
+    const action = confirmation.current
+    if (!action) return
+    const assertCurrent = () => {
+      action.assertCurrent()
+      if (!mounted.current) throw new Error(SESSION_EXPIRED)
+    }
     setBusy(true); setErr(null)
     try {
+      assertCurrent()
       const vendorStaffCode = (loc.state as { vendorStaffCode?: unknown } | null)?.vendorStaffCode
       if (typeof vendorStaffCode === 'string' && (vendorStaffCode === '' || /^[A-Za-z0-9_-]{43}$/.test(vendorStaffCode))) {
         nav(vendorStaffCode ? '/staff-duties#' + vendorStaffCode : '/staff-duties', { replace: true })
@@ -199,7 +234,8 @@ export function Auth() {
       }
       const joinCode = takeJoinCode()
       if (joinCode) { nav(`/join/${encodeURIComponent(joinCode)}`); return }
-      const list = await listMyWeddings()
+      const list = await listMyWeddings({ assertCurrent })
+      assertCurrent()
       /* Список отдаётся стору: он закрывает сверку и выбирает свадьбу, иначе
          после выхода и повторного входа сверка висела бы в `idle` навсегда. */
       adoptWeddings(list)
@@ -213,13 +249,22 @@ export function Auth() {
       if (mine) nav('/home')
       else setStep(2)
     } catch (e) {
+      if (!mounted.current) return
+      try { action.assertCurrent() } catch {
+        action.close()
+        confirmation.current = null
+        setSignedIn(false)
+        setCode(['', '', '', ''])
+        setErr(t('Аккаунт или сессия изменились — повторите действие'))
+        return
+      }
       /* Список не пришёл — не гадаем, есть ли свадьба: показываем причину и
          «Продолжить». Код из SMS уже погашен, повторить можно только этот шаг.
          Стору — «не пришёл», а не «едет»: иначе экраны ждали бы сверку вечно. */
       adoptWeddings(null)
       setErr(explain(e))
     } finally {
-      setBusy(false)
+      if (mounted.current) setBusy(false)
     }
   }
 
@@ -227,56 +272,54 @@ export function Auth() {
     const value = code.join('')
     if (!consentIsCurrent() || !consent || !adult || value.length !== 4 || busy) return
     setBusy(true); setErr(null)
+    const verification = beginLocalSessionAction()
+    let unconfirmed: ReturnType<typeof beginLocalSessionAction> | null = null
     try {
       const r = await api.post('/auth/otp/verify', {
         phone: `+7${phone}`,
         code: value,
         device: navigator.userAgent.slice(0, 120),
-      })
+      }, { assertCurrent: verification.assertCurrent })
+      verification.assertCurrent()
+      if (!mounted.current) return
       if (!r?.accessToken || !r.refreshToken) throw new Error('нет токенов в ответе')
       saveTokens({ accessToken: r.accessToken, refreshToken: r.refreshToken })
-      /*
-       * Согласие фиксируется на сервере сразу: до входа его некуда привязать,
-       * а хранить доказательство только в браузере нельзя.
-       *
-       * Не удалось — токены снимаем. Иначе человек остаётся ВОШЕДШИМ БЕЗ
-       * СОГЛАСИЯ: `requireConsent` стоит на каждом защищённом маршруте, и все
-       * экраны отвечают 403 «у вашей роли нет доступа» — при том, что роль ни
-       * при чём. Половинчатое состояние он не может ни исправить, ни понять;
-       * честнее вернуть его на шаг входа, где всё начинается заново.
-       *
-       * Редакция — та, которую он видел: галочка недоступна, пока она не
-       * совпала с серверной (`lib/legal.ts`).
-       */
-      if (consent) {
-        try {
-          await api.post('/users/me/consent', { policyVersion: LEGAL_TEXT_VERSION, adult })
-          if (loc.state?.recoveryLogin === true) clearConsentOutdated()
-        } catch (e) {
-          saveTokens(null)
-          throw e
-        }
+      const installed = beginLocalSessionAction()
+      if (accessTokenForWs() !== r.accessToken) {
+        installed.close()
+        throw new Error('Не удалось сохранить сессию')
       }
-      /*
-       * Часовой пояс устройства — в профиль (ревью D4-04). Тихие часы и лимит
-       * push сервер считает по `users.tz`, а клиент его никогда не отправлял:
-       * пара во Владивостоке получала push ночью и тишину весь рабочий день.
-       * Ошибка — молча: пояс не стоит того, чтобы ломать вход.
-       */
-      void patchMe({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => undefined)
+      unconfirmed = installed
+      await api.post('/users/me/consent', { policyVersion: LEGAL_TEXT_VERSION, adult }, { assertCurrent: unconfirmed.assertCurrent })
+      unconfirmed.assertCurrent()
+      if (!mounted.current) return
+      confirmation.current = unconfirmed
+      unconfirmed = null
+      if (loc.state?.recoveryLogin === true) clearConsentOutdated()
+      // Preferences belong to the same confirmed session as the login.
+      void patchMe({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone }, { assertCurrent: confirmation.current.assertCurrent }).catch(() => undefined)
       setSignedIn(true)
+      await afterSignIn()
     } catch (e) {
-      setCode(['', '', '', ''])
-      setErr(explain(e))
-      setBusy(false)
-      return
+      // Only the attempt that installed these credentials may roll them back.
+      if (unconfirmed) {
+        try { unconfirmed.assertCurrent(); saveTokens(null) } catch { /* The current session belongs to another attempt. */ }
+      }
+      if (mounted.current) {
+        setCode(['', '', '', ''])
+        setErr(explain(e))
+      }
+    } finally {
+      verification.close()
+      unconfirmed?.close()
+      if (mounted.current) setBusy(false)
     }
-    await afterSignIn()
   }
 
   /* Назад с шага кода — на шаг номера; согласие при этом снимается (D1-12). */
   const back = () => {
     if (step === 0) { nav('/'); return }
+    setSmsUncertain(false)
     setConsent(false); setAdult(false)
     setStep((step - 1) as 0 | 1)
   }
@@ -302,7 +345,7 @@ export function Auth() {
   return (
     <div className="min-h-dvh flex flex-col">
       <div className="flex items-center px-5 pt-7">
-        <button onClick={back} className="press w-10 h-10 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
+        <button onClick={back} disabled={busy} className="press w-10 h-10 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
           <ChevronLeft size={18} />
         </button>
       </div>
@@ -315,7 +358,7 @@ export function Auth() {
           <div className="card-s flex items-center gap-3 px-5 py-4 mt-8">
             <Smartphone size={18} className="text-[var(--rose-deep)]" />
             <span className="text-[15px] font-semibold">+7</span>
-            <input type="tel" autoComplete="tel" value={phone} onChange={e => changePhone(e.target.value)}
+            <input type="tel" autoComplete="tel" disabled={busy} value={phone} onChange={e => changePhone(e.target.value)}
               inputMode="tel" placeholder="917 123-45-67" className="bg-transparent outline-none text-[15px] w-full placeholder:text-[var(--soft2)]" />
           </div>
           <button
@@ -375,7 +418,8 @@ export function Auth() {
       {step === 1 && (
         <div className="flex-1 px-7 pt-10 fade-up">
           <h1 className="font-serif-d text-[32px]">{t('Код из SMS')}</h1>
-          <p className="text-[13.5px] text-[var(--soft)] mt-2 font-light">{t('Отправили на +7')}{phone || '··· ···-··-··'}</p>
+          <p className="text-[13.5px] text-[var(--soft)] mt-2 font-light">{smsUncertain ? t('Номер +7') : t('Отправили на +7')}{phone || '··· ···-··-··'}</p>
+          {smsUncertain && <p role="status" className="text-[13.5px] text-[var(--soft)] mt-2">{t('Доставка SMS не подтверждена. Если код пришёл, введите его.')}</p>}
           <div className="flex gap-3 mt-8">
             {code.map((c, k) => (
               <input key={k} value={c} inputMode="numeric" maxLength={1}
@@ -388,7 +432,7 @@ export function Auth() {
                 className="card-s w-full aspect-square text-center text-[22px] font-bold outline-none focus:ring-2 focus:ring-[var(--rose)]" />
             ))}
           </div>
-          <button onClick={() => { if (sec === 0) void requestCode() }} className={cn('text-[12px] font-semibold mt-6 press', sec > 0 ? 'text-[var(--soft2)]' : 'text-[var(--rose-ink)]')}>
+          <button onClick={() => void requestCode()} disabled={sec > 0 || busy} className={cn('text-[12px] font-semibold mt-6 press', sec > 0 ? 'text-[var(--soft2)]' : 'text-[var(--rose-ink)]')}>
             {sec > 0 ? `${t('Отправить код повторно · ')}${mmss(sec)}` : t('Отправить код повторно')}
           </button>
         </div>
