@@ -9,6 +9,7 @@ import { getNotifications } from '@/lib/api/notifications'
 import { AiTip, Bar, SectionHead, Tile } from '@/components/chrome'
 import { PrebookedSlotCard } from '@/components/PrebookedSlot'
 import { FirstVisitGuide } from '@/components/FirstVisitGuide'
+import { WeddingStageNavigator } from '@/components/WeddingStageNavigator'
 import { listMyWeddings } from '@/lib/api/wedding'
 import { useStore } from '@/lib/store'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
@@ -18,6 +19,8 @@ import { key, t as tr } from '@/lib/i18n'
 import { fmt } from '@/lib/money'
 import { countdownTo, daysUntil, formatWeddingDate, shortWeddingDate } from '@/lib/weddingDate'
 import { taskPeriodLabel } from '@/lib/checklistPlan'
+import { useWeddingStageClock } from '@/lib/useWeddingStageClock'
+import { recommendWeddingStage, weddingCalendarDaysUntil } from '@/lib/weddingStage'
 
 const TIP_PRIORITIES = {
   blocks_timeline: { order: 0, explanation: key('Сначала закройте этот слот, чтобы блок тайминга состоялся.') },
@@ -87,7 +90,15 @@ export default function Home() {
   const gq = useApi(() => weddingId ? getGuests(weddingId, captureTips()) : Promise.resolve([]), [weddingId, captureTips])
   const prebookedKey = slots.filter(s => s.state === 'prebooked').map(s => s.id).join(',')
   const tq = useApi(() => weddingId ? getTasks(weddingId) : Promise.resolve([]), [weddingId, prebookedKey])
-  const wq = useApi(() => weddingId ? getWedding(weddingId) : Promise.resolve(null), [weddingId])
+  const wq = useApi(() => weddingId ? getWedding(weddingId, { assertCurrent: captureTips().assertCurrent }) : Promise.resolve(null), [weddingId, captureTips])
+  const stageWedding = isCouple === true && weddingId && ready(wq) && !wq.refreshing && wq.data && wq.data.id === weddingId
+    ? wq.data
+    : null
+  const stageNow = useWeddingStageClock(stageWedding?.date, stageWedding?.tz)
+  const stageDays = weddingCalendarDaysUntil(stageWedding?.date, stageWedding?.tz, new Date(stageNow))
+  const daysToShow = stageWedding
+    ? stageDays === null ? '—' : Math.max(0, stageDays)
+    : weddingDate ? daysUntil(weddingDate, now) : '—'
   /* Правила §3.14 считает сервер, главная выбирает наиболее важную подсказку. Суммы доступны только паре:
      сначала узнаём роль, а для остальных оставляем общую подсказку. */
   /* Подсказки считают отметку «уже забронировано» бронью (FR-017): снята — перечитать, а не ждать перезахода. */
@@ -198,7 +209,7 @@ export default function Home() {
                 прочерк здесь ставится по факту отсутствия свадьбы, а не по
                 ответу, которого не было. */}
             {[
-              [weddingDate ? daysUntil(weddingDate, now) : '—', tr('дней до')],
+              [daysToShow, tr('дней до')],
               [weddingId && ready(tq) ? `${donePct}%` : '—', tr('готово')],
               [weddingId ? num(gq, persons('yes')) : '—', tr('гостей')],
               [slotsState === 'ready' ? `${booked.length + prebooked.length}/${slots.length}` : '—', tr('команда')],
@@ -352,6 +363,8 @@ export default function Home() {
           </button>
         ))}
       </section>
+
+      {stageWedding && <WeddingStageNavigator key={tipScope} stage={recommendWeddingStage(stageDays)} />}
 
       {/* Ближайшие дедлайны */}
       {weddingId && <div className="px-5 fade-up" style={{ animationDelay: '.22s' }}>
