@@ -1,6 +1,6 @@
 import { createElement, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { Download, Check, Copy, FileText, Plus, Armchair, Bus, Pencil, Trash2, RefreshCw } from 'lucide-react'
+import { Download, Check, FileText, Plus, Armchair, Bus, Pencil, Trash2, RefreshCw } from 'lucide-react'
 import { contractTemplates } from '@/lib/contractTemplates'
 import { dressPalettes } from '@/lib/dressPalettes'
 import { fmt } from '@/lib/money'
@@ -30,7 +30,7 @@ import { ready } from '@/components/AsyncState'
 import { getBuses, getGuests, getWedding, getDocuments } from '@/lib/api/weddingData'
 import { addTable, deleteTable, patchGuest, patchTable } from '@/lib/api/weddingWrite'
 import { catIcon } from '@/lib/icons'
-import { cn, copyText, escapeHtml, pct } from '@/lib/utils'
+import { cn, escapeHtml, pct } from '@/lib/utils'
 import { getI18nLang, t } from '@/lib/i18n'
 import { formatWeddingDate } from '@/lib/weddingDate'
 import { useSeating, type SeatingRead } from '@/lib/useSeating'
@@ -44,9 +44,10 @@ import { ToolTabs } from '@/components/ToolTabs'
 import { contractPdfBody } from '@/lib/documentPdf'
 import { InvitationDesigner } from '@/components/InvitationDesigner'
 import { GuestInviteQr } from '@/components/GuestInviteQr'
+import { GuestInviteShare } from '@/components/GuestInviteShare'
 import { WeddingMicrositeSettings } from '@/components/WeddingMicrositeSettings'
 import { slotEventContext, slotEventPrecondition } from '@/lib/slotEventContext'
-import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
 import { legacyCommandAttempt, uncertainLegacyCommand, type LegacyCommandAttempt } from '@/lib/legacyCommandAttempt'
 
 /*
@@ -1092,12 +1093,13 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
 export function InviteEditor() {
   const { weddingId } = useStore()
   const scope = useLegacySessionKey(JSON.stringify(['invitations', weddingId]))
-  return <InviteEditorContent key={scope} />
+  return <InviteEditorContent key={scope} scope={scope} />
 }
 
-function InviteEditorContent() {
+function InviteEditorContent({ scope }: { scope: string }) {
   const nav = useNavigate()
   const { weddingDate, weddingId } = useStore()
+  const capture = useLegacyActionScope(scope, weddingId)
   /*
    * Текст, тема и дресс-код хранятся у свадьбы: их видит гость. Редактор
    * начинается с того, что лежит на сервере, — правка живёт в состоянии
@@ -1131,18 +1133,14 @@ function InviteEditorContent() {
   const designSnap = JSON.stringify([inviteText, inviteThemes.indexOf(th), dressId ?? 'd1', dressText])
   const saved = savedSnap === designSnap
   const [busyId, setBusyId] = useState<string | null>(null)
+  const busy = useRef(false)
   const [err, setErr] = useState<string | null>(null)
-  /* Локальная выдача нужна только до замены снимка, на котором её запустили. */
-  const [issuedLink, setIssuedLink] = useState<{
-    guestId: string; url: string; previous: Awaited<ReturnType<typeof getGuests>> | null
-  } | null>(null)
-  const [copied, setCopied] = useState<string | null>(null)
   /* Перевыпуск открытой ссылки — необратимое действие: первое нажатие
      только предупреждает, и предупреждение стоит у конкретного гостя. */
   const [reissueFor, setReissueFor] = useState<string | null>(null)
 
   /* Гости — с сервера: ссылка именная, и выдаётся она конкретной записи. */
-  const gq = useApi(() => weddingId ? getGuests(weddingId) : Promise.resolve([]), [weddingId])
+  const gq = useApi(() => weddingId ? getGuests(weddingId, capture()) : Promise.resolve([]), [weddingId, capture])
   const guestList = gq.data ?? []
 
   /*
@@ -1153,23 +1151,33 @@ function InviteEditorContent() {
    * и получали 403 после нажатия. Им — превью и список гостей без кнопок.
    * Пока роль едет — «Загружаем…», не пришла — причина и «Повторить».
    */
-  const mine = useApi(() => listMyWeddings(), [])
+  const mine = useApi(() => listMyWeddings(capture()), [capture])
   const iAmCouple = (mine.data?.find(w => w.id === weddingId)?.role ?? null) === 'couple'
   const roleKnown = ready(mine) && !!mine.data
+  const canManageLinks = iAmCouple && roleKnown && !mine.refreshing && ready(gq) && !gq.refreshing
 
-  const run = async (id: string, fn: () => Promise<unknown>) => {
+  const run = async (id: string, fn: (access: LegacyAction) => Promise<unknown>) => {
     if (!weddingId) { setErr(t('Сначала создайте свадьбу — приглашения живут в ней')); return }
-    if (busyId) return // второй запрос, пока идёт первый (Enter, двойной тап) — ревью 015
+    if (busy.current) return
+    const access = capture()
+    if (!access.isCurrent()) return
+    busy.current = true
     setBusyId(id)
     setErr(null)
-    try { await fn() } catch (e) { setErr(explainError(e)) } finally { setBusyId(null) }
+    try { await fn(access) } catch (e) {
+      if (access.isCurrent()) setErr(explainError(e))
+    } finally {
+      busy.current = false
+      if (access.isCurrent()) setBusyId(null)
+    }
   }
 
   /* Текст и тему сохраняем на сервере: гость открывает приглашение со своего
      устройства, и в localStorage пары заглянуть не может. Уходит номер той
      темы, что показана в превью, — чужой номер с сервера не возвращается ему же. */
-  const saveDesign = () => void run('design', async () => {
+  const saveDesign = () => void run('design', async access => {
     await saveInviteDesign(weddingId!, inviteText, inviteThemes.indexOf(th), dressId ?? 'd1', dressText)
+    access.assertCurrent()
     wq.reload()
     setSavedSnap(designSnap)
   })
@@ -1179,20 +1187,27 @@ function InviteEditorContent() {
    * гостя вместе с ней: страница гостя перестаёт открываться, а триггер
    * снимает его резерв подарка. Поэтому у гостя, который ссылку уже открыл,
    * стоит не «Выдать ссылку», а «Перевыпустить» с подтверждением словами; у
-   * гостя с выданной, но не открытой ссылкой — «Копировать» без запроса
-   * (ревью D3-05).
+   * гостя с выданной, но не открытой ссылкой — копирование и мессенджеры.
    */
-  const issueLink = (guestId: string) => void run(guestId, async () => {
-    const res = await guestInviteLink(weddingId!, guestId)
-    if (res?.url) setIssuedLink({ guestId, url: res.url, previous: gq.data })
-    setReissueFor(null)
-    gq.reload()
+  const issueLink = (guestId: string, reissue: boolean) => void run(guestId, async access => {
+    if (!weddingId || !canManageLinks) return
+    try {
+      const guest = (await getGuests(weddingId, access)).find(row => row.id === guestId)
+      access.assertCurrent()
+      if (!guest || guest.isPrimary === false || (guest.partyPosition ?? 1) !== 1 ||
+        guest.inviteUrl || (guest.inviteUrlUsed === true) !== reissue) {
+        throw new ApiError('http', 409, 'invite_link_changed', t('Именная ссылка изменилась. Обновите список гостей.'))
+      }
+      const response = await guestInviteLink(weddingId, guestId, access)
+      access.assertCurrent()
+      if (!response?.url) throw new Error('Invalid invitation issue response')
+    } finally {
+      if (access.isCurrent()) {
+        setReissueFor(null)
+        gq.reload()
+      }
+    }
   })
-
-  const copy = (url: string) => {
-    copyText(url)
-    setCopied(url); setTimeout(() => setCopied(null), 1600)
-  }
   return (
     <div className="pb-28">
       <TopBar back title={t('Приглашения')} sub={t('10 сценариев · ссылка · RSVP')} />
@@ -1329,41 +1344,37 @@ function InviteEditorContent() {
             )}
             {guestList.map(g => {
               const id = g.id ?? ''
-              /* Выданная и ещё не открытая ссылка приходит в списке гостей —
-                 её копируют, а не выпускают заново. */
-              const nextUrl = gq.refreshing && issuedLink?.guestId === id && issuedLink.previous === gq.data
-                ? issuedLink.url : null
-              const url = nextUrl ?? g.inviteUrl ?? null
+              const primary = g.isPrimary !== false && (g.partyPosition ?? 1) === 1
               const busyHere = busyId === id
               return (
-                <div key={g.id} className="flex items-center gap-2">
-                  <span className="flex-1 text-[12.5px] truncate">{g.name}</span>
+                <div key={g.id} className="flex flex-wrap items-center gap-2">
+                  <span className="min-w-0 flex-1 basis-32 break-words text-[12.5px]">{g.name}</span>
                   {/* Не паре ссылки сервер не отдаёт и выдавать не даёт: только
                       факт, что гость уже открыл свою (RF-09). */}
-                  {!iAmCouple ? (
+                  {!weddingId || !id || !primary || !canManageLinks ? (
                     g.inviteUrlUsed ? <span className="text-[10.5px] text-[var(--sage-deep)] font-semibold shrink-0">{t('Открыта ✓')}</span> : null
-                  ) : url ? (
-                    <>
-                    {weddingId && id && g.inviteUrl && ready(gq) && !gq.refreshing && ready(mine) && !mine.refreshing &&
-                      <GuestInviteQr weddingId={weddingId} guestId={id} guestName={g.name} issuedUrl={g.inviteUrl} onRefresh={gq.reload} />}
-                    <button onClick={() => copy(url)} className="press text-[11px] font-bold px-3 py-1.5 rounded-full bg-[var(--bg)] flex items-center gap-1.5">
-                      {copied === url ? <><Check size={12} className="text-[var(--sage-deep)]" />{t('Скопировано')}</> : <><Copy size={12} />{t('Копировать')}</>}
-                    </button>
-                    </>
+                  ) : g.inviteUrl ? (
+                    <div className="flex max-w-full flex-wrap items-center gap-1.5">
+                      <GuestInviteQr weddingId={weddingId} guestId={id} guestName={g.name} issuedUrl={g.inviteUrl} onRefresh={gq.reload} />
+                      <GuestInviteShare weddingId={weddingId} guestId={id} guestName={g.name} issuedUrl={g.inviteUrl} onRefresh={() => {
+                        gq.reload()
+                        mine.reload()
+                      }} />
+                    </div>
                   ) : g.inviteUrlUsed ? (
                     reissueFor === id ? (
-                      <button disabled={busyHere} onClick={() => issueLink(id)} className="press text-[10.5px] font-bold px-3 py-1.5 rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight disabled:opacity-50">
+                      <button disabled={!!busyId} onClick={() => issueLink(id, true)} className="press max-w-full text-[10.5px] font-bold px-3 py-1.5 rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight disabled:opacity-50">
                         {busyHere ? t('Выдаём…') : t('Точно перевыпустить? Гость потеряет ссылку и резерв подарка')}
                       </button>
                     ) : (
                       <>
                         <span className="text-[10.5px] text-[var(--sage-deep)] font-semibold shrink-0">{t('Открыта ✓')}</span>
                         <span className="text-[10.5px] text-[var(--soft2)]">·</span>
-                        <button onClick={() => setReissueFor(id)} className="press text-[11px] font-bold px-3 py-1.5 rounded-full bg-[var(--bg)] text-[var(--rose-deep)]">{t('Перевыпустить')}</button>
+                        <button disabled={!!busyId} onClick={() => setReissueFor(id)} className="press text-[11px] font-bold px-3 py-1.5 rounded-full bg-[var(--bg)] text-[var(--rose-deep)] disabled:opacity-50">{t('Перевыпустить')}</button>
                       </>
                     )
                   ) : (
-                    <button disabled={busyHere} onClick={() => issueLink(id)} className="press text-[11px] font-bold px-3 py-1.5 rounded-full grad text-[var(--on-grad)] disabled:opacity-50">
+                    <button disabled={!!busyId} onClick={() => issueLink(id, false)} className="press text-[11px] font-bold px-3 py-1.5 rounded-full grad text-[var(--on-grad)] disabled:opacity-50">
                       {busyHere ? t('Выдаём…') : t('Выдать ссылку')}
                     </button>
                   )}

@@ -12,10 +12,11 @@ const png = 'data:image/png;base64,dGVzdA=='
 
 beforeEach(() => {
   saveTokens({ accessToken: 'a', refreshToken: 'r' })
+  localStorage.setItem('tt_wedding_id', JSON.stringify('w1'))
   encode.mockReset()
   vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(png)
 })
-afterEach(() => { cleanup(); saveTokens(null); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); saveTokens(null); localStorage.removeItem('tt_wedding_id'); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 function open(onRefresh?: () => void) {
   render(<GuestInviteQr weddingId="w1" guestId="g1" guestName="Гость" issuedUrl={url} onRefresh={onRefresh} />)
@@ -88,4 +89,28 @@ it('retires a late response when the session changes', async () => {
   })
   expect(screen.queryByRole('img')).toBeNull()
   expect(encode).not.toHaveBeenCalled()
+})
+
+it.each(['show', 'download'])('retires a pending QR %s after the active wedding changes in storage', async action => {
+  let hold = action === 'show'
+  let finish!: (response: Response) => void
+  const reply = () => Response.json([{ id: 'g1', inviteUrl: url }])
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path.endsWith('/weddings')) return Response.json([{ id: 'w1', role: 'couple' }])
+    return hold ? new Promise<Response>(resolve => { finish = resolve }) : reply()
+  }))
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+  open()
+  if (action === 'download') {
+    await screen.findByRole('img')
+    hold = true
+    fireEvent.click(screen.getByRole('button', { name: 'Скачать QR в PNG' }))
+  }
+  await waitFor(() => expect(finish).toBeTypeOf('function'))
+  await act(async () => {
+    localStorage.setItem('tt_wedding_id', JSON.stringify('w2'))
+    finish(reply())
+  })
+  expect(encode).toHaveBeenCalledTimes(action === 'show' ? 0 : 1)
+  expect(click).not.toHaveBeenCalled()
 })

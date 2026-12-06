@@ -1,9 +1,7 @@
 import { useRef, useState } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { ApiError } from '@/lib/api/client'
-import { getGuests } from '@/lib/api/weddingData'
-import { listMyWeddings } from '@/lib/api/wedding'
 import { explainError } from '@/lib/api/useApi'
+import { confirmLiveGuestInvite } from '@/lib/guestInviteLink'
 import { t } from '@/lib/i18n'
 import { loadQrPngRenderer } from '@/lib/qrPng'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
@@ -18,7 +16,7 @@ export function GuestInviteQr(props: Props) {
 }
 
 function InviteQrDialog({ weddingId, guestId, issuedUrl, guestName, onRefresh, scope }: Props & { scope: string }) {
-  const capture = useLegacyActionScope(scope)
+  const capture = useLegacyActionScope(scope, weddingId)
   const [open, setOpen] = useState(false)
   const [picture, setPicture] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
@@ -38,19 +36,9 @@ function InviteQrDialog({ weddingId, guestId, issuedUrl, guestName, onRefresh, s
     }
   }
 
-  async function confirmUrl(assertCurrent: () => void) {
-    const role = (await listMyWeddings({ assertCurrent })).find(entry => entry.id === weddingId)?.role
-    if (role !== 'couple') throw new ApiError('http', 403, 'forbidden', t('QR именного приглашения доступен паре.'))
-    const guest = (await getGuests(weddingId, { assertCurrent })).find(entry => entry.id === guestId)
-    if (guest?.inviteUrl !== issuedUrl) {
-      throw new ApiError('http', 409, 'invite_link_changed', t('Именная ссылка изменилась. Обновите список гостей.'))
-    }
-    const url = new URL(guest.inviteUrl)
-    if (url.protocol !== 'https:' || (url.origin !== window.location.origin && url.origin !== 'https://tili-tili.ru') ||
-      url.username || url.password || url.search || url.hash ||
-      !/^\/i\/[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(url.pathname)) throw new Error('Unexpected invite URL')
-    return url.href
-  }
+  const confirmUrl = (assertCurrent: () => void) => confirmLiveGuestInvite(
+    { weddingId, guestId, issuedUrl }, assertCurrent, 'QR именного приглашения доступен паре.',
+  )
 
   async function checkAndRender() {
     const action = begin()

@@ -124,6 +124,36 @@ describe('хвосты планов: жалобы (§18.2)', () => {
     expect(body).toMatchObject({ targetKind: 'vendor', targetId: 'v1', category: 'fraud', text: 'Просят перевод на карту' })
   })
 
+  it('каталог: жалоба на видимый отзыв поступает в существующую очередь с ID отзыва', async () => {
+    const calls = serve(base({
+      '/catalog/vendors/v1/reviews': { items: [{ id: 'review-actual', authorName: 'Автор', rating: 2, text: 'Отзыв из сервера', source: 'guest', reply: null }], nextCursor: null },
+    }))
+    await open('/vendor/v1', 'Отзыв из сервера')
+    const body = await complain(calls, 'Пожаловаться на отзыв', 'Неприемлемое содержание')
+    expect(body).toEqual({ targetKind: 'review', targetId: 'review-actual', category: 'content', text: 'Просят перевод на карту' })
+    expect(screen.getByText('Модерация рассмотрит жалобу и проверит указанный материал.')).toBeTruthy()
+    expect(calls.some(call => call.path === '/reports')).toBe(false)
+  })
+
+  it('каталог: отказ модерации не становится принятой жалобой и позволяет повтор', async () => {
+    let failing = true
+    const calls = serve(base({
+      '/catalog/vendors/v1/reviews': { items: [{ id: 'review-actual', authorName: 'Автор', rating: 2, text: 'Отзыв из сервера', source: 'guest', reply: null }], nextCursor: null },
+      '/complaints': () => failing ? withStatus(503, 'db_unavailable', 'База недоступна') : withStatus(201, '', ''),
+    }))
+    await open('/vendor/v1', 'Отзыв из сервера')
+    fireEvent.click(screen.getByText('Пожаловаться на отзыв'))
+    fireEvent.click(screen.getByText('Спам'))
+    fireEvent.click(screen.getByText('Отправить жалобу'))
+    await screen.findByRole('alert')
+    expect(screen.queryByText('Жалоба принята')).toBeNull()
+    expect(posts(calls, '/complaints')).toHaveLength(1)
+    failing = false
+    fireEvent.click(screen.getByText('Отправить жалобу'))
+    await screen.findByText('Жалоба принята')
+    expect(posts(calls, '/complaints')).toHaveLength(2)
+  })
+
   it('Ж2: «Открыть спор» на сделке → POST /complaints {deal}; ссылки на почту поддержки нет', async () => {
     const deal = { id: 'd1', state: 'booked', vendor: { id: 'v1', name: 'Студия «Пион»', categoryId: 'photo', city: 'Уфа' }, externalName: null, externalPhone: null, packageName: null, price: { amount: 5_000_000, currency: 'RUB' }, paid: { amount: 0, currency: 'RUB' }, paidAt: null, negotiatingUntil: null, bookedAt: '2026-09-01T10:00:00.000Z', doneAt: null, cancelledAt: null }
     const calls = serve(base({ '/weddings/w1/slots': [SLOT('s-photo', 'photo', 'Фотограф', deal)], '/deals/d1/events': [] }))

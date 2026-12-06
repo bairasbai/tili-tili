@@ -49,6 +49,7 @@ import { OFFER_COMPARISON_FIELDS } from '@/lib/offerComparisonTerms'
 import { readSeating } from '@/lib/useSeating'
 import { slotEventContext, type ProgramEventMaterial } from '@/lib/slotEventContext'
 import { DayXContactDownload } from '@/components/DayXContactDownload'
+import { DayXMasterPdfCard } from '@/components/DayXMasterPdfCard'
 import { dayXContacts, isDayXContactRole, isDayXTeamSlot } from '@/lib/dayXContacts'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
 
@@ -979,6 +980,12 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
         {chatErrAt('team')}
         {weddingId && scope && !morningAccessRevoked && (!w.data || morningRole) &&
           <MorningPreparation weddingId={weddingId} checking={checkingAccess || offlineMode || cacheDenied || !w.data || !q.data} />}
+        {weddingId && scope && role === 'couple' && !accessDenied && !cacheDenied && (
+          <div className="mt-4">
+            <DayXMasterPdfCard weddingId={weddingId} actorId={scope.userId} role={role}
+              disabled={offlineMode || checkingAccess || !ready(w) || w.refreshing || !revalidated} />
+          </div>
+        )}
       </div>
     </div>
   )

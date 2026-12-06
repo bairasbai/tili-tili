@@ -102,8 +102,8 @@ export type GuestImportRow = { name: string; phone?: string; plusOne?: boolean; 
  * приходят в `skipped` с причиной; итог на экране — только из этого ответа,
  * не из предпросмотра (инвариант §5.13).
  */
-export const importGuests = (weddingId: string, guests: GuestImportRow[]) =>
-  api.post(url('/weddings/{weddingId}/guests/import', { weddingId }), { guests })
+export const importGuests = (weddingId: string, guests: GuestImportRow[], options?: { assertCurrent?: () => void }) =>
+  api.post(url('/weddings/{weddingId}/guests/import', { weddingId }), { guests }, options)
 
 /* ── Бюджет ── */
 
@@ -309,8 +309,8 @@ export const createContract = (dealId: string, templateCode: string, fields: Rec
   api.post(url('/deals/{dealId}/contract', { dealId }), { templateCode, fields }, { idempotencyKey: newIdempotencyKey() })
 
 /** Одноразовая ссылка-приглашение конкретному гостю. */
-export const guestInviteLink = (weddingId: string, guestId: string) =>
-  api.post(url('/weddings/{weddingId}/guests/{guestId}/invite-link', { weddingId, guestId }), {}) as Promise<{ url?: string; expiresAt?: string } | undefined>
+export const guestInviteLink = (weddingId: string, guestId: string, options?: { assertCurrent?: () => void }) =>
+  api.post(url('/weddings/{weddingId}/guests/{guestId}/invite-link', { weddingId, guestId }), {}, options) as Promise<{ url?: string; expiresAt?: string } | undefined>
 
 /**
  * Напомнить тем, кто не ответил на приглашение.

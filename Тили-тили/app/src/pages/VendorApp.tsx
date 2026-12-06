@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Check, ChevronRight, MessageCircle, CalendarDays, Plus, Star } from 'lucide-react'
-import { Bar, Tile, TopBar } from '@/components/chrome'
+import { Tile, TopBar } from '@/components/chrome'
 import { AsyncState, CabinetDenied, num, ready } from '@/components/AsyncState'
 import { CityPicker } from '@/components/CityPicker'
 import { VendorResources } from '@/components/VendorResources'
 import { VendorCalendarFeed } from '@/components/VendorCalendarFeed'
 import { VendorProfileShare } from '@/components/VendorProfileShare'
+import { VendorQuickStartCard } from '@/components/VendorQuickStartCard'
 import { PortfolioPhotos } from '@/components/PortfolioPhotos'
 import { VendorVideoEditor } from '@/components/VendorVideoEditor'
 import { ApiError, beginLocalSessionAction, onSessionChanged } from '@/lib/api/client'
@@ -37,7 +38,7 @@ import {
 import { getCategories } from '@/lib/api/catalog'
 import { getChats } from '@/lib/api/chats'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
-import { useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { cn, currentMonth, plural } from '@/lib/utils'
 import { getI18nLang, t } from '@/lib/i18n'
 import { fmt, parseWholeRubles, rub } from '@/lib/money'
@@ -51,21 +52,26 @@ import { formatWeddingDate, monthGrid, monthTitle, shortWeddingDate } from '@/li
  * звёзд, три выдуманных обновления от пар и календарь июня из тридцати клеток
  * в `tt_vendor_busy`. Ни одна цифра не относилась к тому, кто смотрел.
  *
- * Теперь всё приходит с сервера, а чего сервер не считает — того на экране
- * нет. Заполненность анкеты считается тут же по её полям: это не данные, а
- * подсказка «что ещё заполнить».
+ * Заполненность и состояние публикации приходят вместе с анкетой владельца.
  */
 export function VendorDashboard() {
   const scope = useLegacySessionKey('vendor-dashboard')
-  return <VendorDashboardContent key={scope} />
+  return <VendorDashboardContent key={scope} scope={scope} />
 }
 
-function VendorDashboardContent() {
+function VendorDashboardContent({ scope }: { scope: string }) {
   const nav = useNavigate()
   const [month, setMonth] = useState(currentMonth)
-  const online = useProgramOnline()
+  const captureProfileRead = useLegacyActionScope(scope)
 
-  const profile = useApi(() => getVendorProfile().catch(noProfile), [])
+  const profile = useApi(async () => {
+    const { assertCurrent } = captureProfileRead()
+    const result = await getVendorProfile({ assertCurrent }).catch(noProfile)
+    assertCurrent()
+    if (result !== null && !result?.id) throw new Error('Invalid vendor profile response')
+    return result
+  }, [captureProfileRead])
+  const online = useProgramOnline(profile.reload)
   const leads = useApi(() => getVendorLeads(), [])
   const reviews = useApi(() => getVendorReviews(), [])
   const updates = useApi(() => getVendorUpdates(), [])
@@ -77,26 +83,19 @@ function VendorDashboardContent() {
   const chats = useApi(() => getChats(), [])
 
   const p = profile.data
+  const profileCurrent = online && !profile.refreshing
   const leadList = leads.data ?? []
   const reviewList = reviews.data ?? []
   const updateList = (updates.data ?? []).filter(u => !u.ackAt)
   const calendarSnapshot = online && calendar.data?.month === month ? calendar.data : null
   const unread = (chats.data ?? []).reduce((sum, c) => sum + (c.unread ?? 0), 0)
 
-  /* Заполненность — с сервера (`completeness`, одно правило с панелью:
-     `vendor/completeness.ts`). Свой расчёт по шести полям давал одной анкете
-     два процента — здесь и в панели (сверка планов 2026-09-18, класс ERR-0012).
-     Без ответа — прочерк, а не ноль (R-178). */
-  const donePct = p?.completeness?.pct ?? null
-  const missingLabel: Record<string, string> = { about: 'рассказа о себе', phone: 'рабочего телефона', priceFrom: 'цены «от»', packages: 'пакетов услуг' }
-  const missing = (p?.completeness?.missing ?? []).map(m => t(missingLabel[m] ?? m))
-
   /* Оценка — серверная, та же, что в каталоге: взвешенная, с затуханием и
      с порогом в три отзыва (`rating: null` до него). Своё среднее по видимым
      отзывам давало «5» от одного гостевого отзыва, пока каталог показывал
      «Новый на платформе» — три разных ответа на один вопрос (ревью D5-17,
      ERR-0012). Null — прочерк, а не ноль (R-178). */
-  const rating = p?.rating ?? null
+  const rating = profileCurrent ? p?.rating ?? null : null
   const newLeads = leadList.filter(l => l.status === 'new').length
 
   /* «Учтено»: кнопка гаснет на время запроса, отказ — словами под списком.
@@ -112,47 +111,31 @@ function VendorDashboardContent() {
     catch (e) { setAckErr(explainError(e)) } finally { setAcking(null) }
   })()
 
-  /* Пока анкета не пришла, кабинет не рисуем: иначе на секунду показываются
-     нули и «анкета не опубликована» — то есть неправда о чужом состоянии. */
-  if (!ready(profile)) return (
+  /* Создание предлагаем после текущего 404. При восстановлении связи
+     предыдущий ответ может уже устареть, в том числе отсутствие анкеты. */
+  if (!p && profileCurrent && ready(profile)) return <VendorNoProfile />
+  if (!p || !ready(profile)) return (
     <div className="pb-28">
       <TopBar title={t('Кабинет подрядчика')} />
-      <AsyncState q={profile} />
+      {!online || profile.refreshing ? (
+        <p role="status" className="py-6 text-center text-xs text-[var(--soft)]">
+          {online ? t('Обновляем…') : t('Нет связи с сервером')}
+        </p>
+      ) : <AsyncState q={profile} />}
     </div>
   )
-  if (!p) return <VendorNoProfile />
 
   return (
     <div className="pb-28">
-      <TopBar title={p?.name ?? t('Кабинет подрядчика')} sub={p?.city ?? ''} right={
+      <TopBar title={(profileCurrent ? p.name : undefined) ?? t('Кабинет подрядчика')} sub={profileCurrent ? p.city : undefined} right={profileCurrent &&
         <button onClick={() => nav('/vendor-app/profile')} className="press h-10 px-4 rounded-full grad text-[var(--on-grad)] text-[11.5px] font-bold">{t('Анкета')}</button>
       } />
-      <AsyncState q={profile} />
       <div className="px-5 mt-2">
-        <div className="card p-4">
-          <div className="flex justify-between text-[12px] mb-2"><span className="text-[var(--soft)]">{t('Заполненность анкеты')}</span><b>{donePct === null ? '—' : `${donePct}%`}</b></div>
-          {donePct !== null && <Bar pct={donePct} />}
-          {missing.length > 0 && (
-            /* Называем недостающее поле, а не советуем «добавить видео» вообще:
-               прежняя подсказка стояла константой и не зависела от анкеты. */
-            <p className="text-[10.5px] text-[var(--soft)] mt-2.5">
-              {t('Не хватает:')} {missing.join(', ')}
-            </p>
-          )}
-          {/* Опубликована или нет — главный факт кабинета: пока нет, заявок
-              не будет, сколько ни заполняй поля. Заблокирована модератором
-              (`blocked`, контракт v0.29.0) — это третье состояние, а не «не
-              опубликована»: публикация ответит 409, и кнопки для неё нет (D5-23). */}
-          <p className="text-[10.5px] mt-2">
-            {p?.blocked
-              ? <span role="alert" className="text-[var(--rose-ink)] font-semibold">{t('Анкета заблокирована модератором — в каталоге её нет, публикация закрыта')}</span>
-              : p?.published
-              ? <span className="text-[var(--sage-deep)] font-semibold">{t('Анкета опубликована — вы в каталоге')}</span>
-              : <span className="text-[var(--honey-deep)] font-semibold">{t('Анкета не опубликована — пары её не видят')}</span>}
-          </p>
-        </div>
+        <VendorQuickStartCard profile={profile} online={online} />
 
-        {p.id && <VendorProfileShare vendorId={p.id} published={p.published === true} blocked={p.blocked === true} online={online} />}
+        {profileCurrent && p.id && typeof p.published === 'boolean' && typeof p.blocked === 'boolean' && (
+          <VendorProfileShare vendorId={p.id} published={p.published} blocked={p.blocked} online={online} />
+        )}
 
         {/* Плитки — по своим запросам: анкета пришла, а заявки или календарь
             могли и не прийти. «0 новых заявок» при их отказе — не факт. */}
@@ -264,15 +247,6 @@ function VendorDashboardContent() {
           <div className="flex-1">
             <b className="text-[13px]">{t('Аналитика анкеты')}</b>
             <p className="text-[10.5px] text-[var(--soft)]">{t('просмотры, заявки, сделки и доход')}</p>
-          </div>
-          <ChevronRight size={16} className="text-[var(--soft)]" />
-        </button>
-
-        <button onClick={() => nav('/vendor-app/verification')} className="press w-full card-s p-4 mt-2.5 flex items-center gap-3 text-left">
-          <Tile icon={p?.verified ? '✓' : '🛡'} tile={p?.verified ? 'bg-[var(--sage-soft)]' : 'bg-[var(--honey)]'} size={42} />
-          <div className="flex-1">
-            <b className="text-[13px]">{p?.verified ? t('Вы проверены') : t('Пройти верификацию')}</b>
-            <p className="text-[10.5px] text-[var(--soft)]">{p?.verified ? t('галочка видна парам в каталоге') : t('пары чаще пишут проверенным')}</p>
           </div>
           <ChevronRight size={16} className="text-[var(--soft)]" />
         </button>

@@ -58,8 +58,8 @@ export type ComplaintCategory = 'fraud' | 'content' | 'no_show' | 'spam'
  * До сверки планов 2026-09-18 путь был на сервере, а кнопки в приложении не
  * было ни одной — очередь `/admin/complaints` стояла без источника.
  */
-export const sendComplaint = (targetKind: ComplaintTarget, targetId: string, category: ComplaintCategory, text?: string) =>
-  api.post('/complaints', { targetKind, targetId, category, ...(text?.trim() ? { text: text.trim() } : {}) })
+export const sendComplaint = (targetKind: ComplaintTarget, targetId: string, category: ComplaintCategory, text?: string, options?: Pick<EventWriteOptions, 'assertCurrent'>) =>
+  api.post('/complaints', { targetKind, targetId, category, ...(text?.trim() ? { text: text.trim() } : {}) }, options)
 
 export const getOwnComplaints = (cursor: string | null, scope: Pick<EventWriteOptions, 'assertCurrent'>) =>
   api.get(cursor ? `/complaints?cursor=${encodeURIComponent(cursor)}` as '/complaints' : '/complaints', scope)

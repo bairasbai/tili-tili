@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/i18n'
 import { explainError } from '@/lib/api/useApi'
 import { sendComplaint, type ComplaintCategory, type ComplaintTarget } from '@/lib/api/reviews'
+import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
 /*
  * Шторка жалобы (§18.2) — одна на четыре места: анкета подрядчика, отзыв в
@@ -24,12 +25,21 @@ const CATEGORIES: { id: ComplaintCategory; label: string; hint: string }[] = [
   { id: 'spam', label: 'Спам', hint: 'реклама, массовые сообщения, навязывание услуг' },
 ]
 
-export function ComplaintSheet({ target, targetId, title, onClose }: {
+type ComplaintProps = {
   target: ComplaintTarget
   targetId: string
   title: string
   onClose: () => void
-}) {
+}
+
+export function ComplaintSheet(props: ComplaintProps) {
+  const scope = useLegacySessionKey(JSON.stringify([props.target, props.targetId]))
+  return <CurrentComplaintSheet key={scope} {...props} scope={scope} />
+}
+
+function CurrentComplaintSheet({ target, targetId, title, onClose, scope }: ComplaintProps & { scope: string }) {
+  const capture = useLegacyActionScope(scope)
+  const pending = useRef(false)
   const [category, setCategory] = useState<ComplaintCategory | null>(null)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -37,16 +47,20 @@ export function ComplaintSheet({ target, targetId, title, onClose }: {
   const [sent, setSent] = useState(false)
 
   const submit = () => void (async () => {
-    if (!category || busy) return
+    if (!category || pending.current || !targetId) return
+    const action = capture()
+    if (!action.isCurrent()) return
+    pending.current = true
     setBusy(true)
     setErr(null)
     try {
-      await sendComplaint(target, targetId, category, text)
-      setSent(true)
+      await sendComplaint(target, targetId, category, text, action)
+      if (action.isCurrent()) setSent(true)
     } catch (e) {
-      setErr(explainError(e))
+      if (action.isCurrent()) setErr(explainError(e))
     } finally {
-      setBusy(false)
+      pending.current = false
+      if (action.isCurrent()) setBusy(false)
     }
   })()
 
@@ -65,7 +79,9 @@ export function ComplaintSheet({ target, targetId, title, onClose }: {
           <div className="mt-5">
             <p role="status" className="text-[13px] font-semibold">{t('Жалоба принята')}</p>
             <p className="text-[11.5px] text-[var(--soft)] leading-relaxed mt-1">
-              {t('Модерация её рассмотрит. Переписка и сделка остаются в приложении — им есть на что опереться.')}
+              {target === 'deal' || target === 'message'
+                ? t('Модерация её рассмотрит. Переписка и сделка остаются в приложении — им есть на что опереться.')
+                : t('Модерация рассмотрит жалобу и проверит указанный материал.')}
             </p>
             <button onClick={onClose} className="press w-full h-[48px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13px] mt-4">{t('Готово')}</button>
           </div>
@@ -77,6 +93,7 @@ export function ComplaintSheet({ target, targetId, title, onClose }: {
                   key={c.id}
                   role="radio"
                   aria-checked={category === c.id}
+                  disabled={busy}
                   onClick={() => setCategory(c.id)}
                   className={cn('press w-full card-s p-3.5 text-left', category === c.id && 'ring-2 ring-[var(--rose)]')}
                 >
@@ -87,6 +104,7 @@ export function ComplaintSheet({ target, targetId, title, onClose }: {
             </div>
             <textarea
               value={text}
+              disabled={busy}
               onChange={e => setText(e.target.value.slice(0, 4000))}
               placeholder={t('Что случилось — по желанию')}
               className="w-full mt-3 rounded-[18px] bg-[var(--card)] px-4 py-3 text-[13px] outline-none min-h-[84px] placeholder:text-[var(--soft2)]"

@@ -9,6 +9,7 @@ import { getNotifications } from '@/lib/api/notifications'
 import { AiTip, Bar, SectionHead, Tile } from '@/components/chrome'
 import { PrebookedSlotCard } from '@/components/PrebookedSlot'
 import { FirstVisitGuide } from '@/components/FirstVisitGuide'
+import { WeddingStageNavigator } from '@/components/WeddingStageNavigator'
 import { listMyWeddings } from '@/lib/api/wedding'
 import { useStore } from '@/lib/store'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
@@ -333,6 +334,13 @@ export default function Home() {
 
       {isCouple === true && ready(gq) && !gq.refreshing && gq.data?.length === 0 && (
         <FirstVisitGuide focusAfterDismiss={() => quickActions.current?.focus()} />
+      )}
+
+      {weddingId && isCouple === true && ready(wq) && !wq.refreshing && wq.data && (
+        <div className="px-5 mt-4">
+          <WeddingStageNavigator key={JSON.stringify([tipScope, wq.data.date, wq.data.tz])}
+            date={wq.data.date ?? null} timeZone={wq.data.tz ?? null} />
+        </div>
       )}
 
       {/* Быстрые действия */}

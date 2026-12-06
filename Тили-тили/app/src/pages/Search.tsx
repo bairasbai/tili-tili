@@ -665,6 +665,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
   const [err, setErr] = useState<string | null>(null)
   /* Жалоба на анкету (§18.2) — своя шторка, `POST /complaints`. */
   const [complaint, setComplaint] = useState(false)
+  const [reviewComplaint, setReviewComplaint] = useState<{ vendorId: string; reviewId: string } | null>(null)
   /* «Поделиться» без Web Share (десктоп) копирует текст молча — как и в
      других местах, подтверждаем словом (живой обход ролей). */
   const [shared, setShared] = useState(false)
@@ -1354,6 +1355,12 @@ function VendorDetailView({ id }: { id: string | undefined }) {
                   <p className="text-[11px] text-[var(--ink2)] leading-relaxed font-light">{r.reply.text}</p>
                 </div>
               )}
+              {r.id && id && ready(reviews) && !reviews.refreshing && connection.online && isAuthorized() && (
+                <button type="button" onClick={() => setReviewComplaint({ vendorId: id, reviewId: r.id! })}
+                  className="press min-h-11 mt-2 text-[11px] font-semibold text-[var(--soft)] underline underline-offset-2">
+                  {t('Пожаловаться на отзыв')}
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -1365,6 +1372,11 @@ function VendorDetailView({ id }: { id: string | undefined }) {
           </button>
         )}
         {complaint && <ComplaintSheet target="vendor" targetId={v.id ?? ''} title={v.name ?? t('Анкета подрядчика')} onClose={() => setComplaint(false)} />}
+        {reviewComplaint && reviewComplaint.vendorId === id && ready(reviews) && !reviews.refreshing && connection.online && isAuthorized()
+          && reviewItems.some(review => review.id === reviewComplaint.reviewId) && (
+          <ComplaintSheet target="review" targetId={reviewComplaint.reviewId} title={t('Отзыв о подрядчике')}
+            onClose={() => setReviewComplaint(null)} />
+        )}
         {/* Пока сервер отдаёт курсор, лента не дочитана — кнопка стоит. */}
         {ready(reviews) && reviewsCursor && (
           <div className="text-center mt-3">

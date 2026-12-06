@@ -45,8 +45,8 @@ export const getGuests = (weddingId: string, options?: { assertCurrent?: () => v
 export const getTimeline = (weddingId: string) =>
   api.get(url('/weddings/{weddingId}/timeline', { weddingId }))
 
-export const getTimelineSnapshot = (weddingId: string) =>
-  api.getSnapshot(url('/weddings/{weddingId}/timeline', { weddingId }))
+export const getTimelineSnapshot = (weddingId: string, options?: { assertCurrent?: () => void }) =>
+  api.getSnapshot(url('/weddings/{weddingId}/timeline', { weddingId }), options)
 
 export const getTimelineAcknowledgments = (weddingId: string) =>
   api.getSnapshot(url('/weddings/{weddingId}/timeline/acknowledgments', { weddingId }))
