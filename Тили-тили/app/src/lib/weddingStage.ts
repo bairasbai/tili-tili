@@ -1,4 +1,5 @@
-import { isRealIso, todayIn } from './weddingDate'
+import { isRealIso } from './weddingDate'
+import { weddingCivilDateIn } from './weddingCivilTime'
 
 export type WeddingStage = 'early' | 'mid' | 'final'
 export type WeddingStageRecommendation = WeddingStage | 'past' | null
@@ -10,8 +11,8 @@ export function weddingCalendarDaysUntil(
   now: Date,
 ): number | null {
   if (!date || !isRealIso(date) || !Number.isFinite(now.getTime())) return null
-  const today = todayIn(tz ?? null, now.getTime())
-  if (!isRealIso(today)) return null
+  const today = weddingCivilDateIn(tz, now.getTime())
+  if (!today || !isRealIso(today)) return null
   return (Date.parse(date) - Date.parse(today)) / 86_400_000
 }
 

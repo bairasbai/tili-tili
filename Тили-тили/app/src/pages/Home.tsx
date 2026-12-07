@@ -55,7 +55,7 @@ function NotificationBell() {
 export default function Home() {
   const nav = useNavigate()
   const quickActions = useRef<HTMLElement>(null)
-  const { slots, slotsState, weddingDate, weddingId, weddingsState } = useStore()
+  const { slots, slotsState, weddingId, weddingsState } = useStore()
   /* «Сейчас» снимается один раз за монтирование: время в теле компонента
    * запрещено (R-04), а отсчёт до свадьбы не обязан тикать посекундно —
    * до неё месяцы. */
@@ -67,7 +67,10 @@ export default function Home() {
   const tipScope = useLegacySessionKey(weddingId ?? '')
   const captureTips = useLegacyActionScope(tipScope, weddingId)
   const membership = useApi(() => weddingId ? listMyWeddings({ assertCurrent: captureTips().assertCurrent }) : Promise.resolve([]), [weddingId, captureTips])
-  const isCouple = ready(membership) && !membership.refreshing ? membership.data?.find(w => w.id === weddingId)?.role === 'couple' : null
+  const currentRole = ready(membership) && !membership.refreshing
+    ? membership.data?.find(w => w.id === weddingId)?.role ?? null
+    : null
+  const isCouple = currentRole === null ? null : currentRole === 'couple'
   /*
    * Без свадьбы главная говорит словами, что именно не так, а не рисует нули:
    * «0% готово · 0 гостей» после отмены или на новом телефоне пара читает как
@@ -91,9 +94,12 @@ export default function Home() {
   const prebookedKey = slots.filter(s => s.state === 'prebooked').map(s => s.id).join(',')
   const tq = useApi(() => weddingId ? getTasks(weddingId) : Promise.resolve([]), [weddingId, prebookedKey])
   const wq = useApi(() => weddingId ? getWedding(weddingId, { assertCurrent: captureTips().assertCurrent }) : Promise.resolve(null), [weddingId, captureTips])
-  const stageWedding = isCouple === true && weddingId && ready(wq) && !wq.refreshing && wq.data && wq.data.id === weddingId
+  // A date cached in the store can still belong to the previous wedding during selection.
+  const confirmedWedding = currentRole !== null && weddingId && ready(wq) && !wq.refreshing && wq.data?.id === weddingId
     ? wq.data
     : null
+  const weddingDate = confirmedWedding?.date ?? null
+  const stageWedding = isCouple === true ? confirmedWedding : null
   const stageTz = stageWedding?.tz
   const countdownZone = hasWeddingCountdownZone(stageTz) ? stageTz : null
   const stageNow = useWeddingStageClock(stageWedding?.date, stageTz, weddingCountdownTarget(stageWedding?.date, countdownZone))
@@ -175,19 +181,19 @@ export default function Home() {
         : tr('Спросите Тиля, если не знаете, с чего продолжить.')
   /* Ни имени, ни города не выдумываем: пустая свадьба выглядит пустой, а не
      чужой. Раньше подставлялись «Алина & Тимур» и «Уфа» из моков. */
-  const title = wq.data?.title ?? tr('Ваша свадьба')
+  const title = confirmedWedding?.title ?? tr('Ваша свадьба')
   /*
    * Буквы в кружках — первые буквы имён из названия свадьбы («Алина ♥ Тимур»).
    * Пока названия нет, кружок один и пустой: выдумывать инициалы нельзя.
    */
-  const letters = (wq.data?.title ?? '')
+  const letters = (confirmedWedding?.title ?? '')
     .split(/[&♥+]/)
     .map(part => part.trim()[0])
     .filter((ch): ch is string => !!ch)
     .slice(0, 2)
-  const cityName = wq.data?.city?.name ?? null
-  const guestsPlanned = wq.data?.guestsPlanned ?? null
-  const style = wq.data?.style ?? null
+  const cityName = confirmedWedding?.city?.name ?? null
+  const guestsPlanned = confirmedWedding?.guestsPlanned ?? null
+  const style = confirmedWedding?.style ?? null
 
   return (
     <div className="pb-28">
@@ -205,7 +211,7 @@ export default function Home() {
           <h1 className="font-serif-d text-[28px] relative">{title}</h1>
           {/* Площадка и час брались из мока — «Усадьба «Липовый сад» · 16:00» стояли
               у всех. Площадка появится, когда её забронируют; час дня — в тайминге. */}
-          <p className="text-[12px] opacity-90 mt-1.5 relative">💍 {[weddingDate ? formatWeddingDate(weddingDate) : tr('Дата не выбрана'), cityName].filter(Boolean).join(' · ')}</p>
+          <p className="text-[12px] opacity-90 mt-1.5 relative">💍 {[confirmedWedding ? weddingDate ? formatWeddingDate(weddingDate) : tr('Дата не выбрана') : '—', cityName].filter(Boolean).join(' · ')}</p>
           {/* Прочерк вместо нуля, пока ответа нет.
               «0% готово · 0 гостей · 0/0 команда» при лежащем сервере пара
               читает не как «мы не знаем», а как «всё пропало»: чек-лист пуст,
