@@ -17,6 +17,22 @@ function useStage() {
 }
 
 describe('useWeddingStageClock', () => {
+  it('updates countdown minutes until 16:00 and not afterward while the calendar day stays the same', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2027-02-01T10:58:59Z'))
+    const target = Date.parse('2027-02-01T11:00:00Z')
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const { result, unmount } = renderHook(() => useWeddingStageClock(date, tz, target))
+    act(() => { vi.advanceTimersByTime(1_025) })
+    expect(result.current).toBe(Date.parse('2027-02-01T10:59:00.025Z'))
+    act(() => { vi.advanceTimersByTime(60_000) })
+    expect(result.current).toBe(target + 25)
+    act(() => { vi.advanceTimersByTime(60_000) })
+    expect(result.current).toBe(target + 25)
+    unmount()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('changes both day count and recommendation over wedding midnight without reopening', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2027-01-01T18:59:59Z'))

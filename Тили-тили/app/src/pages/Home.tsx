@@ -17,8 +17,9 @@ import { AsyncState, ready, num } from '@/components/AsyncState'
 import { cn } from '@/lib/utils'
 import { key, t as tr } from '@/lib/i18n'
 import { fmt } from '@/lib/money'
-import { countdownTo, daysUntil, formatWeddingDate, shortWeddingDate } from '@/lib/weddingDate'
+import { countdownTo, daysUntil, formatWeddingDate, shortWeddingDate, zoneLabel } from '@/lib/weddingDate'
 import { taskPeriodLabel } from '@/lib/checklistPlan'
+import { countdownInWeddingZone, hasWeddingCountdownZone, HOME_COUNTDOWN_TIME, weddingCountdownTarget } from '@/lib/homeWeddingCountdown'
 import { useWeddingStageClock } from '@/lib/useWeddingStageClock'
 import { recommendWeddingStage, weddingCalendarDaysUntil } from '@/lib/weddingStage'
 
@@ -59,7 +60,6 @@ export default function Home() {
    * запрещено (R-04), а отсчёт до свадьбы не обязан тикать посекундно —
    * до неё месяцы. */
   const [now] = useState(() => new Date())
-  const left = countdownTo(weddingDate, now)
   const booked = slots.filter(s => s.state === 'booked')
   /* «Уже забронировано вне приложения» из квиза (фича 018): для счётчика «команда» это
      бронь, на экране — своя карточка с двумя действиями, которые доступны только паре. */
@@ -94,8 +94,14 @@ export default function Home() {
   const stageWedding = isCouple === true && weddingId && ready(wq) && !wq.refreshing && wq.data && wq.data.id === weddingId
     ? wq.data
     : null
-  const stageNow = useWeddingStageClock(stageWedding?.date, stageWedding?.tz)
-  const stageDays = weddingCalendarDaysUntil(stageWedding?.date, stageWedding?.tz, new Date(stageNow))
+  const stageTz = stageWedding?.tz
+  const countdownZone = hasWeddingCountdownZone(stageTz) ? stageTz : null
+  const stageNow = useWeddingStageClock(stageWedding?.date, stageTz, weddingCountdownTarget(stageWedding?.date, countdownZone))
+  const weddingNow = new Date(stageNow)
+  const stageDays = weddingCalendarDaysUntil(stageWedding?.date, stageTz, weddingNow)
+  const left = stageWedding
+    ? countdownInWeddingZone(stageWedding.date, countdownZone, weddingNow)
+    : weddingDate ? countdownTo(weddingDate, now) : null
   const daysToShow = stageWedding
     ? stageDays === null ? '—' : Math.max(0, stageDays)
     : weddingDate ? daysUntil(weddingDate, now) : '—'
@@ -243,13 +249,18 @@ export default function Home() {
           </p>
           <div className="grid grid-cols-4 gap-2 mt-4">
             {/* «00 МЕС · 00 ДН» без даты — не отсчёт, а его отсутствие. */}
-            {[[left.m, tr('МЕС')], [left.d, tr('ДН')], [left.h, tr('ЧАС')], [left.min, tr('МИН')]].map(([v, l]) => (
+            {[[left?.m, tr('МЕС')], [left?.d, tr('ДН')], [left?.h, tr('ЧАС')], [left?.min, tr('МИН')]].map(([v, l]) => (
               <div key={String(l)} className="bg-[var(--bg)] rounded-2xl py-3">
-                <b className="text-[19px] block tabular">{weddingDate ? String(v).padStart(2, '0') : '—'}</b>
+                <b className="text-[19px] block tabular">{v === undefined ? '—' : String(v).padStart(2, '0')}</b>
                 <span className="text-[8px] tracking-[.14em] text-[var(--soft)]">{l}</span>
               </div>
             ))}
           </div>
+          {stageWedding?.date && (
+            <p className="text-[11px] text-[var(--soft)] mt-2">
+              {countdownZone && left ? `≈ ${HOME_COUNTDOWN_TIME} · ${zoneLabel(countdownZone, stageWedding.date)}` : !countdownZone ? tr('Часовой пояс не задан') : null}
+            </p>
+          )}
         </div>
       </div>
 

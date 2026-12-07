@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { isRealIso, todayIn } from './weddingDate'
 
 /** Refresh the wedding calendar without polling its API or re-rendering on every tick. */
-export function useWeddingStageClock(date?: string | null, tz?: string | null): number {
+export function useWeddingStageClock(date?: string | null, tz?: string | null, trackMinutesUntil: number | null = null): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (!date || !isRealIso(date)) return
@@ -13,7 +13,7 @@ export function useWeddingStageClock(date?: string | null, tz?: string | null): 
       if (document.hidden) return
       const current = Date.now()
       const today = todayIn(tz ?? null, current)
-      setNow(previous => todayIn(tz ?? null, previous) === today ? previous : current)
+      setNow(previous => (trackMinutesUntil === null || previous >= trackMinutesUntil) && todayIn(tz ?? null, previous) === today ? previous : current)
       // Supported modern timezones roll over on a minute boundary.
       timer = window.setTimeout(wake, 60_000 - current % 60_000 + 25)
     }
@@ -26,6 +26,6 @@ export function useWeddingStageClock(date?: string | null, tz?: string | null): 
       window.removeEventListener('focus', wake)
       document.removeEventListener('visibilitychange', wake)
     }
-  }, [date, tz])
+  }, [date, tz, trackMinutesUntil])
   return now
 }
