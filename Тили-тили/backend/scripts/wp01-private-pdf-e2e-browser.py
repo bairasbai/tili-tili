@@ -249,6 +249,10 @@ def neon_day_x_pdf():
                         expect(button).to_be_enabled()
                         expect(contacts).not_to_be_checked()
                         expect(page.get_by_text(labels[4], exact=False)).to_be_visible()
+                        expect(page.locator('[data-timeline-block="pdf-fixture-timeline"]').get_by_text(
+                            f'Venue {venue_num}', exact=True)).to_be_visible()
+                        expect(page.locator('[data-timeline-block="pdf-fixture-timeline"]').get_by_text(
+                            'Ceremony', exact=True)).to_be_visible()
 
                         def download(includes_team):
                             start('opt-in' if includes_team else 'default')
@@ -257,8 +261,40 @@ def neon_day_x_pdf():
                             d = result.value
                             require_reads(includes_team)
                             assert d.suggested_filename == 'tili-day-x.pdf' and d.failure() is None
-                            output = subprocess.check_output(['pdftotext', '-layout', str(d.path()), '-'], text=True)
-                            assert venue_num in output and (team_num in output) == includes_team
+                            import re
+                            import unicodedata
+
+                            path = Path(d.path())
+                            pdf = path.read_bytes()
+                            horizontal = r'[ \t\u00a0\u2000-\u200a\u202f]*'
+                            separator = r'[-\u2010-\u2014\u2212]'
+                            digits = lambda suffix: re.compile(
+                                r'(?<![0-9])\+' + horizontal + '1' + horizontal + '202' +
+                                horizontal + separator + horizontal + '555' + horizontal +
+                                separator + horizontal + suffix + '(?![0-9])'
+                            )
+                            observables = {}
+                            for extraction in ('-layout', '-raw'):
+                                output = subprocess.check_output(['pdftotext', '-enc', 'UTF-8', extraction, str(path), '-'], text=True)
+                                normalized = unicodedata.normalize('NFKC', output)
+                                # Never stitch across lines, rows, or arbitrary punctuation.
+                                phone = lambda suffix: any(digits(suffix).search(line) for line in normalized.splitlines())
+                                observables[extraction] = {
+                                    'characters': len(output.strip()), 'exact_venue': venue_num in output,
+                                    'exact_team': team_num in output, 'venue': phone('0101'), 'team': phone('0199'),
+                                    'venue_marker': 'Venue' in normalized, 'timeline_marker': 'Ceremony' in normalized,
+                                    'title_marker': labels[0] in normalized,
+                                }
+                            info = {'appSha': expected, 'lang': lang, 'phase': phase, 'bytes': len(pdf),
+                                    'sha256': sha256(pdf).hexdigest(), 'pdf_signature': pdf.startswith(b'%PDF-'),
+                                    'read_order': read_order.copy(), 'extractions': observables}
+                            print('NEON_DAY_X_PDF_EXTRACT ' + json.dumps(info), flush=True)
+                            assert info['pdf_signature'], 'download does not have a PDF signature'
+                            assert any(row['timeline_marker'] and row['venue_marker'] and
+                                       (row['exact_venue'] or row['venue']) for row in observables.values()), \
+                                   'generated PDF does not have the visible synthetic timeline venue and number'
+                            assert any(row['exact_team'] or row['team'] for row in observables.values()) == includes_team, \
+                                   'generated PDF included the wrong team number selection'
                         download(False)
                         contacts.check()
                         download(True)
