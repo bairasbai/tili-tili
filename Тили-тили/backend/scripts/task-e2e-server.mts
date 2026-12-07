@@ -239,6 +239,33 @@ async function planBFixture() {
   return { owner: owner.first, offlineOwner: offlineOwner.first, coordinator: coordinator.first, helper: helper.first, weddingId, today }
 }
 const sc013 = process.env.E2E_SC013 === 'yes' ? await planBFixture() : undefined
+
+async function dayXPdfRolesFixture() {
+  // Reuse the SC-013 real membership fixture; each language gets a fresh wedding.
+  // No synthetic authorization, external delivery or access to a non-test DB.
+  const roles = await planBFixture()
+  const { weddingId, owner, today } = roles
+  const row = (await app.db!.query<{ id: string }>(
+    "select id from slots where wedding_id=$1 and category_id='photo' and deal_id is null limit 1", [weddingId])).rows[0]
+  if (!row) throw new Error('Day X role matrix requires its own empty test slot')
+  await seedUntrackedSlotDeal(app, { weddingId, slotId: row.id, externalName: 'TeamContactFixture',
+    externalPhone: '+1 202-555-0199', state: 'booked', price: 12223300 })
+  await app.db!.query(`insert into timeline_events(id,wedding_id,name,location,starts_at,ends_at,sort,for_guests)
+    values ($1,$2,$3,$4,$5::timestamptz,$6::timestamptz,-10,false)`,
+    [randomUUID(), weddingId, 'RoleMatrixCeremony', 'Venue +1 202-555-0101',
+      today + 'T12:00:00+05:00', today + 'T12:45:00+05:00'])
+  // Before handing tokens to Chromium, require genuine backend availability
+  // and a consistent timeline/events version.
+  const headers = { authorization: 'Bearer ' + owner.accessToken }
+  const timeline = await app.inject({ method: 'GET', url: `/weddings/${weddingId}/timeline`, headers })
+  const events = await app.inject({ method: 'GET', url: `/weddings/${weddingId}/events`, headers })
+  if (timeline.statusCode !== 200 || events.statusCode !== 200 ||
+      !timeline.headers.etag || timeline.headers.etag !== events.headers.etag)
+    throw new Error('Day X role fixture programme unavailable or inconsistent')
+  return roles
+}
+const dayXPdfRoles = process.env.E2E_DAY_X_PDF_ROLES === 'yes'
+  ? { ru: await dayXPdfRolesFixture(), en: await dayXPdfRolesFixture() } : undefined
 async function thanksFixture() {
   const owner = await browserAccount('Пара SC-015')
   const viewer = await browserAccount('Участник альбома SC-015')
@@ -457,7 +484,7 @@ async function contractFixture() {
     owner: owner.first, viewer: viewer.first, viewerId: viewer.userId, tilly: { chat, actions: tilly } }
 }
 const contractAccess = process.env.E2E_CONTRACT_ACCESS === 'yes' ? await contractFixture() : undefined
-await writeFile(process.env.E2E_FIXTURE_FILE,JSON.stringify({owner,helper,vendors,weddingId,sc001,sc013,sc015,timelineEditors,wp01Pdf,wp04,wp05,wp06,wp09,wp12,contractAccess,today:new Date().toISOString().slice(0,10)}), {mode: 0o600})
+await writeFile(process.env.E2E_FIXTURE_FILE,JSON.stringify({owner,helper,vendors,weddingId,sc001,sc013,sc015,timelineEditors,wp01Pdf,dayXPdfRoles,wp04,wp05,wp06,wp09,wp12,contractAccess,today:new Date().toISOString().slice(0,10)}), {mode: 0o600})
 await app.listen({host:'127.0.0.1',port:3001})
 process.stdout.write('BROWSER_FIXTURE_READY\n')
 // The production worker runs every minute. The disposable fixture exercises the
