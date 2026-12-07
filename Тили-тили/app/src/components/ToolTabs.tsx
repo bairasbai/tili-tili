@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
-type ToolTab = { id: string; label: string; content: ReactNode }
+type ToolTab = { id: string; label: string; content: ReactNode; retireOnHide?: boolean }
 
 export function ToolTabs({ title, tabs }: { title: string; tabs: readonly [ToolTab, ...ToolTab[]] }) {
   const sectionId = useId()
@@ -52,6 +52,6 @@ export function ToolTabs({ title, tabs }: { title: string; tabs: readonly [ToolT
         onClick={() => setActive(tab.id)} onKeyDown={event => handleKey(event, index)}>{tab.label}</button>)}
     </div>}
     {tabs.map(tab => <div key={tab.id} id={`${sectionId}-panel-${tab.id}`} role={tabbed ? 'tabpanel' : undefined}
-      aria-labelledby={tabbed ? `${sectionId}-tab-${tab.id}` : undefined} hidden={tab.id !== current} className="space-y-3">{tab.content}</div>)}
+      aria-labelledby={tabbed ? `${sectionId}-tab-${tab.id}` : undefined} hidden={tab.id !== current} className="space-y-3">{(!tab.retireOnHide || tab.id === current) && tab.content}</div>)}
   </section>
 }
