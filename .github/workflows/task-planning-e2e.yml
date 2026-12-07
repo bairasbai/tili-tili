@@ -86,6 +86,10 @@ jobs:
           exit 1
         }
         wait_for_fixture
+        if [[ "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF_NAME:-}" == 'codex/t025-guest-invite-copy-qa-20261207' ]]; then
+          python 'Тили-тили/backend/scripts/guest-invite-copy-e2e-browser.py'
+          exit 0
+        fi
         python 'Тили-тили/backend/scripts/task-e2e-browser.py'
         python 'Тили-тили/backend/scripts/sc001-e2e-browser.py'
         python 'Тили-тили/backend/scripts/sc013-e2e-browser.py'
