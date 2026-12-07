@@ -457,7 +457,38 @@ async function contractFixture() {
     owner: owner.first, viewer: viewer.first, viewerId: viewer.userId, tilly: { chat, actions: tilly } }
 }
 const contractAccess = process.env.E2E_CONTRACT_ACCESS === 'yes' ? await contractFixture() : undefined
-await writeFile(process.env.E2E_FIXTURE_FILE,JSON.stringify({owner,helper,vendors,weddingId,sc001,sc013,sc015,timelineEditors,wp01Pdf,wp04,wp05,wp06,wp09,wp12,contractAccess,today:new Date().toISOString().slice(0,10)}), {mode: 0o600})
+type HallCase = 'clean' | 'occupied' | 'stale' | 'withdrawn'
+async function hallImportFixture(lang: string) {
+  const publisher = await browserAccount('Hall QA publisher ' + lang)
+  const outsider = await browserAccount('Hall QA outsider ' + lang)
+  const vendorId = randomUUID()
+  const auth = (account: typeof publisher.first) => ({ authorization: 'Bearer ' + account.accessToken })
+  await app.db!.query(`insert into vendors(id,user_id,category_id,name,city_id,published_at)
+    values($1,$2,'venue',$3,(select id from cities order by id limit 1),now())`,
+  [vendorId, publisher.userId, 'Hall QA venue ' + lang])
+  const cases = {} as Record<HallCase, { owner: typeof publisher.first; editor: typeof publisher.first; weddingId: string; hallId: string; hallName: string }>
+  for (const scenario of ['clean', 'occupied', 'stale', 'withdrawn'] as const) {
+    const owner = await browserAccount('Hall QA owner ' + lang + ' ' + scenario)
+    const wedding = await app.inject({ method: 'POST', url: '/weddings', headers: auth(owner.first),
+      payload: { partnerName: 'QA Partner', city: { name: 'Уфа', region: 'Башкортостан' }, date: '2027-06-14' } })
+    if (wedding.statusCode !== 201) throw new Error('Hall QA wedding status: ' + wedding.statusCode)
+    const hallId = randomUUID()
+    const hallName = 'QA ' + lang.toUpperCase() + ' ' + scenario
+    const publish = await app.inject({ method: 'PUT', url: '/vendor/profile/hall-plans/' + hallId, headers: auth(publisher.first),
+      payload: { name: hallName, preset: 'u_shape', version: 0, published: true } })
+    if (publish.statusCode !== 200 || publish.json().version !== 1) throw new Error('Hall QA publish status: ' + publish.statusCode)
+    cases[scenario] = { owner: owner.first, editor: owner.reopened, weddingId: wedding.json().id, hallId, hallName }
+  }
+  const headers = auth(cases.clean.owner)
+  const venue = await app.inject({ url: '/catalog/vendors/' + vendorId, headers })
+  const plans = await app.inject({ url: '/catalog/vendors/' + vendorId + '/hall-plans', headers })
+  if (venue.statusCode !== 200 || plans.statusCode !== 200 || plans.json().length !== 4)
+    throw new Error('Hall QA catalog preflight: ' + venue.statusCode + '/' + plans.statusCode)
+  return { vendorId, publisher: publisher.first, outsider: outsider.first, cases }
+}
+const hallImport = process.env.E2E_HALL_IMPORT === 'yes'
+  ? { ru: await hallImportFixture('ru'), en: await hallImportFixture('en') } : undefined
+await writeFile(process.env.E2E_FIXTURE_FILE,JSON.stringify({owner,helper,vendors,weddingId,sc001,sc013,sc015,timelineEditors,wp01Pdf,wp04,wp05,wp06,wp09,wp12,contractAccess,hallImport,today:new Date().toISOString().slice(0,10)}), {mode: 0o600})
 await app.listen({host:'127.0.0.1',port:3001})
 process.stdout.write('BROWSER_FIXTURE_READY\n')
 // The production worker runs every minute. The disposable fixture exercises the
