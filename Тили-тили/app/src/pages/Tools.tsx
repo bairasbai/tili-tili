@@ -1,6 +1,6 @@
 import { createElement, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { Download, Check, Copy, FileText, Plus, Armchair, Bus, Pencil, Trash2, RefreshCw } from 'lucide-react'
+import { Download, Check, FileText, Plus, Armchair, Bus, Pencil, Trash2, RefreshCw } from 'lucide-react'
 import { contractTemplates } from '@/lib/contractTemplates'
 import { dressPalettes } from '@/lib/dressPalettes'
 import { fmt } from '@/lib/money'
@@ -30,7 +30,7 @@ import { ready } from '@/components/AsyncState'
 import { getBuses, getGuests, getWedding, getDocuments } from '@/lib/api/weddingData'
 import { addTable, deleteTable, patchGuest, patchTable } from '@/lib/api/weddingWrite'
 import { catIcon } from '@/lib/icons'
-import { cn, copyText, escapeHtml, pct } from '@/lib/utils'
+import { cn, escapeHtml, pct } from '@/lib/utils'
 import { getI18nLang, t } from '@/lib/i18n'
 import { formatWeddingDate } from '@/lib/weddingDate'
 import { useSeating, type SeatingRead } from '@/lib/useSeating'
@@ -44,6 +44,7 @@ import { ToolTabs } from '@/components/ToolTabs'
 import { contractPdfBody } from '@/lib/documentPdf'
 import { InvitationDesigner } from '@/components/InvitationDesigner'
 import { GuestInviteQr } from '@/components/GuestInviteQr'
+import { GuestInviteCopy } from '@/components/GuestInviteCopy'
 import { WeddingMicrositeSettings } from '@/components/WeddingMicrositeSettings'
 import { slotEventContext, slotEventPrecondition } from '@/lib/slotEventContext'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
@@ -1136,7 +1137,6 @@ function InviteEditorContent() {
   const [issuedLink, setIssuedLink] = useState<{
     guestId: string; url: string; previous: Awaited<ReturnType<typeof getGuests>> | null
   } | null>(null)
-  const [copied, setCopied] = useState<string | null>(null)
   /* Перевыпуск открытой ссылки — необратимое действие: первое нажатие
      только предупреждает, и предупреждение стоит у конкретного гостя. */
   const [reissueFor, setReissueFor] = useState<string | null>(null)
@@ -1189,10 +1189,6 @@ function InviteEditorContent() {
     gq.reload()
   })
 
-  const copy = (url: string) => {
-    copyText(url)
-    setCopied(url); setTimeout(() => setCopied(null), 1600)
-  }
   return (
     <div className="pb-28">
       <TopBar back title={t('Приглашения')} sub={t('10 сценариев · ссылка · RSVP')} />
@@ -1346,9 +1342,7 @@ function InviteEditorContent() {
                     <>
                     {weddingId && id && g.inviteUrl && ready(gq) && !gq.refreshing && ready(mine) && !mine.refreshing &&
                       <GuestInviteQr weddingId={weddingId} guestId={id} guestName={g.name} issuedUrl={g.inviteUrl} onRefresh={gq.reload} />}
-                    <button onClick={() => copy(url)} className="press text-[11px] font-bold px-3 py-1.5 rounded-full bg-[var(--bg)] flex items-center gap-1.5">
-                      {copied === url ? <><Check size={12} className="text-[var(--sage-deep)]" />{t('Скопировано')}</> : <><Copy size={12} />{t('Копировать')}</>}
-                    </button>
+                    {weddingId && id && <GuestInviteCopy weddingId={weddingId} guestId={id} url={url} />}
                     </>
                   ) : g.inviteUrlUsed ? (
                     reissueFor === id ? (
