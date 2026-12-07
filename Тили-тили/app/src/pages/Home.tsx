@@ -9,6 +9,7 @@ import { getNotifications } from '@/lib/api/notifications'
 import { AiTip, Bar, SectionHead, Tile } from '@/components/chrome'
 import { PrebookedSlotCard } from '@/components/PrebookedSlot'
 import { FirstVisitGuide } from '@/components/FirstVisitGuide'
+import { WeddingStageNavigator } from '@/components/WeddingStageNavigator'
 import { listMyWeddings } from '@/lib/api/wedding'
 import { useStore } from '@/lib/store'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
@@ -16,8 +17,11 @@ import { AsyncState, ready, num } from '@/components/AsyncState'
 import { cn } from '@/lib/utils'
 import { key, t as tr } from '@/lib/i18n'
 import { fmt } from '@/lib/money'
-import { countdownTo, daysUntil, formatWeddingDate, shortWeddingDate } from '@/lib/weddingDate'
+import { countdownTo, daysUntil, formatWeddingDate, shortWeddingDate, zoneLabel } from '@/lib/weddingDate'
 import { taskPeriodLabel } from '@/lib/checklistPlan'
+import { countdownInWeddingZone, hasWeddingCountdownZone, HOME_COUNTDOWN_TIME, weddingCountdownTarget } from '@/lib/homeWeddingCountdown'
+import { useWeddingStageClock } from '@/lib/useWeddingStageClock'
+import { recommendWeddingStage, weddingCalendarDaysUntil } from '@/lib/weddingStage'
 
 const TIP_PRIORITIES = {
   blocks_timeline: { order: 0, explanation: key('Сначала закройте этот слот, чтобы блок тайминга состоялся.') },
@@ -51,12 +55,11 @@ function NotificationBell() {
 export default function Home() {
   const nav = useNavigate()
   const quickActions = useRef<HTMLElement>(null)
-  const { slots, slotsState, weddingDate, weddingId, weddingsState } = useStore()
+  const { slots, slotsState, weddingId, weddingsState } = useStore()
   /* «Сейчас» снимается один раз за монтирование: время в теле компонента
    * запрещено (R-04), а отсчёт до свадьбы не обязан тикать посекундно —
    * до неё месяцы. */
   const [now] = useState(() => new Date())
-  const left = countdownTo(weddingDate, now)
   const booked = slots.filter(s => s.state === 'booked')
   /* «Уже забронировано вне приложения» из квиза (фича 018): для счётчика «команда» это
      бронь, на экране — своя карточка с двумя действиями, которые доступны только паре. */
@@ -64,7 +67,10 @@ export default function Home() {
   const tipScope = useLegacySessionKey(weddingId ?? '')
   const captureTips = useLegacyActionScope(tipScope, weddingId)
   const membership = useApi(() => weddingId ? listMyWeddings({ assertCurrent: captureTips().assertCurrent }) : Promise.resolve([]), [weddingId, captureTips])
-  const isCouple = ready(membership) && !membership.refreshing ? membership.data?.find(w => w.id === weddingId)?.role === 'couple' : null
+  const currentRole = ready(membership) && !membership.refreshing
+    ? membership.data?.find(w => w.id === weddingId)?.role ?? null
+    : null
+  const isCouple = currentRole === null ? null : currentRole === 'couple'
   /*
    * Без свадьбы главная говорит словами, что именно не так, а не рисует нули:
    * «0% готово · 0 гостей» после отмены или на новом телефоне пара читает как
@@ -87,7 +93,24 @@ export default function Home() {
   const gq = useApi(() => weddingId ? getGuests(weddingId, captureTips()) : Promise.resolve([]), [weddingId, captureTips])
   const prebookedKey = slots.filter(s => s.state === 'prebooked').map(s => s.id).join(',')
   const tq = useApi(() => weddingId ? getTasks(weddingId) : Promise.resolve([]), [weddingId, prebookedKey])
-  const wq = useApi(() => weddingId ? getWedding(weddingId) : Promise.resolve(null), [weddingId])
+  const wq = useApi(() => weddingId ? getWedding(weddingId, { assertCurrent: captureTips().assertCurrent }) : Promise.resolve(null), [weddingId, captureTips])
+  // A date cached in the store can still belong to the previous wedding during selection.
+  const confirmedWedding = currentRole !== null && weddingId && ready(wq) && !wq.refreshing && wq.data?.id === weddingId
+    ? wq.data
+    : null
+  const weddingDate = confirmedWedding?.date ?? null
+  const stageWedding = isCouple === true ? confirmedWedding : null
+  const stageTz = stageWedding?.tz
+  const countdownZone = hasWeddingCountdownZone(stageTz) ? stageTz : null
+  const stageNow = useWeddingStageClock(stageWedding?.date, stageTz, weddingCountdownTarget(stageWedding?.date, countdownZone))
+  const weddingNow = new Date(stageNow)
+  const stageDays = weddingCalendarDaysUntil(stageWedding?.date, stageTz, weddingNow)
+  const left = stageWedding
+    ? countdownInWeddingZone(stageWedding.date, countdownZone, weddingNow)
+    : weddingDate ? countdownTo(weddingDate, now) : null
+  const daysToShow = stageWedding
+    ? stageDays === null ? '—' : Math.max(0, stageDays)
+    : weddingDate ? daysUntil(weddingDate, now) : '—'
   /* Правила §3.14 считает сервер, главная выбирает наиболее важную подсказку. Суммы доступны только паре:
      сначала узнаём роль, а для остальных оставляем общую подсказку. */
   /* Подсказки считают отметку «уже забронировано» бронью (FR-017): снята — перечитать, а не ждать перезахода. */
@@ -158,19 +181,19 @@ export default function Home() {
         : tr('Спросите Тиля, если не знаете, с чего продолжить.')
   /* Ни имени, ни города не выдумываем: пустая свадьба выглядит пустой, а не
      чужой. Раньше подставлялись «Алина & Тимур» и «Уфа» из моков. */
-  const title = wq.data?.title ?? tr('Ваша свадьба')
+  const title = confirmedWedding?.title ?? tr('Ваша свадьба')
   /*
    * Буквы в кружках — первые буквы имён из названия свадьбы («Алина ♥ Тимур»).
    * Пока названия нет, кружок один и пустой: выдумывать инициалы нельзя.
    */
-  const letters = (wq.data?.title ?? '')
+  const letters = (confirmedWedding?.title ?? '')
     .split(/[&♥+]/)
     .map(part => part.trim()[0])
     .filter((ch): ch is string => !!ch)
     .slice(0, 2)
-  const cityName = wq.data?.city?.name ?? null
-  const guestsPlanned = wq.data?.guestsPlanned ?? null
-  const style = wq.data?.style ?? null
+  const cityName = confirmedWedding?.city?.name ?? null
+  const guestsPlanned = confirmedWedding?.guestsPlanned ?? null
+  const style = confirmedWedding?.style ?? null
 
   return (
     <div className="pb-28">
@@ -188,7 +211,7 @@ export default function Home() {
           <h1 className="font-serif-d text-[28px] relative">{title}</h1>
           {/* Площадка и час брались из мока — «Усадьба «Липовый сад» · 16:00» стояли
               у всех. Площадка появится, когда её забронируют; час дня — в тайминге. */}
-          <p className="text-[12px] opacity-90 mt-1.5 relative">💍 {[weddingDate ? formatWeddingDate(weddingDate) : tr('Дата не выбрана'), cityName].filter(Boolean).join(' · ')}</p>
+          <p className="text-[12px] opacity-90 mt-1.5 relative">💍 {[confirmedWedding ? weddingDate ? formatWeddingDate(weddingDate) : tr('Дата не выбрана') : '—', cityName].filter(Boolean).join(' · ')}</p>
           {/* Прочерк вместо нуля, пока ответа нет.
               «0% готово · 0 гостей · 0/0 команда» при лежащем сервере пара
               читает не как «мы не знаем», а как «всё пропало»: чек-лист пуст,
@@ -198,7 +221,7 @@ export default function Home() {
                 прочерк здесь ставится по факту отсутствия свадьбы, а не по
                 ответу, которого не было. */}
             {[
-              [weddingDate ? daysUntil(weddingDate, now) : '—', tr('дней до')],
+              [daysToShow, tr('дней до')],
               [weddingId && ready(tq) ? `${donePct}%` : '—', tr('готово')],
               [weddingId ? num(gq, persons('yes')) : '—', tr('гостей')],
               [slotsState === 'ready' ? `${booked.length + prebooked.length}/${slots.length}` : '—', tr('команда')],
@@ -232,13 +255,18 @@ export default function Home() {
           </p>
           <div className="grid grid-cols-4 gap-2 mt-4">
             {/* «00 МЕС · 00 ДН» без даты — не отсчёт, а его отсутствие. */}
-            {[[left.m, tr('МЕС')], [left.d, tr('ДН')], [left.h, tr('ЧАС')], [left.min, tr('МИН')]].map(([v, l]) => (
+            {[[left?.m, tr('МЕС')], [left?.d, tr('ДН')], [left?.h, tr('ЧАС')], [left?.min, tr('МИН')]].map(([v, l]) => (
               <div key={String(l)} className="bg-[var(--bg)] rounded-2xl py-3">
-                <b className="text-[19px] block tabular">{weddingDate ? String(v).padStart(2, '0') : '—'}</b>
+                <b className="text-[19px] block tabular">{v === undefined ? '—' : String(v).padStart(2, '0')}</b>
                 <span className="text-[8px] tracking-[.14em] text-[var(--soft)]">{l}</span>
               </div>
             ))}
           </div>
+          {stageWedding?.date && (
+            <p className="text-[11px] text-[var(--soft)] mt-2">
+              {countdownZone && left ? `≈ ${HOME_COUNTDOWN_TIME} · ${zoneLabel(countdownZone, stageWedding.date)}` : !countdownZone ? tr('Часовой пояс не задан') : null}
+            </p>
+          )}
         </div>
       </div>
 
@@ -352,6 +380,8 @@ export default function Home() {
           </button>
         ))}
       </section>
+
+      {stageWedding && <WeddingStageNavigator key={tipScope} stage={recommendWeddingStage(stageDays)} />}
 
       {/* Ближайшие дедлайны */}
       {weddingId && <div className="px-5 fade-up" style={{ animationDelay: '.22s' }}>
