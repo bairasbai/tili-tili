@@ -989,6 +989,66 @@ with sync_playwright() as p:
                 assert focus.value.status==200
                 expect(archived_cards).to_have_count(2)
             results.append('archive-list-rechecked-after-offline-and-focus')
+
+        # QA-only witness for exact candidate UI code; no users or production data.
+        from datetime import datetime, timezone
+        qa_passed = []
+        ui = 'http://127.0.0.1:3000'
+        qa_heading = 'Инструменты по этапам подготовки'
+        qa_title = 'Пара QA 460'
+        qa_date = '2027-06-14'
+        qa_time = datetime(2027, 6, 14, 9, 15, 10, tzinfo=timezone.utc)
+        for zone in ('Europe/Moscow', 'Asia/Yekaterinburg'):
+            with browser.new_context(viewport={'width': 390, 'height': 844},
+                                     timezone_id=zone, service_workers='block') as scope:
+                scope.add_init_script("""(() => {
+                    localStorage.setItem('tt_auth',JSON.stringify(%s));
+                    localStorage.setItem('tt_onboarded','1');
+                    localStorage.setItem('tt_wedding_id',JSON.stringify(%s));
+                    localStorage.setItem('tt_wedding_date',JSON.stringify('2029-03-20'));
+                    localStorage.setItem('tt_lang','ru');
+                    })();"""%(json.dumps(f['owner']['tokens']),json.dumps(f['weddingId'])))
+                target=scope.new_page()
+                target.on('pageerror',lambda e:errors.append(type(e).__name__))
+                target.clock.install(time=qa_time)
+                held=[]
+                requests=[]
+                member_pattern='**/api/weddings'
+                def hold_membership(route):
+                    held.append(route)
+                def shape_wedding(route):
+                    response=route.fetch()
+                    assert response.status==200
+                    wedding=response.json()
+                    assert wedding['id']==f['weddingId']
+                    wedding.update({'date':qa_date,'tz':'Asia/Yekaterinburg','title':qa_title})
+                    route.fulfill(response=response,json=wedding)
+                target.on('request',lambda req:requests.append(req.url.split('?',1)[0]))
+                target.route(member_pattern,hold_membership)
+                target.route('**/api/weddings/'+f['weddingId'],shape_wedding)
+                with target.expect_request(member_pattern):
+                    target.goto(ui+'/home',wait_until='domcontentloaded')
+                expect(target.get_by_text('Ваша свадьба',exact=True).first).to_be_visible()
+                expect(target.get_by_text(qa_title,exact=True)).to_have_count(0)
+                expect(target.get_by_role('heading',name=qa_heading)).to_have_count(0)
+                assert not any(u.endswith('/budget') or u.endswith('/tips') for u in requests)
+                target.unroute(member_pattern,hold_membership)
+                for pending in held:
+                    pending.continue_()
+                expect(target.get_by_text(qa_title,exact=True).first).to_be_visible()
+                expect(target.get_by_role('heading',name=qa_heading)).to_be_visible()
+                panel=target.get_by_text('≈ 16:00',exact=False)
+                expect(panel).to_be_visible()
+                countdown=panel.locator('..').locator('.tabular')
+                expect(countdown).to_have_text(['00','00','01','44'])
+                assert target.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+                qa_passed.append(zone)
+        (out/'neon-home-countdown-result.json').write_text(json.dumps({
+            'passed':qa_passed,'time':'09:15:10Z','venue_zone':'Asia/Yekaterinburg',
+            'role_checked':True,'page_errors':errors,
+        },ensure_ascii=False,indent=2),encoding='utf-8')
+        print('neon-home-countdown QA passed: ' + ', '.join(qa_passed))
+
         assert not errors,errors
         (out/'browser-result.json').write_text(json.dumps({'passed':results,'page_errors':errors,'browser':browser.version,'viewport':'390x844'},ensure_ascii=False,indent=2))
         print(json.dumps({'passed':results,'page_errors':errors},ensure_ascii=False))
