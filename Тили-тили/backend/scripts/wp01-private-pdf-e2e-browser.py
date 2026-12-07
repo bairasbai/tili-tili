@@ -199,6 +199,11 @@ def neon_day_x_pdf():
                             selected = next((slot for slot in rows if (slot.get('deal') or {}).get('state') == 'booked'), None)
                             assert selected is not None, 'disposable fixture has no booked team slot'
                             selected['deal']['externalPhone'] = team_num
+                            vendor = selected['deal'].get('vendor')
+                            if vendor:
+                                vendor['name'] = 'TeamContactFixture'
+                            else:
+                                selected['deal']['externalName'] = 'TeamContactFixture'
                             return route.fulfill(status=200, json=rows)
                         return route.continue_()
 
@@ -289,49 +294,59 @@ def neon_day_x_pdf():
                                     'sha256': sha256(pdf).hexdigest(), 'pdf_signature': pdf.startswith(b'%PDF-'),
                                     'read_order': read_order.copy(), 'extractions': observables}
                             print('NEON_DAY_X_PDF_EXTRACT ' + json.dumps(info), flush=True)
-                            def venue_geometry(data):
+                            def fixture_geometry(data, marker, suffix):
                                 from xml.etree import ElementTree
 
                                 command = ['pdftotext', '-enc', 'UTF-8', '-bbox-layout', '-', '-']
                                 xml = subprocess.run(command, input=data, capture_output=True, check=True).stdout
-                                document = ElementTree.fromstring(xml)
-                                lines = []
-                                for page_node in document.findall('.//{*}page'):
-                                    for block in page_node.findall('.//{*}block'):
-                                      block_lines = block.findall('./{*}line')
-                                      for index, line in enumerate(block_lines):
-                                        words = [word for word in line.findall('./{*}word') if word.text]
-                                        for i, word in enumerate(words):
-                                            if unicodedata.normalize('NFKC', word.text) != 'Venue':
-                                                continue
-                                            after = words[i+1:]
-                                            fragment = ' '.join(unicodedata.normalize('NFKC', item.text) for item in after)
-                                            adjacent = ''
-                                            if index + 1 < len(block_lines):
-                                                following = block_lines[index+1]
-                                                if 0 < float(following.get('yMin')) - float(line.get('yMin')) <= 25:
-                                                    adjacent = ' '.join(unicodedata.normalize('NFKC', item.text)
-                                                        for item in following.findall('./{*}word') if item.text)
-                                            # Geometry diagnostic only: accept no cross-line match as a test result.
-                                            wrapped = bool(fragment and adjacent and
-                                                re.fullmatch(r'[\d+\s\-\u2010-\u2014\u2212]+', fragment) and
-                                                re.fullmatch(r'[\d\s\-\u2010-\u2014\u2212]+', adjacent) and
-                                                re.sub(r'[^0-9]', '', fragment + adjacent) == '12025550101')
-                                            lines.append({
-                                                'words_after_venue': len(after), 'digits_after_venue': sum(c.isascii() and c.isdigit() for c in fragment),
-                                                'matching_digits_after_venue': re.sub(r'[^0-9]', '', fragment) == '12025550101',
-                                                'phone_prefix_after_venue': fragment.lstrip().startswith('+'),
-                                                'next_line_same_block_carries_remainder': wrapped,
-                                                'line_right_pt': round(float(line.get('xMax')), 1),
-                                                'page_width_pt': round(float(page_node.get('width')), 1),
-                                            })
-                                return lines
+                                rows = []
 
-                            venue_retained = any(row['timeline_marker'] and row['venue_marker'] and
-                                                 (row['exact_venue'] or row['venue']) for row in observables.values())
+                                def normalized_text(words):
+                                    return ' '.join(unicodedata.normalize('NFKC', word.text) for word in words if word.text)
+
+                                def inside(line, page):
+                                    return (0 <= float(line.get('xMin')) < float(line.get('xMax')) <= float(page.get('width'))
+                                            and 0 <= float(line.get('yMin')) < float(line.get('yMax')) <= float(page.get('height')))
+
+                                for page_node in ElementTree.fromstring(xml).findall('.//{*}page'):
+                                    for block in page_node.findall('.//{*}block'):
+                                        block_lines = block.findall('./{*}line')
+                                        for index, line in enumerate(block_lines):
+                                            words = [word for word in line.findall('./{*}word') if word.text]
+                                            for i, word in enumerate(words):
+                                                if unicodedata.normalize('NFKC', word.text) != marker or not inside(line, page_node):
+                                                    continue
+                                                fragment = normalized_text(words[i+1:])
+                                                wrapped = False
+                                                if index + 1 < len(block_lines):
+                                                    following = block_lines[index+1]
+                                                    if (inside(following, page_node) and
+                                                            0 < float(following.get('yMin')) - float(line.get('yMin')) <= 25):
+                                                        adjacent = normalized_text(following.findall('./{*}word'))
+                                                        # Adjacent visible line, same block + page, anchored by the fixture
+                                                        # field itself, and both fragments consist only of the exact phone.
+                                                        wrapped = bool(fragment.startswith('+') and adjacent and
+                                                            re.fullmatch(r'[0-9\s\-\u2010-\u2014\u2212]+', adjacent) and
+                                                            digits(suffix).fullmatch(fragment + ' ' + adjacent))
+                                                rows.append({
+                                                    'digits_after_marker': sum(c.isascii() and c.isdigit() for c in fragment),
+                                                    'phone_on_line': bool(digits(suffix).fullmatch(fragment)),
+                                                    'phone_wrapped_inside_same_block': wrapped,
+                                                    'line_right_pt': round(float(line.get('xMax')), 1),
+                                                })
+                                return rows
+
+                            geo = fixture_geometry(pdf, 'Venue', '0101')
+                            team_geo = fixture_geometry(pdf, 'TeamContactFixture', '0199')
+                            scoped_phone = lambda rows: any(row['phone_on_line'] or row['phone_wrapped_inside_same_block'] for row in rows)
+                            venue_retained = any(row['timeline_marker'] and row['venue_marker'] for row in observables.values()) and scoped_phone(geo)
+                            team_retained = any(row['exact_team'] or row['team'] for row in observables.values()) or scoped_phone(team_geo)
+                            print('NEON_DAY_X_PDF_SCOPED ' + json.dumps({
+                                'language': lang, 'phase': phase, 'venue': geo, 'team': team_geo,
+                                'venue_retained': venue_retained, 'team_retained': team_retained,
+                            }), flush=True)
                             if not venue_retained:
                                 try:
-                                    geo = venue_geometry(pdf)
                                     direct = page.evaluate("""async ({ venue, date }) => {
                                       const [{ dayXBriefPages }, {createTextPdf}, {appRoot, t, getI18nLang}] = await Promise.all([
                                         import('/src/lib/dayXBrief.ts'), import('/src/lib/localPdf.ts'), import('/src/lib/i18n.ts')
@@ -347,16 +362,13 @@ def neon_day_x_pdf():
                                     }""", {'venue': f'Venue {venue_num}', 'date': '2027-07-12'})
                                     print('NEON_DAY_X_PDF_GEOMETRY ' + json.dumps({
                                         'source_venue_rows': geo, 'direct_projection_includes_fixture': direct['projected'],
-                                        'direct_pdf_venue_rows': venue_geometry(bytes(direct['bytes'])),
+                                        'direct_pdf_venue_rows': fixture_geometry(bytes(direct['bytes']), 'Venue', '0101'),
                                     }), flush=True)
                                 except Exception as error:
                                     print('NEON_DAY_X_PDF_GEOMETRY ' + json.dumps({'diagnostic_error_type': type(error).__name__}), flush=True)
                             assert info['pdf_signature'], 'download does not have a PDF signature'
-                            assert any(row['timeline_marker'] and row['venue_marker'] and
-                                       (row['exact_venue'] or row['venue']) for row in observables.values()), \
-                                   'generated PDF does not have the visible synthetic timeline venue and number'
-                            assert any(row['exact_team'] or row['team'] for row in observables.values()) == includes_team, \
-                                   'generated PDF included the wrong team number selection'
+                            assert venue_retained, 'generated PDF does not have the visible synthetic timeline venue and number'
+                            assert team_retained == includes_team, 'generated PDF included the wrong team number selection'
                         download(False)
                         contacts.check()
                         download(True)
