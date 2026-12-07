@@ -112,115 +112,188 @@ def main():
 
 
 def neon_day_x_pdf():
+    import base64
     import subprocess
-    from urllib.parse import urlparse
-    from playwright.sync_api import TimeoutError as DownloadTimeout
+    import time
 
-    expected='6b0b29b40ea84902796bc3abc2cef8ac88cdac33'
-    fixture=json.loads(Path(os.environ['E2E_FIXTURE_FILE']).read_text(encoding='utf-8'))['wp01Pdf']
-    venue_num='+1 202-555-0101'
-    team_num='+1 202-555-0199'
-    languages={
-      'ru':('Папка Дня X','Скачать PDF Дня X','Контакты команды и подрядчиков','Свет для съёмки','остаются в PDF'),
-      'en':('Wedding day brief','Download wedding day PDF','Team and vendor contacts','Photo light','stay in the PDF'),
+    expected = '6b0b29b40ea84902796bc3abc2cef8ac88cdac33'
+    evidence = Path(os.environ['E2E_RESULT_DIR'])
+    blobs = {"Тили-тили/app/src/pages/Smart.tsx":"6fd17fda4e3ab80328f7a5e3f9adcecebbcc992b","Тили-тили/app/src/components/DayXMasterPdfCard.tsx":"00f881a8bf37cfe8cf51cbb3b6c7c7a42a1b5df1","Тили-тили/app/src/components/OwnedPdfButton.tsx":"268245371a1e6288c7557043c672ac9cd042b7ef","Тили-тили/app/src/lib/localPdf.ts":"b4ca429e892e6e0ddada6a769409cad5c3c12735","Тили-тили/app/src/components/ToolTabs.tsx":"cc5d005f8fcd3159f91251963039543568c586b4","Тили-тили/app/src/lib/dayXBrief.ts":"bb6b5f89bedea89d453f839fcd502b7d4695e0b2"}
+    for path, expected_blob in blobs.items():
+        blob = subprocess.check_output(['git', 'rev-parse', f'HEAD:{path}'], text=True).strip()
+        assert blob == expected_blob, 'QA checkout does not match pinned PDF product code'
+    fixture = json.loads(Path(os.environ['E2E_FIXTURE_FILE']).read_text(encoding='utf-8'))['wp01Pdf']
+    venue_num, team_num = '+1 202-555-0101', '+1 202-555-0199'
+    languages = {
+        'ru': ('Папка Дня X', 'Скачать PDF Дня X', 'Контакты команды и подрядчиков', 'Свет для съёмки', 'остаются в PDF'),
+        'en': ('Wedding day brief', 'Download wedding day PDF', 'Team and vendor contacts', 'Photo light', 'stay in the PDF'),
     }
-    passed=[]
+    passed = []
+
     with sync_playwright() as playwright:
-        channel=os.environ.get('E2E_CHROMIUM_CHANNEL')
-        with playwright.chromium.launch(headless=True, **({'channel':channel} if channel else {})) as browser:
-            for lang,labels in languages.items():
-                source=fixture[lang]
-                wid=source['weddingId']
-                prefix=f'/api/weddings/{wid}'
-                with browser.new_context(viewport={'width':390,'height':844},accept_downloads=True,service_workers='block') as ctx:
+        channel = os.environ.get('E2E_CHROMIUM_CHANNEL')
+        with playwright.chromium.launch(headless=True, **({'channel': channel} if channel else {})) as browser:
+            for lang, labels in languages.items():
+                source = fixture[lang]
+                wid = source['weddingId']
+                prefix = f'/api/weddings/{wid}'
+                routes = {prefix: 'wedding', prefix+'/timeline': 'timeline', prefix+'/events': 'events',
+                          prefix+'/slots': 'slots', '/api/weddings': 'wedding-list', '/api/users/me': 'me'}
+                events, errors, read_order, held = [], [], [], []
+                phase = 'preflight'
+                with browser.new_context(viewport={'width': 390, 'height': 844}, accept_downloads=True,
+                                         service_workers='block') as ctx:
+                    # Verify live disposable fixture authority without logging JWTs, IDs or JSON.
+                    token = source['owner']['accessToken']
+                    payload = token.split('.')[1]
+                    claims = json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)))
+                    assert claims.get('sub') and claims.get('sid'), 'fixture has no Day X session scope'
+                    probe = ctx.request.get(f'{UI}{prefix}', headers={'Authorization': 'Bearer ' + token})
+                    assert probe.status == 200, f'disposable wedding preflight returned {probe.status}'
+                    assert any(member.get('user', {}).get('id') == claims['sub'] and member.get('role') == 'couple'
+                               for member in probe.json().get('members', [])), 'fixture has no couple membership'
                     ctx.add_init_script(f"""localStorage.setItem('tt_auth',JSON.stringify({json.dumps(source['owner'])}));
                     localStorage.setItem('tt_wedding_id',JSON.stringify({json.dumps(wid)}));
                     localStorage.setItem('tt_onboarded','1'); localStorage.setItem('tt_lang',{json.dumps(lang)});""")
-                    page=ctx.new_page()
-                    errors=[]
-                    mode='normal'
-                    auth_reads=0
-                    held=[]
-                    denied=[]
-                    downloads=[]
-                    page.on('pageerror',lambda e:errors.append(type(e).__name__))
+                    page = ctx.new_page()
+                    page.on('pageerror', lambda error: errors.append(type(error).__name__))
+                    page.on('response', lambda res: events.append([routes[urlparse(res.url).path], res.status])
+                            if urlparse(res.url).path in routes else None)
+                    downloads = []
+                    page.on('download', lambda result: downloads.append(result.suggested_filename))
+                    expected_reads = ['wedding', 'selected', 'wedding', 'wedding', 'selected', 'wedding']
+                    read_sections = []
+
                     def handle(route):
-                        nonlocal auth_reads
-                        path=urlparse(route.request.url).path
-                        if route.request.method!='GET':
+                        path = urlparse(route.request.url).path
+                        name = routes.get(path)
+                        if route.request.method != 'GET':
                             return route.continue_()
-                        if path==prefix and mode!='normal':
-                            auth_reads+=1
-                            if auth_reads==3 and mode=='revoke':
-                                denied.append(True)
-                                return route.fulfill(status=403,json={'error':{'code':'forbidden','message':'Synthetic revoked role'}})
-                            if auth_reads==3 and mode=='hide':
-                                held.append(route)
-                                return
-                        if path==prefix+'/timeline':
-                            return route.fulfill(status=200,headers={'etag':'"dayx-pdf-smoke-v1"'},json=[
-                                {'id':'pdf-fixture-timeline','eventId':None,'name':'Ceremony','location':f'Venue {venue_num}',
-                                 'startsAt':'2027-07-12T13:00:00Z','endsAt':'2027-07-12T14:00:00Z'}])
-                        if path==prefix+'/events':
-                            return route.fulfill(status=200,headers={'etag':'"dayx-pdf-smoke-v1"'},json=[])
-                        if path==prefix+'/slots':
-                            return route.fulfill(status=200,json=[
-                                {'id':'pdf-fixture-slot','label':'Team fixture','categoryId':'photo','tileState':'booked',
-                                 'deal':{'id':'pdf-fixture-deal','state':'booked','externalName':'Test team','externalPhone':team_num}}])
+                        if phase in ('default', 'opt-in', 'revoke', 'hide') and name in ('wedding', 'timeline', 'events', 'slots'):
+                            if name == 'wedding':
+                                read_order.append(name)
+                            else:
+                                if not read_order or read_order[-1] != 'selected':
+                                    read_order.append('selected')
+                                read_sections.append(name)
+                            # Four real wedding access requests: before/after the selected reads
+                            # during preflight and before/after the selected reads after PDF render.
+                            if read_order == expected_reads and name == 'wedding':
+                                if phase == 'revoke':
+                                    return route.fulfill(status=403, json={'error': {
+                                        'code': 'forbidden', 'message': 'Synthetic fixture membership revoked'}})
+                                if phase == 'hide':
+                                    held.append(route)
+                                    return
+
+                        if name in ('timeline', 'slots'):
+                            upstream = route.fetch()
+                            if not upstream.ok:
+                                return route.fulfill(response=upstream)
+                            rows = upstream.json()
+                            if name == 'timeline':
+                                rows = [*rows, {'id': 'pdf-fixture-timeline', 'eventId': None, 'name': 'Ceremony',
+                                    'location': f'Venue {venue_num}', 'startsAt': '2027-07-12T13:00:00Z',
+                                    'endsAt': '2027-07-12T14:00:00Z'}]
+                                return route.fulfill(status=200, headers={'etag': upstream.headers['etag']}, json=rows)
+                            selected = next((slot for slot in rows if (slot.get('deal') or {}).get('state') == 'booked'), None)
+                            assert selected is not None, 'disposable fixture has no booked team slot'
+                            selected['deal']['externalPhone'] = team_num
+                            return route.fulfill(status=200, json=rows)
                         return route.continue_()
-                    ctx.route('**/api/**',handle)
-                    page.goto('http://127.0.0.1:3000/dayx')
-                    tab=page.get_by_role('tab',name=labels[0],exact=True)
-                    tab.click()
-                    button=page.get_by_role('button',name=labels[1],exact=True)
-                    contacts=page.get_by_role('checkbox',name=labels[2],exact=True)
-                    expect(button).to_be_enabled()
-                    expect(contacts).not_to_be_checked()
-                    expect(page.get_by_text(labels[4],exact=False)).to_be_visible()
-                    def download(includes_team):
-                        with page.expect_download(timeout=20000) as result:
-                            button.click()
-                        d=result.value
-                        assert d.suggested_filename=='tili-day-x.pdf' and d.failure() is None
-                        output=subprocess.check_output(['pdftotext','-layout',str(d.path()),'-'],text=True)
-                        assert venue_num in output and (team_num in output)==includes_team
-                    download(False)
-                    contacts.check()
-                    download(True)
-                    contacts.uncheck()
-                    mode='revoke'
-                    auth_reads=0
+
+                    def diagnostics():
+                        matches = page.get_by_role('tab').all_text_contents()
+                        safe_tabs = {name for values in languages.values() for name in (values[0], values[3])}
+                        safe_tabs.update(('Контакты и сумка', 'Contacts and kit'))
+                        info = {
+                            'language': lang, 'phase': phase,
+                            'location': ({'/dayx': 'dayx', '/auth': 'auth', '/': 'root', '/home': 'home'}
+                                         .get(urlparse(page.url).path, 'other')),
+                            'statuses': events[-24:],
+                            'tabs': [name if name in safe_tabs else 'other' for name in matches],
+                            'page_error_types': errors,
+                            'read_order': read_order,
+                            'read_sections': read_sections,
+                        }
+                        (evidence / f'neon-day-x-pdf-{lang}-diagnostics.json').write_text(json.dumps(info))
+                        print('NEON_DAY_X_PDF_DIAGNOSTIC ' + json.dumps(info))
+
+                    def start(next_phase):
+                        nonlocal phase
+                        read_order.clear()
+                        read_sections.clear()
+                        phase = next_phase
+
+                    def require_reads(team=False):
+                        assert read_order == expected_reads, 'expected exactly four bracketed access reads'
+                        assert sorted(read_sections) == sorted(['timeline', 'events'] * 2 + ['slots'] * (2 if team else 0)), \
+                            'export accessed the wrong selected sections'
+
+                    def wait_until(predicate, reason):
+                        deadline = time.monotonic() + 12
+                        while not predicate() and time.monotonic() < deadline:
+                            page.wait_for_timeout(50)
+                        assert predicate(), reason
+
+                    ctx.route('**/api/**', handle)
                     try:
-                        with page.expect_download(timeout=8000):
-                            button.click()
-                    except DownloadTimeout:
-                        pass
-                    else:
-                        raise AssertionError('revoked export produced a download')
-                    assert denied and auth_reads>=3, 'final access check not reached'
-                    mode='normal'
-                    expect(button).to_be_enabled(timeout=12000)
-                    mode='hide'
-                    auth_reads=0
-                    page.on('download',lambda d:downloads.append(d.suggested_filename))
-                    button.click()
-                    for _ in range(150):
-                        if held:
-                            break
-                        page.wait_for_timeout(100)
-                    assert len(held)==1 and auth_reads==3, 'final access check not held'
-                    page.get_by_role('tab',name=labels[3],exact=True).click()
-                    tab.click()
-                    held[0].continue_()
-                    mode='normal'
-                    expect(button).to_be_enabled()
-                    page.wait_for_timeout(1200)
-                    assert not downloads, 'retired operation downloaded on return'
-                    download(False)
-                    assert not errors,errors
-                    passed.append(lang)
-    (Path(os.environ['E2E_RESULT_DIR'])/'neon-day-x-pdf-result.json').write_text(json.dumps({
-        'appSha':expected,'languages':passed,'bytes_checked':True,'revocation_checked':True,'tab_retirement_checked':True
+                        phase = 'open'
+                        page.goto(UI + '/dayx')
+                        wait_until(lambda: urlparse(page.url).path == '/dayx', 'Day X route did not open')
+                        tab = page.get_by_role('tab', name=labels[0], exact=True)
+                        expect(tab).to_be_visible(timeout=12000)
+                        tab.click()
+                        button = page.get_by_role('button', name=labels[1], exact=True)
+                        contacts = page.get_by_role('checkbox', name=labels[2], exact=True)
+                        expect(button).to_be_enabled()
+                        expect(contacts).not_to_be_checked()
+                        expect(page.get_by_text(labels[4], exact=False)).to_be_visible()
+
+                        def download(includes_team):
+                            start('opt-in' if includes_team else 'default')
+                            with page.expect_download(timeout=20000) as result:
+                                button.click()
+                            d = result.value
+                            require_reads(includes_team)
+                            assert d.suggested_filename == 'tili-day-x.pdf' and d.failure() is None
+                            output = subprocess.check_output(['pdftotext', '-layout', str(d.path()), '-'], text=True)
+                            assert venue_num in output and (team_num in output) == includes_team
+                        download(False)
+                        contacts.check()
+                        download(True)
+                        contacts.uncheck()
+                        downloads.clear()
+                        start('revoke')
+                        button.click()
+                        wait_until(lambda: ['wedding', 403] in events, 'final read did not get the forced refusal')
+                        require_reads()
+                        phase = 'recover'
+                        expect(button).to_be_enabled(timeout=12000)
+                        assert not downloads, 'revoked export produced a download'
+
+                        start('hide')
+                        button.click()
+                        wait_until(lambda: len(held) == 1, 'no in-flight final authorization to retire')
+                        require_reads()
+                        phase = 'retire'
+                        page.get_by_role('tab', name=labels[3], exact=True).click()
+                        tab.click()
+                        with page.expect_response(lambda res: urlparse(res.url).path == prefix and res.status == 200):
+                            held[0].continue_()
+                        expect(button).to_be_enabled()
+                        page.wait_for_timeout(500)
+                        assert not downloads, 'retired operation downloaded on return'
+                        download(False)
+                        assert len(downloads) == 1, 'fresh control did not produce exactly one download'
+                        assert not errors, errors
+                        passed.append(lang)
+                    except Exception:
+                        diagnostics()
+                        raise
+    (evidence / 'neon-day-x-pdf-result.json').write_text(json.dumps({
+        'appSha': expected, 'languages': passed, 'bytes_checked': True, 'revocation_checked': True,
+        'tab_retirement_checked': True, 'authorization_reads_per_successful_export': 4,
     }))
     print('NEON_DAY_X_PDF: ' + ', '.join(passed))
 
