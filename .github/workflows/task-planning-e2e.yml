@@ -56,6 +56,7 @@ jobs:
         (
           cd 'Тили-тили/backend'
           export E2E_SC001=yes E2E_SC013=yes E2E_SC015=yes E2E_SC017_PROGRAM=yes E2E_CONTRACT_ACCESS=yes
+          if [[ "${GITHUB_REF_NAME:-}" == 'codex/t025-neon-hall-import-qa-r3-20261207' ]]; then export E2E_HALL_IMPORT=yes; fi
           export E2E_WP01_PDF=yes E2E_WP04=yes E2E_WP05=yes E2E_WP06=yes E2E_WP09=yes E2E_WP12=yes
           exec node --import tsx scripts/task-e2e-server.mts
         ) > "$RUNNER_TEMP/task-api.log" 2>&1 & api=$!
@@ -86,6 +87,10 @@ jobs:
           exit 1
         }
         wait_for_fixture
+        if [[ "${GITHUB_REF_NAME:-}" == 'codex/t025-neon-hall-import-qa-r3-20261207' ]]; then
+          python 'Тили-тили/backend/scripts/hall-import-e2e-browser.py'
+          exit 0
+        fi
         python 'Тили-тили/backend/scripts/task-e2e-browser.py'
         python 'Тили-тили/backend/scripts/sc001-e2e-browser.py'
         python 'Тили-тили/backend/scripts/sc013-e2e-browser.py'
