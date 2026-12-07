@@ -44,6 +44,15 @@ jobs:
         done
     - name: Install isolated browser test tooling
       run: bash .github/scripts/install-ci-chromium.sh
+    - name: Install PDF text extractor for Day X QA
+      if: github.ref_name == 'codex/t025-neon-dayx-long-layout-20261207'
+      run: |
+        set -euo pipefail
+        if ! command -v pdftotext >/dev/null; then
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
+        fi
+        command -v pdftotext
     - name: Migrate disposable database
       working-directory: Тили-тили/backend
       run: DATABASE_URL="$TEST_DATABASE_URL" node node_modules/node-pg-migrate/bin/node-pg-migrate.js -m migrations up
