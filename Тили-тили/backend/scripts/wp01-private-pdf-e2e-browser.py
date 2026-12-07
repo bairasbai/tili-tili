@@ -289,6 +289,68 @@ def neon_day_x_pdf():
                                     'sha256': sha256(pdf).hexdigest(), 'pdf_signature': pdf.startswith(b'%PDF-'),
                                     'read_order': read_order.copy(), 'extractions': observables}
                             print('NEON_DAY_X_PDF_EXTRACT ' + json.dumps(info), flush=True)
+                            def venue_geometry(data):
+                                from xml.etree import ElementTree
+
+                                command = ['pdftotext', '-enc', 'UTF-8', '-bbox-layout', '-', '-']
+                                xml = subprocess.run(command, input=data, capture_output=True, check=True).stdout
+                                document = ElementTree.fromstring(xml)
+                                lines = []
+                                for page_node in document.findall('.//{*}page'):
+                                    for block in page_node.findall('.//{*}block'):
+                                      block_lines = block.findall('./{*}line')
+                                      for index, line in enumerate(block_lines):
+                                        words = [word for word in line.findall('./{*}word') if word.text]
+                                        for i, word in enumerate(words):
+                                            if unicodedata.normalize('NFKC', word.text) != 'Venue':
+                                                continue
+                                            after = words[i+1:]
+                                            fragment = ' '.join(unicodedata.normalize('NFKC', item.text) for item in after)
+                                            adjacent = ''
+                                            if index + 1 < len(block_lines):
+                                                following = block_lines[index+1]
+                                                if 0 < float(following.get('yMin')) - float(line.get('yMin')) <= 25:
+                                                    adjacent = ' '.join(unicodedata.normalize('NFKC', item.text)
+                                                        for item in following.findall('./{*}word') if item.text)
+                                            # Geometry diagnostic only: accept no cross-line match as a test result.
+                                            wrapped = bool(fragment and adjacent and
+                                                re.fullmatch(r'[\d+\s\-\u2010-\u2014\u2212]+', fragment) and
+                                                re.fullmatch(r'[\d\s\-\u2010-\u2014\u2212]+', adjacent) and
+                                                re.sub(r'[^0-9]', '', fragment + adjacent) == '12025550101')
+                                            lines.append({
+                                                'words_after_venue': len(after), 'digits_after_venue': sum(c.isascii() and c.isdigit() for c in fragment),
+                                                'matching_digits_after_venue': re.sub(r'[^0-9]', '', fragment) == '12025550101',
+                                                'phone_prefix_after_venue': fragment.lstrip().startswith('+'),
+                                                'next_line_same_block_carries_remainder': wrapped,
+                                                'line_right_pt': round(float(line.get('xMax')), 1),
+                                                'page_width_pt': round(float(page_node.get('width')), 1),
+                                            })
+                                return lines
+
+                            venue_retained = any(row['timeline_marker'] and row['venue_marker'] and
+                                                 (row['exact_venue'] or row['venue']) for row in observables.values())
+                            if not venue_retained:
+                                try:
+                                    geo = venue_geometry(pdf)
+                                    direct = page.evaluate("""async ({ venue, date }) => {
+                                      const [{ dayXBriefPages }, {createTextPdf}, {appRoot, t, getI18nLang}] = await Promise.all([
+                                        import('/src/lib/dayXBrief.ts'), import('/src/lib/localPdf.ts'), import('/src/lib/i18n.ts')
+                                      ]);
+                                      const body = dayXBriefPages({title:'QA', date, zone:'UTC', contexts:[], team:[],
+                                        timeline:[{ name: 'Ceremony', location: venue }]},
+                                        { timeline:true, contacts:false }, getI18nLang(), t);
+                                      const fontResponse=await fetch(appRoot()+'fonts/pdf/ProjectSans.ttf',{credentials:'omit'});
+                                      if(!fontResponse.ok) throw Error('font unavailable');
+                                      const font=new Uint8Array(await fontResponse.arrayBuffer());
+                                      const bytes=await createTextPdf('QA',body,font);
+                                      return { projected:body.some(line=>line.includes(venue)), bytes:Array.from(bytes) };
+                                    }""", {'venue': f'Venue {venue_num}', 'date': '2027-07-12'})
+                                    print('NEON_DAY_X_PDF_GEOMETRY ' + json.dumps({
+                                        'source_venue_rows': geo, 'direct_projection_includes_fixture': direct['projected'],
+                                        'direct_pdf_venue_rows': venue_geometry(bytes(direct['bytes'])),
+                                    }), flush=True)
+                                except Exception as error:
+                                    print('NEON_DAY_X_PDF_GEOMETRY ' + json.dumps({'diagnostic_error_type': type(error).__name__}), flush=True)
                             assert info['pdf_signature'], 'download does not have a PDF signature'
                             assert any(row['timeline_marker'] and row['venue_marker'] and
                                        (row['exact_venue'] or row['venue']) for row in observables.values()), \
