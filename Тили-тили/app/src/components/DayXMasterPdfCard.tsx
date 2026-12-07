@@ -45,7 +45,7 @@ export function DayXMasterPdfCard({ weddingId, material, revision, ready, readFr
 
   return <div ref={panel} className="rounded-[26px] p-5 bg-[var(--card)] space-y-2">
     <h2 className="text-[13.5px] font-semibold">{t('Папка Дня X')}</h2>
-    <p className="text-[11px] opacity-70">{t('PDF формируется на устройстве. Проверьте состав перед передачей другим людям.')}</p>
+    <p className="text-[11px] opacity-70">{t('PDF создаётся на устройстве. Флажок управляет только разделом контактов. Номера и другие контакты, введённые вручную в название или адрес, остаются в PDF. Проверьте файл перед отправкой.')}</p>
     <div className="flex flex-wrap gap-x-4">
       <label className="min-h-11 inline-flex items-center gap-1.5">
         <input type="checkbox" checked={parts.timeline} onChange={() => setParts(p => ({ ...p, timeline: !p.timeline }))} />

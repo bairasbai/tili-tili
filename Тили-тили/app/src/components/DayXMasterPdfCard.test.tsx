@@ -26,7 +26,7 @@ vi.mock('@/lib/localPdf', () => ({
   },
 }))
 
-const material = { timeline: [{ name: 'Сбор' }], contexts: [], team: [{ label: 'Зал', phone: '000111222' }] }
+const material = { timeline: [{ name: 'Сбор', location: 'Зал +1 202-555-0101' }], contexts: [], team: [{ label: 'Зал', phone: '+1 202-555-0199' }] }
 const read = async (parts: BriefParts) => ({ revision: parts.timeline ? 'v1' : null, material })
 const section = (session: string, ready: BriefParts, readFresh = read) =>
   <DayXMasterPdfCard key={session} weddingId="w1" material={material} revision="v1" ready={ready} readFresh={readFresh} invalidate={vi.fn()} />
@@ -60,6 +60,29 @@ describe('Day X PDF tab and permission fencing', () => {
     expect(fresh).toHaveBeenCalledTimes(3)
   })
 
+  it.each([
+    ['ru', 'Скачать PDF Дня X', /контакты, введённые вручную.+остаются в PDF/],
+    ['en', 'Download wedding day PDF', /contact details entered in a title or address stay in the PDF/],
+  ] as const)('describes the contact section and preserves timeline free text (%s)', async (language, label, hint) => {
+    setI18nLang(language)
+    const fresh = vi.fn(read)
+    render(section('session-a', ready, fresh))
+    expect(screen.getByText(hint)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: label }))
+    await waitFor(() => expect(state.hooks).toHaveLength(1))
+
+    const text = state.hooks[0]!.body.join(' ')
+    expect(text).toContain('+1 202-555-0101')
+    expect(text).not.toContain('+1 202-555-0199')
+
+    await act(async () => { state.finish?.() })
+    await waitFor(() => expect(state.downloads).toBe(1))
+    expect(fresh.mock.calls).toEqual([
+      [{ timeline: true, contacts: false }],
+      [{ timeline: true, contacts: false }],
+    ])
+  })
+
   it('submits only the selected available section and does not preserve contact opt-in across session', async () => {
     const fresh = vi.fn(read)
     const view = render(section('session-a', { timeline: false, contacts: true }, fresh))
@@ -72,7 +95,7 @@ describe('Day X PDF tab and permission fencing', () => {
     fireEvent.click(button())
     await waitFor(() => expect(state.hooks).toHaveLength(1))
     expect(fresh).toHaveBeenCalledWith({ timeline: false, contacts: true })
-    expect(state.hooks[0]?.body.join(' ')).toContain('000111222')
+    expect(state.hooks[0]?.body.join(' ')).toContain('+1 202-555-0199')
 
     view.rerender(section('session-b', ready, fresh))
     expect(contacts().checked).toBe(false)
