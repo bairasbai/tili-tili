@@ -717,7 +717,7 @@ describe('R3-02 (хвост): первая загрузка списка сор�
   })
 
   it('варианты меню: GET упал → «Добавить» закрыта, PUT нет', async () => {
-    const calls = serve(base({ [MENU]: DOWN }))
+    const calls = serve(base({ [MENU]: DOWN, '/weddings/w1/guests': [] }))
     renderAt('/logistics/catering', <Route path="/logistics/catering" element={<Catering />} />)
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Сервер недоступен'), { timeout: 4000 })
     fireEvent.click(screen.getByText('Добавить вариант блюда'))
