@@ -315,8 +315,8 @@ export const createContract = (dealId: string, templateCode: string, fields: Rec
   api.post(url('/deals/{dealId}/contract', { dealId }), { templateCode, fields }, { idempotencyKey: newIdempotencyKey() })
 
 /** Одноразовая ссылка-приглашение конкретному гостю. */
-export const guestInviteLink = (weddingId: string, guestId: string) =>
-  api.post(url('/weddings/{weddingId}/guests/{guestId}/invite-link', { weddingId, guestId }), {}) as Promise<{ url?: string; expiresAt?: string } | undefined>
+export const guestInviteLink = (weddingId: string, guestId: string, options?: { assertCurrent?: () => void }) =>
+  api.post(url('/weddings/{weddingId}/guests/{guestId}/invite-link', { weddingId, guestId }), {}, options) as Promise<{ url?: string; expiresAt?: string } | undefined>
 
 /**
  * Напомнить тем, кто не ответил на приглашение.

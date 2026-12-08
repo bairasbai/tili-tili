@@ -1937,6 +1937,8 @@ Object.assign(EN, {
   'Загружаем публикацию…': 'Loading the wedding website…',
   'Состояние публикации изменилось. Загрузите текущую версию.': 'The publication changed. Load the latest version.',
   'Не получилось скопировать ссылку': 'The link could not be copied',
+  'Скопируйте именную ссылку вручную': 'Copy the personal invitation link manually',
+  'Нет связи. Именные ссылки скрыты.': 'You are offline. Personal invitation links are hidden.',
   'Любой получивший ссылку увидит опубликованные поля. Получатели и сервисы превью могут сохранить страницу после отзыва.': 'Anyone with the link can see the published fields. Recipients and preview services may keep the page after you revoke it.',
   'Сайт опубликован': 'Website published',
   'Сайт не опубликован': 'Website unpublished',

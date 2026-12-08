@@ -20,14 +20,14 @@ function CopyButton({ scope, url }: { scope: string; url: string }) {
   useEffect(() => () => { if (timer.current !== null) clearTimeout(timer.current) }, [])
 
   async function copy() {
-    if (pending.current) return
+    if (pending.current || !navigator.onLine) return
     const action = capture()
     if (!action.isCurrent()) return
     if (timer.current !== null) clearTimeout(timer.current)
     pending.current = true
     setState('pending')
     try {
-      const copied = await copyText(url, action.isCurrent)
+      const copied = await copyText(url, () => navigator.onLine && action.isCurrent())
       if (!action.isCurrent()) return
       setState(copied ? 'copied' : 'failed')
       if (copied) timer.current = setTimeout(() => {
@@ -41,11 +41,19 @@ function CopyButton({ scope, url }: { scope: string; url: string }) {
   }
 
   return (
-    <div>
+    <div className={state === 'failed' ? 'min-w-0 basis-full space-y-1' : 'shrink-0'}>
       <button type="button" disabled={state === 'pending'} onClick={() => void copy()} className="press text-[11px] font-bold px-3 py-1.5 rounded-full bg-[var(--bg)] flex items-center gap-1.5">
         {state === 'copied' ? <><Check size={12} aria-hidden="true" className="text-[var(--sage-deep)]" />{t('Скопировано')}</> : <><Copy size={12} aria-hidden="true" />{t('Копировать')}</>}
       </button>
-      {state === 'failed' && <p role="alert" className="mt-1 text-[11px] text-[var(--rose-ink)]">{t('Не получилось скопировать ссылку')}</p>}
+      {state === 'failed' && <>
+        <p role="alert" className="text-[11px] text-[var(--rose-ink)]">{t('Не получилось скопировать ссылку')}</p>
+        <label className="block text-[11px] text-[var(--ink2)]">
+          {t('Скопируйте именную ссылку вручную')}
+          <input type="text" value={url} readOnly spellCheck={false} autoComplete="off"
+            onFocus={event => event.currentTarget.select()}
+            className="mt-1 block min-h-11 w-full rounded-lg border border-[var(--line)] bg-[var(--bg)] px-2 text-[12px]" />
+        </label>
+      </>}
     </div>
   )
 }

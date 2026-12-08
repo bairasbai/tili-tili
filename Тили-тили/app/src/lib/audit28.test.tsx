@@ -677,6 +677,36 @@ describe('D3-05 именные ссылки: выданная копируетс
     expect(calls.some(c => c.method === 'POST')).toBe(false)
   })
 
+  it('прячет ручную копию без сети и перепроверяет доступ при возврате на экран', async () => {
+    let role = 'couple'
+    const online = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true)
+    try {
+      const calls = serve(base({ '/weddings': () => [{ ...WEDDING, role }], '/weddings/w1/guests': guests }))
+      await open('/wedding/invites', 'Ссылка выдана')
+      fireEvent.click(await screen.findByRole('button', { name: 'Копировать' }))
+      const label = 'Скопируйте именную ссылку вручную'
+      expect((await screen.findByRole<HTMLInputElement>('textbox', { name: label })).value).toBe(guests[1]!.inviteUrl)
+      online.mockReturnValue(false)
+      fireEvent(window, new Event('offline'))
+      expect(screen.queryByRole('textbox', { name: label })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Копировать' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Выдать ссылку' })).toBeNull()
+
+      online.mockReturnValue(true)
+      fireEvent(window, new Event('online'))
+      fireEvent.click(await screen.findByRole('button', { name: 'Копировать' }))
+      await screen.findByRole('textbox', { name: label })
+      role = 'helper'
+      fireEvent.focus(window)
+      expect(screen.queryByRole('textbox', { name: label })).toBeNull()
+      await screen.findByText('Оформление и ссылки — у пары')
+      expect(screen.queryByRole('button', { name: 'Копировать' })).toBeNull()
+      expect(calls.some(call => call.method === 'POST')).toBe(false)
+    } finally {
+      online.mockRestore()
+    }
+  })
+
   it('открытая ссылка: «Открыта ✓ · Перевыпустить», первое нажатие только предупреждает', async () => {
     const calls = serve(base({
       '/weddings/w1/guests': guests,
@@ -688,6 +718,39 @@ describe('D3-05 именные ссылки: выданная копируетс
     expect(calls.some(c => c.method === 'POST'), 'перевыпуск ушёл без подтверждения').toBe(false)
     fireEvent.click(screen.getByText('Точно перевыпустить? Гость потеряет ссылку и резерв подарка'))
     await waitFor(() => expect(calls.some(c => c.method === 'POST' && c.path === '/weddings/w1/guests/g1/invite-link')).toBe(true))
+  })
+
+  it('загружает новую ссылку с сервера, если фокус вернулся во время её выдачи', async () => {
+    const newUrl = 'https://tili-tili.ru/i/NEW1'
+    let linkIssued = false
+    const calls = serve(base({
+      '/weddings/w1/guests': () => linkIssued ? guests.map(guest =>
+        guest.id === 'g3' ? { ...guest, inviteUrl: newUrl } : guest) : guests,
+      '/weddings/w1/guests/g3/invite-link': { url: newUrl },
+    }))
+    let completeIssuance!: () => void
+    const waitForIssuance = new Promise<void>(resolve => { completeIssuance = resolve })
+    const fetchBeforeDelay = globalThis.fetch
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = fetchBeforeDelay(input, init)
+      if (init?.method !== 'POST' || !String(input).endsWith('/guests/g3/invite-link')) return response
+      return waitForIssuance.then(() => {
+        linkIssued = true
+        return response
+      })
+    })
+    await open('/wedding/invites', 'Без ссылки')
+    fireEvent.click(await screen.findByRole('button', { name: 'Выдать ссылку' }))
+    await waitFor(() => expect(calls.some(call => call.method === 'POST')).toBe(true))
+    const guestReads = () => calls.filter(call => call.method === 'GET' && call.path === '/weddings/w1/guests').length
+    const beforeFocus = guestReads()
+    fireEvent.focus(window)
+    await waitFor(() => expect(guestReads()).toBeGreaterThan(beforeFocus))
+    await screen.findByRole('button', { name: 'Копировать' })
+    await act(async () => { completeIssuance() })
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Копировать' })).toHaveLength(2))
+    expect(screen.queryByRole('button', { name: 'Выдать ссылку' })).toBeNull()
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(1)
   })
 })
 

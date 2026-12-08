@@ -1,4 +1,4 @@
-import { createElement, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createElement, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { Download, Check, FileText, Plus, Armchair, Bus, Pencil, Trash2, RefreshCw } from 'lucide-react'
 import { contractTemplates } from '@/lib/contractTemplates'
@@ -34,7 +34,7 @@ import { cn, escapeHtml, pct } from '@/lib/utils'
 import { getI18nLang, t } from '@/lib/i18n'
 import { formatWeddingDate } from '@/lib/weddingDate'
 import { useSeating, type SeatingRead } from '@/lib/useSeating'
-import { useRegisteredProgramNamespace } from '@/lib/offlineProgramHooks'
+import { useLiveAccess, useRegisteredProgramNamespace } from '@/lib/offlineProgramHooks'
 import { offlineGeneration, onOfflineSeatingRefused } from '@/lib/offlineAccess'
 import { OwnedPdfButton } from '@/components/OwnedPdfButton'
 import { SeatingPdfButton } from '@/components/SeatingPdfButton'
@@ -1173,8 +1173,21 @@ function InviteEditorContent() {
    * Пока роль едет — «Загружаем…», не пришла — причина и «Повторить».
    */
   const mine = useApi(() => listMyWeddings(), [])
-  const iAmCouple = (mine.data?.find(w => w.id === weddingId)?.role ?? null) === 'couple'
   const roleKnown = ready(mine) && !!mine.data
+  const iAmCouple = roleKnown && mine.data?.find(w => w.id === weddingId)?.role === 'couple'
+  const inviteRoleReady = iAmCouple && !mine.refreshing
+  const reloadGuests = gq.reload
+  const reloadMembership = mine.reload
+  const inviteCheck = useRef(0)
+  const recheckInvites = useCallback(() => {
+    inviteCheck.current++
+    setIssuedLink(null)
+    setReissueFor(null)
+    reloadGuests()
+    reloadMembership()
+  }, [reloadGuests, reloadMembership])
+  const invitesOnline = useLiveAccess(recheckInvites)
+  const captureInvite = useLegacyActionScope(weddingId ?? '', weddingId)
 
   const run = async (id: string, fn: () => Promise<unknown>) => {
     if (!weddingId) { setErr(t('Сначала создайте свадьбу — приглашения живут в ней')); return }
@@ -1202,8 +1215,13 @@ function InviteEditorContent() {
    * (ревью D3-05).
    */
   const issueLink = (guestId: string) => void run(guestId, async () => {
-    const res = await guestInviteLink(weddingId!, guestId)
-    if (res?.url) setIssuedLink({ guestId, url: res.url, previous: gq.data })
+    if (!inviteRoleReady || !invitesOnline || !navigator.onLine || !ready(gq) || gq.refreshing) return
+    const action = captureInvite()
+    if (!action.isCurrent()) return
+    const check = inviteCheck.current
+    const res = await guestInviteLink(weddingId!, guestId, action)
+    if (!action.isCurrent() || !navigator.onLine) return
+    if (inviteCheck.current === check && res?.url) setIssuedLink({ guestId, url: res.url, previous: gq.data })
     setReissueFor(null)
     gq.reload()
   })
@@ -1337,6 +1355,7 @@ function InviteEditorContent() {
             {t('Каждая ссылка открывается один раз и подставляет имя гостя. Отправьте её сами — так приглашение не разойдётся по чужим чатам.')}
           </p>
           {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)] mt-2">{err}</p>}
+          {!invitesOnline && <p role="status" className="mt-2 text-[11px] text-[var(--soft)]">{t('Нет связи. Именные ссылки скрыты.')}</p>}
           <div className="mt-3 space-y-2">
             {weddingId && <AsyncState q={gq} />}
             {!guestList.length && ready(gq) && (
@@ -1348,16 +1367,17 @@ function InviteEditorContent() {
                  её копируют, а не выпускают заново. */
               const nextUrl = gq.refreshing && issuedLink?.guestId === id && issuedLink.previous === gq.data
                 ? issuedLink.url : null
-              const url = nextUrl ?? g.inviteUrl ?? null
+              const url = nextUrl ?? (!gq.refreshing ? g.inviteUrl : null)
+              const actionsReady = inviteRoleReady && invitesOnline && ready(gq) && (!gq.refreshing || !!nextUrl)
               const busyHere = busyId === id
               return (
-                <div key={g.id} className="flex items-center gap-2">
-                  <span className="flex-1 text-[12.5px] truncate">{g.name}</span>
+                <div key={g.id} className="flex flex-wrap items-center gap-2">
+                  <span className="min-w-0 flex-1 text-[12.5px] truncate">{g.name}</span>
                   {/* Не паре ссылки сервер не отдаёт и выдавать не даёт: только
                       факт, что гость уже открыл свою (RF-09). */}
                   {!iAmCouple ? (
                     g.inviteUrlUsed ? <span className="text-[10.5px] text-[var(--sage-deep)] font-semibold shrink-0">{t('Открыта ✓')}</span> : null
-                  ) : url ? (
+                  ) : !actionsReady ? null : url ? (
                     <>
                     {weddingId && id && g.inviteUrl && ready(gq) && !gq.refreshing && ready(mine) && !mine.refreshing &&
                       <GuestInviteQr weddingId={weddingId} guestId={id} guestName={g.name} issuedUrl={g.inviteUrl} onRefresh={gq.reload} />}
