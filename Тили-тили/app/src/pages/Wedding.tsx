@@ -24,8 +24,7 @@ import { getShortlist, removeShortlistCandidate } from '@/lib/api/shortlist'
 import { rub } from '@/lib/money'
 import { AiTip, Bar, SectionHead, Tile, TopBar } from '@/components/chrome'
 import { PrebookedSlotCard } from '@/components/PrebookedSlot'
-import { useIsCouple } from '@/lib/useIsCouple'
-import { useStore } from '@/lib/store'
+import { useSlotsForRole, useStore } from '@/lib/store'
 import { committedTotal } from '@/lib/budget'
 import { useBusy } from '@/lib/useBusy'
 import { catIcon } from '@/lib/icons'
@@ -93,16 +92,19 @@ function WeddingNav({ canSeeBudget, canDelegate }: { canSeeBudget: boolean; canD
 /* Команда (мозаика слотов) */
 export function WeddingTeam() {
   const nav = useNavigate()
-  const { slots, slotsState, weddingId, setWeddingId } = useStore()
-  /* «Уже забронировано вне приложения» (фича 018) считается бронью: в подписи, в сводке
-     «Команда собрана» и мимо подсказки «Пустой слот» — пара сказала, что подрядчик есть. */
-  const booked = slots.filter(s => s.state === 'booked' || s.state === 'prebooked').length
-  const progress = slots.filter(s => s.state !== 'empty').length
+  const { slots: cachedSlots, slotsState, weddingId, setWeddingId } = useStore()
   const membershipScope = useLegacySessionKey(weddingId ?? '')
   const captureMembership = useLegacyActionScope(membershipScope, weddingId)
   const membership = useApi(() => listMyWeddings(captureMembership()), [captureMembership])
-  const role = ready(membership) && !membership.refreshing ? membership.data?.find(w => w.id === weddingId)?.role : null
+  const online = useLiveAccess(membership.reload, true)
+  const membershipChecked = online && ready(membership) && !membership.refreshing
+  const role = membershipChecked ? membership.data?.find(w => w.id === weddingId)?.role : null
   const isCouple = role == null ? null : role === 'couple'
+  const slotsReady = useSlotsForRole(role)
+  const slots = slotsReady ? cachedSlots : []
+  /* «Уже забронировано вне приложения» (фича 018) считается бронью в счётчиках. */
+  const booked = slots.filter(s => s.state === 'booked' || s.state === 'prebooked').length
+  const progress = slots.filter(s => s.state !== 'empty').length
   /* Общий бюджет — с сервера. Здесь стояло `couple.budgetTotal` из мока:
      полоса «забронировано на сумму» считалась от чужого миллиона двухсот и
      врала у каждой пары, кроме выдуманной. */
@@ -124,12 +126,17 @@ export function WeddingTeam() {
           свадьбе. */}
       <TopBar
         title={t('Наш день')}
-        sub={slotsState === 'ready'
+        sub={slotsReady
           ? `${booked}${t(' забронировано · ')}${progress - booked}${t(' в работе · ')}${slots.length - progress}${t(' пустых')}`
           : slotsState === 'error' ? t('Сервер недоступен — команда не загрузилась') : undefined}
       />
-      {membership.data && ready(membership) && !membership.refreshing && <div className="px-5">
+      {membershipChecked && membership.data && <div className="px-5">
         <WeddingPicker weddings={membership.data} weddingId={weddingId} onSelect={setWeddingId} />
+      </div>}
+      {weddingId && !role && <div className="px-5 mt-3">
+        {!online ? <p role="status">{t('Нет связи с сервером')}</p>
+          : membershipChecked ? <p role="status">{t('Доступ к этой свадьбе закрыт')}</p>
+          : membership.refreshing ? <p role="status">{t('Проверяем доступ…')}</p> : <AsyncState q={membership} />}
       </div>}
       <WeddingNav canSeeBudget={isCouple === true} canDelegate={isCouple === true || role === 'coordinator'} />
       <div className="px-5 mt-3.5">
@@ -182,17 +189,17 @@ export function WeddingTeam() {
         })()}
       </div>
 
-      <div className="px-5 mt-4"><AdditionalEventPosition /></div>
+      {role && <div className="px-5 mt-4"><AdditionalEventPosition /></div>}
       <div className="px-5">
         <SectionHead title={t('Сводка')} />
         {/* Сводка — только по пришедшей мозаике. «0 из 0» и «0 ₽» при лежащем
             сервере читаются как «команды нет и денег не отложено». Полоса
             бюджета ждёт ещё и бюджет: без него «0%» — тоже выдумка. */}
         <div className="card p-5 mt-2">
-          <div className="flex justify-between text-[12px] mb-1.5"><span className="text-[var(--soft)]">{t('Команда собрана')}</span><b>{slotsState === 'ready' ? `${booked} ${t('из')} ${slots.length}` : '—'}</b></div>
-          {slotsState === 'ready' && <Bar pct={pct(booked, slots.length)} />}
-          <div className="flex justify-between text-[12px] mb-1.5 mt-4"><span className="text-[var(--soft)]">{t('Забронировано на сумму')}</span><b className="tabular">{isCouple === true && slotsState === 'ready' ? fmt(committedTotal(slots)) : '—'}</b></div>
-          {isCouple === true && !budget.refreshing && slotsState === 'ready' && ready(budget) && budgetTotal > 0 && <Bar pct={pct(committedTotal(slots), budgetTotal)} />}
+          <div className="flex justify-between text-[12px] mb-1.5"><span className="text-[var(--soft)]">{t('Команда собрана')}</span><b>{slotsReady ? `${booked} ${t('из')} ${slots.length}` : '—'}</b></div>
+          {slotsReady && <Bar pct={pct(booked, slots.length)} />}
+          <div className="flex justify-between text-[12px] mb-1.5 mt-4"><span className="text-[var(--soft)]">{t('Забронировано на сумму')}</span><b className="tabular">{isCouple === true && slotsReady ? fmt(committedTotal(slots)) : '—'}</b></div>
+          {isCouple === true && !budget.refreshing && slotsReady && ready(budget) && budgetTotal > 0 && <Bar pct={pct(committedTotal(slots), budgetTotal)} />}
           {isCouple === false && <p className="text-[11px] text-[var(--soft)] mt-2">{t('Бюджет ведёт пара — у вашей роли к нему доступа нет.')}</p>}
           {/* Свадьбы нет — те же слова и кнопка в квиз, что у остальных разделов
               (FB6): красной строкой без выхода это читалось как поломка. */}
@@ -214,7 +221,18 @@ export function SlotDetail() {
      чужой слот. */
   const { id } = useParams()
   const s = slots.find(x => x.id === id)
-  const scopeKey = useLegacySessionKey(JSON.stringify([weddingId, weddingDate, id, s, slotsState]))
+  const membershipScope = useLegacySessionKey(weddingId ?? '')
+  const captureMembership = useLegacyActionScope(membershipScope, weddingId)
+  const membership = useApi(() => weddingId ? listMyWeddings(captureMembership()) : Promise.resolve([]), [weddingId, captureMembership])
+  const online = useLiveAccess(membership.reload, true)
+  const lastRole = membership.data?.find(w => w.id === weddingId)?.role
+  const role = online && ready(membership) && !membership.refreshing ? lastRole : undefined
+  const slotsReady = useSlotsForRole(role, id)
+  const slotsMessage = slotsReady ? null : slotsState === 'error' ? t('Сервер недоступен. Попробуйте позже') : t('Загружаем…')
+  const accessMessage = !online ? t('Нет связи с сервером')
+    : membership.loading || membership.refreshing ? t('Проверяем доступ…')
+    : membership.error ?? membership.forbiddenText ?? (!role ? t('Доступ к этой свадьбе закрыт') : slotsMessage)
+  const scopeKey = useLegacySessionKey(JSON.stringify([weddingId, weddingDate, id, s, slotsState, lastRole]))
   /* Мозаика приходит с сервера, и до ответа слот не «пустой», а неизвестный:
      разница видна человеку — пустой предлагает выбрать подрядчика, неизвестный
      просит подождать, а недоступный сервер — сказать об этом прямо. */
@@ -224,14 +242,16 @@ export function SlotDetail() {
       {/* Три разных случая, и раньше все три выглядели как «Загружаем…»:
           при лежащем сервере экран обещал загрузку до конца сеанса. */}
       <p className="px-5 mt-6 text-[13px] text-[var(--soft)]">
-        {slotsState === 'error'
+        {weddingId && online && ready(membership) && !membership.refreshing && !role
+          ? t('Доступ к этой свадьбе закрыт')
+          : slotsState === 'error'
           ? t('Сервер недоступен. Попробуйте позже')
-          : slotsState === 'ready' ? t('Слот не найден')
+          : slotsReady ? t('Слот не найден')
           : slotsState === 'idle' ? noWeddingText(weddingsState) : t('Загружаем…')}
       </p>
     </div>
   )
-  return <SlotView key={scopeKey} s={s} />
+  return <SlotView key={scopeKey} s={s} isCouple={role === 'couple'} accessMessage={accessMessage} />
 }
 
 /*
@@ -391,13 +411,12 @@ function SlotCandidates({ s }: { s: Slot }) {
 
 /* Тело экрана вынесено отдельно: состояние слота нужно до первого хука, а
    хуки нельзя объявлять после условного возврата. */
-function SlotView({ s }: { s: Slot }) {
+function SlotView({ s, isCouple, accessMessage }: { s: Slot; isCouple: boolean; accessMessage: string | null }) {
   const nav = useNavigate()
   const location = useLocation()
   const { cancelBooking, removeExternalVendor, bookExternal, inviteExternal, unmarkPrebooked, weddingId, weddingDate } = useStore()
   const ownEventReady = s.programEvent === undefined || !!s.programEvent && (s.programEvent.isMain || !!s.programEvent.id && !!s.programEvent.date && !!s.programEvent.timeZone)
   const scope = JSON.stringify([weddingId, weddingDate, s])
-  const captureReader = useLegacyActionScope(scope, weddingId)
   const [confirmCancel, setConfirmCancel] = useState(false)
   /* «Добавить подрядчика» на карточке «Уже забронировано» (фича 018) ведёт сюда с открытой
      формой своего подрядчика: пара уже сказала, что он есть, — искать его в каталоге незачем. */
@@ -413,12 +432,9 @@ function SlotView({ s }: { s: Slot }) {
   const [inviteLink, setInviteLink] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [ownBusy, runOwn] = useBusy()
-  /* Деньги сделки видит только пара — и только она отменяет бронь. У
-     помощника и координатора в ответе нет ни `price`, ни `paid`. */
-  const canCancel = s.price !== undefined || s.paid !== undefined
-  /* У отметки «уже забронировано» сделки нет, и деньги роль не выдают — роль спрашивается. */
-  const isCouple = useIsCouple(s.state === 'prebooked', { key: scope, capture: captureReader })
-  const capture = useLegacyActionScope(JSON.stringify([scope, canCancel, isCouple]), weddingId)
+  // Снимок слота мог прийти при прежней роли. Разрешение берём из свежего списка свадеб.
+  const canCancel = isCouple && (s.price !== undefined || s.paid !== undefined)
+  const capture = useLegacyActionScope(JSON.stringify([scope, canCancel, isCouple, accessMessage === null]), weddingId)
   const ownAttempt = useRef<LegacyCommandAttempt<{ slotId: string; name: string; price: number; phone?: string }> | null>(null)
   const ownScope = useLegacySessionKey(JSON.stringify([scope, canCancel, isCouple, ownName.trim(), rub(Number(ownPrice)), ownPhone.trim()]))
 
@@ -510,6 +526,13 @@ function SlotView({ s }: { s: Slot }) {
     </div>
   )
 
+  if (accessMessage !== null) return (
+    <div className="pb-28">
+      <TopBar back title={t('Слот команды')} />
+      <p role="status" className="px-5 mt-6 text-[13px] text-[var(--soft)]">{accessMessage}</p>
+    </div>
+  )
+
   /*
    * «Уже забронировано вне приложения» из квиза (фича 018). Сделки нет, подрядчик найден без
    * приложения. Два исхода, и за каждым запрос (R-176): вписать его своим подрядчиком (форма
@@ -563,7 +586,7 @@ function SlotView({ s }: { s: Slot }) {
         <div className="card p-5 text-center">
           <div className={cn('w-16 h-16 rounded-[20px] mx-auto flex items-center justify-center', s.tile)}>{createElement(catIcon(s.categoryId), { size: 28, className: 'text-[var(--ink2)]' })}</div>
           <b className="font-serif-d text-[19px] block mt-3">{s.vendor ?? t('Исполнитель не выбран')}</b>
-          {s.price && <span className="font-serif-d text-[17px] text-[var(--rose-deep)] block mt-1 tabular">{fmt(s.price)}</span>}
+          {isCouple && !!s.price && <span className="font-serif-d text-[17px] text-[var(--rose-deep)] block mt-1 tabular">{fmt(s.price)}</span>}
           <div className="flex justify-center gap-1.5 mt-2">
             {s.status && <span className="inline-block text-[10px] font-bold px-3 py-1.5 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)]">{t(s.status)}</span>}
             {s.external && <span className="inline-block text-[10px] font-bold px-3 py-1.5 rounded-full bg-[var(--honey)] text-[var(--honey-ink)]">{t('не из каталога')}</span>}
@@ -597,11 +620,8 @@ function SlotView({ s }: { s: Slot }) {
           <button disabled={!s.dealId} onClick={() => nav(`/deal/${s.dealId}${s.external ? '?agreement=1' : ''}`)} className="press card-s py-3.5 text-[13px] font-semibold disabled:opacity-50">{t(s.external ? 'Условия и контакт' : 'Сделка')}</button>
           <button onClick={() => nav(`/search/${s.categoryId}?${new URLSearchParams({ slotId: s.id })}`)} className="press card-s py-3.5 text-[13px] font-semibold">{t('Заменить')}</button>
           {/*
-            * Отмена — только паре и только по незавершённой сделке. Помощнику
-            * и координатору сервер не отдаёт денег сделки (`price`/`paid`
-            * отсутствуют), и по этому же признаку видно, что отменять им
-            * нечем — сервер ответил бы 403 (ревью D2-21). Выполненную сделку
-            * не отменяют: работа сделана и оплачена (ревью D2-02).
+            * Отмена доступна подтверждённой паре по незавершённой сделке.
+            * Выполненную сделку не отменяют (ревью D2-02).
             */}
           {s.dealState === 'done' ? (
             <div className="card-s py-3.5 text-[13px] font-semibold text-[var(--soft)] text-center">{t('Работа выполнена')}</div>
@@ -625,7 +645,7 @@ function SlotView({ s }: { s: Slot }) {
           * выдуман на клиенте — вместе с отметкой «✓ Оплачен», которая стояла
           * всегда, даже когда не платили ничего.
           */}
-        {s.price != null && (
+        {isCouple && s.price != null && (
           <div className="card p-4 mt-3.5">
             <span className="text-[10px] tracking-[.18em] uppercase text-[var(--soft)] font-semibold">{t('Деньги по сделке')}</span>
             <div className="flex items-center justify-between mt-3">
@@ -747,7 +767,8 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
    * расходится с тем, что реально ушло подрядчикам.
    */
   const membership = useApi(() => weddingId ? listMyWeddings() : Promise.resolve([]), [weddingId])
-  const isCouple = ready(membership) && !membership.refreshing ? membership.data?.find(w => w.id === weddingId)?.role === 'couple' : null
+  const online = useLiveAccess(membership.reload, true)
+  const isCouple = online && ready(membership) && !membership.refreshing ? membership.data?.find(w => w.id === weddingId)?.role === 'couple' : null
   const budgetQ = useApi(() => !weddingId ? noWedding() : isCouple === true ? getBudget(weddingId) : Promise.resolve(null), [weddingId, isCouple])
   const q = { ...budgetQ, data: isCouple === true ? budgetQ.data : null }
   const tipsQ = useApi(() => !weddingId ? noWedding() : isCouple === true ? getTips(weddingId) : Promise.resolve({ items: [] }), [weddingId, isCouple])
@@ -890,7 +911,8 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
     <div className="pb-28">
       <TopBar back title={t('Бюджет')} sub={t('Распределение средств')} />
       <div className="px-5 mt-3">
-        {isCouple === false ? <p>{t('Бюджет ведёт пара — у вашей роли к нему доступа нет.')}</p>
+        {!online ? <p role="status">{t('Подключитесь к интернету, чтобы открыть бюджет')}</p>
+          : isCouple === false ? <p>{t('Бюджет ведёт пара — у вашей роли к нему доступа нет.')}</p>
           : membership.refreshing ? <p>{t('Загружаем…')}</p> : <AsyncState q={membership} />}
       </div>
     </div>
