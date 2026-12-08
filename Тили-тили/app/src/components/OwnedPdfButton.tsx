@@ -15,8 +15,8 @@ type TextDocument = { filename: string; text: string }
 
 /** Export the current displayed snapshot, fenced through every asynchronous step. */
 export function OwnedPdfButton({ weddingId, snapshot, disabled = false, label, createDocument, verifyAccess, canExport, className,
-  requireCurrentSelection = true, busyLabel }: {
-  weddingId: string | null; snapshot: unknown; disabled?: boolean; label: string; createDocument: () => PdfDocument | TextDocument
+  requireCurrentSelection = true, busyLabel, startDisabled = false }: {
+  weddingId: string | null; snapshot: unknown; disabled?: boolean; startDisabled?: boolean; label: string; createDocument: () => PdfDocument | TextDocument
   verifyAccess: () => Promise<unknown>; canExport?: () => boolean; className?: string; requireCurrentSelection?: boolean; busyLabel?: string
 }) {
   const sessionKey = useLegacySessionKey(weddingId ?? '')
@@ -32,7 +32,7 @@ export function OwnedPdfButton({ weddingId, snapshot, disabled = false, label, c
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; operation.current = null } }, [])
 
   async function save() {
-    if (!weddingId || disabled || operation.current) return
+    if (!weddingId || disabled || startDisabled || operation.current) return
     let access: ReturnType<typeof captureAccess>
     try { access = captureAccess() } catch { return }
     const revision = latest.current.revision
@@ -63,7 +63,7 @@ export function OwnedPdfButton({ weddingId, snapshot, disabled = false, label, c
   }
 
   return <>
-    <button type="button" disabled={disabled || busy || !weddingId} aria-busy={busy} onClick={() => void save()}
+    <button type="button" disabled={disabled || startDisabled || busy || !weddingId} aria-busy={busy} onClick={() => void save()}
       className={className ?? 'press card-s py-4 text-[12.5px] font-semibold flex items-center justify-center gap-2 disabled:opacity-50'}>
       <Download size={15} />{busy ? busyLabel ?? t('Готовим PDF…') : label}
     </button>
