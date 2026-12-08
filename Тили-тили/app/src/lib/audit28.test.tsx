@@ -707,6 +707,25 @@ describe('D3-05 именные ссылки: выданная копируетс
     }
   })
 
+  it('убирает старую ручную копию, когда проверка QR увидела замену ссылки', async () => {
+    const changedUrl = 'https://tili-tili.ru/i/AAAA-CCCC'
+    let currentGuests = guests
+    const calls = serve(base({ '/weddings/w1/guests': () => currentGuests }))
+    await open('/wedding/invites', 'Ссылка выдана')
+    const copy = { name: 'Копировать' }
+    const manual = { name: 'Скопируйте именную ссылку вручную' }
+    fireEvent.click(await screen.findByRole('button', copy))
+    expect((await screen.findByRole<HTMLInputElement>('textbox', manual)).value).toBe(guests[1]!.inviteUrl)
+    currentGuests = guests.map(guest => guest.id === 'g2' ? { ...guest, inviteUrl: changedUrl } : guest)
+    fireEvent.click(screen.getByRole('button', { name: 'Показать QR: Ссылка выдана' }))
+    await screen.findByText('Именная ссылка изменилась. Обновите список гостей.')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('textbox', manual)).toBeNull()
+    fireEvent.click(await screen.findByRole('button', copy))
+    expect((await screen.findByRole<HTMLInputElement>('textbox', manual)).value).toBe(changedUrl)
+    expect(calls.some(call => call.method === 'POST')).toBe(false)
+  })
+
   it('открытая ссылка: «Открыта ✓ · Перевыпустить», первое нажатие только предупреждает', async () => {
     const calls = serve(base({
       '/weddings/w1/guests': guests,

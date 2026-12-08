@@ -8,7 +8,10 @@ import { t } from '@/lib/i18n'
 import { loadQrPngRenderer } from '@/lib/qrPng'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
-type Props = { weddingId: string; guestId: string; issuedUrl: string; guestName?: string; onRefresh?: () => void }
+type Props = {
+  weddingId: string; guestId: string; issuedUrl: string; guestName?: string
+  onRefresh?: () => void; onInvalidated?: (reason: string) => void
+}
 
 const actionClass = 'press min-h-10 rounded-lg bg-[var(--bg)] px-3 text-[12px] font-semibold disabled:opacity-50'
 
@@ -17,7 +20,7 @@ export function GuestInviteQr(props: Props) {
   return <InviteQrDialog key={JSON.stringify([scope, props.issuedUrl])} scope={scope} {...props} />
 }
 
-function InviteQrDialog({ weddingId, guestId, issuedUrl, guestName, onRefresh, scope }: Props & { scope: string }) {
+function InviteQrDialog({ weddingId, guestId, issuedUrl, guestName, onRefresh, onInvalidated, scope }: Props & { scope: string }) {
   const capture = useLegacyActionScope(scope)
   const [open, setOpen] = useState(false)
   const [picture, setPicture] = useState<string | null>(null)
@@ -52,6 +55,14 @@ function InviteQrDialog({ weddingId, guestId, issuedUrl, guestName, onRefresh, s
     return url.href
   }
 
+  function showFailure(error: unknown) {
+    const reason = explainError(error)
+    setPicture(null)
+    setFailure(reason)
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403 ||
+      error.status === 404 || error.code === 'invite_link_changed')) onInvalidated?.(reason)
+  }
+
   async function checkAndRender() {
     const action = begin()
     setWorking(true)
@@ -61,7 +72,7 @@ function InviteQrDialog({ weddingId, guestId, issuedUrl, guestName, onRefresh, s
       const url = await confirmUrl(action.assertCurrent)
       if (action.isCurrent()) setPicture(renderQr(url))
     } catch (e) {
-      if (action.isCurrent()) setFailure(explainError(e))
+      if (action.isCurrent()) showFailure(e)
     } finally {
       if (action.isCurrent()) setWorking(false)
     }
@@ -92,10 +103,7 @@ function InviteQrDialog({ weddingId, guestId, issuedUrl, guestName, onRefresh, s
       document.body.appendChild(link)
       try { link.click() } finally { link.remove() }
     } catch (e) {
-      if (action.isCurrent()) {
-        setPicture(null)
-        setFailure(explainError(e))
-      }
+      if (action.isCurrent()) showFailure(e)
     } finally {
       if (action.isCurrent()) {
         downloading.current = false

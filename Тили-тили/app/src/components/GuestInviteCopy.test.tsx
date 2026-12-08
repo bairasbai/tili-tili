@@ -86,3 +86,19 @@ it('removes the visible manual URL on a session or URL change', async () => {
   act(() => saveTokens(null))
   expect(screen.queryByRole('textbox')).toBeNull()
 })
+
+it('withholds the manual URL when connection drops before the clipboard completes', async () => {
+  const finish = hold()
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+  try {
+    render(row())
+    fireEvent.click(button())
+    online.mockReturnValue(false)
+    expect(copyText.mock.calls[0]?.[1]()).toBe(false)
+    await finish(false)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
+  } finally {
+    online.mockRestore()
+  }
+})

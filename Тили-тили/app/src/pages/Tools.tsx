@@ -1188,6 +1188,10 @@ function InviteEditorContent() {
   }, [reloadGuests, reloadMembership])
   const invitesOnline = useLiveAccess(recheckInvites)
   const captureInvite = useLegacyActionScope(weddingId ?? '', weddingId)
+  const invalidateInvite = (reason: string) => {
+    setErr(reason)
+    recheckInvites()
+  }
 
   const run = async (id: string, fn: () => Promise<unknown>) => {
     if (!weddingId) { setErr(t('Сначала создайте свадьбу — приглашения живут в ней')); return }
@@ -1219,7 +1223,10 @@ function InviteEditorContent() {
     const action = captureInvite()
     if (!action.isCurrent()) return
     const check = inviteCheck.current
-    const res = await guestInviteLink(weddingId!, guestId, action)
+    const res = await guestInviteLink(weddingId!, guestId, action).catch(error => {
+      if (action.isCurrent() && navigator.onLine) recheckInvites()
+      throw error
+    })
     if (!action.isCurrent() || !navigator.onLine) return
     if (inviteCheck.current === check && res?.url) setIssuedLink({ guestId, url: res.url, previous: gq.data })
     setReissueFor(null)
@@ -1380,7 +1387,8 @@ function InviteEditorContent() {
                   ) : !actionsReady ? null : url ? (
                     <>
                     {weddingId && id && g.inviteUrl && ready(gq) && !gq.refreshing && ready(mine) && !mine.refreshing &&
-                      <GuestInviteQr weddingId={weddingId} guestId={id} guestName={g.name} issuedUrl={g.inviteUrl} onRefresh={gq.reload} />}
+                      <GuestInviteQr weddingId={weddingId} guestId={id} guestName={g.name} issuedUrl={g.inviteUrl}
+                        onRefresh={recheckInvites} onInvalidated={invalidateInvite} />}
                     {weddingId && id && <GuestInviteCopy weddingId={weddingId} guestId={id} url={url} />}
                     </>
                   ) : g.inviteUrlUsed ? (

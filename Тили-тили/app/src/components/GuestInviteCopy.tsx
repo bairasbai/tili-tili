@@ -20,21 +20,22 @@ function CopyButton({ scope, url }: { scope: string; url: string }) {
   useEffect(() => () => { if (timer.current !== null) clearTimeout(timer.current) }, [])
 
   async function copy() {
-    if (pending.current || !navigator.onLine) return
+    if (pending.current) return
     const action = capture()
-    if (!action.isCurrent()) return
+    const isCurrent = () => navigator.onLine && action.isCurrent()
+    if (!isCurrent()) return
     if (timer.current !== null) clearTimeout(timer.current)
     pending.current = true
     setState('pending')
     try {
-      const copied = await copyText(url, () => navigator.onLine && action.isCurrent())
-      if (!action.isCurrent()) return
+      const copied = await copyText(url, isCurrent)
+      if (!isCurrent()) return
       setState(copied ? 'copied' : 'failed')
       if (copied) timer.current = setTimeout(() => {
-        if (action.isCurrent()) setState('idle')
+        if (isCurrent()) setState('idle')
       }, 1600)
     } catch {
-      if (action.isCurrent()) setState('failed')
+      if (isCurrent()) setState('failed')
     } finally {
       pending.current = false
     }
