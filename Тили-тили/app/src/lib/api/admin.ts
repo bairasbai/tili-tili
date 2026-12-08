@@ -53,8 +53,8 @@ export const getAdminMetrics = () => api.get('/admin/metrics')
 /* ── очередь анкет ── */
 
 /** Опубликованные и ещё не проверенные анкеты, старейшие сверху. */
-export const getModerationQueue = (cursor?: string | null) =>
-  api.get(`/admin/moderation/vendors?${pageQuery(cursor)}` as '/admin/moderation/vendors')
+export const getModerationQueue = (cursor?: string | null, scope?: Pick<EventWriteOptions, 'assertCurrent'>) =>
+  api.get(`/admin/moderation/vendors?${pageQuery(cursor)}` as '/admin/moderation/vendors', scope)
 
 /**
  * Решение по анкете.

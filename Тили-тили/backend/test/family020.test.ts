@@ -113,6 +113,39 @@ describe.skipIf(!live)('020: family invitations and separate people', () => {
     return { ...wedding, primaryId, partyId, guestToken: exchanged.json().guestToken as string }
   }
 
+  it('keeps the family code and redeemed token when a companion is selected for issuance', async () => {
+    const f = await family()
+    const base = `/weddings/${f.weddingId}/guests`
+    const headers = auth(f.token)
+    const list = () => app.inject({ url: base, headers })
+    const issue = (id: string) => app.inject({ method: 'POST', url: `${base}/${id}/invite-link`, headers })
+
+    const originalList = await list()
+    expect(originalList.statusCode, originalList.body).toBe(200)
+    const guests = originalList.json() as { id: string; partyId: string; isPrimary: boolean }[]
+    const companion = guests.find(guest => guest.partyId === f.partyId && !guest.isPrimary)
+    expect(companion).toBeDefined()
+    const issued = await issue(f.primaryId)
+    expect(issued.statusCode, issued.body).toBe(200)
+    const url = issued.json().url as string
+
+    const refused = await issue(companion!.id)
+    expect(refused.statusCode, refused.body).toBe(409)
+    expect(refused.json().error.code).toBe('invite_primary_required')
+    const pendingList = await list()
+    expect(pendingList.json()).toContainEqual(expect.objectContaining({ id: f.primaryId, inviteUrl: url }))
+
+    const code = url.split('/').pop()!
+    const redeemed = await app.inject({ url: `/invite/${code}` })
+    expect(redeemed.statusCode, redeemed.body).toBe(200)
+    const guestToken = redeemed.json().guestToken as string
+    const refusedAgain = await issue(companion!.id)
+    expect(refusedAgain.statusCode, refusedAgain.body).toBe(409)
+    const page = await app.inject({ url: `/rsvp/${encodeURIComponent(guestToken)}` })
+    expect(page.statusCode, page.body).toBe(200)
+    expect(page.json().members).toHaveLength(2)
+  })
+
   it('counts banquet portions per confirmed family member and keeps the summary private', async () => {
     const f = await family()
     const extra = await family(f, 'Без выбора', false)

@@ -554,6 +554,22 @@ describe('RF-09: редактор приглашений не паре — то�
     expect(screen.queryByText('Оформление и ссылки — у пары')).toBeNull()
   })
 
+  it('показывает одну ссылку на семью в строке основного гостя', async () => {
+    const calls = serve({ ...editorRoutes('couple'), '/weddings/w1/guests': [
+      { ...guests[0], name: 'Основная гостья', partyId: 'p1', isPrimary: true, partyPosition: 1,
+        inviteUrl: 'https://tili-tili.ru/i/ABCD-EFGH' },
+      { ...guests[0], id: 'g3', name: 'Второй участник', partyId: 'p1', isPrimary: false, partyPosition: 2 },
+    ] })
+    const r = renderAt('/wedding/invites', <Route path="/wedding/invites" element={<InviteEditor />} />)
+    expect(await screen.findByText('Основная гостья')).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Копировать' })).toBeTruthy()
+    expect(text(r)).toContain('Семья получает одну ссылку на основного гостя.')
+    const companionRow = screen.getByText('Второй участник').parentElement
+    expect(companionRow?.querySelector('button')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Выдать ссылку' })).toBeNull()
+    expect(calls.some(call => call.method === 'POST')).toBe(false)
+  })
+
   it('список свадеб упал: причина и «Повторить» на месте редактора', async () => {
     serve({ ...editorRoutes('couple'), '/weddings': DOWN })
     const r = renderAt('/wedding/invites', <Route path="/wedding/invites" element={<InviteEditor />} />)

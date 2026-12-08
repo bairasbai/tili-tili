@@ -9,11 +9,15 @@
  * Харнесс `serve` — из audit45/46/47.
  */
 import { render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { useLayoutEffect, useRef } from 'react'
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import App from '@/App'
 import Home from '@/pages/Home'
+import { Budget, SlotDetail, WeddingTeam } from '@/pages/Wedding'
 import { StoreProvider, useStore } from './store'
+import { fmt } from './money'
+import { formatWeddingDate } from './weddingDate'
 
 vi.mock('@/lib/api/chats', async (orig) => ({
   ...await orig<object>(),
@@ -127,7 +131,9 @@ describe('обход ролей: главная помощника', () => {
     expect((screen.getByRole('button', { name: /Бюджет/ }) as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('Б1: неизвестная роль не запускает финансовые запросы; после ответа пары бюджет загружается', async () => {
+  it('Б1: неизвестная роль скрывает данные свадьбы и не запускает финансовые запросы; после ответа пары данные загружаются', async () => {
+    const staleDate = '2029-03-20'
+    localStorage.setItem('tt_wedding_date', JSON.stringify(staleDate))
     let resolveMembership!: (value: Response) => void
     const pending = new Promise<Response>(resolve => { resolveMembership = resolve })
     const calls = serve(base())
@@ -135,13 +141,21 @@ describe('обход ролей: главная помощника', () => {
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
       new URL(String(input), 'http://local').pathname.replace(/^\/api/, '') === '/weddings'
         ? pending : respond(input, init)))
-    const r = await open('/home', 'Аня ♥ Боря')
+    const r = await open('/home', 'Ваша свадьба')
     await waitFor(() => expect(calls.some(c => c.path === '/weddings/w1')).toBe(true))
+    expect(text(r)).not.toContain(WEDDING.title)
+    expect(text(r)).not.toContain(formatWeddingDate(WEDDING.date))
+    expect(text(r)).not.toContain(formatWeddingDate(staleDate))
     expect(calls.filter(c => /\/weddings\/w1\/(budget|tips)$/.test(c.path))).toHaveLength(0)
     expect((screen.getByRole('button', { name: /Бюджет/ }) as HTMLButtonElement).disabled).toBe(true)
     resolveMembership(new Response(JSON.stringify([{ ...WEDDING, role: 'couple' }]), { headers: { 'Content-Type': 'application/json' } }))
     await waitFor(() => expect(calls.filter(c => /\/weddings\/w1\/(budget|tips)$/.test(c.path))).toHaveLength(2))
     await waitFor(() => expect((screen.getByRole('button', { name: /Бюджет/ }) as HTMLButtonElement).disabled).toBe(false))
+    await waitFor(() => {
+      expect(text(r)).toContain(WEDDING.title)
+      expect(text(r)).toContain(formatWeddingDate(WEDDING.date))
+    })
+    expect(text(r)).not.toContain(formatWeddingDate(staleDate))
     expect(text(r)).not.toContain('Бюджет ведёт пара')
   })
 
@@ -152,14 +166,281 @@ describe('обход ролей: главная помощника', () => {
     expect((screen.getByRole('button', { name: /Бюджет/ }) as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('Б1: смена свадьбы ждёт свежую роль и сразу убирает прежние финансовые данные', async () => {
+  it.each(['focus', 'online', 'pageshow'])('главная заново проверяет роль после %s', async event => {
+    let membership = [{ ...WEDDING, role: 'couple' }]
+    const calls = serve(base({
+      '/weddings': () => membership,
+      '/weddings/w1/tips': { items: [{ title: 'PRIVATE_BUDGET_TIP', body: 'PRIVATE_BUDGET_BODY' }] },
+      '/weddings/w1/slots': [{ id: 's-photo', categoryId: 'photo', label: 'Фотограф', deal: DEAL, tileState: 'booked' }],
+    }))
+    const stageName = 'Инструменты по этапам подготовки'
+    await open('/home', 'PRIVATE_BUDGET_TIP')
+    const price = fmt(DEAL.price.amount)
+    expect((await screen.findByText(VENDOR.name)).closest('button')?.textContent).toContain(price)
+    expect(screen.getByRole('region', { name: stageName })).toBeTruthy()
+
+    if (event === 'online') {
+      fireEvent(window, new Event('offline'))
+      expect(screen.queryByRole('region', { name: stageName })).toBeNull()
+      expect(screen.queryByText('PRIVATE_BUDGET_TIP')).toBeNull()
+    }
+    const priorReads = calls.filter(c => c.path === '/weddings').length
+    const financialReads = calls.filter(c => /\/weddings\/w1\/(budget|tips)$/.test(c.path)).length
+    membership = [{ ...WEDDING, role: 'helper' }]
+    fireEvent(window, event === 'pageshow' ? new PageTransitionEvent('pageshow', { persisted: true }) : new Event(event))
+
+    expect(screen.queryByRole('region', { name: stageName })).toBeNull()
+    expect(screen.queryByText('PRIVATE_BUDGET_TIP')).toBeNull()
+    await screen.findByText('Бюджет ведёт пара — у вашей роли к нему доступа нет.')
+    expect((await screen.findByText(VENDOR.name)).closest('button')?.textContent).not.toContain(price)
+    expect(calls.filter(c => c.path === '/weddings').length).toBeGreaterThan(priorReads)
+    expect(calls.filter(c => /\/weddings\/w1\/(budget|tips)$/.test(c.path))).toHaveLength(financialReads)
+  })
+
+  it('свежая дата свадьбы меняет этап при возврате во вкладку', async () => {
+    let date: string | null = null
+    serve(base({ '/weddings/w1': () => ({ ...WEDDING, date, tz: 'UTC' }) }))
+    await open('/home', 'Без даты этап подготовки не определяется.')
+    date = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)
+    fireEvent.focus(window)
+
+    await screen.findByText('Рекомендуемый этап')
+    expect(screen.queryByText('Без даты этап подготовки не определяется.')).toBeNull()
+  })
+
+  it('переход с главной к слоту не раскрывает прежнюю цену после смены роли', async () => {
+    let membership = [{ ...WEDDING, role: 'couple' }]
+    serve(base({
+      '/weddings': () => membership,
+      '/weddings/w1/slots': [{ id: 's-photo', categoryId: 'photo', label: 'Фотограф', deal: DEAL, tileState: 'booked' }],
+    }))
+    const r = render(<MemoryRouter initialEntries={['/home']}><StoreProvider><Routes>
+      <Route path="/home" element={<Home />} />
+      <Route path="/wedding" element={<WeddingTeam />} />
+      <Route path="/wedding/slot/:id" element={<SlotDetail />} />
+    </Routes></StoreProvider></MemoryRouter>)
+    await screen.findByText(VENDOR.name)
+    expect(text(r)).toContain(fmt(DEAL.price.amount))
+    membership = [{ ...WEDDING, role: 'helper' }]
+    fireEvent.focus(window)
+    await screen.findByText('Бюджет ведёт пара — у вашей роли к нему доступа нет.')
+
+    fireEvent.click(await screen.findByRole('button', { name: /Студия «Пион»/ }))
+    await screen.findByText('Команда собрана')
+    fireEvent.click(await screen.findByRole('button', { name: /Фотограф.*забронирован/i }))
+    await screen.findByText('Слот команды')
+    await screen.findByText(VENDOR.name)
+    expect(text(r)).not.toContain(fmt(DEAL.price.amount))
+    expect(screen.queryByRole('button', { name: 'Отменить бронь' })).toBeNull()
+
+    membership = []
+    fireEvent.focus(window)
+    await screen.findByText('Доступ к этой свадьбе закрыт')
+    expect(screen.queryByText(VENDOR.name)).toBeNull()
+  })
+
+  it('команда скрывает старую сумму после понижения роли и мозаику после отзыва', async () => {
+    let membership = [{ ...WEDDING, role: 'couple' }]
+    serve(base({
+      '/weddings': () => membership,
+      '/weddings/w1/slots': [{ id: 's-photo', categoryId: 'photo', label: 'Фотограф', deal: DEAL, tileState: 'booked' }],
+    }))
+    const r = render(<MemoryRouter><StoreProvider><WeddingTeam /></StoreProvider></MemoryRouter>)
+    await waitFor(() => expect(text(r)).toContain(fmt(DEAL.price.amount)))
+
+    membership = [{ ...WEDDING, role: 'coordinator' }]
+    fireEvent.focus(window)
+    await screen.findByText('Бюджет ведёт пара — у вашей роли к нему доступа нет.')
+    expect(text(r)).not.toContain(fmt(DEAL.price.amount))
+    expect(await screen.findByRole('button', { name: /Фотограф.*забронирован/i })).toBeTruthy()
+
+    membership = []
+    fireEvent.focus(window)
+    await screen.findByText('Доступ к этой свадьбе закрыт')
+    expect(screen.queryByRole('button', { name: /Фотограф.*забронирован/i })).toBeNull()
+  })
+
+  it('повышение помощника до пары обновляет уже открытый слот', async () => {
+    let role = 'helper'
+    const { price, paid, ...readonlyDeal } = DEAL
+    serve(base({
+      '/weddings': () => [{ ...WEDDING, role }],
+      '/weddings/w1/slots': () => [{ id: 's-photo', categoryId: 'photo', label: 'Фотограф',
+        deal: role === 'couple' ? { ...readonlyDeal, price, paid } : readonlyDeal, tileState: 'booked' }],
+    }))
+    const r = render(<MemoryRouter initialEntries={['/wedding/slot/s-photo']}><StoreProvider><Routes>
+      <Route path="/wedding/slot/:id" element={<SlotDetail />} />
+    </Routes></StoreProvider></MemoryRouter>)
+    await screen.findByText(VENDOR.name)
+    expect(text(r)).not.toContain(fmt(price.amount))
+
+    role = 'couple'
+    fireEvent.focus(window)
+    await screen.findByRole('button', { name: 'Отменить бронь' })
+    expect(text(r)).toContain(fmt(price.amount))
+  })
+
+  it('открытый бюджет скрывает данные после понижения роли', async () => {
+    let role = 'couple'
+    serve(base({ '/weddings': () => [{ ...WEDDING, role }] }))
+    render(<MemoryRouter><StoreProvider><Budget /></StoreProvider></MemoryRouter>)
+    await screen.findByRole('button', { name: /График платежей/ })
+
+    role = 'helper'
+    fireEvent.focus(window)
+    await screen.findByText('Бюджет ведёт пара — у вашей роли к нему доступа нет.')
+    expect(screen.queryByRole('button', { name: /График платежей/ })).toBeNull()
+  })
+
+  it('переход в команду после повышения роли перечитывает снимок без события фокуса', async () => {
+    let role = 'helper'
+    const { price, paid, ...readonlyDeal } = DEAL
+    serve(base({
+      '/weddings': () => [{ ...WEDDING, role }],
+      '/weddings/w1/slots': () => [{ id: 's-photo', categoryId: 'photo', label: 'Фотограф',
+        deal: role === 'couple' ? { ...readonlyDeal, price, paid } : readonlyDeal, tileState: 'booked' }],
+    }))
+    const r = render(<MemoryRouter initialEntries={['/home']}><StoreProvider><Routes>
+      <Route path="/home" element={<Home />} />
+      <Route path="/wedding" element={<WeddingTeam />} />
+    </Routes></StoreProvider></MemoryRouter>)
+    await screen.findByText(VENDOR.name)
+    expect(text(r)).not.toContain(fmt(price.amount))
+
+    role = 'couple'
+    fireEvent.click(screen.getByRole('button', { name: /Студия «Пион»/ }))
+    await screen.findByText('Забронировано на сумму')
+    await waitFor(() => expect(text(r)).toContain(fmt(price.amount)))
+  })
+
+  it.each(['focus', 'online'])('свежая роль без свежей брони после %s не открывает сумму и отмену', async event => {
+    const slot = { id: 's-photo', categoryId: 'photo', label: 'Фотограф', deal: DEAL, tileState: 'booked' }
+    const calls = serve(base({ '/weddings/w1/slots': [slot] }))
+    const respond = globalThis.fetch
+    let holdSlots = false
+    let releaseSlots: (() => void) | undefined
+    const freshPrice = { amount: 7_700_000, currency: 'RUB' }
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const route = new URL(String(input), 'http://local').pathname.replace(/^\/api/, '')
+      if (holdSlots && route === '/weddings/w1/slots') {
+        return new Promise<Response>(resolve => {
+          releaseSlots = () => resolve(new Response(JSON.stringify([{ ...slot, deal: { ...DEAL, price: freshPrice } }]), {
+            headers: { 'Content-Type': 'application/json' },
+          }))
+        })
+      }
+      return respond(input, init)
+    }))
+    const r = render(<MemoryRouter initialEntries={['/wedding/slot/s-photo']}><StoreProvider><Routes>
+      <Route path="/wedding/slot/:id" element={<SlotDetail />} />
+    </Routes></StoreProvider></MemoryRouter>)
+    await screen.findByRole('button', { name: 'Отменить бронь' })
+    const before = calls.filter(c => c.path === '/weddings').length
+    if (event === 'online') fireEvent(window, new Event('offline'))
+    holdSlots = true
+    fireEvent(window, new Event(event))
+    await waitFor(() => {
+      expect(releaseSlots).toBeDefined()
+      expect(calls.filter(c => c.path === '/weddings').length).toBeGreaterThan(before)
+    })
+    await screen.findByText('Загружаем…')
+    expect(screen.queryByRole('button', { name: 'Отменить бронь' })).toBeNull()
+    expect(text(r)).not.toContain(fmt(DEAL.price.amount))
+
+    holdSlots = false
+    releaseSlots!()
+    await screen.findByRole('button', { name: 'Отменить бронь' })
+    expect(text(r)).toContain(fmt(freshPrice.amount))
+  })
+
+  it('свежая роль не открывает старый бюджет, пока его ответ задержан', async () => {
+    const calls = serve(base())
+    const respond = globalThis.fetch
+    let holdBudget = false
+    let releaseBudget!: () => void
+    const held = new Promise<void>(resolve => { releaseBudget = resolve })
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const route = new URL(String(input), 'http://local').pathname.replace(/^\/api/, '')
+      return holdBudget && route === '/weddings/w1/budget' ? held.then(() => respond(input, init)) : respond(input, init)
+    }))
+    render(<MemoryRouter><StoreProvider><Budget /></StoreProvider></MemoryRouter>)
+    await screen.findByRole('button', { name: /График платежей/ })
+    const before = calls.filter(c => c.path === '/weddings').length
+    holdBudget = true
+    fireEvent.focus(window)
+
+    await waitFor(() => expect(calls.filter(c => c.path === '/weddings').length).toBeGreaterThan(before))
+    expect(screen.queryByRole('button', { name: /График платежей/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Добавить расход' })).toBeNull()
+
+    holdBudget = false
+    releaseBudget()
+    await screen.findByRole('button', { name: 'Добавить расход' })
+  })
+
+  it('возврат к слоту через историю читает бронь заново при прежней роли', async () => {
+    const slot = { id: 's-photo', categoryId: 'photo', label: 'Фотограф', deal: DEAL, tileState: 'booked' }
+    let currentSlot = slot
+    serve(base({ '/weddings/w1/slots': () => [currentSlot] }))
+    function HistoryButtons() {
+      const navigate = useNavigate()
+      return <>
+        <button onClick={() => navigate('/away')}>Уйти со слота</button>
+        <button onClick={() => navigate(-1)}>Вернуться по истории</button>
+      </>
+    }
+    const r = render(<MemoryRouter initialEntries={['/wedding/slot/s-photo']}><StoreProvider>
+      <HistoryButtons />
+      <Routes>
+        <Route path="/wedding/slot/:id" element={<SlotDetail />} />
+        <Route path="/away" element={<p>Другая страница</p>} />
+      </Routes>
+    </StoreProvider></MemoryRouter>)
+    await screen.findByText(VENDOR.name)
+    fireEvent.click(screen.getByRole('button', { name: 'Уйти со слота' }))
+    await screen.findByText('Другая страница')
+
+    currentSlot = { ...slot, deal: { ...DEAL, id: 'd2', vendor: { ...VENDOR, name: 'Новый исполнитель' }, price: { ...DEAL.price, amount: 5_500_000 } } }
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуться по истории' }))
+    await screen.findByText('Новый исполнитель')
+    expect(screen.queryByText(VENDOR.name)).toBeNull()
+    expect(text(r)).toContain(fmt(currentSlot.deal.price.amount))
+  })
+
+  it('отзыв доступа скрывает сохранённую сводку задач, гостей и команды без перезагрузки', async () => {
+    let membership = [{ ...WEDDING, role: 'couple' }]
+    const calls = serve(base({
+      '/weddings': () => membership,
+      '/weddings/w1/tasks': [{ id: 't1', title: 'PRIVATE_DEADLINE', done: false }],
+    }))
+    await open('/home', 'PRIVATE_DEADLINE')
+    expect(screen.getByText('Моя команда')).toBeTruthy()
+    expect(screen.getByText(/подтвердили/)).toBeTruthy()
+    const previousReads = calls.filter(c => c.path === '/weddings').length
+    membership = []
+    fireEvent.focus(window)
+
+    await waitFor(() => expect(calls.filter(c => c.path === '/weddings').length).toBeGreaterThan(previousReads))
+    await screen.findByText('Доступ к этой свадьбе закрыт')
+    expect(screen.queryByText('PRIVATE_DEADLINE')).toBeNull()
+    expect(screen.queryByText('Моя команда')).toBeNull()
+    expect(screen.queryByText(/подтвердили/)).toBeNull()
+  })
+
+  it('Б1: смена свадьбы ждёт свежую роль и сразу убирает сведения о прежней свадьбе', async () => {
+    const nextWedding = { ...WEDDING, id: 'w2', title: 'Галя ♥ Дима', date: '2027-08-22' }
+    const firstNewFrame: Array<string | null> = []
+    const counters = (root: HTMLElement) => ['готово', 'гостей'].map(label =>
+      [...root.querySelectorAll('span')].find(node => node.textContent === label)?.previousElementSibling?.textContent ?? null)
     let switching = false
     let resolveMembership!: (value: Response) => void
     const pending = new Promise<Response>(resolve => { resolveMembership = resolve })
     const calls = serve(base({
-      '/weddings': [{ ...WEDDING, role: 'couple' }, { ...WEDDING, id: 'w2', role: 'couple' }],
+      '/weddings': [{ ...WEDDING, role: 'couple' }, { ...nextWedding, role: 'couple' }],
       '/weddings/w1/tips': { items: [{ title: 'PRIVATE_BUDGET_TIP', body: 'PRIVATE_BUDGET_BODY' }] },
-      '/weddings/w2': { ...WEDDING, id: 'w2' }, '/weddings/w2/slots': [],
+      '/weddings/w1/tasks': [{ id: 't1', title: 'Первая задача', done: true }],
+      '/weddings/w1/guests': [{ id: 'g1', name: 'Первый гость', status: 'yes' }],
+      '/weddings/w2': nextWedding, '/weddings/w2/slots': [],
       '/weddings/w2/guests': [], '/weddings/w2/tasks': [],
     }))
     const respond = globalThis.fetch
@@ -167,22 +448,38 @@ describe('обход ролей: главная помощника', () => {
       switching && new URL(String(input), 'http://local').pathname.replace(/^\/api/, '') === '/weddings'
         ? pending : respond(input, init)))
     function SwitchWedding() {
-      const { setWeddingId } = useStore()
-      return <><button onClick={() => setWeddingId('w2')}>Switch wedding</button><Home /></>
+      const { weddingId, setWeddingId } = useStore()
+      const home = useRef<HTMLDivElement>(null)
+      useLayoutEffect(() => {
+        if (weddingId === 'w2' && home.current) firstNewFrame.push(...counters(home.current))
+      }, [weddingId])
+      return <><button onClick={() => setWeddingId('w2')}>Switch wedding</button><div ref={home}><Home /></div></>
     }
     const r = render(<MemoryRouter><StoreProvider><SwitchWedding /></StoreProvider></MemoryRouter>)
     await waitFor(() => expect(text(r)).toContain('PRIVATE_BUDGET_TIP'))
-    expect(await screen.findByRole('heading', { name: 'С чего начать подготовку' })).toBeTruthy()
+    await waitFor(() => expect(counters(r.container)).toEqual(['100%', '1']))
+    expect(await screen.findByRole('heading', { name: 'Инструменты по этапам подготовки' })).toBeTruthy()
     switching = true
     fireEvent.click(screen.getByRole('button', { name: 'Switch wedding' }))
+    expect(firstNewFrame).toEqual(['—', '—'])
     await waitFor(() => expect(calls.some(c => c.path === '/weddings/w2')).toBe(true))
     expect(text(r)).not.toContain('PRIVATE_BUDGET_TIP')
-    expect(screen.queryByRole('heading', { name: 'С чего начать подготовку' })).toBeNull()
+    expect(text(r)).not.toContain(WEDDING.title)
+    expect(text(r)).not.toContain(formatWeddingDate(WEDDING.date))
+    expect(text(r)).not.toContain(nextWedding.title)
+    expect(text(r)).not.toContain(formatWeddingDate(nextWedding.date))
+    expect(screen.queryByRole('heading', { name: 'Инструменты по этапам подготовки' })).toBeNull()
     expect(calls.filter(c => /\/weddings\/w2\/(budget|tips)$/.test(c.path))).toHaveLength(0)
     expect((screen.getByRole('button', { name: /Бюджет/ }) as HTMLButtonElement).disabled).toBe(true)
-    resolveMembership(new Response(JSON.stringify([{ ...WEDDING, id: 'w2', role: 'helper' }]), { headers: { 'Content-Type': 'application/json' } }))
-    await waitFor(() => expect(text(r)).toContain('Бюджет ведёт пара — у вашей роли к нему доступа нет.'))
-    expect(screen.queryByRole('heading', { name: 'С чего начать подготовку' })).toBeNull()
+    resolveMembership(new Response(JSON.stringify([{ ...nextWedding, role: 'helper' }]), { headers: { 'Content-Type': 'application/json' } }))
+    await waitFor(() => {
+      expect(text(r)).toContain('Бюджет ведёт пара — у вашей роли к нему доступа нет.')
+      expect(text(r)).toContain(nextWedding.title)
+      expect(text(r)).toContain(formatWeddingDate(nextWedding.date))
+    })
+    expect(text(r)).not.toContain(WEDDING.title)
+    expect(text(r)).not.toContain(formatWeddingDate(WEDDING.date))
+    expect(screen.queryByRole('heading', { name: 'Инструменты по этапам подготовки' })).toBeNull()
     expect(calls.filter(c => /\/weddings\/w2\/(budget|tips)$/.test(c.path))).toHaveLength(0)
   })
 

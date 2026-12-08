@@ -389,7 +389,7 @@ describe('shortlist019 · кандидаты и сравнение', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'В кандидаты' }))
     fireEvent.click(await screen.findByRole('button', { name: '✓ Уже в кандидатах' }))
     const region = await screen.findByRole('region', { name: 'Кандидаты' })
-    fireEvent.click(within(region).getByRole('button', { name: /Убрать кандидата 1: Анна Фотограф/ }))
+    fireEvent.click(await within(region).findByRole('button', { name: /Убрать кандидата 1: Анна Фотограф/ }))
     await waitFor(() => expect(view.calls.some(c => c.method === 'DELETE' && c.path === `${shortlistPath}/h2`)).toBe(true))
     expect(await within(region).findByText('Кандидатов пока нет — добавьте их из каталога')).toBeTruthy()
     expect(view.calls.some(c => c.method === 'PUT' && c.path === '/weddings/w1/shortlist/v1')).toBe(true)
@@ -440,14 +440,15 @@ describe('shortlist019 · кандидаты и сравнение', () => {
   })
 
   it('T15: слот, автоматически созданный при PUT, становится ссылкой только после refreshSlots', async () => {
-    let releaseSlots!: (response: Response) => void
-    const refreshedSlots = new Promise<Response>(resolve => { releaseSlots = resolve })
+    let releaseSlots!: () => void
+    const refreshedSlots = new Promise<void>(resolve => { releaseSlots = resolve })
+    const createdSlots = [{ id: 's-auto', categoryId: 'photo', label: 'Фотограф', tileState: 'empty', deal: null }]
     let slotReads = 0
     const created = entry('auto1', 'v1', 'Анна Фотограф', 1, null, { slotId: 's-auto' })
     const view = mount('/vendor/v1', {
       '/weddings/w1/slots': () => {
         slotReads += 1
-        return slotReads === 1 ? [] : refreshedSlots
+        return slotReads === 1 ? [] : refreshedSlots.then(() => jsonResponse(createdSlots))
       },
       '/weddings/w1/slots/s-auto/shortlist': [created],
       [`PUT /weddings/w1/shortlist/v1`]: created,
@@ -456,7 +457,7 @@ describe('shortlist019 · кандидаты и сравнение', () => {
     expect((await screen.findByRole('status')).textContent).toContain('Добавлено — обновляем место…')
     expect(screen.queryByRole('button', { name: '✓ Уже в кандидатах' })).toBeNull()
     await waitFor(() => expect(view.calls.filter(c => c.method === 'GET' && c.path === '/weddings/w1/slots').length).toBeGreaterThanOrEqual(2))
-    releaseSlots(jsonResponse([{ id: 's-auto', categoryId: 'photo', label: 'Фотограф', tileState: 'empty', deal: null }]))
+    releaseSlots()
     fireEvent.click(await screen.findByRole('button', { name: '✓ Уже в кандидатах' }))
     expect(await screen.findByRole('region', { name: 'Кандидаты' })).toBeTruthy()
   })
@@ -505,7 +506,9 @@ describe('shortlist019 · кандидаты и сравнение', () => {
     fireEvent.click(replaceButton)
     expect((await screen.findByRole('status')).textContent).toContain('Подрядчик заменён в свадьбе')
     expect(humanClicks).toBe(2)
-    await waitFor(() => expect(view.calls.filter(c => c.method === 'GET' && c.path === '/weddings/w1/slots')).toHaveLength(3))
+    const replacement = view.calls.findIndex(c => c.method === 'POST' && c.path === '/weddings/w1/slots/s1/replace')
+    expect(replacement).toBeGreaterThan(-1)
+    await waitFor(() => expect(view.calls.slice(replacement + 1).some(c => c.method === 'GET' && c.path === '/weddings/w1/slots')).toBe(true))
     expect(serverSlot).toMatchObject({ tileState: 'booked', deal: { vendor: { id: 'v2' } } })
     const mutations = view.calls.filter(c => c.method === 'POST')
     expect(mutations.map(c => [c.method, c.path, c.body])).toEqual([
