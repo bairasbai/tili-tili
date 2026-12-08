@@ -130,9 +130,7 @@ describe.skipIf(!live)('хвосты планов: бэкенд', () => {
     expect(w.statusCode, w.body.slice(0, 200)).toBe(201)
     return { ...user, weddingId: w.json().id as string }
   }
-  type Wedding = Awaited<ReturnType<typeof newWedding>>
-
-  const notes = async (w: Wedding) =>
+  const notes = async (w: { token: string }) =>
     (await app.inject({ method: 'GET', url: '/notifications', headers: auth(w.token) })).json() as { id: string; title: string; body: string; link: string | null; read: boolean }[]
 
   async function vendorOf(owner: { token: string }, categoryId: string, extra: Record<string, unknown> = {}, city = 'Уфа', region = 'Башкортостан') {
@@ -435,12 +433,16 @@ describe.skipIf(!live)('хвосты планов: бэкенд', () => {
     expect(coordinatorNotes.some(note => note.title === 'Свадьба прошла — оцените команду')).toBe(false)
   })
 
-  it('П8: сводка кейтерингу за 14 дней — порции, блюда, диеты, трансфер; повтор — 0', async () => {
+  it('П8: сводки за 14 и 7 дней отражают состав подтвердивших гостей и не дублируются', async () => {
     const w = await newWedding(await dbDate(14))
+    const coordinator = await newUser(), helper = await newUser()
+    const db = app.db!
+    await db.query("insert into wedding_members(wedding_id,user_id,role) values ($1,$2,'coordinator'),($1,$3,'helper')",
+      [w.weddingId, coordinator.userId, helper.userId])
     const g1 = (await app.inject({ method: 'POST', url: `/weddings/${w.weddingId}/guests`, headers: auth(w.token), payload: { name: 'Ольга', plusOne: true } })).json() as { id: string }
     const g2 = (await app.inject({ method: 'POST', url: `/weddings/${w.weddingId}/guests`, headers: auth(w.token), payload: { name: 'Марк' } })).json() as { id: string }
-    await app.db!.query(`update guests set rsvp = 'yes', rsvp_at = now(), diet = 'vegan', transfer = 'need' where id = $1`, [g1.id])
-    await app.db!.query(`update guests set rsvp = 'yes', rsvp_at = now() where id = $1`, [g2.id])
+    await db.query("update guests set rsvp='yes', rsvp_at=now(), diet_note='Личная заметка', transfer='need' where id=$1", [g1.id])
+    await db.query("update guests set rsvp='yes', rsvp_at=now() where id=$1", [g2.id])
     const poll = await app.inject({
       method: 'PUT',
       url: `/weddings/${w.weddingId}/menu-poll`,
@@ -448,17 +450,89 @@ describe.skipIf(!live)('хвосты планов: бэкенд', () => {
       payload: { options: [{ name: 'Рыба' }, { name: 'Мясо' }] },
     })
     expect(poll.statusCode, poll.body.slice(0, 200)).toBe(200)
-    const { rows: options } = await app.db!.query<{ id: string; name: string }>('select id, name from menu_options where wedding_id = $1 order by sort', [w.weddingId])
-    await app.db!.query('insert into menu_votes (guest_id, option_id) values ($1, $2), ($3, $2)', [g1.id, options[0]!.id, g2.id])
-    expect(await cateringSummary(app)).toBeGreaterThanOrEqual(1)
-    const mine = (await notes(w)).filter((n) => n.title === 'Сводка для кейтеринга')
-    expect(mine).toHaveLength(1)
-    expect(mine[0]!.body).toContain('Порций: 2')
-    expect(mine[0]!.body).toContain('Рыба — 2')
-    expect(mine[0]!.body).toContain('особое питание: 1')
-    expect(mine[0]!.body).toContain('трансфер нужен: 1')
-    expect(mine[0]!.link).toBe('/catering')
-    await cateringSummary(app)
-    expect((await notes(w)).filter((n) => n.title === 'Сводка для кейтеринга')).toHaveLength(1)
+    const { rows: options } = await db.query<{ id: string }>('select id from menu_options where wedding_id=$1 order by sort', [w.weddingId])
+    await db.query('insert into menu_votes (guest_id,option_id) values ($1,$2),($3,$4)', [g1.id, options[0]!.id, g2.id, options[1]!.id])
+    const summaries = async (member: { token: string }) => (await notes(member)).filter(n => n.title.startsWith('Сводка для кейтеринга'))
+    await Promise.all([cateringSummary(app), cateringSummary(app)])
+    expect(await summaries(w)).toEqual([expect.objectContaining({
+      link: '/catering', title: 'Сводка для кейтеринга',
+      body: expect.stringContaining('Порций: 2 · по опросу: Рыба — 1, Мясо — 1 · особое питание: 1 · трансфер нужен: 1'),
+    })])
+    expect(await summaries(coordinator)).toHaveLength(1)
+    expect(await summaries(helper)).toHaveLength(0)
+
+    await withMainDayFixture(app, w.weddingId, async client => {
+      await client.query('update weddings set date=current_date+7 where id=$1', [w.weddingId])
+    })
+    await db.query("update guests set rsvp='no' where id=$1", [g2.id])
+    await Promise.all([cateringSummary(app), cateringSummary(app)])
+    const latest = (await summaries(w)).find(n => n.title === 'Сводка для кейтеринга — свежая версия')
+    expect(latest?.body).toContain('Порций: 1 · по опросу: Рыба — 1 · особое питание: 1 · трансфер нужен: 1')
+    expect(latest?.body).not.toContain('Личная заметка')
+    expect(await summaries(w)).toHaveLength(2)
+    expect(await summaries(coordinator)).toHaveLength(2)
+    expect(await summaries(helper)).toHaveLength(0)
+  })
+
+  it('П8: сбой записи одной сводки откатывает всю отправку и сохраняет возможность повтора', async () => {
+    const w = await newWedding(await dbDate(14))
+    const coordinator = await newUser()
+    const db = app.db!
+    await db.query("insert into wedding_members(wedding_id,user_id,role) values ($1,$2,'coordinator')", [w.weddingId, coordinator.userId])
+    const audience = [w.userId, coordinator.userId]
+    const title = 'Сводка для кейтеринга'
+    let attempts = 0
+    app.db = { ...db, tx: action => db.tx(client => action({
+      query: (sql, values) => {
+        if (sql.includes('insert into notifications') && values?.[3] === title && audience.includes(String(values[1]))) {
+          if (++attempts === 2) throw new Error('Synthetic catering summary write failure')
+        }
+        return client.query(sql, values)
+      },
+    })) }
+    const markers = async () =>
+      (await db.query('select key from job_marks where key like $1', [`catering:${w.weddingId}:%`])).rows
+    try {
+      await expect(cateringSummary(app)).rejects.toThrow('сводка кейтеринга')
+    } finally {
+      app.db = db
+    }
+    expect(attempts).toBe(2)
+    expect(await markers()).toEqual([])
+    expect((await notes(w)).some(n => n.title === title)).toBe(false)
+    expect((await notes(coordinator)).some(n => n.title === title)).toBe(false)
+    await Promise.all([cateringSummary(app), cateringSummary(app)])
+    expect(await markers()).toHaveLength(1)
+    expect((await notes(w)).filter(n => n.title === title)).toHaveLength(1)
+    expect((await notes(coordinator)).filter(n => n.title === title)).toHaveLength(1)
+  })
+
+  it('П8: плановая задача пропускает свадьбу, отменённую между выбором и записью сводки', async () => {
+    const w = await newWedding(await dbDate(14))
+    const db = app.db!
+    const locked = Promise.withResolvers<void>(), checked = Promise.withResolvers<void>()
+    const cancel = db.tx(async client => {
+      await client.query('select id from weddings where id=$1 for update', [w.weddingId])
+      locked.resolve()
+      await checked.promise
+      await client.query('update weddings set cancelled_at=now() where id=$1', [w.weddingId])
+    })
+    const timeout = setTimeout(() => checked.reject(new Error('Catering worker did not recheck the wedding')), 5000)
+    app.db = { ...db, tx: action => db.tx(client => action({
+      query: (sql, values) => {
+        if (sql.includes("to_char(date,'YYYY-MM-DD')") && values?.[0] === w.weddingId) checked.resolve()
+        return client.query(sql, values)
+      },
+    })) }
+    try {
+      await Promise.race([locked.promise, cancel])
+      await Promise.all([cateringSummary(app), cancel])
+    } finally {
+      clearTimeout(timeout)
+      app.db = db
+    }
+    const { rows } = await db.query('select key from job_marks where key like $1', [`catering:${w.weddingId}:%`])
+    expect(rows).toEqual([])
+    expect((await notes(w)).some(n => n.title.startsWith('Сводка для кейтеринга'))).toBe(false)
   })
 })
