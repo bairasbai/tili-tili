@@ -721,6 +721,28 @@ describe('D3-05 именные ссылки: выданная копируетс
     expect(calls.some(call => call.method === 'POST')).toBe(false)
   })
 
+  it('перечитывает ссылки при повторе неудавшейся проверки роли', async () => {
+    const changedUrl = 'https://tili-tili.ru/i/AAAA-CCCC'
+    let roleAvailable = true
+    let currentGuests = guests
+    serve(base({
+      '/weddings': () => roleAvailable ? [{ ...WEDDING, role: 'couple' }] : DOWN,
+      '/weddings/w1/guests': () => currentGuests,
+    }))
+    await open('/wedding/invites', 'Ссылка выдана')
+    const copy = { name: 'Копировать' }
+    await screen.findByRole('button', copy)
+    roleAvailable = false
+    fireEvent.focus(window)
+    const retry = await screen.findByRole('button', { name: 'Повторить' })
+    expect(screen.queryByRole('button', copy)).toBeNull()
+    currentGuests = guests.map(guest => guest.id === 'g2' ? { ...guest, inviteUrl: changedUrl } : guest)
+    roleAvailable = true
+    fireEvent.click(retry)
+    fireEvent.click(await screen.findByRole('button', copy))
+    expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Скопируйте именную ссылку вручную' })).value).toBe(changedUrl)
+  })
+
   it('убирает старую ручную копию, когда проверка QR увидела замену ссылки', async () => {
     const changedUrl = 'https://tili-tili.ru/i/AAAA-CCCC'
     let currentGuests = guests

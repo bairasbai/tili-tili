@@ -1182,6 +1182,7 @@ function InviteEditorContent() {
   const inviteCheck = useRef(0)
   const resetCopy = useRef<(() => void) | null>(null)
   const startCopy = (reset: () => void) => {
+    setErr(null)
     resetCopy.current?.()
     resetCopy.current = reset
   }
@@ -1287,7 +1288,7 @@ function InviteEditorContent() {
 
         {/* Роль ещё не пришла или не пришла вовсе — на месте редактора
             состояние запроса, а не пустота (R-179). */}
-        {weddingId && <AsyncState q={mine} />}
+        {weddingId && <AsyncState q={{ ...mine, reload: recheckInvites }} />}
         {roleKnown && !iAmCouple && (
           <p className="text-[12px] text-[var(--soft)] leading-relaxed px-1 mt-4">{t('Оформление и ссылки — у пары')}</p>
         )}
@@ -1382,7 +1383,7 @@ function InviteEditorContent() {
           {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)] mt-2">{err}</p>}
           {!invitesOnline && <p role="status" className="mt-2 text-[11px] text-[var(--soft)]">{t('Нет связи. Именные ссылки скрыты.')}</p>}
           <div className="mt-3 space-y-2">
-            {weddingId && <AsyncState q={gq} />}
+            {weddingId && <AsyncState q={{ ...gq, reload: recheckInvites }} />}
             {!guestList.length && ready(gq) && (
               <p className="text-[12px] text-[var(--soft)] py-2">{t('Список гостей пуст — добавьте гостей, чтобы выдать ссылки')}</p>
             )}
