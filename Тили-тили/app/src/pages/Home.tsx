@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { compareAsc } from 'date-fns'
 import { Bell, Sparkles, CalendarDays, Mail, BarChart3, Map, Lightbulb } from 'lucide-react'
@@ -9,15 +9,20 @@ import { getNotifications } from '@/lib/api/notifications'
 import { AiTip, Bar, SectionHead, Tile } from '@/components/chrome'
 import { PrebookedSlotCard } from '@/components/PrebookedSlot'
 import { FirstVisitGuide } from '@/components/FirstVisitGuide'
+import { WeddingStageNavigator } from '@/components/WeddingStageNavigator'
 import { listMyWeddings } from '@/lib/api/wedding'
-import { useStore } from '@/lib/store'
+import { useSlotsForRole, useStore } from '@/lib/store'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { AsyncState, ready, num } from '@/components/AsyncState'
 import { cn } from '@/lib/utils'
 import { key, t as tr } from '@/lib/i18n'
 import { fmt } from '@/lib/money'
-import { countdownTo, daysUntil, formatWeddingDate, shortWeddingDate } from '@/lib/weddingDate'
+import { countdownTo, daysUntil, formatWeddingDate, shortWeddingDate, zoneLabel } from '@/lib/weddingDate'
 import { taskPeriodLabel } from '@/lib/checklistPlan'
+import { countdownInWeddingZone, hasWeddingCountdownZone, HOME_COUNTDOWN_TIME, weddingCountdownTarget } from '@/lib/homeWeddingCountdown'
+import { useWeddingStageClock } from '@/lib/useWeddingStageClock'
+import { recommendWeddingStage, weddingCalendarDaysUntil } from '@/lib/weddingStage'
 
 const TIP_PRIORITIES = {
   blocks_timeline: { order: 0, explanation: key('Сначала закройте этот слот, чтобы блок тайминга состоялся.') },
@@ -51,20 +56,35 @@ function NotificationBell() {
 export default function Home() {
   const nav = useNavigate()
   const quickActions = useRef<HTMLElement>(null)
-  const { slots, slotsState, weddingDate, weddingId, weddingsState } = useStore()
+  const { slots: cachedSlots, slotsState, weddingId, weddingsState } = useStore()
   /* «Сейчас» снимается один раз за монтирование: время в теле компонента
    * запрещено (R-04), а отсчёт до свадьбы не обязан тикать посекундно —
    * до неё месяцы. */
   const [now] = useState(() => new Date())
-  const left = countdownTo(weddingDate, now)
+  const tipScope = useLegacySessionKey(weddingId ?? '')
+  const captureTips = useLegacyActionScope(tipScope, weddingId)
+  const membership = useApi(() => weddingId ? listMyWeddings({ assertCurrent: captureTips().assertCurrent }) : Promise.resolve([]), [weddingId, captureTips])
+  const wq = useApi(() => weddingId ? getWedding(weddingId, { assertCurrent: captureTips().assertCurrent }) : Promise.resolve(null), [weddingId, captureTips])
+  const reloadMembership = membership.reload
+  const reloadWedding = wq.reload
+  const refreshWeddingAccess = useCallback(() => {
+    if (!weddingId) return
+    reloadMembership()
+    reloadWedding()
+  }, [weddingId, reloadMembership, reloadWedding])
+  const online = useLiveAccess(refreshWeddingAccess, true)
+  const membershipChecked = online && ready(membership) && !membership.refreshing
+  const currentRole = membershipChecked
+    ? membership.data?.find(w => w.id === weddingId)?.role ?? null
+    : null
+  const isCouple = currentRole === null ? null : currentRole === 'couple'
+  const hasMembership = currentRole !== null
+  const slotsReady = useSlotsForRole(currentRole)
+  const slots = slotsReady ? cachedSlots : []
   const booked = slots.filter(s => s.state === 'booked')
   /* «Уже забронировано вне приложения» из квиза (фича 018): для счётчика «команда» это
      бронь, на экране — своя карточка с двумя действиями, которые доступны только паре. */
   const prebooked = slots.filter(s => s.state === 'prebooked')
-  const tipScope = useLegacySessionKey(weddingId ?? '')
-  const captureTips = useLegacyActionScope(tipScope, weddingId)
-  const membership = useApi(() => weddingId ? listMyWeddings({ assertCurrent: captureTips().assertCurrent }) : Promise.resolve([]), [weddingId, captureTips])
-  const isCouple = ready(membership) && !membership.refreshing ? membership.data?.find(w => w.id === weddingId)?.role === 'couple' : null
   /*
    * Без свадьбы главная говорит словами, что именно не так, а не рисует нули:
    * «0% готово · 0 гостей» после отмены или на новом телефоне пара читает как
@@ -84,10 +104,26 @@ export default function Home() {
    * правильнее из них не то, которое красивее.
    */
   const bq = useApi(() => weddingId && isCouple === true ? getBudget(weddingId) : Promise.resolve(null), [weddingId, isCouple])
-  const gq = useApi(() => weddingId ? getGuests(weddingId, captureTips()) : Promise.resolve([]), [weddingId, captureTips])
+  const gq = useApi(() => weddingId && currentRole ? getGuests(weddingId, captureTips()) : Promise.resolve([]), [weddingId, currentRole, captureTips])
   const prebookedKey = slots.filter(s => s.state === 'prebooked').map(s => s.id).join(',')
-  const tq = useApi(() => weddingId ? getTasks(weddingId) : Promise.resolve([]), [weddingId, prebookedKey])
-  const wq = useApi(() => weddingId ? getWedding(weddingId) : Promise.resolve(null), [weddingId])
+  const tq = useApi(() => weddingId && currentRole ? getTasks(weddingId, false, captureTips()) : Promise.resolve([]), [weddingId, currentRole, prebookedKey, captureTips])
+  // A date cached in the store can still belong to the previous wedding during selection.
+  const confirmedWedding = currentRole !== null && weddingId && ready(wq) && !wq.refreshing && wq.data?.id === weddingId
+    ? wq.data
+    : null
+  const weddingDate = confirmedWedding?.date ?? null
+  const stageWedding = isCouple === true ? confirmedWedding : null
+  const stageTz = stageWedding?.tz
+  const countdownZone = hasWeddingCountdownZone(stageTz) ? stageTz : null
+  const stageNow = useWeddingStageClock(stageWedding?.date, stageTz, weddingCountdownTarget(stageWedding?.date, countdownZone))
+  const weddingNow = new Date(stageNow)
+  const stageDays = weddingCalendarDaysUntil(stageWedding?.date, stageTz, weddingNow)
+  const left = stageWedding
+    ? countdownInWeddingZone(stageWedding.date, countdownZone, weddingNow)
+    : weddingDate ? countdownTo(weddingDate, now) : null
+  const daysToShow = stageWedding
+    ? stageDays === null ? '—' : Math.max(0, stageDays)
+    : weddingDate ? daysUntil(weddingDate, now) : '—'
   /* Правила §3.14 считает сервер, главная выбирает наиболее важную подсказку. Суммы доступны только паре:
      сначала узнаём роль, а для остальных оставляем общую подсказку. */
   /* Подсказки считают отметку «уже забронировано» бронью (FR-017): снята — перечитать, а не ждать перезахода. */
@@ -126,11 +162,13 @@ export default function Home() {
   const priorityExplanation = priorityReason ? tr(priorityReason.explanation) : ''
   const blockDate = priority?.reason === 'blocks_timeline' ? formatWeddingDate(priority.referenceDate) : ''
   const priorityDateLabel = blockDate ? tr('Блок запланирован на {date}.').replace('{date}', blockDate) : ''
-  const serverGuests = gq.data ?? []
+  const guestsReady = hasMembership && ready(gq) && !gq.refreshing
+  const serverGuests = guestsReady ? gq.data ?? [] : []
   const persons = (status: 'yes' | 'no' | 'pending') =>
     serverGuests.filter(g => (g.status ?? 'pending') === status).length
 
-  const serverTasks = tq.data ?? []
+  const tasksReady = hasMembership && ready(tq) && !tq.refreshing
+  const serverTasks = tasksReady ? tq.data ?? [] : []
   const upcomingTasks = serverTasks.filter(task => !task.done).sort((a, b) => compareKnownDates(a.due, b.due))
   const doneCount = serverTasks.filter(x => x.done).length
   const totalTasks = serverTasks.length
@@ -142,6 +180,11 @@ export default function Home() {
   const budgetTotal = bq.data?.total?.amount ?? 0
   const spent = bq.data?.spent?.amount ?? 0
   const budgetPct = budgetTotal ? Math.round((spent / budgetTotal) * 100) : 0
+  const budgetStatus = !online ? tr('Подключитесь к интернету, чтобы открыть бюджет')
+    : membershipChecked && !hasMembership ? tr('Доступ к этой свадьбе закрыт')
+    : isCouple === false || bq.forbidden ? tr('Бюджет ведёт пара — у вашей роли к нему доступа нет.')
+    : membership.loading || membership.refreshing || bq.loading || bq.refreshing ? tr('Загружаем…')
+    : tr('Бюджет не загрузился')
   /*
    * О чём сказать на главной. Берём первое незакрытое из того, что видно по
    * данным, и молчим, когда сказать нечего: подсказка «ни о чём» обесценивает
@@ -153,24 +196,24 @@ export default function Home() {
       ? tr('Чек-лист готов. Начните с первого пункта — остальные подтянутся по срокам.')
       /* «Добавьте гостей» — только когда список пришёл и он пуст. Пустой
          массив до ответа и после отказа — это «неизвестно», а не «никого». */
-      : ready(gq) && serverGuests.length === 0
+      : guestsReady && serverGuests.length === 0
         ? tr('Добавьте гостей — от их числа зависят площадка, кейтеринг и рассадка.')
         : tr('Спросите Тиля, если не знаете, с чего продолжить.')
   /* Ни имени, ни города не выдумываем: пустая свадьба выглядит пустой, а не
      чужой. Раньше подставлялись «Алина & Тимур» и «Уфа» из моков. */
-  const title = wq.data?.title ?? tr('Ваша свадьба')
+  const title = confirmedWedding?.title ?? tr('Ваша свадьба')
   /*
    * Буквы в кружках — первые буквы имён из названия свадьбы («Алина ♥ Тимур»).
    * Пока названия нет, кружок один и пустой: выдумывать инициалы нельзя.
    */
-  const letters = (wq.data?.title ?? '')
+  const letters = (confirmedWedding?.title ?? '')
     .split(/[&♥+]/)
     .map(part => part.trim()[0])
     .filter((ch): ch is string => !!ch)
     .slice(0, 2)
-  const cityName = wq.data?.city?.name ?? null
-  const guestsPlanned = wq.data?.guestsPlanned ?? null
-  const style = wq.data?.style ?? null
+  const cityName = confirmedWedding?.city?.name ?? null
+  const guestsPlanned = confirmedWedding?.guestsPlanned ?? null
+  const style = confirmedWedding?.style ?? null
 
   return (
     <div className="pb-28">
@@ -188,7 +231,7 @@ export default function Home() {
           <h1 className="font-serif-d text-[28px] relative">{title}</h1>
           {/* Площадка и час брались из мока — «Усадьба «Липовый сад» · 16:00» стояли
               у всех. Площадка появится, когда её забронируют; час дня — в тайминге. */}
-          <p className="text-[12px] opacity-90 mt-1.5 relative">💍 {[weddingDate ? formatWeddingDate(weddingDate) : tr('Дата не выбрана'), cityName].filter(Boolean).join(' · ')}</p>
+          <p className="text-[12px] opacity-90 mt-1.5 relative">💍 {[confirmedWedding ? weddingDate ? formatWeddingDate(weddingDate) : tr('Дата не выбрана') : '—', cityName].filter(Boolean).join(' · ')}</p>
           {/* Прочерк вместо нуля, пока ответа нет.
               «0% готово · 0 гостей · 0/0 команда» при лежащем сервере пара
               читает не как «мы не знаем», а как «всё пропало»: чек-лист пуст,
@@ -198,10 +241,10 @@ export default function Home() {
                 прочерк здесь ставится по факту отсутствия свадьбы, а не по
                 ответу, которого не было. */}
             {[
-              [weddingDate ? daysUntil(weddingDate, now) : '—', tr('дней до')],
-              [weddingId && ready(tq) ? `${donePct}%` : '—', tr('готово')],
-              [weddingId ? num(gq, persons('yes')) : '—', tr('гостей')],
-              [slotsState === 'ready' ? `${booked.length + prebooked.length}/${slots.length}` : '—', tr('команда')],
+              [daysToShow, tr('дней до')],
+              [weddingId && tasksReady ? `${donePct}%` : '—', tr('готово')],
+              [weddingId && guestsReady ? persons('yes') : '—', tr('гостей')],
+              [confirmedWedding && slotsReady ? `${booked.length + prebooked.length}/${slots.length}` : '—', tr('команда')],
             ].map(([v, l]) => (
               <div key={String(l)} className="bg-[var(--card)]/25 rounded-2xl py-3 text-center backdrop-blur-sm">
                 <b className="text-[19px] block tabular">{v}</b>
@@ -232,13 +275,18 @@ export default function Home() {
           </p>
           <div className="grid grid-cols-4 gap-2 mt-4">
             {/* «00 МЕС · 00 ДН» без даты — не отсчёт, а его отсутствие. */}
-            {[[left.m, tr('МЕС')], [left.d, tr('ДН')], [left.h, tr('ЧАС')], [left.min, tr('МИН')]].map(([v, l]) => (
+            {[[left?.m, tr('МЕС')], [left?.d, tr('ДН')], [left?.h, tr('ЧАС')], [left?.min, tr('МИН')]].map(([v, l]) => (
               <div key={String(l)} className="bg-[var(--bg)] rounded-2xl py-3">
-                <b className="text-[19px] block tabular">{weddingDate ? String(v).padStart(2, '0') : '—'}</b>
+                <b className="text-[19px] block tabular">{v === undefined ? '—' : String(v).padStart(2, '0')}</b>
                 <span className="text-[8px] tracking-[.14em] text-[var(--soft)]">{l}</span>
               </div>
             ))}
           </div>
+          {stageWedding?.date && (
+            <p className="text-[11px] text-[var(--soft)] mt-2">
+              {countdownZone && left ? `≈ ${HOME_COUNTDOWN_TIME} · ${zoneLabel(countdownZone, stageWedding.date)}` : !countdownZone ? tr('Часовой пояс не задан') : null}
+            </p>
+          )}
         </div>
       </div>
 
@@ -294,7 +342,7 @@ export default function Home() {
           ) : (
             /* Помощнику и координатору бюджет закрыт матрицей доступа (403) —
                 это не сбой загрузки, а правило: говорим, чьё это поле. */
-            <p className="text-[11px] text-[var(--soft)] mt-1.5">{isCouple === false || bq.forbidden ? tr('Бюджет ведёт пара — у вашей роли к нему доступа нет.') : membership.loading || membership.refreshing || bq.loading || bq.refreshing ? tr('Загружаем…') : tr('Бюджет не загрузился')}</p>
+            <p className="text-[11px] text-[var(--soft)] mt-1.5">{budgetStatus}</p>
           )}
         </button>
       </div>}
@@ -331,7 +379,7 @@ export default function Home() {
         </div>
       </div>}
 
-      {isCouple === true && ready(gq) && !gq.refreshing && gq.data?.length === 0 && (
+      {isCouple === true && guestsReady && gq.data?.length === 0 && (
         <FirstVisitGuide focusAfterDismiss={() => quickActions.current?.focus()} />
       )}
 
@@ -353,14 +401,17 @@ export default function Home() {
         ))}
       </section>
 
+      {stageWedding && <WeddingStageNavigator key={tipScope} stage={recommendWeddingStage(stageDays)}
+        missingZone={!!stageWedding.date && !countdownZone} />}
+
       {/* Ближайшие дедлайны */}
-      {weddingId && <div className="px-5 fade-up" style={{ animationDelay: '.22s' }}>
+      {hasMembership && <div className="px-5 fade-up" style={{ animationDelay: '.22s' }}>
         <SectionHead title={tr('Ближайшие дедлайны')} link={tr('Чек-лист →')} onLink={() => nav('/wedding/checklist')} />
         <div className="card px-4 py-1.5 mt-2">
           {/* Пустая карточка молчала и при отказе сервера, и при пустом
               чек-листе — человек не отличал «всё сделано» от «не загрузилось». */}
           <AsyncState q={tq} forbiddenText={tr('Чек-лист ведёт пара — у вашей роли к нему доступа нет.')} />
-          {ready(tq) && upcomingTasks.length === 0 && (
+          {tasksReady && upcomingTasks.length === 0 && (
             <p className="py-4 text-[12px] text-[var(--soft)] text-center">{totalTasks ? tr('Все задачи закрыты ✓') : tr('Чек-лист пуст — добавьте первую задачу')}</p>
           )}
           {upcomingTasks.slice(0, 3).map((t, i, arr) => (
@@ -379,7 +430,7 @@ export default function Home() {
       </div>}
 
       {/* RSVP сводка */}
-      {weddingId && <div className="px-5 fade-up" style={{ animationDelay: '.26s' }}>
+      {hasMembership && <div className="px-5 fade-up" style={{ animationDelay: '.26s' }}>
         <button onClick={() => nav('/wedding/guests')} className="press w-full card p-4 mt-3.5 flex items-center gap-3 text-left">
           <Tile icon="💌" tile="bg-[var(--lav)]" size={44} />
           <div className="flex-1">
@@ -387,9 +438,9 @@ export default function Home() {
             {/* «0 подтвердили · 0 ждут ответа» без ответа сервера — не факт о
                 гостях, а его отсутствие. Числа только вместе со списком. */}
             <p className="text-[11px] text-[var(--soft)] mt-0.5">
-              {ready(gq)
+              {guestsReady
                 ? `${persons('yes')}${tr(' подтвердили')} · ${persons('pending')} ${tr('ждут ответа')}`
-                : gq.loading ? tr('Загружаем…') : gq.forbidden ? tr('Гостей ведёт пара — у вашей роли к ним доступа нет.') : tr('Ответы гостей не загрузились')}
+                : gq.loading || gq.refreshing ? tr('Загружаем…') : gq.forbidden ? tr('Гостей ведёт пара — у вашей роли к ним доступа нет.') : tr('Ответы гостей не загрузились')}
             </p>
           </div>
           <span className="text-[9px] font-bold px-2.5 py-1.5 rounded-full bg-[var(--rose-soft)] text-[var(--rose-ink)] shrink-0">RSVP →</span>
@@ -397,14 +448,14 @@ export default function Home() {
       </div>}
 
       {/* Команда */}
-      {weddingId && <div className="px-5">
+      {hasMembership && <div className="px-5">
         <SectionHead title={tr('Моя команда')} sub={tr('Уже забронировано')} link={tr('Все →')} onLink={() => nav('/wedding')} />
         <div className="space-y-2.5 mt-2 stagger">
           {/* Мозаика приходит через хранилище, у неё свои четыре состояния:
               без них раздел без сервера выглядел просто пустым. */}
-          {slotsState === 'loading' && <p className="text-[12px] text-[var(--soft)] py-3 text-center">{tr('Загружаем…')}</p>}
+          {!slotsReady && slotsState !== 'error' && <p className="text-[12px] text-[var(--soft)] py-3 text-center">{tr('Загружаем…')}</p>}
           {slotsState === 'error' && <p role="alert" className="text-[12px] text-[var(--rose-ink)] py-3 text-center">{tr('Сервер недоступен — команда не загрузилась')}</p>}
-          {slotsState === 'ready' && !booked.length && !prebooked.length && (
+          {slotsReady && !booked.length && !prebooked.length && (
             <p className="text-[12px] text-[var(--soft)] py-3 text-center">{tr('Пока никто не забронирован — начните с площадки и фотографа')}</p>
           )}
           {prebooked.map(s => <PrebookedSlotCard key={s.id} slot={s} canAct={isCouple} />)}
@@ -414,7 +465,7 @@ export default function Home() {
               <div className="flex-1 min-w-0">
                 <b className="text-[13.5px] block truncate">{s.vendor}</b>
                 <span className="text-[10.5px] text-[var(--soft)]">{s.label}</span>
-                {s.price && <span className="text-[12px] text-[var(--rose-deep)] font-bold block mt-0.5 tabular">{fmt(s.price)}</span>}
+                {isCouple === true && !!s.price && <span className="text-[12px] text-[var(--rose-deep)] font-bold block mt-0.5 tabular">{fmt(s.price)}</span>}
               </div>
               <span className="text-[9px] font-bold px-2.5 py-1.5 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)] shrink-0">{tr('✓ Забронирован')}</span>
             </button>

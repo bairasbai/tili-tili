@@ -40,7 +40,7 @@ describe.skipIf(!databaseUrl)('optional vendor previews with PostgreSQL', () => 
     }
   })
 
-  async function vendor(published = true) {
+  async function vendor(published = true, name = 'Студия & «Свет»') {
     const userId = randomUUID(), id = randomUUID()
     for (let attempt = 0; attempt < 8; attempt++) {
       const { rowCount } = await app.db!.query(
@@ -56,7 +56,7 @@ describe.skipIf(!databaseUrl)('optional vendor previews with PostgreSQL', () => 
     const { rows: [city] } = await app.db!.query<{ id: number }>("select id from cities where name = 'Казань' order by id limit 1")
     expect(city).toBeDefined()
     await app.db!.query('insert into vendors (id,user_id,category_id,name,about,published_at,city_id) values ($1,$2,$3,$4,$5,$6,$7)',
-      [id, userId, 'photo', 'Студия & «Свет»', 'Остальные поля анкеты исключены', published ? new Date() : null, city!.id])
+      [id, userId, 'photo', name, 'Остальные поля анкеты исключены', published ? new Date() : null, city!.id])
     return { userId, id }
   }
 
@@ -79,6 +79,35 @@ describe.skipIf(!databaseUrl)('optional vendor previews with PostgreSQL', () => 
     expect(image.headers['content-type']).toBe('image/png')
     expect(image.headers['cache-control']).toBe('no-store')
     expect(await sharp(image.rawPayload).metadata()).toMatchObject({ format: 'png', width: 1200, height: 630 })
+    const pixel = (left: number, top: number) =>
+      sharp(image.rawPayload).extract({ left, top, width: 1, height: 1 }).removeAlpha().raw().toBuffer()
+    expect(await pixel(18, 18)).toEqual(Buffer.from([245, 242, 236]))
+    expect(await pixel(70, 70)).toEqual(Buffer.from([250, 248, 244]))
+  })
+
+  it('renders markup and Unicode characters from an existing public name safely', async () => {
+    const { id } = await vendor(true, 'Студия & <Свет> "А" \uFFFF + \uFFFE')
+    const path = previewPath(id)
+    const image = await app.inject({ url: `${path}/image` })
+    expect(image.statusCode, image.statusCode === 200 ? undefined : image.body).toBe(200)
+    expect(await sharp(image.rawPayload).metadata()).toMatchObject({ format: 'png', width: 1200, height: 630 })
+    const html = await app.inject({ url: path })
+    expect(html.statusCode).toBe(200)
+    expect(html.body).toContain('Студия &amp; &lt;Свет&gt; &quot;А&quot; +')
+    expect(html.body).not.toMatch(/[\uFFFE\uFFFF]/u)
+  })
+
+  it('fits both lines of a wide public name inside the title area', async () => {
+    const { id } = await vendor(true, 'Щ'.repeat(49))
+    const image = await app.inject({ url: `${previewPath(id)}/image` })
+    expect(image.statusCode).toBe(200)
+    const hasInk = async (left: number, top: number, width: number, height: number) => {
+      const pixels = await sharp(image.rawPayload).extract({ left, top, width, height }).greyscale().raw().toBuffer()
+      return pixels.some(pixel => pixel < 120)
+    }
+    expect(await hasInk(116, 241, 720, 55)).toBe(true)
+    expect(await hasInk(116, 300, 720, 55)).toBe(true)
+    expect(await hasInk(1060, 241, 24, 114)).toBe(false)
   })
 
   it('denies drafts and invalidates both endpoints when a published profile becomes unavailable', async () => {

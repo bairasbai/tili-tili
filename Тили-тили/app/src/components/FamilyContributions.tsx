@@ -40,8 +40,8 @@ export function FamilyContributions({ weddingId, checkingAccess = false }: { wed
 
 function FamilyContributionList({ weddingId, checkingAccess }: { weddingId: string; checkingAccess: boolean }) {
   const capture = useLegacyActionScope(JSON.stringify([weddingId, checkingAccess]), weddingId)
-  const q = useApi(() => checkingAccess ? Promise.resolve(null) : listFamilyContributions(weddingId, capture().assertCurrent),
-    [weddingId, checkingAccess, capture])
+  const captureRead = useLegacyActionScope(weddingId, weddingId)
+  const q = useApi(() => listFamilyContributions(weddingId, captureRead().assertCurrent), [weddingId, captureRead])
   const { reload } = q
   const [draft, setDraft] = useState<Draft | null>(null)
   const [archive, setArchive] = useState<string | null>(null)
@@ -78,14 +78,17 @@ function FamilyContributionList({ weddingId, checkingAccess }: { weddingId: stri
     const refreshVisible = () => {
       if (document.visibilityState === 'visible' && navigator.onLine) refresh()
     }
+    const restore = (event: PageTransitionEvent) => { if (event.persisted && navigator.onLine) refresh() }
     window.addEventListener('focus', refreshVisible)
     window.addEventListener('online', refreshVisible)
     window.addEventListener('offline', refresh)
+    window.addEventListener('pageshow', restore)
     document.addEventListener('visibilitychange', refreshVisible)
     return () => {
       window.removeEventListener('focus', refreshVisible)
       window.removeEventListener('online', refreshVisible)
       window.removeEventListener('offline', refresh)
+      window.removeEventListener('pageshow', restore)
       document.removeEventListener('visibilitychange', refreshVisible)
     }
   }, [refresh])

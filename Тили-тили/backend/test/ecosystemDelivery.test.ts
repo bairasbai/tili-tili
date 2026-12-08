@@ -9,7 +9,7 @@ import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readF
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { disposablePgPort } from './disposablePgPort.js'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type RunnerTask } from 'vitest'
 import webpush from 'web-push'
 import { buildApp } from '../src/app.js'
 import { signAccessToken } from '../src/auth/tokens.js'
@@ -194,7 +194,11 @@ async function prepareDeliveryDatabase(): Promise<string> {
   if (primary) { deliveryArtifact('setup-failed-retained.json', { run, name, own: isolation.own, complete: false, retained: true, setupExpired, watchdogCloseErrors: watchdogCloseErrors.length, rootInspectionRequired: true }); throw primary.error }
   return url.toString()
 }
-async function preserveDeliveryDatabase(pool: Db | undefined, retainedFailure: boolean, passed: number) {
+function countDeliveryCases(task: RunnerTask): number {
+  return task.type === 'test' ? 1 : task.tasks.reduce((count, child) => count + countDeliveryCases(child), 0)
+}
+
+async function preserveDeliveryDatabase(pool: Db | undefined, retainedFailure: boolean, passed: number, expected: number) {
   assert(isolation, 'No admitted isolated database; no preservation claim')
   const state = isolation, until = cleanupNow() + 25_000
   const bounded = async <T>(action: () => Promise<T>, label: string): Promise<T> => {
@@ -236,9 +240,9 @@ async function preserveDeliveryDatabase(pool: Db | undefined, retainedFailure: b
   const captureComplete = migrationDrained && drained && closed && readbackClosed && snapshot !== null && primary === null && !retainedFailure
   try {
     deliveryArtifact('preservation.json', { owner: 'ecosystemDelivery.test.ts', run: state.run, name: state.name, retained: true, databaseDropped: false,
-      complete: captureComplete && passed === 46, captureComplete, migrationChildDrained: migrationDrained, knownTrackedJobsDrained: drained,
+      complete: captureComplete && expected > 0 && passed === expected, captureComplete, migrationChildDrained: migrationDrained, knownTrackedJobsDrained: drained,
       providerHeldForFailedContext: retainedDeliveryContext, pendingWorkUncertain: retainedFailure, activePushCount: activePushes.size,
-      testPoolClosed: closed, readbackClientClosed: readbackClosed, observedPassedBodies: passed, retainedFailure,
+      testPoolClosed: closed, readbackClientClosed: readbackClosed, observedPassedBodies: passed, expectedBodies: expected, retainedFailure,
       acceptanceRequiresRootResult: true, snapshot, at: new Date().toISOString() })
   } catch (error) { throw primary ? new AggregateError([primary.error,error], 'Preservation and artifact failed') : error }
   if (primary) throw primary.error
@@ -267,7 +271,10 @@ describe.skipIf(!DATABASE)('durable subscription delivery (real PostgreSQL, mock
       observedPassedBodies++
     } catch (error) { retainedFailure = true; retainedDeliveryContext = true; throw error }
   })
-  afterAll(async () => { await preserveDeliveryDatabase(db, retainedFailure, observedPassedBodies) })
+  // eslint-disable-next-line no-empty-pattern -- Vitest exposes the suite as the second argument.
+  afterAll(async ({}, suite) => {
+    await preserveDeliveryDatabase(db, retainedFailure, observedPassedBodies, countDeliveryCases(suite))
+  })
 
   async function fixture(count = 1) {
     const user = randomUUID(); users.push(user)

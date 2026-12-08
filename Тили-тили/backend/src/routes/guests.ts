@@ -1003,12 +1003,15 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
 
     return db().tx(async (client) => {
       await lockSeatingAccess(client, request)
-      const { rows } = await client.query<{ party_id: string }>(
-        'select party_id from guests where id = $1 and wedding_id = $2 for update',
+      const { rows: [guest] } = await client.query<{ party_id: string; party_position: number }>(
+        'select party_id, party_position from guests where id = $1 and wedding_id = $2 for update',
         [guestId, weddingId],
       )
-      if (rows.length === 0) throw notFound('Гость не найден')
-      const partyId = rows[0]!.party_id
+      if (!guest) throw notFound('Гость не найден')
+      if (guest.party_position !== 1) {
+        throw conflict('invite_primary_required', 'Семейная ссылка оформляется на основного гостя')
+      }
+      const partyId = guest.party_id
       await client.query('select id from guest_parties where id = $1 for update', [partyId])
       /* Прежний код гаснет: «выдать новую ссылку» означает, что старая
        * потеряна или ушла не туда.
