@@ -411,6 +411,52 @@ describe.skipIf(!live)('этап 5: гости, RSVP, рассадка, логи
     expect(res.statusCode).toBe(404)
   })
 
+  it('конкурирующий PUT сохраняет один список, выданные id и уже принятые голоса', async () => {
+    const wedding = await newWedding()
+    const url = `/weddings/${wedding.weddingId}/menu-poll`
+    const headers = auth(wedding.token)
+    const started = await app.inject({
+      method: 'PUT', url, headers, payload: { options: [{ name: 'Рыба', icon: '🐟' }] },
+    })
+    expect(started.statusCode).toBe(200)
+    const { revision, options: [fish] } = started.json()
+    expect(revision).toMatch(/^[0-9a-f]{64}$/)
+    const guest = await newGuest(wedding)
+    const vote = await app.inject({
+      method: 'POST', url: `/join/${guest.token}/menu-vote`, payload: { optionId: fish.id },
+    })
+    expect(vote.statusCode).toBe(200)
+
+    const update = (name: string) => app.inject({
+      method: 'PUT', url, headers, payload: { revision, options: [fish, { name }] },
+    })
+    const results = await Promise.all([update('Суп'), update('Утка')])
+    expect(results.map(result => result.statusCode).sort()).toEqual([200, 409])
+    expect(results.find(result => result.statusCode === 409)!.json().error.code).toBe('stale_menu_poll')
+    const accepted = results.find(result => result.statusCode === 200)!.json()
+    expect(accepted).toMatchObject({ options: [{ ...fish, votes: 1 }, { id: expect.any(String), votes: 0 }] })
+    expect(accepted.revision).not.toBe(revision)
+
+    const blind = await app.inject({
+      method: 'PUT', url, headers, payload: { options: [{ name: 'Каша' }] },
+    })
+    expect(blind.statusCode).toBe(409)
+    const duplicate = await app.inject({
+      method: 'PUT', url, headers, payload: { revision: accepted.revision, options: [fish, fish] },
+    })
+    expect(duplicate.statusCode).toBe(422)
+    expect(duplicate.json().error.fields).toHaveProperty('options')
+    const repeated = await app.inject({
+      method: 'PUT', url, headers, payload: { revision: accepted.revision, options: accepted.options },
+    })
+    expect(repeated.statusCode).toBe(200)
+    expect(repeated.json()).toEqual(accepted)
+
+    const last = await app.inject({ method: 'GET', url, headers })
+    expect(last.headers['cache-control']).toBe('no-store')
+    expect(last.json()).toEqual(accepted)
+  })
+
   /* ── главный критерий: дебаунс рассылки ───────────────────────────── */
   it('notify-pickup дважды за 30 секунд — одна рассылка', async () => {
     const w = await newWedding()

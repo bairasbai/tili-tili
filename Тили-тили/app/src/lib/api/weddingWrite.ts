@@ -287,19 +287,15 @@ export const notifyPickup = (weddingId: string) =>
 
 /* ── Опрос по меню ── */
 
-export interface MenuOptionDraft { id?: string; name: string; icon?: string }
+type MenuPollWrite = components['schemas']['MenuPollWrite']
 
 /** Опрос заменяется целиком: отдельного пути «добавить вариант» контракт не знает. */
-export const putMenuPoll = (weddingId: string, question: string, options: MenuOptionDraft[], sent?: boolean) =>
-  api.put(url('/weddings/{weddingId}/menu-poll', { weddingId }), {
-    question,
-    options,
-    ...(sent !== undefined ? { sent } : {}),
-  })
+export const putMenuPoll = (weddingId: string, body: MenuPollWrite, assertCurrent: () => void) =>
+  api.put(url('/weddings/{weddingId}/menu-poll', { weddingId }), body, { assertCurrent })
 
 /** Напомнить о меню: уведомление команде в приложении, гостям — нет (см. `BroadcastResult`). */
-export const remindMenuPoll = (weddingId: string) =>
-  api.post(url('/weddings/{weddingId}/menu-poll/remind', { weddingId }), {}, { idempotencyKey: newIdempotencyKey() })
+export const remindMenuPoll = (weddingId: string, assertCurrent: () => void) =>
+  api.post(url('/weddings/{weddingId}/menu-poll/remind', { weddingId }), {}, { idempotencyKey: newIdempotencyKey(), assertCurrent })
 
 /* ── Договоры ── */
 

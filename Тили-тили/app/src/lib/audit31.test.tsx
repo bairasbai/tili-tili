@@ -538,7 +538,9 @@ describe('R3-02: анти-вишлист — «Добавить» и крест�
 })
 
 const MENU = '/weddings/w1/menu-poll'
-const POLL = { question: 'Что на горячее?', options: [{ id: 'o1', name: 'Мясо', votes: 2 }], expectedPortions: 3 }
+const POLL = { revision: 'a'.repeat(64), sentAt: null, question: 'Что на горячее?',
+  options: [{ id: 'o1', name: 'Мясо', votes: 2 }], expectedPortions: 3 }
+const UPDATED_MENU = 'b'.repeat(64)
 const optionNames = (c: Call) => (c.body as { options: { name: string }[] }).options.map(o => o.name)
 
 describe('R3-02: варианты меню — «Добавить» закрыта, пока опрос перечитывается; следующий PUT несёт все варианты', () => {
@@ -572,7 +574,7 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     await new Promise(resolve => setTimeout(resolve, 50))
     expect(puts(calls, MENU).length, 'второй PUT со старого опроса').toBe(1)
 
-    fresh.release({ ...POLL, options: [...POLL.options, { id: 'o2', name: 'Рыба', votes: 0 }] })
+    fresh.release({ ...POLL, revision: UPDATED_MENU, options: [...POLL.options, { id: 'o2', name: 'Рыба', votes: 0 }] })
     await waitFor(() => expect(text(r)).toContain('Рыба'))
     await waitFor(() => expect(disabled('Добавить')).toBe(false))
     fireEvent.click(screen.getByText('Добавить'))
@@ -593,7 +595,7 @@ describe('R3-02: варианты меню — «Добавить» закрыт
           const id = option.id ?? `o${nextId++}`
           return { id, name: option.name, icon: option.icon, votes: saved.find(dish => dish.id === id)?.votes ?? 0 }
         })
-        return { ...POLL, question: body.question, options: saved }
+        return { ...POLL, revision: UPDATED_MENU, question: body.question, options: saved }
       },
       '/weddings/w1/guests': [],
     }))
@@ -613,10 +615,43 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     fireEvent.click(screen.getByText('Добавить'))
     await waitFor(() => expect(puts(calls, MENU).length).toBe(2))
     const second = puts(calls, MENU)[1]!.body
-    expect(second).toMatchObject({ question: POLL.question,
+    expect(second).toMatchObject({ revision: UPDATED_MENU, question: POLL.question,
       options: [{ id: 'o1', name: 'Мясо', icon: '🍖' }, { id: 'o2', name: 'Рыба' }, { name: 'Суп' }],
     })
     expect(saved.find(dish => dish.id === 'o2')).toMatchObject({ name: 'Рыба', votes: 1 })
+  })
+
+  it('при конфликте перечитывает параллельную правку и сохраняет введённое блюдо в форме', async () => {
+    let reads = 0
+    let writes = 0
+    const refreshed = gate()
+    const parallel = { ...POLL, revision: UPDATED_MENU, options: [...POLL.options, { id: 'o2', name: 'Рыба', votes: 1 }] }
+    const calls = serve(base({
+      [MENU]: (c: Call) => {
+        if (c.method !== 'PUT') return ++reads === 1 ? POLL : refreshed.reply
+        if (++writes === 1) return { __status: 409, body: { error: {
+          code: 'stale_menu_poll', message: 'Опрос меню уже изменён. Перечитайте его перед сохранением.',
+        } } }
+        return { ...parallel, revision: 'c'.repeat(64), options: [...parallel.options, { id: 'o3', name: 'Суп', votes: 0 }] }
+      },
+      '/weddings/w1/guests': [],
+    }))
+    const r = renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
+    await waitFor(() => expect(text(r)).toContain('Мясо'))
+    openForm()
+    typeOption('Суп')
+    fireEvent.click(screen.getByText('Добавить'))
+    expect(await screen.findByText('Опрос меню уже изменён. Перечитайте его перед сохранением.')).toBeTruthy()
+    expect(disabled('Добавить')).toBe(true)
+    expect((screen.getByPlaceholderText('Название блюда') as HTMLInputElement).value).toBe('Суп')
+    refreshed.release(parallel)
+    await waitFor(() => expect(text(r)).toContain('Рыба'))
+    expect(puts(calls, MENU)).toHaveLength(1)
+    fireEvent.click(screen.getByText('Добавить'))
+    await waitFor(() => expect(puts(calls, MENU)).toHaveLength(2))
+    expect(puts(calls, MENU)[1]!.body).toMatchObject({ revision: UPDATED_MENU,
+      options: [{ id: 'o1', name: 'Мясо' }, { id: 'o2', name: 'Рыба' }, { name: 'Суп' }],
+    })
   })
 })
 

@@ -161,11 +161,12 @@ describe.skipIf(!live)('регрессии аудита, требующие ба
       // по неверной причине.
       const mine = await newWedding()
       const id = await newMenuOption(mine, 'Курица')
+      const menu = await app.inject({ method: 'GET', url: `/weddings/${mine.weddingId}/menu-poll`, headers: auth(mine.token) })
       const res = await app.inject({
         method: 'PUT',
         url: `/weddings/${mine.weddingId}/menu-poll`,
         headers: auth(mine.token),
-        payload: { options: [{ id, name: 'Утка' }] },
+        payload: { revision: menu.json().revision, options: [{ id, name: 'Утка' }] },
       })
       expect(res.statusCode).toBeLessThan(300)
       expect((await menuOptions(mine))[0]!.name).toBe('Утка')

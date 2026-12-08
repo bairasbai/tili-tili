@@ -83,8 +83,8 @@ export const getBuses = (weddingId: string) =>
 export const getHotels = (weddingId: string) =>
   api.get(url('/weddings/{weddingId}/logistics/hotels', { weddingId }))
 
-export const getMenuPoll = (weddingId: string) =>
-  api.get(url('/weddings/{weddingId}/menu-poll', { weddingId }))
+export const getMenuPoll = (weddingId: string, options?: { assertCurrent?: () => void }) =>
+  api.get(url('/weddings/{weddingId}/menu-poll', { weddingId }), options)
 
 export const getBanquetMenuSummary = (weddingId: string, options: { assertCurrent: () => void }) =>
   api.get(url('/weddings/{weddingId}/banquet-menu-summary', { weddingId }), options)
