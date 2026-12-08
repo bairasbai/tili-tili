@@ -3060,6 +3060,8 @@ Object.assign(EN, {
    Два первых ключа — с главной (`tr('…')`), которых сканер словаря не видел (D6-10). */
 Object.assign(EN, {
   'Бюджет не загрузился': 'The budget did not load',
+  'Подключитесь к интернету, чтобы открыть бюджет': 'Go online to open the budget',
+  'Доступ к этой свадьбе закрыт': 'You do not have access to this wedding',
   'мес': 'mo',
   'Сессия истекла — войдите снова': 'Your session has expired — sign in again',
   'Отправить код повторно · ': 'Send the code again · ',

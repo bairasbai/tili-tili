@@ -16,7 +16,7 @@ import type { Slot } from '@/lib/types'
 
 const store = vi.hoisted(() => ({ weddingId: '71000000-0000-4000-8000-000000000001', weddingDate: '2030-06-14',
   slots: [] as Slot[], slotsState: 'ready', weddingsState: 'ready', setWeddingId: vi.fn(), finishOnboarding: vi.fn() }))
-vi.mock('@/lib/store', () => ({ useStore: () => store }))
+vi.mock('@/lib/store', () => ({ useStore: () => store, useSlotsForRole: () => false }))
 const W = store.weddingId, EXTRA = '71000000-0000-4000-8000-000000000002', DEAL = '71000000-0000-4000-8000-000000000003'
 const OTHER_W = '71000000-0000-4000-8000-000000000004'
 const program = { id: EXTRA, name: 'Второй день', kind: 'second_day' as const, date: '2030-06-16', timeZone: 'Asia/Yekaterinburg', isMain: false, location: null }

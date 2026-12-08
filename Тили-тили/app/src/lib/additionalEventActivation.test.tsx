@@ -165,9 +165,11 @@ async function clickEnabled(name: string | RegExp) {
 async function startPage(door: Door) {
   await readyStore()
   if (door === 'external') {
+    const name = 'Имя / название (напр. Фотограф Ирек)'
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Добавить своего специалиста' }) ?? screen.queryByPlaceholderText(name)).toBeTruthy())
     const open = screen.queryByRole('button', { name: 'Добавить своего специалиста' })
     if (open) fireEvent.click(open)
-    fireEvent.change(await screen.findByPlaceholderText('Имя / название (напр. Фотограф Ирек)'), { target: { value: 'Свой фотограф' } })
+    fireEvent.change(await screen.findByPlaceholderText(name), { target: { value: 'Свой фотограф' } })
     fireEvent.change(screen.getByPlaceholderText('Цена, ₽'), { target: { value: '1700' } })
     await clickEnabled('Добавить в команду')
   } else if (door === 'request') {
