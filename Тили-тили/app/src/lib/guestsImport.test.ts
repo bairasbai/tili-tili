@@ -7,10 +7,13 @@
  * имени и телефона для пометки «уже в списке» до запроса.
  */
 import { describe, it, expect } from 'vitest'
-import { parseGuestList, guestCsvDelimiter, guestListRemainder, guestNameKey, normalizeRuPhone } from './guestsImport'
+import { parseGuestList, prepareGuestCsv, guestNameKey, normalizeRuPhone } from './guestsImport'
 
 describe('CSV для существующего импорта', () => {
-  const parseCsv = (file: string) => parseGuestList(file, guestCsvDelimiter(file))
+  const parseCsv = (file: string) => {
+    const draft = prepareGuestCsv(file)!
+    return parseGuestList(draft.text, draft.format)
+  }
   it('не меняет прежний разбор кавычек в обычной вставке', () => {
     expect(parseGuestList('"Ольга" Петрова, +79170001111')[0]).toMatchObject({
       name: '"Ольга" Петрова', phone: '+79170001111',
@@ -26,26 +29,30 @@ describe('CSV для существующего импорта', () => {
 
   it('сохраняет порядок объявленных столбцов при частичном успехе', () => {
     const header = 'Телефон;Имя;Комментарий;+1'
-    const original = header + '\n+79170001111;Анна;;да\n123;Ирина;заметка;нет'
-    const delimiter = guestCsvDelimiter(original)
-    const rest = guestListRemainder(original, ['123;Ирина;заметка;нет'], delimiter)
-    expect(rest).toBe(header + '\n123;Ирина;заметка;нет')
-    expect(parseGuestList(rest, delimiter)).toMatchObject([{ name: 'Ирина', error: 'phone' }])
-    expect(guestListRemainder(original, [], delimiter)).toBe('')
+    const draft = prepareGuestCsv(header + '\n+79170001111;Анна;;да\n123;Ирина;заметка;нет')!
+    expect(draft.text).toBe('+79170001111;Анна;;да\n123;Ирина;заметка;нет')
+    const [, remaining] = parseGuestList(draft.text, draft.format)
+    expect(parseGuestList(remaining!.raw, draft.format)).toMatchObject([{ name: 'Ирина', error: 'phone' }])
   })
 
   it('помнит разделитель CSV без заголовка после частичной отправки', () => {
-    const original = 'Анна,,\nИрина,123;'
-    const delimiter = guestCsvDelimiter(original)
-    const [second] = parseGuestList(original, delimiter).slice(1)
-    expect(second).toMatchObject({ name: 'Ирина', error: 'phone' })
-    const rest = guestListRemainder(original, [second!.raw], delimiter)
-    expect(parseGuestList(rest, delimiter)).toMatchObject([{ name: 'Ирина', error: 'phone' }])
+    const draft = prepareGuestCsv('Анна,,\nИрина,123;\nИгорь,Имя')!
+    const [, ...remaining] = parseGuestList(draft.text, draft.format)
+    expect(parseGuestList(remaining.map(row => row.raw).join('\n'), draft.format)).toMatchObject([
+      { name: 'Ирина', error: 'phone' }, { name: 'Игорь', error: 'phone' },
+    ])
   })
 
   it('читает только разделитель структуры, сохраняя запятые внутри полей CSV с точкой с запятой', () => {
     const file = 'Имя;Телефон;Комментарий;+1\nАнна, Петрова;;подруга, коллега;да'
     expect(parseCsv(file)).toMatchObject([{ name: 'Анна, Петрова', plusOne: true }])
+  })
+
+  it('использует оба ряда без заголовка для выбора разделителя', () => {
+    expect(parseCsv('Ирина; старшая,+79170001111\nОльга,+79170001112')).toMatchObject([
+      { name: 'Ирина; старшая', phone: '+79170001111' }, { name: 'Ольга', phone: '+79170001112' },
+    ])
+    expect(prepareGuestCsv('Ирина; старшая,+79170001111')).toBeNull()
   })
 
   it('не сдвигает пустое имя и последний столбец в файле с табуляцией', () => {

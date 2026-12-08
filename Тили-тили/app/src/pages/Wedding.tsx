@@ -18,7 +18,7 @@ import { AlbumPhotoImage } from '@/components/AlbumPhotoImage'
 import { ContractAttachments } from '@/components/ContractAttachments'
 import { VenueCostAudit } from '@/components/VenueCostAudit'
 import { addBudgetItem, addGuest, addGuestMember, addTask as addTaskApi, autogenTimeline, deleteBudgetItem, deleteGuest, deleteTask, importGuests, patchGuest, patchTask, putTimeline, remindGuests, renameTask, resetBudgetCategoryLimit, setBudgetCategoryLimit, setBudgetItemDealLink, setBudgetReserve, setTaskApplicability, setTaskDone, toTimelineDraft, type GuestImportRow, type TimelineDraft } from '@/lib/api/weddingWrite'
-import { decodeGuestFile, GUEST_FILE_MAX_BYTES, guestCsvDelimiter, guestListRemainder, guestNameKey, normalizeRuPhone, parseGuestList, type GuestListFormat } from '@/lib/guestsImport'
+import { decodeGuestFile, GUEST_FILE_MAX_BYTES, guestNameKey, normalizeRuPhone, parseGuestList, prepareGuestCsv, type GuestListFormat } from '@/lib/guestsImport'
 import { listMyWeddings, setBudgetTotal } from '@/lib/api/wedding'
 import { getShortlist, removeShortlistCandidate } from '@/lib/api/shortlist'
 import { rub } from '@/lib/money'
@@ -1996,15 +1996,16 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
         if (line.trim() && ++entries > limit) break
       }
       if (entries > limit) { setBulkErr(t('В одном файле не больше 300 гостей. Разделите список.')); return }
-      const format = csv ? guestCsvDelimiter(text) : 'text'
-      const rows = parseGuestList(text, format)
+      const draft = csv ? prepareGuestCsv(text) : { text, format: 'text' as const }
+      if (!draft) { setBulkErr(t('В CSV неоднозначный разделитель. Добавьте строку «Имя, Телефон, +1».')); return }
+      const rows = parseGuestList(draft.text, draft.format)
       if (rows.length > IMPORT_MAX) { setBulkErr(t('В одном файле не больше 300 гостей. Разделите список.')); return }
       if (!rows.length) { setBulkErr(t('В файле нет строк с гостями.')); return }
       if (rows.some(row => row.error === 'format')) {
         setBulkErr(t('Проверьте кавычки в файле. Каждый гость должен быть на отдельной строке.'))
         return
       }
-      setBulkDraft(text, format)
+      setBulkDraft(draft.text, draft.format)
     } catch {
       if (isCurrent() && input.isConnected) setBulkErr(t('Не удалось прочитать файл. Сохраните его в UTF-8 и повторите.'))
     } finally {
@@ -2050,7 +2051,7 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
         return row.reason === 'invalid' && submitted ? [submitted.index] : []
       }))
       const remaining = preview.filter(row => row.error || invalid.has(row.index)).map(row => row.raw)
-      setBulkText(guestListRemainder(bulkText, remaining, bulkFormat))
+      setBulkText(remaining.join('\n'))
       if (!remaining.length) setBulkFormat('text')
       q.reload()
     } catch (e) { if (scope.isCurrent()) setBulkErr(explainError(e)) }

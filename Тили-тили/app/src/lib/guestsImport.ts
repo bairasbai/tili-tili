@@ -42,7 +42,9 @@ const PHONE_CHARS = /^[\d\s+\-().]+$/
 export const GUEST_FILE_MAX_BYTES = 1024 * 1024
 const CSV_DELIMITERS = [';', ',', '\t'] as const
 type CsvDelimiter = typeof CSV_DELIMITERS[number]
-export type GuestListFormat = 'text' | CsvDelimiter
+type CsvColumns = { name: number; phone: number; plusOne: number }
+type CsvLayout = { delimiter: CsvDelimiter; columns: CsvColumns }
+export type GuestListFormat = 'text' | CsvLayout
 const guestLines = (text: string) => text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/).filter(line => line.trim())
 
 /** Declared input format, with a single guest per line. */
@@ -135,50 +137,47 @@ function parseLine(raw: string, index: number): ParsedGuest {
 /** Предел имени гостя — как у сервера (`maxLength: 120` в схеме импорта). */
 export const NAME_MAX = 120
 
-export function guestCsvDelimiter(text: string): CsvDelimiter {
-  // A heading or first row with multiple fields selects a single delimiter for all rows.
-  for (const line of guestLines(text)) {
-    let selected: CsvDelimiter = ','
-    let count = 1
-    for (const delimiter of CSV_DELIMITERS) {
-      const size = readFields(line, delimiter)?.length ?? 0
-      if (size > count) { selected = delimiter; count = size }
-    }
-    if (count > 1) return selected
-  }
-  return ','
-}
-
-function csvHeader(line: string, delimiter: CsvDelimiter) {
+function csvHeader(line: string, delimiter: CsvDelimiter): CsvColumns | null {
   const fields = readFields(line, delimiter) ?? []
   const column = (pattern: RegExp) => fields.findIndex(field => pattern.test(field))
   const name = column(/^(имя|фио|name)$/i)
-  if (name === -1) return null
-  return { name, phone: column(/^(телефон|номер телефона|phone)$/i), plusOne: column(/^(\+\s*1|плюс один|plus one)$/i) }
+  const phone = column(/^(телефон|номер телефона|phone)$/i)
+  const plusOne = column(/^(\+\s*1|плюс один|plus one)$/i)
+  if (name === -1 || (fields.length > 1 && phone === -1 && plusOne === -1)) return null
+  return { name, phone, plusOne }
 }
 
-function parseCsv(lines: string[], delimiter: CsvDelimiter): ParsedGuest[] {
-  const header = csvHeader(lines[0] ?? '', delimiter)
-  const indexes = header ?? { name: 0, phone: 1, plusOne: 2 }
-  return (header ? lines.slice(1) : lines).map((raw, index) => {
+/** Resolve the layout once, before exposing the editable guest rows. */
+export function prepareGuestCsv(text: string): { text: string; format: CsvLayout } | null {
+  const lines = guestLines(text)
+  const first = lines[0] ?? ''
+  for (const delimiter of CSV_DELIMITERS) {
+    const columns = csvHeader(first, delimiter)
+    if (columns) return { text: lines.slice(1).join('\n'), format: { delimiter, columns } }
+  }
+  const candidates = CSV_DELIMITERS.map(delimiter => ({
+    delimiter,
+    rows: lines.filter(line => (readFields(line, delimiter)?.length ?? 0) > 1).length,
+  })).sort((a, b) => b.rows - a.rows)
+  const best = candidates[0]!
+  if (best.rows > 0 && best.rows === candidates[1]!.rows) return null
+  return { text, format: { delimiter: best.rows ? best.delimiter : ',', columns: { name: 0, phone: 1, plusOne: 2 } } }
+}
+
+function parseCsv(lines: string[], { delimiter, columns }: CsvLayout): ParsedGuest[] {
+  return lines.map((raw, index) => {
     const cells = readFields(raw, delimiter)
     const row: ParsedGuest = { index, raw, name: '', plusOne: false }
     if (!cells) return { ...row, error: 'format' }
-    row.name = cells[indexes.name] ?? ''
-    const phone = cells[indexes.phone]
-    const plusOne = cells[indexes.plusOne] ?? ''
+    row.name = cells[columns.name] ?? ''
+    const phone = cells[columns.phone]
+    const plusOne = cells[columns.plusOne] ?? ''
     row.plusOne = PLUS_ONE.test(plusOne) || /^(да|yes|true|1)$/i.test(plusOne)
     if (guestNameKey(row.name).length < 2 || row.name.length > NAME_MAX) row.error = 'name'
     else if (phone && !normalizeRuPhone(phone)) row.error = 'phone'
     else if (phone) row.phone = phone
     return row
   })
-}
-
-export function guestListRemainder(original: string, rows: string[], format: GuestListFormat): string {
-  if (format === 'text' || !rows.length) return rows.join('\n')
-  const first = guestLines(original)[0]
-  return (first && csvHeader(first, format) ? [first, ...rows] : rows).join('\n')
 }
 
 /**

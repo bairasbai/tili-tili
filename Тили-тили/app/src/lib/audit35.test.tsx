@@ -150,7 +150,7 @@ describe('T1: «Добавить списком» — предпросмотр, 
     const csv = '\uFEFF"Имя";"Телефон";"+1"\r\n"Анна, Петрова";"+79170001111";"+1"\r\nМарк'
     chooseGuestFile(csv)
     await screen.findByText('Анна, Петрова · +79170001111 · с +1')
-    expect(area.value.trim()).toBe(csv.slice(1).replaceAll('\r\n', '\n'))
+    expect(area.value).toBe('"Анна, Петрова";"+79170001111";"+1"\nМарк')
     expect(screen.getByText('уже в списке')).toBeTruthy()
     expect(posts(calls, IMPORT)).toEqual([])
     fireEvent.click(button('Добавить 1 гостя'))

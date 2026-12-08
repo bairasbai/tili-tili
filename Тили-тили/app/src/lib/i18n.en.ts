@@ -3170,6 +3170,7 @@ Object.assign(EN, {
   'Файл больше 1 МБ. Разделите список.': 'The file exceeds 1 MB. Split the guest list into smaller files.',
   'В файле нет строк с гостями.': 'The file contains no guest rows.',
   'В одном файле не больше 300 гостей. Разделите список.': 'Use no more than 300 guests per file. Split the guest list into smaller files.',
+  'В CSV неоднозначный разделитель. Добавьте строку «Имя, Телефон, +1».': 'The CSV separator is ambiguous. Add the header “Name, Phone, +1”.',
   'Не удалось прочитать файл. Сохраните его в UTF-8 и повторите.': 'The file could not be read. Save it as UTF-8 and try again.',
   'Проверьте кавычки в файле. Каждый гость должен быть на отдельной строке.': 'Check the quotation marks. Put each guest on a separate line.',
   'проверьте кавычки': 'check quotation marks',
