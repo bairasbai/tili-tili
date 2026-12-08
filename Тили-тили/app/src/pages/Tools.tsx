@@ -1379,6 +1379,7 @@ function InviteEditorContent() {
           <span className="text-[10px] tracking-[.18em] uppercase text-[var(--soft)] font-semibold">{t('Именные ссылки')}</span>
           <p className="text-[10.5px] text-[var(--soft)] mt-2 leading-relaxed">
             {t('Каждая ссылка открывается один раз и подставляет имя гостя. Отправьте её сами — так приглашение не разойдётся по чужим чатам.')}
+            {' '}{t('Семья получает одну ссылку на основного гостя.')}
           </p>
           {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)] mt-2">{err}</p>}
           {!invitesOnline && <p role="status" className="mt-2 text-[11px] text-[var(--soft)]">{t('Нет связи. Именные ссылки скрыты.')}</p>}
@@ -1388,6 +1389,9 @@ function InviteEditorContent() {
               <p className="text-[12px] text-[var(--soft)] py-2">{t('Список гостей пуст — добавьте гостей, чтобы выдать ссылки')}</p>
             )}
             {guestList.map(g => {
+              if (g.isPrimary === false || (g.partyPosition ?? 1) !== 1) {
+                return <div key={g.id} className="truncate text-[12.5px]"><span>{g.name}</span></div>
+              }
               const id = g.id ?? ''
               /* Выданная и ещё не открытая ссылка приходит в списке гостей —
                  её копируют, а не выпускают заново. */
