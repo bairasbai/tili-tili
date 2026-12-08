@@ -1348,8 +1348,10 @@ function InviteEditorContent() {
               <p className="text-[12px] text-[var(--soft)] py-2">{t('Список гостей пуст — добавьте гостей, чтобы выдать ссылки')}</p>
             )}
             {guestList.map(g => {
+              if (g.isPrimary === false || (g.partyPosition ?? 1) !== 1) {
+                return <div key={g.id} className="truncate text-[12.5px]"><span>{g.name}</span></div>
+              }
               const id = g.id ?? ''
-              const isPrimary = g.isPrimary !== false && (g.partyPosition ?? 1) === 1
               /* Выданная и ещё не открытая ссылка приходит в списке гостей —
                  её копируют, а не выпускают заново. */
               const nextUrl = gq.refreshing && issuedLink?.guestId === id && issuedLink.previous === gq.data
@@ -1361,8 +1363,8 @@ function InviteEditorContent() {
                   <span className="flex-1 text-[12.5px] truncate">{g.name}</span>
                   {/* Не паре ссылки сервер не отдаёт и выдавать не даёт: только
                       факт, что гость уже открыл свою (RF-09). */}
-                  {!iAmCouple || !isPrimary ? (
-                    isPrimary && g.inviteUrlUsed ? <span className="text-[10.5px] text-[var(--sage-deep)] font-semibold shrink-0">{t('Открыта ✓')}</span> : null
+                  {!iAmCouple ? (
+                    g.inviteUrlUsed ? <span className="text-[10.5px] text-[var(--sage-deep)] font-semibold shrink-0">{t('Открыта ✓')}</span> : null
                   ) : url ? (
                     <>
                     {weddingId && id && g.inviteUrl && ready(gq) && !gq.refreshing && ready(mine) && !mine.refreshing &&
