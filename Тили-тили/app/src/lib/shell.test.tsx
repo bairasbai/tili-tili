@@ -17,6 +17,10 @@ const { logisticsState } = vi.hoisted(() => ({
 }))
 
 /* Мозаика приходит с сервера — общий набор ответов: src/test/slotsMock.ts. */
+vi.mock('@/lib/api/wedding', async (orig) => ({
+  ...await orig<object>(),
+  listMyWeddings: async () => [{ id: 'w1', role: 'couple' }],
+}))
 vi.mock('@/lib/api/weddingData', async (orig) => ({
   ...await orig<object>(),
   ...(await import('@/test/slotsMock')).slotsRead,

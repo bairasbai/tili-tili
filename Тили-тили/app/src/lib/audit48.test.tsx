@@ -313,7 +313,7 @@ describe('обход ролей: главная помощника', () => {
     await waitFor(() => expect(text(r)).toContain(fmt(price.amount)))
   })
 
-  it('свежая роль без свежей брони не открывает сумму и отмену', async () => {
+  it.each(['focus', 'online'])('свежая роль без свежей брони после %s не открывает сумму и отмену', async event => {
     const slot = { id: 's-photo', categoryId: 'photo', label: 'Фотограф', deal: DEAL, tileState: 'booked' }
     const calls = serve(base({ '/weddings/w1/slots': [slot] }))
     const respond = globalThis.fetch
@@ -336,8 +336,9 @@ describe('обход ролей: главная помощника', () => {
     </Routes></StoreProvider></MemoryRouter>)
     await screen.findByRole('button', { name: 'Отменить бронь' })
     const before = calls.filter(c => c.path === '/weddings').length
+    if (event === 'online') fireEvent(window, new Event('offline'))
     holdSlots = true
-    fireEvent.focus(window)
+    fireEvent(window, new Event(event))
     await waitFor(() => {
       expect(releaseSlots).toBeDefined()
       expect(calls.filter(c => c.path === '/weddings').length).toBeGreaterThan(before)
@@ -350,6 +351,31 @@ describe('обход ролей: главная помощника', () => {
     releaseSlots!()
     await screen.findByRole('button', { name: 'Отменить бронь' })
     expect(text(r)).toContain(fmt(freshPrice.amount))
+  })
+
+  it('свежая роль не открывает старый бюджет, пока его ответ задержан', async () => {
+    const calls = serve(base())
+    const respond = globalThis.fetch
+    let holdBudget = false
+    let releaseBudget!: () => void
+    const held = new Promise<void>(resolve => { releaseBudget = resolve })
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const route = new URL(String(input), 'http://local').pathname.replace(/^\/api/, '')
+      return holdBudget && route === '/weddings/w1/budget' ? held.then(() => respond(input, init)) : respond(input, init)
+    }))
+    render(<MemoryRouter><StoreProvider><Budget /></StoreProvider></MemoryRouter>)
+    await screen.findByRole('button', { name: /График платежей/ })
+    const before = calls.filter(c => c.path === '/weddings').length
+    holdBudget = true
+    fireEvent.focus(window)
+
+    await waitFor(() => expect(calls.filter(c => c.path === '/weddings').length).toBeGreaterThan(before))
+    expect(screen.queryByRole('button', { name: /График платежей/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Добавить расход' })).toBeNull()
+
+    holdBudget = false
+    releaseBudget()
+    await screen.findByRole('button', { name: 'Добавить расход' })
   })
 
   it('возврат к слоту через историю читает бронь заново при прежней роли', async () => {

@@ -7,7 +7,7 @@ import type { components } from './api/schema'
 import { setI18nLang, type Lang } from './i18n'
 import { ApiError, accessTokenForWs, beginLocalSessionAction, isAuthorized, onSessionChanged, onSessionExpired } from './api/client'
 import { offlineScope } from './offlineAccess'
-import { useProgramOnline } from './offlineProgramHooks'
+import { useLiveAccess, useProgramOnline } from './offlineProgramHooks'
 import { forgetReferenceDrafts } from './weddingMoodboard'
 import { reconcileOfflineDay } from './offlineDay'
 import { forgetLocally } from './api/auth'
@@ -172,9 +172,8 @@ function favoriteSelection(list: string[], id: string, selected: boolean) {
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [slotsTick, setSlotsTick] = useState(0)
-  // Роль и финансовая проекция мозаики могут измениться в другой вкладке.
   const refreshSlots = useCallback(() => setSlotsTick(n => n + 1), [])
-  const online = useProgramOnline(refreshSlots, true)
+  const online = useProgramOnline()
   /* Здесь и ниже доступ к хранилищу только через safeGet/safeSet: инициализаторы
      выполняются в фазе рендера, и SecurityError от заблокированных данных сайта
      положил бы всё приложение на экран ошибки без выхода. */
@@ -800,10 +799,12 @@ export function useStore() {
 }
 
 export function useSlotsForRole(role: SlotRole | null | undefined, routeId = ''): boolean {
-  const { weddingId, confirmSlotsRole, slotsReadScope } = useStore()
+  const { weddingId, confirmSlotsRole, refreshSlots, slotsReadScope } = useStore()
   const view = useId() + ':' + routeId
+  const reload = useCallback(() => { if (weddingId) refreshSlots() }, [weddingId, refreshSlots])
+  const online = useLiveAccess(reload, true)
   useEffect(() => {
     if (weddingId && role) confirmSlotsRole(weddingId, role, view)
   }, [weddingId, role, view, confirmSlotsRole])
-  return role != null && slotsReadScope?.role === role && slotsReadScope.view === view
+  return online && role != null && slotsReadScope?.role === role && slotsReadScope.view === view
 }

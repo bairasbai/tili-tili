@@ -742,7 +742,6 @@ export function Budget() {
 
 function BudgetContent({ weddingId }: { weddingId: string | null }) {
   const nav = useNavigate()
-  const beginBudgetAction = useLegacyActionScope(weddingId ?? '', weddingId)
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const [amount, setAmount] = useState('')
@@ -767,10 +766,25 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
    * расходится с тем, что реально ушло подрядчикам.
    */
   const membership = useApi(() => weddingId ? listMyWeddings() : Promise.resolve([]), [weddingId])
-  const online = useLiveAccess(membership.reload, true)
-  const isCouple = online && ready(membership) && !membership.refreshing ? membership.data?.find(w => w.id === weddingId)?.role === 'couple' : null
-  const budgetQ = useApi(() => !weddingId ? noWedding() : isCouple === true ? getBudget(weddingId) : Promise.resolve(null), [weddingId, isCouple])
-  const q = { ...budgetQ, data: isCouple === true ? budgetQ.data : null }
+  const wasCouple = ready(membership) && membership.data?.some(w => w.id === weddingId && w.role === 'couple') === true
+  const budgetQ = useApi(async () => {
+    if (!weddingId) return noWedding()
+    return wasCouple ? { value: await getBudget(weddingId) } : null
+  }, [weddingId, wasCouple])
+  const [budgetBeforeResume, setBudgetBeforeResume] = useState<{ data: typeof budgetQ.data } | null>(null)
+  const reloadMembership = membership.reload
+  const reloadBudget = budgetQ.reload
+  const verifyBudget = useCallback(() => {
+    setBudgetBeforeResume({ data: budgetQ.data })
+    reloadMembership()
+    reloadBudget()
+  }, [budgetQ.data, reloadMembership, reloadBudget])
+  const online = useLiveAccess(verifyBudget, true)
+  const isCouple = online && ready(membership) && !membership.refreshing ? wasCouple : null
+  const waitingForBudget = budgetQ.loading || (budgetQ.refreshing && (budgetQ.data === null || budgetBeforeResume?.data === budgetQ.data))
+  const accessPending = !!weddingId && (isCouple !== true || waitingForBudget)
+  const q = { ...budgetQ, data: accessPending ? null : budgetQ.data?.value ?? null }
+  const beginBudgetAction = useLegacyActionScope(JSON.stringify([weddingId, accessPending]), weddingId)
   const tipsQ = useApi(() => !weddingId ? noWedding() : isCouple === true ? getTips(weddingId) : Promise.resolve({ items: [] }), [weddingId, isCouple])
   const server = q.data
   const choices = server?.dealChoices ?? []
@@ -833,7 +847,7 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
   const write = async (id: string, fn: () => Promise<unknown>) => {
     /* Без свадьбы записывать некуда. Молчаливый выход отсюда читается как
        поломка: кнопка нажимается и ничего не происходит. */
-    if (busyId || isCouple !== true) return // также ждём актуальное право пары
+    if (busyId || isCouple !== true || accessPending) return
     setErrAt(id)
     if (!weddingId) { setErr(t('Сначала создайте свадьбу — бюджет живёт в ней')); return }
     setBusyId(id)
@@ -907,31 +921,25 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
   })
   const resetLimit = (categoryId: string, version: number) => void write(`limit-${categoryId}`, () => resetBudgetCategoryLimit(weddingId!, categoryId, version))
 
-  if (weddingId && isCouple !== true) return (
-    <div className="pb-28">
-      <TopBar back title={t('Бюджет')} sub={t('Распределение средств')} />
-      <div className="px-5 mt-3">
-        {!online ? <p role="status">{t('Подключитесь к интернету, чтобы открыть бюджет')}</p>
-          : isCouple === false ? <p>{t('Бюджет ведёт пара — у вашей роли к нему доступа нет.')}</p>
-          : membership.refreshing ? <p>{t('Загружаем…')}</p> : <AsyncState q={membership} />}
-      </div>
-    </div>
-  )
-
   return (
     <div className="pb-28">
       <TopBar back title={t('Бюджет')} sub={t('Распределение средств')} />
-      {ready(q) && <div className="px-5 mt-3"><button className="press w-full card p-4 text-left font-semibold" onClick={() => nav('/wedding/payments')}>{t('График платежей')} →</button>
+      {accessPending && <div className="px-5 mt-3">
+        {!online ? <p role="status">{t('Подключитесь к интернету, чтобы открыть бюджет')}</p>
+          : isCouple === false ? <p>{t('Бюджет ведёт пара — у вашей роли к нему доступа нет.')}</p>
+          : membership.refreshing || (isCouple === true && waitingForBudget) ? <p role="status">{t('Загружаем…')}</p> : <AsyncState q={membership} />}
+      </div>}
+      {!accessPending && ready(q) && <div className="px-5 mt-3"><button className="press w-full card p-4 text-left font-semibold" onClick={() => nav('/wedding/payments')}>{t('График платежей')} →</button>
         {server?.paymentSummary && <BudgetPaymentSummary summary={server.paymentSummary} />}
         <Link to="/wedding/purchases" className="press block w-full card p-4 mt-2 text-left font-semibold">{t('Покупки и аренда')} →</Link>
         {server?.rentalDeposits && <BudgetRentalDeposits summary={server.rentalDeposits} />}
       </div>}
-      <AsyncState q={q} forbiddenText={t('Бюджет ведёт пара — у вашей роли к нему доступа нет.')} />
+      {!accessPending && <AsyncState q={q} forbiddenText={t('Бюджет ведёт пара — у вашей роли к нему доступа нет.')} />}
       <div className="px-5 mt-3">
         {/* Сводка — только когда бюджет пришёл. Без ответа здесь стояло
             «0 ₽ · 0% · из 0 ₽ запланировано», и это не «пусто», а
             «неизвестно»: такой экран пара читает как «денег не осталось». */}
-        {ready(q) && (
+        {!accessPending && ready(q) && (
         <div className="card p-5">
           {hasUnpricedDeals && <p className="text-xs text-[var(--soft)]">{t('Известные обязательства')}</p>}
           <div className="flex justify-between items-end">
@@ -1041,7 +1049,8 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
           </div>
         </div>
         )}
-        {weddingId && ready(q) && <FamilyContributions key={weddingId} weddingId={weddingId} checkingAccess={q.refreshing || membership.refreshing} />}
+        {weddingId && wasCouple && ready(budgetQ) && budgetQ.data?.value && <FamilyContributions key={weddingId} weddingId={weddingId} checkingAccess={accessPending || budgetQ.refreshing} />}
+        {!accessPending && <>
         {import.meta.env.VITE_BUDGET_CURRENCY_ESTIMATE_ENABLED === 'true' && weddingId && ready(q) && !q.refreshing &&
           <BudgetCurrencyEstimate />}
         {/* Подсказка строится из настоящих чисел, а не вписана в разметку.
@@ -1097,6 +1106,7 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
         ) : (
           <button onClick={() => setAdding(true)} className="press w-full card-s mt-3.5 py-4 text-[13.5px] font-semibold flex items-center justify-center gap-2"><Plus size={16} />{t('Добавить расход')}</button>
         )}
+        </>}
       </div>
     </div>
   )
