@@ -1,17 +1,17 @@
 import type { Schema, Template } from '@pdfme/common'
 import { t } from './i18n'
-import { FLOOR_WIDTH, findFloorOverlap, floorShapeSize, type FloorNode } from './seatingFloor'
+import { FLOOR_WIDTH, findFloorOverlap, floorTableSize, type FloorNode } from './seatingFloor'
 
 const paper = { width: 420, height: 297 }
 const scale = 0.53
-const band = 350
-const buffer = 50
 const top = 35
 const left = (paper.width - FLOOR_WIDTH * scale) / 2
 const fontName = 'ProjectSans'
 
 export function prepareFloorPdf(nodes: readonly FloorNode[]): { template: Template; fields: Record<string, string> } {
   if (!nodes.length || findFloorOverlap(nodes)) throw new Error('Floor plan has no printable layout')
+  const buffer = nodes.reduce((largest, node) => Math.max(largest, Math.ceil(floorTableSize(node).height / 2) + 2), 50)
+  const band = Math.min(350, Math.floor((paper.height - top - 3) / scale) - 2 * buffer)
   const zones = new Map<number, FloorNode[]>()
   for (const node of nodes) {
     const zone = Math.floor(node.y / band)
@@ -39,7 +39,7 @@ export function prepareFloorPdf(nodes: readonly FloorNode[]): { template: Templa
     addText(page, t('Сцена вверху'), left + 305, 25, 76, 7, 12)
     if (zone === 0) addText(page, t('Сторона сцены'), left, yOnPage(15), FLOOR_WIDTH * scale, 10, 13, true)
     for (const [index, node] of group.entries()) {
-      const shape = floorShapeSize[node.shape]
+      const shape = floorTableSize(node)
       const width = shape.width * scale, height = shape.height * scale
       const x = left + node.x * scale - width / 2, y = yOnPage(node.y) - height / 2
       page.push({ name: `table-${zone}-${index}`, type: node.shape === 'round' ? 'ellipse' : 'rectangle', position: { x, y }, width, height,

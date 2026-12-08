@@ -129,6 +129,12 @@ export const deleteBudgetItem = (weddingId: string, itemId: string) =>
 export const getTables = (weddingId: string, options?: { assertCurrent?: () => void }) =>
   api.get(url('/weddings/{weddingId}/tables', { weddingId }), options)
 
+export const importSeatingHall = (
+  weddingId: string,
+  body: { vendorId: string; hallId: string; version: number },
+  options: { idempotencyKey: string; assertCurrent: () => void },
+) => api.post(url('/weddings/{weddingId}/tables/import-hall-plan', { weddingId }), body, options)
+
 /** Стол. Поле вместимости в контракте называется `capacity`, не `seats`. */
 export const addTable = (weddingId: string, name: string, capacity: number) =>
   api.post(url('/weddings/{weddingId}/tables', { weddingId }), { name, capacity })
