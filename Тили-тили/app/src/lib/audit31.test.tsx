@@ -580,10 +580,21 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     expect(optionNames(puts(calls, MENU)[1]!)).toEqual(['Мясо', 'Рыба', 'Суп'])
   })
 
-  it('перечитывание после PUT сорвалось — следующий PUT несёт принятые сервером вопрос и варианты', async () => {
+  it('после сбоя перечитывания сохраняет выданные сервером идентификаторы блюд, значки и голоса', async () => {
     let polls = 0
+    let nextId = 2
+    let saved = [{ ...POLL.options[0]!, icon: '🍖' as string | undefined }]
+    const initial = { ...POLL, options: saved }
     const calls = serve(base({
-      [MENU]: (c: Call) => (c.method === 'PUT' ? c.body : ++polls === 1 ? POLL : DOWN),
+      [MENU]: (c: Call) => {
+        if (c.method !== 'PUT') return ++polls === 1 ? initial : DOWN
+        const body = c.body as { question: string; options: { id?: string; name: string; icon?: string }[] }
+        saved = body.options.map(option => {
+          const id = option.id ?? `o${nextId++}`
+          return { id, name: option.name, icon: option.icon, votes: saved.find(dish => dish.id === id)?.votes ?? 0 }
+        })
+        return { ...POLL, question: body.question, options: saved }
+      },
       '/weddings/w1/guests': [],
     }))
     const r = renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
@@ -594,15 +605,18 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     await waitFor(() => expect(puts(calls, MENU).length).toBe(1))
     await waitFor(() => expect(polls).toBe(2))
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Сервер недоступен'), { timeout: 4000 })
+    saved = saved.map(dish => dish.id === 'o2' ? { ...dish, votes: 1 } : dish)
 
     openForm()
     typeOption('Суп')
     await waitFor(() => expect(disabled('Добавить')).toBe(false))
     fireEvent.click(screen.getByText('Добавить'))
     await waitFor(() => expect(puts(calls, MENU).length).toBe(2))
-    const second = puts(calls, MENU)[1]!.body as { question: string; options: { id?: string; name: string }[] }
-    expect(second.options.map(o => o.name), 'PUT из пустого экрана стёр бы «Мясо» и «Рыба» вместе с голосами').toEqual(['Мясо', 'Рыба', 'Суп'])
-    expect(second.question).toBe('Что на горячее?')
+    const second = puts(calls, MENU)[1]!.body
+    expect(second).toMatchObject({ question: POLL.question,
+      options: [{ id: 'o1', name: 'Мясо', icon: '🍖' }, { id: 'o2', name: 'Рыба' }, { name: 'Суп' }],
+    })
+    expect(saved.find(dish => dish.id === 'o2')).toMatchObject({ name: 'Рыба', votes: 1 })
   })
 })
 

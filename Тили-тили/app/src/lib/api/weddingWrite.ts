@@ -287,7 +287,7 @@ export const notifyPickup = (weddingId: string) =>
 
 /* ── Опрос по меню ── */
 
-export interface MenuOptionDraft { id?: string; name: string }
+export interface MenuOptionDraft { id?: string; name: string; icon?: string }
 
 /** Опрос заменяется целиком: отдельного пути «добавить вариант» контракт не знает. */
 export const putMenuPoll = (weddingId: string, question: string, options: MenuOptionDraft[], sent?: boolean) =>

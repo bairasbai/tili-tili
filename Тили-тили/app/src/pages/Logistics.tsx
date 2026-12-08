@@ -483,6 +483,10 @@ export function Logistics() {
 
 /* ---------- КЕЙТЕРИНГ: опрос гостей по меню ---------- */
 
+function menuOptionDraft({ id, name, icon }: { id?: string; name?: string; icon?: string | null }): MenuOptionDraft {
+  return { id, name: name ?? '', ...(icon == null ? {} : { icon }) }
+}
+
 export function Catering() {
   const { weddingId } = useStore()
   const [adding, setAdding] = useState(false)
@@ -541,10 +545,14 @@ export function Catering() {
   const addOption = () => void write(async () => {
     if (!optName.trim()) return
     const question = accepted ? accepted.question : (poll?.question || t('Что приготовить на горячее?'))
-    const kept = accepted ? accepted.options : options.map(o => ({ id: o.id, name: o.name ?? '' }))
+    const kept = accepted ? accepted.options : options.map(menuOptionDraft)
     const next = [...kept, { name: optName.trim() }]
-    await putMenuPoll(weddingId!, question, next)
-    setSent({ weddingId: weddingId!, question, options: next, shown: poll })
+    const saved = await putMenuPoll(weddingId!, question, next)
+    const confirmed = saved?.options
+    // Без идентификаторов из ответа повторный PUT пересоздал бы блюда и потерял их голоса.
+    setSent(confirmed?.length && confirmed.every(o => !!o.id && o.name !== undefined)
+      ? { weddingId: weddingId!, question: saved?.question ?? question, options: confirmed.map(menuOptionDraft), shown: poll }
+      : null)
     setOptName(''); setAdding(false)
   })
 
