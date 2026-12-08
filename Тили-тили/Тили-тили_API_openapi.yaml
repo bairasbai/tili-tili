@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Тили-тили API
-  version: 0.144.0
+  version: 0.145.0
   description: >
     Контракт бэкенда для PWA «Тили-тили» (tili-tili.ru) — свадебный планировщик.
 
@@ -3783,6 +3783,57 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Table'
+        '422':
+          $ref: '#/components/responses/Validation'
+  /weddings/{weddingId}/tables/import-hall-plan:
+    post:
+      x-service-plan-access: wedding
+      tags: [guests]
+      summary: Перенести опубликованную схему зала в пустую рассадку
+      description: Сервер сохраняет столы, вместимость и начальное расположение в одной транзакции. В течение суток повтор с тем же Idempotency-Key возвращает результат первой записи.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            maxLength: 200
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SeatingHallImport'
+      responses:
+        '201':
+          description: Перенос выполнен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeatingHallImportReceipt'
+        '400':
+          description: '`idempotency_key_required` — отсутствует ключ. `idempotency_key_too_long` — ключ длиннее 200 символов.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Свадьба недоступна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: '`seating_not_empty` — столы уже есть. `stale_hall_plan` — изменилась версия схемы. `hall_plan_unavailable` — площадка или опубликованная схема недоступна. `idempotency_key_reused` — ключ использован с другим запросом. `idempotency_in_progress` — повтор поступил до завершения.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/Validation'
   /weddings/{weddingId}/tables/{tableId}:
@@ -19157,7 +19208,7 @@ components:
           enum: [0, 90]
     PublicVenueHallPlan:
       type: object
-      required: [id, name, preset, tables]
+      required: [id, name, preset, tables, version]
       properties:
         id:
           type: string
@@ -19174,15 +19225,15 @@ components:
           maxItems: 20
           items:
             $ref: '#/components/schemas/VenueHallTable'
+        version:
+          type: integer
+          minimum: 1
     VenueHallPlan:
       allOf:
         - $ref: '#/components/schemas/PublicVenueHallPlan'
         - type: object
-          required: [version, published]
+          required: [published]
           properties:
-            version:
-              type: integer
-              minimum: 1
             published:
               type: boolean
     VenueHallPlanWorkspace:
@@ -20938,6 +20989,29 @@ components:
           type: array
           items:
             type: string
+        initialPlacement:
+          $ref: '#/components/schemas/SeatingTablePlacement'
+    SeatingHallImport:
+      type: object
+      additionalProperties: false
+      required: [vendorId, hallId, version]
+      properties:
+        vendorId: {type: string, format: uuid}
+        hallId: {type: string, format: uuid}
+        version: {type: integer, minimum: 1, maximum: 2147483647}
+    SeatingHallImportReceipt:
+      type: object
+      required: [tableCount]
+      properties:
+        tableCount: {type: integer, minimum: 1, maximum: 20}
+    SeatingTablePlacement:
+      type: object
+      required: [x, y, shape, rotation]
+      properties:
+        x: {type: integer, minimum: 80, maximum: 640}
+        y: {type: integer, minimum: 100, maximum: 360}
+        shape: {type: string, enum: [round, rect, long]}
+        rotation: {type: integer, enum: [0, 90]}
     TaskCreate:
       type: object
       additionalProperties: false

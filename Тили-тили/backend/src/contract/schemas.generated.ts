@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 376. */
+ * Схем: 379. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -10734,7 +10734,8 @@ export const CONTRACT_SCHEMAS = {
               "id",
               "name",
               "preset",
-              "tables"
+              "tables",
+              "version"
           ],
           "properties": {
               "id": {
@@ -10756,6 +10757,10 @@ export const CONTRACT_SCHEMAS = {
                   "items": {
                       "$ref": "contract#/definitions/VenueHallTable"
                   }
+              },
+              "version": {
+                  "type": "integer",
+                  "minimum": 1
               }
           }
       },
@@ -11376,6 +11381,79 @@ export const CONTRACT_SCHEMAS = {
                           "format": "date-time"
                       }
                   }
+              }
+          }
+      },
+      "SeatingHallImport": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "vendorId",
+              "hallId",
+              "version"
+          ],
+          "properties": {
+              "vendorId": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "hallId": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "version": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+              }
+          }
+      },
+      "SeatingHallImportReceipt": {
+          "type": "object",
+          "required": [
+              "tableCount"
+          ],
+          "properties": {
+              "tableCount": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20
+              }
+          }
+      },
+      "SeatingTablePlacement": {
+          "type": "object",
+          "required": [
+              "x",
+              "y",
+              "shape",
+              "rotation"
+          ],
+          "properties": {
+              "x": {
+                  "type": "integer",
+                  "minimum": 80,
+                  "maximum": 640
+              },
+              "y": {
+                  "type": "integer",
+                  "minimum": 100,
+                  "maximum": 360
+              },
+              "shape": {
+                  "type": "string",
+                  "enum": [
+                      "round",
+                      "rect",
+                      "long"
+                  ]
+              },
+              "rotation": {
+                  "type": "integer",
+                  "enum": [
+                      0,
+                      90
+                  ]
               }
           }
       },
@@ -12638,6 +12716,9 @@ export const CONTRACT_SCHEMAS = {
                   "items": {
                       "type": "string"
                   }
+              },
+              "initialPlacement": {
+                  "$ref": "contract#/definitions/SeatingTablePlacement"
               }
           }
       },
@@ -16044,14 +16125,9 @@ export const CONTRACT_SCHEMAS = {
               {
                   "type": "object",
                   "required": [
-                      "version",
                       "published"
                   ],
                   "properties": {
-                      "version": {
-                          "type": "integer",
-                          "minimum": 1
-                      },
                       "published": {
                           "type": "boolean"
                       }
@@ -18637,6 +18713,9 @@ export type ContractSchemaName =
   | "ResourceOrderPreparationWrite"
   | "ResourceVersionWrite"
   | "Review"
+  | "SeatingHallImport"
+  | "SeatingHallImportReceipt"
+  | "SeatingTablePlacement"
   | "ServicePlan"
   | "ServicePlanCode"
   | "ServicePlanManualOptions"
