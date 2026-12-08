@@ -1339,6 +1339,7 @@ function InviteEditorContent() {
           <span className="text-[10px] tracking-[.18em] uppercase text-[var(--soft)] font-semibold">{t('Именные ссылки')}</span>
           <p className="text-[10.5px] text-[var(--soft)] mt-2 leading-relaxed">
             {t('Каждая ссылка открывается один раз и подставляет имя гостя. Отправьте её сами — так приглашение не разойдётся по чужим чатам.')}
+            {' '}{t('Семья получает одну ссылку на основного гостя.')}
           </p>
           {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)] mt-2">{err}</p>}
           <div className="mt-3 space-y-2">
@@ -1348,6 +1349,7 @@ function InviteEditorContent() {
             )}
             {guestList.map(g => {
               const id = g.id ?? ''
+              const isPrimary = g.isPrimary !== false && (g.partyPosition ?? 1) === 1
               /* Выданная и ещё не открытая ссылка приходит в списке гостей —
                  её копируют, а не выпускают заново. */
               const nextUrl = gq.refreshing && issuedLink?.guestId === id && issuedLink.previous === gq.data
@@ -1359,8 +1361,8 @@ function InviteEditorContent() {
                   <span className="flex-1 text-[12.5px] truncate">{g.name}</span>
                   {/* Не паре ссылки сервер не отдаёт и выдавать не даёт: только
                       факт, что гость уже открыл свою (RF-09). */}
-                  {!iAmCouple ? (
-                    g.inviteUrlUsed ? <span className="text-[10.5px] text-[var(--sage-deep)] font-semibold shrink-0">{t('Открыта ✓')}</span> : null
+                  {!iAmCouple || !isPrimary ? (
+                    isPrimary && g.inviteUrlUsed ? <span className="text-[10.5px] text-[var(--sage-deep)] font-semibold shrink-0">{t('Открыта ✓')}</span> : null
                   ) : url ? (
                     <>
                     {weddingId && id && g.inviteUrl && ready(gq) && !gq.refreshing && ready(mine) && !mine.refreshing &&
