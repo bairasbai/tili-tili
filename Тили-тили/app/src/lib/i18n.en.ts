@@ -1947,6 +1947,8 @@ Object.assign(EN, {
   'Оформление сохранено ✓': 'Design saved ✓',
   'Сохранить оформление': 'Save the design',
   'Именные ссылки': 'Personal links',
+  'Семья получает одну ссылку на основного гостя.': 'Each family gets one link under the primary guest’s name.',
+  'Семейная ссылка оформляется на основного гостя': 'The family link belongs to the primary guest',
   'Показать QR': 'Show QR',
   'QR именного приглашения': 'Personal invitation QR code',
   'Сайт свадьбы': 'Wedding website',
@@ -3059,6 +3061,8 @@ Object.assign(EN, {
    Два первых ключа — с главной (`tr('…')`), которых сканер словаря не видел (D6-10). */
 Object.assign(EN, {
   'Бюджет не загрузился': 'The budget did not load',
+  'Подключитесь к интернету, чтобы открыть бюджет': 'Go online to open the budget',
+  'Доступ к этой свадьбе закрыт': 'You do not have access to this wedding',
   'мес': 'mo',
   'Сессия истекла — войдите снова': 'Your session has expired — sign in again',
   'Отправить код повторно · ': 'Send the code again · ',
