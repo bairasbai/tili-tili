@@ -689,6 +689,7 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     }))
     const r = renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
     expect(await screen.findByText(/0 из 1 подтвердивших выбрали блюдо/)).toBeTruthy()
+    expect(within(screen.getByText('Мясо', { exact: true }).parentElement!).getByText('0', { exact: true })).toBeTruthy()
     expect(text(r)).toContain('1 гость ещё не выбрал блюдо')
     fireEvent.click(screen.getByRole('button', { name: 'Напомнить' }))
     await waitFor(() => expect(calls.filter(call => call.method === 'POST' && call.path === remindUrl)).toHaveLength(1))

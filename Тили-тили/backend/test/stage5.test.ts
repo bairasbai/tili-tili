@@ -14,8 +14,6 @@ const SECRET_A = 'a'.repeat(48)
 const SECRET_R = 'b'.repeat(48)
 type MenuPoll = components['schemas']['MenuPoll']
 
-const dishWrite = ({ id, name, icon }: MenuPoll['options'][number]) => ({ id, name, icon })
-
 describe.skipIf(!live)('этап 5: гости, RSVP, рассадка, логистика, меню, альбом', () => {
   let app: FastifyInstance
   let counter = 0
@@ -433,7 +431,7 @@ describe.skipIf(!live)('этап 5: гости, RSVP, рассадка, логи
     expect(vote.statusCode).toBe(200)
 
     const update = (name: string) => app.inject({
-      method: 'PUT', url, headers, payload: { revision, options: [dishWrite(fish!), { name }] },
+      method: 'PUT', url, headers, payload: { revision, options: [fish, { name }] },
     })
     const results = await Promise.all([update('Суп'), update('Утка')])
     expect(results.map(result => result.statusCode).sort()).toEqual([200, 409])
@@ -447,12 +445,15 @@ describe.skipIf(!live)('этап 5: гости, RSVP, рассадка, логи
     })
     expect(blind.statusCode).toBe(409)
     const duplicate = await app.inject({
-      method: 'PUT', url, headers, payload: { revision: accepted.revision, options: [dishWrite(fish!), dishWrite(fish!)] },
+      method: 'PUT', url, headers, payload: { revision: accepted.revision, options: [fish, fish] },
     })
     expect(duplicate.statusCode).toBe(422)
     expect(duplicate.json().error.fields).toHaveProperty('options')
     const repeated = await app.inject({
-      method: 'PUT', url, headers, payload: { revision: accepted.revision, options: accepted.options.map(dishWrite) },
+      method: 'PUT', url, headers, payload: {
+        revision: accepted.revision,
+        options: accepted.options.map(option => ({ ...option, confirmedVotes: 999 })),
+      },
     })
     expect(repeated.statusCode).toBe(200)
     expect(repeated.json()).toEqual(accepted)
@@ -526,7 +527,7 @@ describe.skipIf(!live)('этап 5: гости, RSVP, рассадка, логи
     const { revision, options: [fish, meat] } = initial.json<MenuPoll>()
     const [vote, edit] = await Promise.all([
       app.inject({ method: 'POST', url: `/join/${guest.token}/menu-vote`, payload: { optionId: fish!.id } }),
-      app.inject({ method: 'PUT', url, headers, payload: { revision, options: [dishWrite(meat!)] } }),
+      app.inject({ method: 'PUT', url, headers, payload: { revision, options: [meat] } }),
     ])
     expect([200, 404], vote.body).toContain(vote.statusCode)
     expect(edit.statusCode, edit.body).toBe(200)

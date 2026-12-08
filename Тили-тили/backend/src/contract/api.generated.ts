@@ -25509,6 +25509,8 @@ export interface components {
                 icon?: string | null;
                 /** @description Поле старых клиентов. Голоса записываются через приглашение гостя. */
                 votes?: number;
+                /** @description Допустимо при повторной отправке полученного варианта. Сервер рассчитывает его по подтверждённым RSVP. */
+                confirmedVotes?: number;
             }[];
         };
         MenuPoll: {

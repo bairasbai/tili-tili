@@ -6239,6 +6239,10 @@ export const CONTRACT_SCHEMAS = {
                           "votes": {
                               "type": "integer",
                               "description": "Поле старых клиентов. Голоса записываются через приглашение гостя."
+                          },
+                          "confirmedVotes": {
+                              "type": "integer",
+                              "description": "Допустимо при повторной отправке полученного варианта. Сервер рассчитывает его по подтверждённым RSVP."
                           }
                       }
                   }
