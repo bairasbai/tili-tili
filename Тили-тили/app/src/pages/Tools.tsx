@@ -31,6 +31,7 @@ import { getBuses, getGuests, getWedding, getDocuments } from '@/lib/api/wedding
 import { addTable, deleteTable, patchGuest, patchTable } from '@/lib/api/weddingWrite'
 import { catIcon } from '@/lib/icons'
 import { cn, escapeHtml, pct } from '@/lib/utils'
+import { isGuestInviteUrl } from '@/lib/guestInviteUrl'
 import { getI18nLang, t } from '@/lib/i18n'
 import { formatWeddingDate } from '@/lib/weddingDate'
 import { useSeating, type SeatingRead } from '@/lib/useSeating'
@@ -1194,6 +1195,16 @@ function InviteEditorContent() {
     reloadMembership()
   }, [reloadGuests, reloadMembership])
   const invitesOnline = useLiveAccess(recheckInvites)
+  useEffect(() => {
+    const visible = () => { if (document.visibilityState === 'visible') recheckInvites() }
+    const restored = (event: PageTransitionEvent) => { if (event.persisted) recheckInvites() }
+    document.addEventListener('visibilitychange', visible)
+    window.addEventListener('pageshow', restored)
+    return () => {
+      document.removeEventListener('visibilitychange', visible)
+      window.removeEventListener('pageshow', restored)
+    }
+  }, [recheckInvites])
   const captureInvite = useLegacyActionScope(weddingId ?? '', weddingId)
   const invalidateInvite = (reason: string) => {
     setErr(reason)
@@ -1391,7 +1402,9 @@ function InviteEditorContent() {
                       факт, что гость уже открыл свою (RF-09). */}
                   {!iAmCouple ? (
                     g.inviteUrlUsed ? <span className="text-[10.5px] text-[var(--sage-deep)] font-semibold shrink-0">{t('Открыта ✓')}</span> : null
-                  ) : !actionsReady ? null : url ? (
+                  ) : !actionsReady ? null : url != null && !isGuestInviteUrl(url, window.location.origin) ? (
+                    <span role="alert" className="text-[10.5px] text-[var(--rose-ink)]">{t('Не удалось проверить именную ссылку.')}</span>
+                  ) : url ? (
                     <>
                     {weddingId && id && g.inviteUrl && ready(gq) && !gq.refreshing && ready(mine) && !mine.refreshing &&
                       <GuestInviteQr weddingId={weddingId} guestId={id} guestName={g.name} issuedUrl={g.inviteUrl}

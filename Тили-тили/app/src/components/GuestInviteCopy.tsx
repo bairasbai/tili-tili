@@ -60,6 +60,7 @@ function CopyButton({ scope, url, onCopyStarted }: Pick<Props, 'url' | 'onCopySt
           {t('Скопируйте именную ссылку вручную')}
           <input type="text" value={url} readOnly spellCheck={false} autoComplete="off"
             onFocus={event => event.currentTarget.select()}
+            onClick={event => event.currentTarget.select()}
             className="mt-1 block min-h-11 w-full rounded-lg border border-[var(--line)] bg-[var(--bg)] px-2 text-[12px]" />
         </label>
       </>}

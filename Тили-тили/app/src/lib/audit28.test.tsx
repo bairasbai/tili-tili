@@ -665,7 +665,7 @@ describe('D3-05 именные ссылки: выданная копируетс
 
   const guests = [
     { id: 'g1', name: 'Уже открыл', status: 'yes', plusOne: false, inviteUrl: null, inviteUrlUsed: true },
-    { id: 'g2', name: 'Ссылка выдана', status: 'pending', plusOne: false, inviteUrl: 'https://tili-tili.ru/i/ABCD', inviteUrlUsed: false },
+    { id: 'g2', name: 'Ссылка выдана', status: 'pending', plusOne: false, inviteUrl: 'https://tili-tili.ru/i/ABCD-EFGH', inviteUrlUsed: false },
     { id: 'g3', name: 'Без ссылки', status: 'pending', plusOne: false, inviteUrl: null, inviteUrlUsed: false },
   ]
 
@@ -677,9 +677,10 @@ describe('D3-05 именные ссылки: выданная копируетс
     expect(calls.some(c => c.method === 'POST')).toBe(false)
   })
 
-  it('прячет ручную копию без сети и перепроверяет доступ при возврате на экран', async () => {
+  it.each(['focus', 'visibilitychange', 'pageshow'])('прячет ручную копию без сети и перепроверяет доступ при %s', async event => {
     let role = 'couple'
     const online = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
     try {
       const calls = serve(base({ '/weddings': () => [{ ...WEDDING, role }], '/weddings/w1/guests': guests }))
       await open('/wedding/invites', 'Ссылка выдана')
@@ -697,14 +698,27 @@ describe('D3-05 именные ссылки: выданная копируетс
       fireEvent.click(await screen.findByRole('button', { name: 'Копировать' }))
       await screen.findByRole('textbox', { name: label })
       role = 'helper'
-      fireEvent.focus(window)
+      if (event === 'focus') fireEvent.focus(window)
+      else if (event === 'visibilitychange') fireEvent(document, new Event(event))
+      else fireEvent(window, Object.assign(new Event(event), { persisted: true }))
       expect(screen.queryByRole('textbox', { name: label })).toBeNull()
       await screen.findByText('Оформление и ссылки — у пары')
       expect(screen.queryByRole('button', { name: 'Копировать' })).toBeNull()
       expect(calls.some(call => call.method === 'POST')).toBe(false)
     } finally {
       online.mockRestore()
+      visibility.mockRestore()
     }
+  })
+
+  it('показывает ошибку формата, не предлагая выдать новую ссылку вместо непригодной', async () => {
+    const calls = serve(base({ '/weddings/w1/guests': [{ ...guests[1], inviteUrl: 'https://tili-tili.ru/i/BAD' }] }))
+    await open('/wedding/invites', 'Ссылка выдана')
+    await screen.findByText('Не удалось проверить именную ссылку.')
+    expect(screen.queryByRole('button', { name: 'Копировать' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Показать QR: Ссылка выдана' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Выдать ссылку' })).toBeNull()
+    expect(calls.some(call => call.method === 'POST')).toBe(false)
   })
 
   it('убирает старую ручную копию, когда проверка QR увидела замену ссылки', async () => {
@@ -759,7 +773,7 @@ describe('D3-05 именные ссылки: выданная копируетс
   it('открытая ссылка: «Открыта ✓ · Перевыпустить», первое нажатие только предупреждает', async () => {
     const calls = serve(base({
       '/weddings/w1/guests': guests,
-      '/weddings/w1/guests/g1/invite-link': { url: 'https://tili-tili.ru/i/NEW1', expiresAt: '2027-01-01T00:00:00.000Z' },
+      '/weddings/w1/guests/g1/invite-link': { url: 'https://tili-tili.ru/i/NEW1-ABCD', expiresAt: '2027-01-01T00:00:00.000Z' },
     }))
     const r = await open('/wedding/invites', 'Уже открыл')
     expect(text(r)).toContain('Открыта ✓')
@@ -770,7 +784,7 @@ describe('D3-05 именные ссылки: выданная копируетс
   })
 
   it('загружает новую ссылку с сервера, если фокус вернулся во время её выдачи', async () => {
-    const newUrl = 'https://tili-tili.ru/i/NEW1'
+    const newUrl = 'https://tili-tili.ru/i/NEW1-ABCD'
     let linkIssued = false
     const calls = serve(base({
       '/weddings/w1/guests': () => linkIssued ? guests.map(guest =>
