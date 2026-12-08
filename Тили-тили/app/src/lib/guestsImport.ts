@@ -22,8 +22,8 @@ export interface ParsedGuest {
   /** Телефон как написан: к `+7XXXXXXXXXX` приводит сервер. */
   phone?: string
   plusOne: boolean
-  /** `name` — имени нет или оно короче двух знаков; `phone` — цифры есть, но это не российский номер. */
-  error?: 'name' | 'phone'
+  /** Ошибка имени, номера телефона или кавычек в строке. */
+  error?: 'name' | 'phone' | 'format'
 }
 
 /* Разделители полей внутри строки: запятая, точка с запятой, таб. Пробел
@@ -38,6 +38,46 @@ const PLUS_ONE_TAIL = /\s+(?:(?:с\s*)?\+\s*1|плюс\s+один|plus\s+one)$/i
    попытка написать номер, даже если цифр мало: «12345» помечается ошибкой
    телефона, а не становится гостем. */
 const PHONE_CHARS = /^[\d\s+\-().]+$/
+
+export const GUEST_FILE_MAX_BYTES = 1024 * 1024
+export type GuestListFormat = 'text' | 'csv'
+
+/** Declared input format, with a single guest per line. */
+export function decodeGuestFile(bytes: ArrayBuffer): string {
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  if (/[^\P{Cc}\t\r\n]/u.test(text)) throw new Error('Invalid guest file text')
+  return text
+}
+
+function readFields(line: string): string[] | null {
+  if (!line.includes('"')) return line.split(FIELD_SEP).map(field => field.trim())
+  const fields: string[] = []
+  let field = ''
+  let quoted = false
+  let closed = false
+  for (let index = 0; index < line.length; index++) {
+    const char = line[index]!
+    if (quoted) {
+      if (char !== '"') field += char
+      else if (line[index + 1] === '"') { field += '"'; index++ }
+      else { quoted = false; closed = true }
+    } else if (FIELD_SEP.test(char)) {
+      fields.push(field.trim())
+      field = ''
+      closed = false
+    } else if (closed) {
+      if (char.trim()) return null
+    } else if (char === '"') {
+      if (field.trim()) return null
+      quoted = true
+    } else {
+      field += char
+    }
+  }
+  if (quoted) return null
+  fields.push(field.trim())
+  return fields
+}
 
 /** Ключ имени для поиска дубликата: без регистра и лишних пробелов — как на сервере. */
 export function guestNameKey(name: string): string {
@@ -64,7 +104,7 @@ function looksLikePhone(field: string): boolean {
 
 function parseLine(raw: string, index: number): ParsedGuest {
   const row: ParsedGuest = { index, raw, name: '', plusOne: false }
-  const fields = raw.replace(LIST_MARK, '').split(FIELD_SEP).map(f => f.trim()).filter(Boolean)
+  const fields = raw.replace(LIST_MARK, '').split(FIELD_SEP).map(field => field.trim()).filter(Boolean)
   for (const field of fields) {
     if (PLUS_ONE.test(field)) { row.plusOne = true; continue }
     if (looksLikePhone(field)) {
@@ -92,16 +132,48 @@ function parseLine(raw: string, index: number): ParsedGuest {
 /** Предел имени гостя — как у сервера (`maxLength: 120` в схеме импорта). */
 export const NAME_MAX = 120
 
+function csvHeader(line: string) {
+  const fields = readFields(line) ?? []
+  const column = (pattern: RegExp) => fields.findIndex(field => pattern.test(field))
+  const name = column(/^(имя|фио|name)$/i)
+  if (name === -1) return null
+  return { name, phone: column(/^(телефон|номер телефона|phone)$/i), plusOne: column(/^(\+\s*1|плюс один|plus one)$/i) }
+}
+
+function parseCsv(lines: string[]): ParsedGuest[] {
+  const header = csvHeader(lines[0] ?? '')
+  const indexes = header ?? { name: 0, phone: 1, plusOne: 2 }
+  return (header ? lines.slice(1) : lines).map((raw, index) => {
+    const cells = readFields(raw)
+    const row: ParsedGuest = { index, raw, name: '', plusOne: false }
+    if (!cells) return { ...row, error: 'format' }
+    row.name = cells[indexes.name] ?? ''
+    const phone = cells[indexes.phone]
+    const plusOne = cells[indexes.plusOne] ?? ''
+    row.plusOne = PLUS_ONE.test(plusOne) || /^(да|yes|true|1)$/i.test(plusOne)
+    if (guestNameKey(row.name).length < 2 || row.name.length > NAME_MAX) row.error = 'name'
+    else if (phone && !normalizeRuPhone(phone)) row.error = 'phone'
+    else if (phone) row.phone = phone
+    return row
+  })
+}
+
+export function guestListRemainder(original: string, rows: string[], format: GuestListFormat): string {
+  if (format !== 'csv' || !rows.length) return rows.join('\n')
+  const first = original.split(/\r\n|\r|\n/).map(line => line.trim()).find(Boolean)
+  return (first && csvHeader(first) ? [first, ...rows] : rows).join('\n')
+}
+
 /**
  * Текст → строки гостей. Строка = гость; пустые строки и строки из пробелов
  * не считаются; границы строк — `\n`, `\r\n` и одинокий `\r` (вставка из
  * Windows и старых таблиц).
  */
-export function parseGuestList(text: string): ParsedGuest[] {
-  return text
+export function parseGuestList(text: string, format: GuestListFormat = 'text'): ParsedGuest[] {
+  const lines = text
     .replace(/^\uFEFF/, '')
     .split(/\r\n|\r|\n/)
     .map(line => line.trim())
     .filter(Boolean)
-    .map(parseLine)
+  return format === 'csv' ? parseCsv(lines) : lines.map(parseLine)
 }

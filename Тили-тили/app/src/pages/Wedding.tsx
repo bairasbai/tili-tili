@@ -18,7 +18,7 @@ import { AlbumPhotoImage } from '@/components/AlbumPhotoImage'
 import { ContractAttachments } from '@/components/ContractAttachments'
 import { VenueCostAudit } from '@/components/VenueCostAudit'
 import { addBudgetItem, addGuest, addGuestMember, addTask as addTaskApi, autogenTimeline, deleteBudgetItem, deleteGuest, deleteTask, importGuests, patchGuest, patchTask, putTimeline, remindGuests, renameTask, resetBudgetCategoryLimit, setBudgetCategoryLimit, setBudgetItemDealLink, setBudgetReserve, setTaskApplicability, setTaskDone, toTimelineDraft, type GuestImportRow, type TimelineDraft } from '@/lib/api/weddingWrite'
-import { guestNameKey, normalizeRuPhone, parseGuestList } from '@/lib/guestsImport'
+import { decodeGuestFile, GUEST_FILE_MAX_BYTES, guestListRemainder, guestNameKey, normalizeRuPhone, parseGuestList, type GuestListFormat } from '@/lib/guestsImport'
 import { listMyWeddings, setBudgetTotal } from '@/lib/api/wedding'
 import { getShortlist, removeShortlistCandidate } from '@/lib/api/shortlist'
 import { rub } from '@/lib/money'
@@ -1892,10 +1892,15 @@ const DIET_LABEL: Record<string, string> = {
 const RSVP_NEXT: Record<GuestRow['status'], 'yes' | 'no' | 'pending'> = { yes: 'no', no: 'pending', pending: 'yes' }
 
 export function Guests() {
-  const nav = useNavigate()
   const { weddingId } = useStore()
   const guestScope = useLegacySessionKey(weddingId ?? '')
+  return <GuestsContent key={guestScope} weddingId={weddingId} guestScope={guestScope} />
+}
+
+function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; guestScope: string }) {
+  const nav = useNavigate()
   const captureGuests = useLegacyActionScope(guestScope, weddingId)
+  const captureGuestDraft = useLegacyActionScope(guestScope)
   const q = useApi(() => weddingId ? getGuests(weddingId, captureGuests()) : noWedding(), [weddingId, captureGuests])
   const notesVisible = useLiveAccess(q.reload) && ready(q) && !q.refreshing
 
@@ -1952,8 +1957,59 @@ export function Guests() {
    */
   const [bulk, setBulk] = useState(false)
   const [bulkText, setBulkText] = useState('')
+  const [bulkFormat, setBulkFormat] = useState<GuestListFormat>('text')
   const [bulkErr, setBulkErr] = useState<string | null>(null)
   const [bulkResult, setBulkResult] = useState<{ created: number; skipped: { name: string; reason: 'duplicate' | 'invalid' }[] } | null>(null)
+  const [readingFile, setReadingFile] = useState(false)
+  const fileRead = useRef(0)
+  const setBulkDraft = (draft: string, format: GuestListFormat) => {
+    setBulkText(draft)
+    setBulkFormat(format)
+    setBulkErr(null)
+    setBulkResult(null)
+  }
+  function closeBulk() {
+    fileRead.current++
+    setReadingFile(false)
+    setBulk(false)
+  }
+  async function loadBulkFile(input: HTMLInputElement) {
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file || readingFile || busyId === 'import') return
+    const scope = captureGuestDraft()
+    if (!scope.isCurrent()) return
+    if (!/\.(csv|txt)$/i.test(file.name)) { setBulkErr(t('Выберите файл CSV или TXT.')); return }
+    if (file.size > GUEST_FILE_MAX_BYTES) { setBulkErr(t('Файл больше 1 МБ. Разделите список.')); return }
+    const request = ++fileRead.current
+    const isCurrent = () => request === fileRead.current && scope.isCurrent()
+    setReadingFile(true)
+    setBulkErr(null)
+    try {
+      const text = decodeGuestFile(await file.arrayBuffer())
+      if (!isCurrent() || !input.isConnected) return
+      const format = /\.csv$/i.test(file.name) ? 'csv' : 'text'
+      // Allow the optional CSV heading but bound the number of preview rows.
+      const limit = format === 'csv' ? IMPORT_MAX + 1 : IMPORT_MAX
+      let entries = 0
+      for (const [line] of text.matchAll(/[^\r\n]+/g)) {
+        if (line.trim() && ++entries > limit) break
+      }
+      if (entries > limit) { setBulkErr(t('В одном файле не больше 300 гостей. Разделите список.')); return }
+      const rows = parseGuestList(text, format)
+      if (rows.length > IMPORT_MAX) { setBulkErr(t('В одном файле не больше 300 гостей. Разделите список.')); return }
+      if (!rows.length) { setBulkErr(t('В файле нет строк с гостями.')); return }
+      if (rows.some(row => row.error === 'format')) {
+        setBulkErr(t('Проверьте кавычки в файле. Каждый гость должен быть на отдельной строке.'))
+        return
+      }
+      setBulkDraft(text, format)
+    } catch {
+      if (isCurrent() && input.isConnected) setBulkErr(t('Не удалось прочитать файл. Сохраните его в UTF-8 и повторите.'))
+    } finally {
+      if (isCurrent()) setReadingFile(false)
+    }
+  }
   /* Пометка «уже в списке» — тем же правилом, что у сервера: имя без регистра
      и пробелов, телефон как `+7…`. Повтор внутри вставленного текста — тоже
      дубликат, сервер завёл бы лишь первого. Список не пришёл — пометок нет,
@@ -1961,26 +2017,30 @@ export function Guests() {
   const preview = useMemo(() => {
     const names = new Set(list.map(g => guestNameKey(g.name)))
     const phones = new Set(list.map(g => g.phone).filter((p): p is string => !!p))
-    return parseGuestList(bulkText).map(row => {
+    return parseGuestList(bulkText, bulkFormat).map(row => {
       const phone = row.phone ? normalizeRuPhone(row.phone) : null
       const dup = !row.error && (names.has(guestNameKey(row.name)) || (!!phone && phones.has(phone)))
       if (!row.error && !dup) { names.add(guestNameKey(row.name)); if (phone) phones.add(phone) }
       return { ...row, dup }
     })
-  }, [bulkText, list])
+  }, [bulkText, bulkFormat, list])
   const clean = preview.filter(r => !r.error && !r.dup)
   const importList = async () => {
     /* Без свадьбы записывать некуда — те же слова, что у добавления одного. */
     if (!weddingId) { setBulkErr(t('Сначала создайте свадьбу — гости живут в ней')); return }
+    if (readingFile || busyId === 'import' || clean.length === 0) return
     /* Предел сервера — 300 строк за раз (`maxItems`): длиннее — 422 на весь
        список без единого добавленного; лучше сказать до запроса (ревью 015). */
     if (clean.length > 300) { setBulkErr(t('За один раз — не больше 300 гостей: вставьте список частями')); return }
+    const scope = captureGuestDraft()
+    if (!scope.isCurrent()) return
     setBusyId('import')
     setBulkErr(null)
     setBulkResult(null)
     try {
       const rows: GuestImportRow[] = clean.map(r => ({ name: r.name, ...(r.phone ? { phone: r.phone } : {}), ...(r.plusOne ? { plusOne: true } : {}) }))
-      const res = await importGuests(weddingId, rows)
+      const res = await importGuests(weddingId, rows, scope)
+      if (!scope.isCurrent()) return
       /* 201 без тела — не «добавлено 0»: итог без ответа не называем. */
       if (!res) throw new Error('пустой ответ')
       setBulkResult({ created: res.created.length, skipped: res.skipped })
@@ -1988,9 +2048,12 @@ export function Guests() {
         const submitted = clean[row.index]
         return row.reason === 'invalid' && submitted ? [submitted.index] : []
       }))
-      setBulkText(preview.filter(row => row.error || invalid.has(row.index)).map(row => row.raw).join('\n'))
+      const remaining = preview.filter(row => row.error || invalid.has(row.index)).map(row => row.raw)
+      setBulkText(guestListRemainder(bulkText, remaining, bulkFormat))
+      if (!remaining.length) setBulkFormat('text')
       q.reload()
-    } catch (e) { setBulkErr(explainError(e)) } finally { setBusyId(null) }
+    } catch (e) { if (scope.isCurrent()) setBulkErr(explainError(e)) }
+    finally { if (scope.isCurrent()) setBusyId(null) }
   }
   /*
    * Своя роль — из списка свадеб, как на экране команды (D1-25). «Напомнить
@@ -2058,9 +2121,9 @@ export function Guests() {
           подтвердили» при отказе читается как «нам никто не ответил». */}
       <TopBar back title={t('Гости')} sub={ready(q) ? `${list.length}${t(' в списке · ')}${yes}${t(' подтвердили')}` : undefined} right={
         <div className="flex shrink-0 gap-2">
-          <button onClick={() => { setAdding(!adding); setBulk(false) }} className="press h-10 w-10 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Добавить гостя')}><Plus size={16} /></button>
+          <button onClick={() => { setAdding(!adding); closeBulk() }} className="press h-10 w-10 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Добавить гостя')}><Plus size={16} /></button>
           {/* Списком — рядом с добавлением одного: одна панель за раз. */}
-          <button onClick={() => { setBulk(!bulk); setAdding(false) }} className={cn('press h-10 w-10 rounded-full flex items-center justify-center', bulk ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)]')} style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Добавить списком')} title={t('Добавить списком')}><ListPlus size={16} /></button>
+          <button onClick={() => { if (bulk) closeBulk(); else setBulk(true); setAdding(false) }} className={cn('press h-10 w-10 rounded-full flex items-center justify-center', bulk ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)]')} style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Добавить списком')} title={t('Добавить списком')}><ListPlus size={16} /></button>
           <button onClick={() => nav('/wedding/invites')} aria-label={t('Пригласить')} title={t('Пригласить')} className="press h-10 w-10 shrink-0 sm:w-auto sm:px-4 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold flex items-center justify-center gap-1.5"><Send size={16} /><span className="hidden sm:inline">{t('Пригласить')}</span></button>
         </div>
       } />
@@ -2069,11 +2132,15 @@ export function Guests() {
         <div className="px-5 mt-3 fade-up">
           <div className="card p-4 space-y-2.5">
             <p className="text-[12.5px] font-semibold">{t('Добавить списком')}</p>
-            <textarea autoFocus value={bulkText} disabled={busyId === 'import'} onChange={e => {
-              setBulkText(e.target.value)
-              setBulkErr(null)
-              setBulkResult(null)
-            }} rows={5} aria-label={t('Список гостей')}
+            <label className="block text-[12px] font-medium">
+              {t('Загрузить список из файла')}
+              <input type="file" accept=".csv,.txt" disabled={readingFile || busyId === 'import'}
+                className="block w-full mt-1 text-[12px]" onChange={event => void loadBulkFile(event.currentTarget)} />
+            </label>
+            <p className="text-[10.5px] text-[var(--soft2)]">{t('CSV или TXT в UTF-8. Файл заменит текст в поле списка.')}</p>
+            {readingFile && <p role="status" className="text-[11px] text-[var(--soft)]">{t('Читаем список гостей…')}</p>}
+            <textarea autoFocus value={bulkText} disabled={readingFile || busyId === 'import'}
+              onChange={e => setBulkDraft(e.target.value, e.target.value ? bulkFormat : 'text')} rows={5} aria-label={t('Список гостей')}
               placeholder={t('Каждый гость — с новой строки. В строке через запятую: имя, телефон, +1')}
               className="w-full rounded-2xl bg-[var(--bg)] px-4 py-3 text-[13px] outline-none placeholder:text-[var(--soft2)] resize-y" />
             <p className="text-[10.5px] text-[var(--soft2)]">{t('Например: Анна Петрова, +7 917 000-11-22, +1')}</p>
@@ -2088,6 +2155,7 @@ export function Guests() {
                     </span>
                     {r.error === 'name' && <span className="text-[10px] font-bold text-[var(--rose-ink)] shrink-0">{t('нет имени')}</span>}
                     {r.error === 'phone' && <span className="text-[10px] font-bold text-[var(--rose-ink)] shrink-0">{t('телефон не распознан')}</span>}
+                    {r.error === 'format' && <span className="text-[10px] font-bold text-[var(--rose-ink)] shrink-0">{t('проверьте кавычки')}</span>}
                     {r.dup && <span className="text-[10px] font-bold text-[var(--honey-ink)] shrink-0">{t('уже в списке')}</span>}
                   </li>
                 ))}
@@ -2105,8 +2173,8 @@ export function Guests() {
             )}
             <div className="flex items-center gap-2">
               <div className="flex-1" />
-              <button onClick={() => setBulk(false)} className="press px-4 py-2 text-[12px] font-semibold text-[var(--soft)]">{t('Закрыть')}</button>
-              <button disabled={busyId === 'import' || clean.length === 0 || clean.length > IMPORT_MAX} onClick={() => void importList()} className="press px-5 py-2 rounded-full grad text-[var(--on-grad)] text-[12px] font-bold disabled:opacity-50">
+              <button onClick={closeBulk} className="press px-4 py-2 text-[12px] font-semibold text-[var(--soft)]">{t('Закрыть')}</button>
+              <button disabled={readingFile || busyId === 'import' || clean.length === 0 || clean.length > IMPORT_MAX} onClick={() => void importList()} className="press px-5 py-2 rounded-full grad text-[var(--on-grad)] text-[12px] font-bold disabled:opacity-50">
                 {busyId === 'import' ? t('Добавляем…') : `${t('Добавить')} ${clean.length} ${plural(clean.length, t('гостя'), t('гостей'), t('гостей'))}`}
               </button>
             </div>

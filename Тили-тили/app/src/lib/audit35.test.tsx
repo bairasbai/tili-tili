@@ -24,10 +24,10 @@
  * Проверяется то, что ушло на сервер и что видно на экране, а не то, что
  * нарисовал обработчик (приём из `audit25`/`audit30`/`audit32`/`audit34`).
  */
-import { render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
+import { act, render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { StoreProvider } from './store'
+import { StoreProvider, useStore } from './store'
 import { Checklist, Guests } from '@/pages/Wedding'
 import { VendorList } from '@/pages/Search'
 
@@ -137,6 +137,87 @@ describe('T1: «Добавить списком» — предпросмотр, 
     fireEvent.click(screen.getByLabelText('Добавить списком'))
     return screen.getByLabelText('Список гостей') as HTMLTextAreaElement
   }
+
+  const chooseGuestFile = (source: string, name = 'guests.csv', read?: () => Promise<ArrayBuffer>) => {
+    const file = new File([source], name)
+    Object.defineProperty(file, 'arrayBuffer', { value: read ?? (() => Promise.resolve(new TextEncoder().encode(source).buffer)) })
+    fireEvent.change(screen.getByLabelText('Загрузить список из файла'), { target: { files: [file] } })
+  }
+
+  it('открывает CSV в предпросмотре, сохраняет кавычки и отправляет выбранные строки только после подтверждения', async () => {
+    const calls = serve(base({ '/weddings/w1/guests': [MARK], [IMPORT]: { created: created('Анна, Петрова'), skipped: [] } }))
+    const area = await openPanel(openGuests(), 'Марк')
+    const csv = '\uFEFF"Имя";"Телефон";"+1"\r\n"Анна, Петрова";"+79170001111";"+1"\r\nМарк'
+    chooseGuestFile(csv)
+    await screen.findByText('Анна, Петрова · +79170001111 · с +1')
+    expect(area.value.trim()).toBe(csv.slice(1).replaceAll('\r\n', '\n'))
+    expect(screen.getByText('уже в списке')).toBeTruthy()
+    expect(posts(calls, IMPORT)).toEqual([])
+    fireEvent.click(button('Добавить 1 гостя'))
+    await waitFor(() => expect(posts(calls, IMPORT)).toHaveLength(1))
+    expect(posts(calls, IMPORT)[0]!.body).toEqual({ guests: [{ name: 'Анна, Петрова', phone: '+79170001111', plusOne: true }] })
+  })
+
+  it('сохраняет прежний черновик при повреждённых кавычках или недопустимой кодировке', async () => {
+    const calls = serve(base({ '/weddings/w1/guests': [] }))
+    const area = await openPanel(openGuests(), 'Список пуст')
+    fireEvent.change(area, { target: { value: 'Ирина' } })
+    chooseGuestFile('"Анна\nЛишняя строка",123')
+    await screen.findByText('Проверьте кавычки в файле. Каждый гость должен быть на отдельной строке.')
+    expect(area.value).toBe('Ирина')
+    chooseGuestFile('invalid', 'guests.txt', async () => Uint8Array.of(0xc0, 0xaf).buffer)
+    await screen.findByText('Не удалось прочитать файл. Сохраните его в UTF-8 и повторите.')
+    expect(area.value).toBe('Ирина')
+    expect(posts(calls, IMPORT)).toEqual([])
+  })
+
+  it('отбрасывает задержанный результат чтения после смены свадьбы', async () => {
+    const next = { ...WEDDING, id: 'w2', title: 'Другая свадьба' }
+    const calls = serve(base({
+      '/weddings': [{ ...WEDDING, role: 'couple' }, { ...next, role: 'couple' }],
+      '/weddings/w1/guests': [], '/weddings/w2/guests': [], '/weddings/w2': next, '/weddings/w2/slots': [],
+    }))
+    function SwitchGuests() {
+      const { setWeddingId } = useStore()
+      return <><button onClick={() => setWeddingId('w2')}>Сменить свадьбу</button><Guests /></>
+    }
+    const r = renderAt('/wedding/guests', <Route path="/wedding/guests" element={<SwitchGuests />} />)
+    await openPanel(r, 'Список пуст')
+    let complete!: (bytes: ArrayBuffer) => void
+    const read = new Promise<ArrayBuffer>(resolve => { complete = resolve })
+    chooseGuestFile('Гость первой свадьбы', 'list.txt', () => read)
+    expect(screen.getByText('Читаем список гостей…')).toBeTruthy()
+    fireEvent.click(button('Сменить свадьбу'))
+    await waitFor(() => expect(gets(calls, '/weddings/w2/guests')).toHaveLength(1))
+    const nextDraft = await openPanel(r, 'Список пуст')
+    await act(async () => complete(new TextEncoder().encode('Гость первой свадьбы').buffer))
+    expect(nextDraft.value).toBe('')
+    expect(calls.some(call => call.method === 'POST' && call.path.endsWith('/guests/import'))).toBe(false)
+  })
+
+  it('закрытие панели освобождает новый выбор и отбрасывает старое чтение', async () => {
+    serve(base({ '/weddings/w1/guests': [] }))
+    const r = openGuests()
+    await openPanel(r, 'Список пуст')
+    let complete!: (bytes: ArrayBuffer) => void
+    const read = new Promise<ArrayBuffer>(resolve => { complete = resolve })
+    chooseGuestFile('Старый список', 'old.txt', () => read)
+    fireEvent.click(button('Закрыть'))
+    const next = await openPanel(r, 'Список пуст')
+    expect(next.disabled).toBe(false)
+    chooseGuestFile('Мария', 'new.txt')
+    await waitFor(() => expect(next.value).toBe('Мария'))
+    await act(async () => complete(new TextEncoder().encode('Старый список').buffer))
+    expect(next.value).toBe('Мария')
+  })
+
+  it('отклоняет слишком длинный файловый список до построения предпросмотра', async () => {
+    serve(base({ '/weddings/w1/guests': [] }))
+    const area = await openPanel(openGuests(), 'Список пуст')
+    chooseGuestFile('Анна\n'.repeat(301), 'list.txt')
+    await screen.findByText('В одном файле не больше 300 гостей. Разделите список.')
+    expect(area.value).toBe('')
+  })
 
   it('три строки → предпросмотр: имя · телефон · «с +1», «Марк» помечен «уже в списке»; «Добавить 2 гостей» → один POST с двумя строками → список перечитан, «Добавлено 2 · пропущено 0»', async () => {
     let guests: unknown[] = [MARK]

@@ -7,7 +7,31 @@
  * имени и телефона для пометки «уже в списке» до запроса.
  */
 import { describe, it, expect } from 'vitest'
-import { parseGuestList, guestNameKey, normalizeRuPhone } from './guestsImport'
+import { parseGuestList, guestListRemainder, guestNameKey, normalizeRuPhone } from './guestsImport'
+
+describe('CSV для существующего импорта', () => {
+  it('не меняет прежний разбор кавычек в обычной вставке', () => {
+    expect(parseGuestList('"Ольга" Петрова, +79170001111')[0]).toMatchObject({
+      name: '"Ольга" Петрова', phone: '+79170001111',
+    })
+  })
+
+  it('не подставляет телефон или +1 вместо пустого имени и отклоняет потерянную кавычку', () => {
+    expect(parseGuestList('Имя,Телефон,+1\n,+79170001111,да\nАн"на,+79170001111,+1', 'csv')).toMatchObject([
+      { name: '', error: 'name', plusOne: true },
+      { error: 'format' },
+    ])
+  })
+
+  it('сохраняет порядок объявленных столбцов при частичном успехе', () => {
+    const header = 'Телефон;Имя;Комментарий;+1'
+    const original = header + '\n+79170001111;Анна;;да\n123;Ирина;заметка;нет'
+    const rest = guestListRemainder(original, ['123;Ирина;заметка;нет'], 'csv')
+    expect(rest).toBe(header + '\n123;Ирина;заметка;нет')
+    expect(parseGuestList(rest, 'csv')).toMatchObject([{ name: 'Ирина', error: 'phone' }])
+    expect(guestListRemainder(original, [], 'csv')).toBe('')
+  })
+})
 
 describe('parseGuestList: строка = гость', () => {
   it('три строки из спеки — три гостя: имя, телефон как написан, «+1»', () => {

@@ -102,8 +102,8 @@ export type GuestImportRow = { name: string; phone?: string; plusOne?: boolean; 
  * приходят в `skipped` с причиной; итог на экране — только из этого ответа,
  * не из предпросмотра (инвариант §5.13).
  */
-export const importGuests = (weddingId: string, guests: GuestImportRow[]) =>
-  api.post(url('/weddings/{weddingId}/guests/import', { weddingId }), { guests })
+export const importGuests = (weddingId: string, guests: GuestImportRow[], options?: { assertCurrent?: () => void }) =>
+  api.post(url('/weddings/{weddingId}/guests/import', { weddingId }), { guests }, options)
 
 /* ── Бюджет ── */
 
