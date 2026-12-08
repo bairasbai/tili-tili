@@ -292,6 +292,8 @@ describe('T3: дашборд — карточка «Чаты с парами» �
     <Route path="/vendor-app" element={<VendorDashboard />} />
     <Route path="/vendor-app/chats" element={<Probe label="ЧАТЫ" />} />
     <Route path="/vendor-app/settings" element={<Probe label="НАСТРОЙКИ" />} />
+    <Route path="/vendor-app/profile" element={<Probe label="АНКЕТА" />} />
+    <Route path="/vendor-app/verification" element={<Probe label="ВЕРИФИКАЦИЯ" />} />
   </>)
   /** Текст карточки чатов: заголовок и строка состояния под ним. */
   const card = () => screen.getByText('Чаты с парами').closest('button')!.textContent ?? ''
@@ -339,6 +341,60 @@ describe('T3: дашборд — карточка «Чаты с парами» �
     await waitFor(() => expect(text(r)).toContain('Заполненность анкеты'), { timeout: 4000 })
     fireEvent.click(screen.getByText('Настройки'))
     await waitFor(() => expect(text(r)).toContain('НАСТРОЙКИ /vendor-app/settings'), { timeout: 4000 })
+  })
+
+  it('собирает подготовку анкеты в одной карточке и ведёт в существующие экраны', async () => {
+    const calls = serve(cabinet({ '/vendor/profile': {
+      ...PROFILE, published: false, blocked: false, verified: false,
+      completeness: { pct: 50, missing: ['phone', 'packages'] },
+    } }))
+    const r = openDash()
+    const setup = within(await screen.findByRole('region', { name: 'Подготовка анкеты' }))
+    expect(setup.getByText('50%')).toBeTruthy()
+    expect(setup.getByText('Не хватает: рабочего телефона, пакетов услуг')).toBeTruthy()
+    expect(setup.getByText('Без отметки о проверке')).toBeTruthy()
+    expect(setup.getByRole('link', { name: 'Заполнить анкету' }).getAttribute('href')).toBe('/vendor-app/profile')
+    expect(setup.getByRole('link', { name: 'Открыть анкету для публикации' }).getAttribute('href')).toBe('/vendor-app/profile')
+    fireEvent.click(setup.getByRole('link', { name: 'Верификация' }))
+    await waitFor(() => expect(text(r)).toContain('ВЕРИФИКАЦИЯ /vendor-app/verification'))
+    expect(calls.filter(call => call.method !== 'GET')).toEqual([])
+  })
+
+  it('скрывает действия при потере сети и оставляет право на публикацию по свежему профилю', async () => {
+    const refreshed = gate()
+    let response: unknown = { ...PROFILE, published: false, blocked: false, completeness: { pct: 100, missing: [] } }
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    try {
+      const calls = serve(cabinet({ '/vendor/profile': () => response }))
+      openDash()
+      const setup = within(await screen.findByRole('region', { name: 'Подготовка анкеты' }))
+      await setup.findByRole('link', { name: 'Открыть анкету для публикации' })
+      online.mockReturnValue(false)
+      fireEvent(window, new Event('offline'))
+      expect(setup.getByRole('status').textContent).toContain('Подключитесь к сети')
+      expect(setup.queryByRole('link')).toBeNull()
+
+      response = refreshed.reply
+      online.mockReturnValue(true)
+      fireEvent(window, new Event('online'))
+      expect(setup.getByRole('status').textContent).toBe('Проверяем статус анкеты…')
+      expect(setup.queryByRole('link')).toBeNull()
+      await waitFor(() => expect(gets(calls, '/vendor/profile')).toHaveLength(2))
+      await act(async () => refreshed.release({ ...PROFILE, published: false, blocked: true, verified: true }))
+      expect(await setup.findByText(/Анкета заблокирована модератором/)).toBeTruthy()
+      expect(setup.getByText('Вы проверены')).toBeTruthy()
+      expect(setup.queryByRole('link', { name: 'Открыть анкету для публикации' })).toBeNull()
+
+      response = withStatus(403, 'forbidden', 'Доступ отозван')
+      fireEvent(document, new Event('visibilitychange'))
+      expect(setup.queryByRole('link')).toBeNull()
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Подготовка анкеты' })).toBeNull())
+      expect(screen.getByRole('alert').textContent).toBe('Доступ отозван')
+    } finally {
+      online.mockRestore()
+      visibility.mockRestore()
+    }
   })
 
   it('календарь показывает неизвестный день и отличает ручную отметку от двух видов брони', async () => {
