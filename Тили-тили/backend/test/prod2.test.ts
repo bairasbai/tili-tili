@@ -583,7 +583,11 @@ describe.skipIf(!live)('прод: мягкая бронь, отзывы и св�
       method: 'PUT',
       url: `/weddings/${couple.weddingId}/menu-poll`,
       headers: auth(couple.token),
-      payload: { revision: poll.json().revision, options: [...poll.json().options, { name: 'Веган' }] },
+      payload: { revision: poll.json().revision, options: [
+        ...poll.json<{ options: { id: string; name: string; icon: string | null }[] }>().options
+          .map(({ id, name, icon }) => ({ id, name, icon })),
+        { name: 'Веган' },
+      ] },
     })
     /* Пустая дата читается как «ещё не рассылали» — и пара отправляет
      * напоминание второй раз, каждый раз после правки меню. */

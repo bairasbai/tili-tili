@@ -676,6 +676,23 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     expect(screen.queryByPlaceholderText('Название блюда')).toBeNull()
     expect(puts(calls, MENU)).toHaveLength(1)
   })
+
+  it('напоминает подтвердившему гостю, даже если другой гость проголосовал и отказался', async () => {
+    const remindUrl = `${MENU}/remind`
+    const calls = serve(base({
+      [MENU]: {
+        ...POLL, expectedPortions: 1, unselectedGuests: 1,
+        options: [{ id: 'o1', name: 'Мясо', icon: null, votes: 1, confirmedVotes: 0 }],
+      },
+      '/weddings/w1/guests': [{ id: 'g1', status: 'yes' }, { id: 'g2', status: 'no', menuOptionId: 'o1' }],
+      [remindUrl]: { broadcastId: 'one', recipients: 1, notified: 1, debounced: false },
+    }))
+    const r = renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
+    expect(await screen.findByText(/0 из 1 подтвердивших выбрали блюдо/)).toBeTruthy()
+    expect(text(r)).toContain('1 гость ещё не выбрал блюдо')
+    fireEvent.click(screen.getByRole('button', { name: 'Напомнить' }))
+    await waitFor(() => expect(calls.filter(call => call.method === 'POST' && call.path === remindUrl)).toHaveLength(1))
+  })
 })
 
 /* ── R3-02 (хвост): первая загрузка сорвалась — списка нет, писать нечего ── */

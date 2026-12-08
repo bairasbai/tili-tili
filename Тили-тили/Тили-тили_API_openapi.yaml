@@ -23290,7 +23290,7 @@ components:
                 description: Поле старых клиентов. Голоса записываются через приглашение гостя.
     MenuPoll:
       type: object
-      required: [revision, question, sentAt, expectedPortions, options]
+      required: [revision, question, sentAt, expectedPortions, unselectedGuests, options]
       properties:
         revision:
           type: string
@@ -23310,11 +23310,16 @@ components:
           description: |
             Число персон с подтверждённым RSVP. Сопровождающий учитывается
             отдельной записью гостя, когда подтверждает участие.
+        unselectedGuests:
+          type: integer
+          minimum: 0
+          readOnly: true
+          description: Сколько подтвердивших участие гостей ещё не выбрали блюдо из текущего опроса.
         options:
           type: array
           items:
             type: object
-            required: [id, name, icon, votes]
+            required: [id, name, icon, votes, confirmedVotes]
             properties:
               id:
                 type: string
@@ -23326,6 +23331,12 @@ components:
                 nullable: true
               votes:
                 type: integer
+                minimum: 0
+                description: Все сохранённые голоса за блюдо.
+              confirmedVotes:
+                type: integer
+                minimum: 0
+                description: Голоса за блюдо от гостей с подтверждённым RSVP.
     UserProfile:
       type: object
       properties:

@@ -928,19 +928,14 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
       const n = await db().tx(async (client) => {
         // Первое напоминание тоже может создать опрос. Берём блокировки в порядке PUT.
         await lockSeatingAccess(client, request)
-        const { rows } = await client.query<{ n: string }>(
-          `select count(*)::text as n from guests g
-            where g.wedding_id = $1 and g.rsvp = 'yes'
-              and not exists (select 1 from menu_votes v where v.guest_id = g.id)`,
-          [weddingId],
-        )
+        const { unselectedGuests } = await readMenuPoll(client, weddingId)
         await client.query(
           `insert into menu_polls (wedding_id, sent_at) values ($1, now())
            on conflict (wedding_id) do update set sent_at = now()`,
           [weddingId],
         )
         await assertSeatingToken(request)
-        return Number(rows[0]!.n)
+        return unselectedGuests
       })
       return {
         status: 202,

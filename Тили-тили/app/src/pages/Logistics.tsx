@@ -516,21 +516,10 @@ function CateringPoll({ weddingId, session }: { weddingId: string | null; sessio
   const q = useApi(() => weddingId ? getMenuPoll(weddingId, capture()) : noWedding(), [weddingId, capture])
   const poll = q.data
   const options = poll?.options ?? []
-  const answered = options.reduce((a, o) => a + (o.votes ?? 0), 0)
-
-  /*
-   * Порции и голоса — разные единицы, и сравнивать их нельзя.
-   *
-   * `expectedPortions` сервер считает по персонам: запись с «+1» это двое.
-   * Голос же один на запись гостя. «1 из 2 ответили» при одном госте с парой
-   * читается как «половина молчит», хотя ответили все. Поэтому голоса
-   * сравниваем с числом гостей, а порции показываем отдельной строкой — их
-   * ждёт кейтеринг.
-   */
-  const portions = poll?.expectedPortions ?? 0
+  const portions = poll?.expectedPortions
+  const pending = poll?.unselectedGuests
+  const answered = portions !== undefined && pending !== undefined ? portions - pending : undefined
   const gq = useApi(() => weddingId ? getGuests(weddingId, capture()) : noWedding(), [weddingId, capture])
-  const attending = (gq.data ?? []).filter(g => g.status === 'yes').length
-  const pending = Math.max(0, attending - answered)
 
   const [receipt, setReceipt] = useState<{ saved: MenuPoll; shown: MenuPoll | null } | null>(null)
   const [accessRefused, setAccessRefused] = useState(false)
@@ -624,7 +613,7 @@ function CateringPoll({ weddingId, session }: { weddingId: string | null; sessio
             {/* «Опрос ещё не составлен» и «0 из 0 ответили» — утверждения об
                 опросе, а без ответа сервера об опросе неизвестно ничего. */}
             <b className="text-[13.5px]">{ready(q) ? (poll?.question || t('Опрос ещё не составлен')) : t('Опрос гостей')}</b>
-            <p className="text-[11px] text-[var(--soft)] mt-0.5">{ready(q) && ready(gq) ? `${answered} ${t('из')} ${attending} ${t('ответили · опрос в приглашении')}` : '—'}</p>
+            <p className="text-[11px] text-[var(--soft)] mt-0.5">{answered !== undefined ? `${answered} ${t('из')} ${portions} ${t('подтвердивших выбрали блюдо')}` : '—'}</p>
           </div>
         </div>
         <div className="mt-4 space-y-2.5">
@@ -634,9 +623,9 @@ function CateringPoll({ weddingId, session }: { weddingId: string | null; sessio
               <div className="flex-1 min-w-0">
                 <div className="flex justify-between text-[11.5px] mb-1">
                   <span className="font-medium truncate">{o.name}</span>
-                  <b>{o.votes ?? 0}</b>
+                  <b>{o.confirmedVotes ?? '—'}</b>
                 </div>
-                <Bar pct={pct(o.votes, answered)} />
+                {o.confirmedVotes !== undefined && answered !== undefined && <Bar pct={pct(o.confirmedVotes, answered)} />}
               </div>
             </div>
           ))}
@@ -653,7 +642,7 @@ function CateringPoll({ weddingId, session }: { weddingId: string | null; sessio
       </div>
 
       <div className="px-5 mt-3 space-y-2.5">
-        {pending > 0 && (
+        {pending !== undefined && pending > 0 && (
           <div className="card-s px-4 py-3">
             <div className="flex items-center gap-3">
               <span className="w-9 h-9 rounded-full bg-[var(--peach)] flex items-center justify-center shrink-0"><Users size={15} className="text-[var(--ink2)]" /></span>
@@ -661,16 +650,16 @@ function CateringPoll({ weddingId, session }: { weddingId: string | null; sessio
               <p className="text-[11.5px] flex-1"><b>{pending}</b> {plural(pending, t('гость ещё не выбрал блюдо'), t('гостя ещё не выбрали блюдо'), t('гостей ещё не выбрали блюдо'))}</p>
               {/* Кнопка уведомляет команду — и называется по тому, что делает
                   сервер; итог стоит под строкой словами из его ответа. */}
-              <button disabled={busy} onClick={remind} className="press text-[11px] font-bold text-[var(--rose-deep)] shrink-0 disabled:opacity-50">{t('Напомнить')}</button>
+              <button disabled={busy || q.refreshing} onClick={remind} className="press text-[11px] font-bold text-[var(--rose-deep)] shrink-0 disabled:opacity-50">{t('Напомнить')}</button>
             </div>
             {reminded && <p className="text-[10.5px] text-[var(--soft)] mt-2 leading-relaxed">{reminded}</p>}
           </div>
         )}
         {options.length > 0 && (
           <div className="card p-4">
-            <b className="text-[13px]">{t('Голоса в опросе')}</b>
+            <b className="text-[13px]">{t('Голоса подтвердивших гостей')}</b>
             <div className="mt-2.5 space-y-1.5 text-[12px] text-[var(--soft)]">
-              {options.map(o => <p key={o.id}>{o.icon} {o.name} — <b className="text-[var(--ink)]">{o.votes ?? 0}</b></p>)}
+              {options.map(o => <p key={o.id}>{o.icon} {o.name} — <b className="text-[var(--ink)]">{o.confirmedVotes ?? '—'}</b></p>)}
               {/* Строка «Аллергии — 2 (орехи, лактоза)» убрана: числа стояли
                   константами. Ограничения по еде гость указывает в своём RSVP,
                   и они видны в списке гостей. */}
@@ -679,7 +668,7 @@ function CateringPoll({ weddingId, session }: { weddingId: string | null; sessio
                 рассылки нет, а дата в ней не зависела от даты свадьбы. */}
             {/* Порции — то, что нужно кейтерингу: гость с «+1» это две тарелки.
                 Считает их сервер, здесь только показ. */}
-            <p className="text-[12px] mt-2.5">{t('Готовить на')} <b>{portions}</b> {plural(portions, t('персону'), t('персоны'), t('персон'))}</p>
+            {portions !== undefined && <p className="text-[12px] mt-2.5">{t('Готовить на')} <b>{portions}</b> {plural(portions, t('персону'), t('персоны'), t('персон'))}</p>}
             <p className="text-[10.5px] text-[var(--soft2)] mt-3 leading-relaxed">{t('Порции по ответам подтвердивших гостей доступны паре в сводке для ресторана.')}</p>
           </div>
         )}

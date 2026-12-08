@@ -25525,12 +25525,17 @@ export interface components {
              *     отдельной записью гостя, когда подтверждает участие.
              */
             readonly expectedPortions: number;
+            /** @description Сколько подтвердивших участие гостей ещё не выбрали блюдо из текущего опроса. */
+            readonly unselectedGuests: number;
             options: {
                 /** Format: uuid */
                 id: string;
                 name: string;
                 icon: string | null;
+                /** @description Все сохранённые голоса за блюдо. */
                 votes: number;
+                /** @description Голоса за блюдо от гостей с подтверждённым RSVP. */
+                confirmedVotes: number;
             }[];
         };
         UserProfile: {
