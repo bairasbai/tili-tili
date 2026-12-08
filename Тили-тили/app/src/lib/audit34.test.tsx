@@ -371,9 +371,10 @@ describe('T3: дашборд — карточка «Чаты с парами» �
       const setup = within(await screen.findByRole('region', { name: 'Подготовка анкеты' }))
       await setup.findByRole('link', { name: 'Открыть анкету для публикации' })
       online.mockReturnValue(false)
-      fireEvent(window, new Event('offline'))
+      fireEvent(window, Object.assign(new Event('pageshow'), { persisted: true }))
       expect(setup.getByRole('status').textContent).toContain('Подключитесь к сети')
       expect(setup.queryByRole('link')).toBeNull()
+      expect(gets(calls, '/vendor/profile')).toHaveLength(1)
 
       response = refreshed.reply
       online.mockReturnValue(true)
@@ -395,6 +396,14 @@ describe('T3: дашборд — карточка «Чаты с парами» �
       online.mockRestore()
       visibility.mockRestore()
     }
+  })
+
+  it('показывает неизвестный статус, когда в ответе о публикации нет признака блокировки', async () => {
+    serve(cabinet({ '/vendor/profile': { ...PROFILE, published: true } }))
+    openDash()
+    const setup = within(await screen.findByRole('region', { name: 'Подготовка анкеты' }))
+    expect(setup.getByText('Статус публикации пока неизвестен')).toBeTruthy()
+    expect(setup.queryByText('Анкета опубликована — вы в каталоге')).toBeNull()
   })
 
   it('календарь показывает неизвестный день и отличает ручную отметку от двух видов брони', async () => {

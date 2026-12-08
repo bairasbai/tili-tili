@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Check, ChevronRight, MessageCircle, CalendarDays, Plus, Star } from 'lucide-react'
 import { Tile, TopBar } from '@/components/chrome'
@@ -65,9 +65,7 @@ function VendorDashboardContent() {
   const [month, setMonth] = useState(currentMonth)
 
   const profile = useApi(() => getVendorProfile().catch(noProfile), [])
-  const reloadProfile = profile.reload
-  const recheckProfile = useCallback(() => { if (navigator.onLine) reloadProfile() }, [reloadProfile])
-  const online = useLiveAccess(recheckProfile, true)
+  const online = useLiveAccess(profile.reload, true)
   const leads = useApi(() => getVendorLeads(), [])
   const reviews = useApi(() => getVendorReviews(), [])
   const updates = useApi(() => getVendorUpdates(), [])

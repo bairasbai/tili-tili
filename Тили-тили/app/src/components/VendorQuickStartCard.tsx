@@ -39,7 +39,7 @@ export function VendorQuickStartCard({ profile, online, refreshing }: {
           <div className="mt-3 border-t border-[var(--line)] pt-3 text-[12px]">
             {profile.blocked ? (
               <p role="alert" className="text-[var(--rose-ink)] font-semibold">{t('Анкета заблокирована модератором — в каталоге её нет, публикация закрыта')}</p>
-            ) : profile.published === true ? (
+            ) : profile.published === true && profile.blocked === false ? (
               <p className="text-[var(--sage-deep)] font-semibold">{t('Анкета опубликована — вы в каталоге')}</p>
             ) : profile.published === false ? (
               <p className="text-[var(--honey-deep)] font-semibold">{t('Анкета не опубликована — пары её не видят')}</p>

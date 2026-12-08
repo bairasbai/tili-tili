@@ -2,34 +2,38 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { accessTokenForWs } from './api/client'
 import { externalProgramNamespace, offlineScope, registeredProgramNamespace, subscribeOfflineChanges } from './offlineAccess'
 
-export function useProgramOnline(reconnect?: () => void): boolean {
+export function useProgramOnline(reconnect?: () => void, recheckOnResume = false): boolean {
   const [online, setOnline] = useState(() => navigator.onLine)
   useEffect(() => {
     const on = () => { setOnline(true); reconnect?.() }, off = () => setOnline(false)
     window.addEventListener('online', on); window.addEventListener('offline', off)
-    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
-  }, [reconnect])
-  return online
-}
-
-export function useLiveAccess(reload: () => void, recheckVisibility = false): boolean {
-  const online = useProgramOnline(reload)
-  useEffect(() => {
-    window.addEventListener('focus', reload)
-    const resume = () => { if (document.visibilityState === 'visible') reload() }
-    const restore = (event: PageTransitionEvent) => { if (event.persisted) reload() }
-    if (recheckVisibility) {
-      document.addEventListener('visibilitychange', resume)
+    const resume = () => { if (navigator.onLine) on(); else off() }
+    const visible = () => { if (document.visibilityState === 'visible') resume() }
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) resume() }
+    if (recheckOnResume) {
+      window.addEventListener('focus', resume)
+      document.addEventListener('visibilitychange', visible)
       window.addEventListener('pageshow', restore)
     }
     return () => {
-      window.removeEventListener('focus', reload)
-      if (recheckVisibility) {
-        document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('online', on); window.removeEventListener('offline', off)
+      if (recheckOnResume) {
+        window.removeEventListener('focus', resume)
+        document.removeEventListener('visibilitychange', visible)
         window.removeEventListener('pageshow', restore)
       }
     }
-  }, [recheckVisibility, reload])
+  }, [recheckOnResume, reconnect])
+  return online
+}
+
+export function useLiveAccess(reload: () => void, recheckOnResume = false): boolean {
+  const online = useProgramOnline(reload, recheckOnResume)
+  useEffect(() => {
+    if (recheckOnResume) return
+    window.addEventListener('focus', reload)
+    return () => window.removeEventListener('focus', reload)
+  }, [recheckOnResume, reload])
   return online
 }
 
