@@ -9,11 +9,13 @@
  * Харнесс `serve` — из audit45/46/47.
  */
 import { render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
+import { useLayoutEffect, useRef } from 'react'
 import { MemoryRouter } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import App from '@/App'
 import Home from '@/pages/Home'
 import { StoreProvider, useStore } from './store'
+import { formatWeddingDate } from './weddingDate'
 
 vi.mock('@/lib/api/chats', async (orig) => ({
   ...await orig<object>(),
@@ -127,7 +129,9 @@ describe('обход ролей: главная помощника', () => {
     expect((screen.getByRole('button', { name: /Бюджет/ }) as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('Б1: неизвестная роль не запускает финансовые запросы; после ответа пары бюджет загружается', async () => {
+  it('Б1: неизвестная роль скрывает данные свадьбы и не запускает финансовые запросы; после ответа пары данные загружаются', async () => {
+    const staleDate = '2029-03-20'
+    localStorage.setItem('tt_wedding_date', JSON.stringify(staleDate))
     let resolveMembership!: (value: Response) => void
     const pending = new Promise<Response>(resolve => { resolveMembership = resolve })
     const calls = serve(base())
@@ -135,13 +139,21 @@ describe('обход ролей: главная помощника', () => {
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
       new URL(String(input), 'http://local').pathname.replace(/^\/api/, '') === '/weddings'
         ? pending : respond(input, init)))
-    const r = await open('/home', 'Аня ♥ Боря')
+    const r = await open('/home', 'Ваша свадьба')
     await waitFor(() => expect(calls.some(c => c.path === '/weddings/w1')).toBe(true))
+    expect(text(r)).not.toContain(WEDDING.title)
+    expect(text(r)).not.toContain(formatWeddingDate(WEDDING.date))
+    expect(text(r)).not.toContain(formatWeddingDate(staleDate))
     expect(calls.filter(c => /\/weddings\/w1\/(budget|tips)$/.test(c.path))).toHaveLength(0)
     expect((screen.getByRole('button', { name: /Бюджет/ }) as HTMLButtonElement).disabled).toBe(true)
     resolveMembership(new Response(JSON.stringify([{ ...WEDDING, role: 'couple' }]), { headers: { 'Content-Type': 'application/json' } }))
     await waitFor(() => expect(calls.filter(c => /\/weddings\/w1\/(budget|tips)$/.test(c.path))).toHaveLength(2))
     await waitFor(() => expect((screen.getByRole('button', { name: /Бюджет/ }) as HTMLButtonElement).disabled).toBe(false))
+    await waitFor(() => {
+      expect(text(r)).toContain(WEDDING.title)
+      expect(text(r)).toContain(formatWeddingDate(WEDDING.date))
+    })
+    expect(text(r)).not.toContain(formatWeddingDate(staleDate))
     expect(text(r)).not.toContain('Бюджет ведёт пара')
   })
 
@@ -152,14 +164,20 @@ describe('обход ролей: главная помощника', () => {
     expect((screen.getByRole('button', { name: /Бюджет/ }) as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('Б1: смена свадьбы ждёт свежую роль и сразу убирает прежние финансовые данные', async () => {
+  it('Б1: смена свадьбы ждёт свежую роль и сразу убирает сведения о прежней свадьбе', async () => {
+    const nextWedding = { ...WEDDING, id: 'w2', title: 'Галя ♥ Дима', date: '2027-08-22' }
+    const firstNewFrame: Array<string | null> = []
+    const counters = (root: HTMLElement) => ['готово', 'гостей'].map(label =>
+      [...root.querySelectorAll('span')].find(node => node.textContent === label)?.previousElementSibling?.textContent ?? null)
     let switching = false
     let resolveMembership!: (value: Response) => void
     const pending = new Promise<Response>(resolve => { resolveMembership = resolve })
     const calls = serve(base({
-      '/weddings': [{ ...WEDDING, role: 'couple' }, { ...WEDDING, id: 'w2', role: 'couple' }],
+      '/weddings': [{ ...WEDDING, role: 'couple' }, { ...nextWedding, role: 'couple' }],
       '/weddings/w1/tips': { items: [{ title: 'PRIVATE_BUDGET_TIP', body: 'PRIVATE_BUDGET_BODY' }] },
-      '/weddings/w2': { ...WEDDING, id: 'w2' }, '/weddings/w2/slots': [],
+      '/weddings/w1/tasks': [{ id: 't1', title: 'Первая задача', done: true }],
+      '/weddings/w1/guests': [{ id: 'g1', name: 'Первый гость', status: 'yes' }],
+      '/weddings/w2': nextWedding, '/weddings/w2/slots': [],
       '/weddings/w2/guests': [], '/weddings/w2/tasks': [],
     }))
     const respond = globalThis.fetch
@@ -167,22 +185,38 @@ describe('обход ролей: главная помощника', () => {
       switching && new URL(String(input), 'http://local').pathname.replace(/^\/api/, '') === '/weddings'
         ? pending : respond(input, init)))
     function SwitchWedding() {
-      const { setWeddingId } = useStore()
-      return <><button onClick={() => setWeddingId('w2')}>Switch wedding</button><Home /></>
+      const { weddingId, setWeddingId } = useStore()
+      const home = useRef<HTMLDivElement>(null)
+      useLayoutEffect(() => {
+        if (weddingId === 'w2' && home.current) firstNewFrame.push(...counters(home.current))
+      }, [weddingId])
+      return <><button onClick={() => setWeddingId('w2')}>Switch wedding</button><div ref={home}><Home /></div></>
     }
     const r = render(<MemoryRouter><StoreProvider><SwitchWedding /></StoreProvider></MemoryRouter>)
     await waitFor(() => expect(text(r)).toContain('PRIVATE_BUDGET_TIP'))
-    expect(await screen.findByRole('heading', { name: 'С чего начать подготовку' })).toBeTruthy()
+    await waitFor(() => expect(counters(r.container)).toEqual(['100%', '1']))
+    expect(await screen.findByRole('heading', { name: 'Инструменты по этапам подготовки' })).toBeTruthy()
     switching = true
     fireEvent.click(screen.getByRole('button', { name: 'Switch wedding' }))
+    expect(firstNewFrame).toEqual(['—', '—'])
     await waitFor(() => expect(calls.some(c => c.path === '/weddings/w2')).toBe(true))
     expect(text(r)).not.toContain('PRIVATE_BUDGET_TIP')
-    expect(screen.queryByRole('heading', { name: 'С чего начать подготовку' })).toBeNull()
+    expect(text(r)).not.toContain(WEDDING.title)
+    expect(text(r)).not.toContain(formatWeddingDate(WEDDING.date))
+    expect(text(r)).not.toContain(nextWedding.title)
+    expect(text(r)).not.toContain(formatWeddingDate(nextWedding.date))
+    expect(screen.queryByRole('heading', { name: 'Инструменты по этапам подготовки' })).toBeNull()
     expect(calls.filter(c => /\/weddings\/w2\/(budget|tips)$/.test(c.path))).toHaveLength(0)
     expect((screen.getByRole('button', { name: /Бюджет/ }) as HTMLButtonElement).disabled).toBe(true)
-    resolveMembership(new Response(JSON.stringify([{ ...WEDDING, id: 'w2', role: 'helper' }]), { headers: { 'Content-Type': 'application/json' } }))
-    await waitFor(() => expect(text(r)).toContain('Бюджет ведёт пара — у вашей роли к нему доступа нет.'))
-    expect(screen.queryByRole('heading', { name: 'С чего начать подготовку' })).toBeNull()
+    resolveMembership(new Response(JSON.stringify([{ ...nextWedding, role: 'helper' }]), { headers: { 'Content-Type': 'application/json' } }))
+    await waitFor(() => {
+      expect(text(r)).toContain('Бюджет ведёт пара — у вашей роли к нему доступа нет.')
+      expect(text(r)).toContain(nextWedding.title)
+      expect(text(r)).toContain(formatWeddingDate(nextWedding.date))
+    })
+    expect(text(r)).not.toContain(WEDDING.title)
+    expect(text(r)).not.toContain(formatWeddingDate(WEDDING.date))
+    expect(screen.queryByRole('heading', { name: 'Инструменты по этапам подготовки' })).toBeNull()
     expect(calls.filter(c => /\/weddings\/w2\/(budget|tips)$/.test(c.path))).toHaveLength(0)
   })
 

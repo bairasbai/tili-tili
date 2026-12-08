@@ -17,8 +17,8 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); saveTokens(null); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
-function open(onRefresh?: () => void) {
-  render(<GuestInviteQr weddingId="w1" guestId="g1" guestName="Гость" issuedUrl={url} onRefresh={onRefresh} />)
+function open(onAccessCheckFailed?: (reason: string) => void) {
+  render(<GuestInviteQr weddingId="w1" guestId="g1" guestName="Гость" issuedUrl={url} onAccessCheckFailed={onAccessCheckFailed} />)
   fireEvent.click(screen.getByRole('button', { name: 'Показать QR: Гость' }))
 }
 
@@ -53,16 +53,15 @@ it('encodes the current URL and rechecks it for explicit download', async () => 
 
 it('hides an already drawn QR when the invitation is replaced before download', async () => {
   const state = api(), click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
-  const refresh = vi.fn()
-  open(refresh)
+  const failed = vi.fn()
+  open(failed)
   await screen.findByRole('img')
   state.inviteUrl = 'https://tili-tili.ru/i/AAAA-CCCC'
   fireEvent.click(screen.getByRole('button', { name: 'Скачать QR в PNG' }))
-  await screen.findByText('Именная ссылка изменилась. Обновите список гостей.')
+  await screen.findByText('Именная ссылка изменилась.')
   expect(screen.queryByRole('img')).toBeNull()
   expect(click).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: 'Обновить список гостей' }))
-  expect(refresh).toHaveBeenCalledOnce()
+  expect(failed).toHaveBeenCalledExactlyOnceWith('Именная ссылка изменилась.')
 })
 
 it.each(['helper', 'coordinator'])('checks role %s before reading the guest link', async role => {

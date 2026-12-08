@@ -4,11 +4,15 @@ import { ApiError } from '@/lib/api/client'
 import { getGuests } from '@/lib/api/weddingData'
 import { listMyWeddings } from '@/lib/api/wedding'
 import { explainError } from '@/lib/api/useApi'
+import { isGuestInviteUrl } from '@/lib/guestInviteUrl'
 import { t } from '@/lib/i18n'
 import { loadQrPngRenderer } from '@/lib/qrPng'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
-type Props = { weddingId: string; guestId: string; issuedUrl: string; guestName?: string; onRefresh?: () => void }
+type Props = {
+  weddingId: string; guestId: string; issuedUrl: string; guestName?: string
+  onAccessCheckFailed?: (reason: string) => void
+}
 
 const actionClass = 'press min-h-10 rounded-lg bg-[var(--bg)] px-3 text-[12px] font-semibold disabled:opacity-50'
 
@@ -17,7 +21,7 @@ export function GuestInviteQr(props: Props) {
   return <InviteQrDialog key={JSON.stringify([scope, props.issuedUrl])} scope={scope} {...props} />
 }
 
-function InviteQrDialog({ weddingId, guestId, issuedUrl, guestName, onRefresh, scope }: Props & { scope: string }) {
+function InviteQrDialog({ weddingId, guestId, issuedUrl, guestName, onAccessCheckFailed, scope }: Props & { scope: string }) {
   const capture = useLegacyActionScope(scope)
   const [open, setOpen] = useState(false)
   const [picture, setPicture] = useState<string | null>(null)
@@ -38,30 +42,39 @@ function InviteQrDialog({ weddingId, guestId, issuedUrl, guestName, onRefresh, s
     }
   }
 
-  async function confirmUrl(assertCurrent: () => void) {
-    const role = (await listMyWeddings({ assertCurrent })).find(entry => entry.id === weddingId)?.role
-    if (role !== 'couple') throw new ApiError('http', 403, 'forbidden', t('QR именного приглашения доступен паре.'))
-    const guest = (await getGuests(weddingId, { assertCurrent })).find(entry => entry.id === guestId)
-    if (guest?.inviteUrl !== issuedUrl) {
-      throw new ApiError('http', 409, 'invite_link_changed', t('Именная ссылка изменилась. Обновите список гостей.'))
+  async function confirmUrl(action: ReturnType<typeof begin>) {
+    const { assertCurrent } = action
+    try {
+      const role = (await listMyWeddings({ assertCurrent })).find(entry => entry.id === weddingId)?.role
+      if (role !== 'couple') throw new ApiError('http', 403, 'forbidden', t('QR именного приглашения доступен паре.'))
+      const guest = (await getGuests(weddingId, { assertCurrent })).find(entry => entry.id === guestId)
+      if (guest?.inviteUrl !== issuedUrl) throw new ApiError('http', 409, 'invite_link_changed', t('Именная ссылка изменилась.'))
+      if (!isGuestInviteUrl(guest.inviteUrl, window.location.origin)) {
+        throw new ApiError('http', 409, 'invite_link_invalid', t('Не удалось проверить именную ссылку.'))
+      }
+      return guest.inviteUrl
+    } catch (error) {
+      if (action.isCurrent()) onAccessCheckFailed?.(explainError(error))
+      throw error
     }
-    const url = new URL(guest.inviteUrl)
-    if (url.protocol !== 'https:' || (url.origin !== window.location.origin && url.origin !== 'https://tili-tili.ru') ||
-      url.username || url.password || url.search || url.hash ||
-      !/^\/i\/[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(url.pathname)) throw new Error('Unexpected invite URL')
-    return url.href
+  }
+
+  function showFailure(error: unknown) {
+    setPicture(null)
+    setFailure(explainError(error))
   }
 
   async function checkAndRender() {
     const action = begin()
+    setFailure(null)
     setWorking(true)
     try {
       const renderQr = await loadQrPngRenderer()
       action.assertCurrent()
-      const url = await confirmUrl(action.assertCurrent)
+      const url = await confirmUrl(action)
       if (action.isCurrent()) setPicture(renderQr(url))
     } catch (e) {
-      if (action.isCurrent()) setFailure(explainError(e))
+      if (action.isCurrent()) showFailure(e)
     } finally {
       if (action.isCurrent()) setWorking(false)
     }
@@ -83,7 +96,7 @@ function InviteQrDialog({ weddingId, guestId, issuedUrl, guestName, onRefresh, s
     downloading.current = true
     setWorking(true)
     try {
-      await confirmUrl(action.assertCurrent)
+      await confirmUrl(action)
       action.assertCurrent()
       const link = document.createElement('a')
       link.href = picture
@@ -92,10 +105,7 @@ function InviteQrDialog({ weddingId, guestId, issuedUrl, guestName, onRefresh, s
       document.body.appendChild(link)
       try { link.click() } finally { link.remove() }
     } catch (e) {
-      if (action.isCurrent()) {
-        setPicture(null)
-        setFailure(explainError(e))
-      }
+      if (action.isCurrent()) showFailure(e)
     } finally {
       if (action.isCurrent()) {
         downloading.current = false
@@ -113,8 +123,8 @@ function InviteQrDialog({ weddingId, guestId, issuedUrl, guestName, onRefresh, s
         <DialogDescription>{t('Передайте QR только этому гостю. Он открывает его одноразовую ссылку.')}</DialogDescription>
         {working && <p role="status">{t('Проверяем именную ссылку…')}</p>}
         {failure && <p role="alert" className="text-[var(--rose-ink)]">{failure}</p>}
-        {failure && onRefresh && <button type="button" className={actionClass}
-          onClick={() => { changeOpen(false); onRefresh() }}>{t('Обновить список гостей')}</button>}
+        {failure && <button type="button" className={actionClass}
+          onClick={() => void checkAndRender()}>{t('Повторить')}</button>}
         {picture && <>
           <img src={picture} width={320} height={320} alt={t('QR именного приглашения')}
             className="mx-auto max-w-full rounded-lg [image-rendering:pixelated]" />

@@ -237,15 +237,39 @@ function AdminHomeContent() {
 type QueuePage = Awaited<ReturnType<typeof getModerationQueue>>
 
 export function AdminModeration() {
+  const scope = useLegacySessionKey('admin-moderation')
+  return <AdminModerationQueue key={scope} />
+}
+
+function AdminModerationQueue() {
   const nav = useNavigate()
-  const q = useApi(() => getModerationQueue(), [])
+  const capture = useLegacyActionScope('admin-moderation')
+  const q = useApi(() => getModerationQueue(null, capture()), [capture])
   /* Названия категорий живут в справочнике каталога: очередь отдаёт `photo`,
      а модератор читает «Фотограф». Отдельный запрос со своими состояниями —
      отказ на нём не должен выглядеть как пустая очередь. */
   const cats = useApi(() => getCategories(), [])
   const [pages, setPages] = useState<QueuePage[]>([])
   const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
+  const [pageFailure, setPageFailure] = useState<{ status?: number; message: string } | null>(null)
+  const generation = useRef(0)
+  const pending = useRef(false)
+
+  const { reload: reloadFirstPage } = q
+  const reload = useCallback(() => {
+    generation.current += 1
+    pending.current = false
+    setBusy(false)
+    setPages([])
+    setPageFailure(null)
+    reloadFirstPage()
+  }, [reloadFirstPage])
+  const online = useLiveAccess(reload)
+  const refused = pageFailure?.status === 401 || pageFailure?.status === 403
+  const state = refused
+    ? { ...q, loading: false, forbidden: pageFailure.status === 403, error: pageFailure.message, reload }
+    : { ...q, loading: q.loading || q.refreshing, reload }
+  const visible = online && ready(state) && q.data !== null
 
   const items = [...(q.data?.items ?? []), ...pages.flatMap(p => p.items ?? [])]
   const next = pages.length ? (pages[pages.length - 1]?.nextCursor ?? null) : (q.data?.nextCursor ?? null)
@@ -254,26 +278,40 @@ export function AdminModeration() {
   const catTitle = (id: string | undefined) => (cats.data ?? []).find(c => c.id === id)?.title ?? id ?? ''
 
   const more = () => void (async () => {
-    if (!next) return
+    if (!visible || !next || pending.current) return
+    const scope = capture(), started = generation.current
+    const current = () => scope.isCurrent() && started === generation.current
+    if (!current()) return
+    pending.current = true
     setBusy(true)
-    setErr(null)
+    setPageFailure(null)
     try {
-      const page = await getModerationQueue(next)
-      setPages(p => [...p, page])
+      const page = await getModerationQueue(next, scope)
+      if (current()) setPages(p => [...p, page])
     }
-    catch (e) { setErr(explainError(e)) }
-    finally { setBusy(false) }
+    catch (e) {
+      if (!current()) return
+      const status = e instanceof ApiError ? e.status : undefined
+      if (status === 401 || status === 403) setPages([])
+      setPageFailure({ status, message: explainError(e) })
+    }
+    finally {
+      if (current()) {
+        pending.current = false
+        setBusy(false)
+      }
+    }
   })()
 
   return (
     <div className="pb-10">
       <TopBar back fallback="/admin" title={t('Модерация анкет')} sub={t('Опубликованные и ещё не проверенные')} />
       <div className="px-5 mt-3 space-y-2.5">
-        <AsyncState q={q} forbiddenText={denied()} />
-        {ready(q) && items.length === 0 && (
+        {online ? <AsyncState q={state} forbiddenText={denied()} /> : <p role="status">{t('Нет связи с сервером')}</p>}
+        {visible && items.length === 0 && (
           <p className="text-[12.5px] text-[var(--soft)] py-6 text-center">{t('Очередь пуста — все анкеты проверены')}</p>
         )}
-        {ready(q) && items.map(v => (
+        {visible && items.map(v => (
           <button key={v.id} onClick={() => nav(`/admin/moderation/${v.id ?? ''}`)} className="press w-full card p-4 text-left flex items-center gap-3">
             <span className="flex-1 min-w-0">
               <b className="font-serif-d text-[15px] block truncate">{v.name}</b>
@@ -283,14 +321,17 @@ export function AdminModeration() {
               {v.verified && (
                 <span className="inline-block text-[9px] font-bold px-2 py-1 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)] mt-1.5">{t('Верифицирован')}</span>
               )}
+              {v.possibleDuplicate && (
+                <span className="block text-[11px] font-semibold mt-1.5">{t('Возможный дубль анкеты')}</span>
+              )}
             </span>
             <ChevronRight size={16} className="text-[var(--soft2)] shrink-0" />
           </button>
         ))}
-        {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{err}</p>}
+        {visible && pageFailure && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{pageFailure.message}</p>}
         {/* Сервер сказал, что есть ещё, — значит очередь на экране неполная,
             и человек должен это видеть. */}
-        {ready(q) && next && (
+        {visible && next && (
           <div className="text-center pt-1">
             <button disabled={busy} onClick={more} className="press px-5 h-[40px] rounded-full card-s text-[12px] font-semibold disabled:opacity-50">
               {busy ? t('Загружаем…') : t('Показать ещё')}

@@ -34,7 +34,7 @@ import { formatWeddingDate, isRealIso } from '@/lib/weddingDate'
 import { getCategories, getFavorites, getVendor } from '@/lib/api/catalog'
 import { getShortlist, type ShortlistEntry } from '@/lib/api/shortlist'
 import type { components } from '@/lib/api/schema'
-import { accessTokenForWs, ApiError, isAuthorized, newIdempotencyKey, type ProgramEventPrecondition } from '@/lib/api/client'
+import { accessTokenForWs, api, ApiError, isAuthorized, newIdempotencyKey, url, type ProgramEventPrecondition } from '@/lib/api/client'
 import { cn, goBack, plural } from '@/lib/utils'
 import { chatRouteForVendor, dayChatRoute, teamChatRoute, tillyChatRoute } from '@/lib/api/chats'
 import { getI18nLang, t, key } from '@/lib/i18n'
@@ -49,6 +49,8 @@ import { OFFER_COMPARISON_FIELDS } from '@/lib/offerComparisonTerms'
 import { readSeating } from '@/lib/useSeating'
 import { slotEventContext, type ProgramEventMaterial } from '@/lib/slotEventContext'
 import { DayXContactDownload } from '@/components/DayXContactDownload'
+import { DayXMasterPdfCard } from '@/components/DayXMasterPdfCard'
+import { canPrepareDayXBrief, readDayXBriefParts, type BriefMaterial, type BriefParts } from '@/lib/dayXBrief'
 import { dayXContacts, isDayXContactRole, isDayXTeamSlot } from '@/lib/dayXContacts'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
 
@@ -719,6 +721,69 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
     .map(s => ({ id: s.id ?? '', label: s.label ?? '', vendor: s.deal?.vendor?.name ?? s.deal?.externalName ?? undefined,
       vendorId: s.deal?.vendor?.id, phone: s.deal?.externalPhone ?? undefined })), [crewRead.data])
   const team = offlineMode ? offline?.team ?? [] : checkingAccess || accessDenied ? [] : liveTeam
+  const briefSession = useLegacySessionKey(JSON.stringify([weddingId, scope?.userId, role]))
+  const captureBriefAccess = useLegacyActionScope(briefSession, weddingId)
+  const showBrief = !offlineMode && !checkingAccess && !w.failure && isDayXContactRole(role)
+  const briefAccessReadable = showBrief && ready(w)
+  // Periodic re-reads block new exports. Active exports keep their snapshot and
+  // still verify the selected data with the server before generating and saving.
+  const briefReadable = {
+    timeline: briefAccessReadable && ready(q) && ready(contexts) && sameContextVersion,
+    contacts: briefAccessReadable && ready(crewRead),
+  }
+  const briefReady = {
+    timeline: briefReadable.timeline && !w.refreshing && !q.refreshing && !contexts.refreshing,
+    contacts: briefReadable.contacts && !w.refreshing && !crewRead.refreshing,
+  }
+  const briefMaterial: BriefMaterial = {
+    title: w.data?.title, date: w.data?.date, zone: w.data?.tz,
+    timeline: q.data?.data ?? [],
+    contexts: contexts.data?.data.map(event => ({ id: event.id, timeZone: event.timeZone ?? null })) ?? [],
+    team: liveTeam,
+  }
+  async function readFreshBrief(parts: BriefParts) {
+    if (!weddingId || !scope || !canPrepareDayXBrief(parts, briefReady) || !navigator.onLine) throw new Error('Day X unavailable')
+    const id = weddingId
+    const actorId = scope.userId
+    const action = captureBriefAccess()
+    const assertCurrent = () => {
+      action.assertCurrent()
+      if (!navigator.onLine || offlineGeneration() !== generation) throw new Error('Day X access changed')
+    }
+    return readDayXBriefParts(parts, {
+      authorizedWedding: async () => {
+        assertCurrent()
+        const wedding = await getWedding(id, { assertCurrent })
+        assertCurrent()
+        if (wedding.members?.find(member => member.user?.id === actorId)?.role !== role) {
+          throw new Error('Day X role changed')
+        }
+        return { title: wedding.title, date: wedding.date, zone: wedding.tz }
+      },
+      readTimeline: async () => {
+        const [timeline, context] = await Promise.all([
+          api.getSnapshot(url('/weddings/{weddingId}/timeline', { weddingId: id }), { assertCurrent }),
+          getWeddingEventsSnapshot(id, { assertCurrent }),
+        ])
+        if (!timeline.etag || timeline.etag !== context.etag) throw new Error('Day X timeline is changing')
+        return {
+          revision: timeline.etag, timeline: timeline.data,
+          contexts: context.data.map(event => ({ id: event.id, timeZone: event.timeZone ?? null })),
+        }
+      },
+      readContacts: async () => (await getSlots(id, { assertCurrent })).filter(isDayXTeamSlot).map(slot => ({
+        label: slot.label ?? '',
+        vendor: slot.deal?.vendor?.name ?? slot.deal?.externalName ?? undefined,
+        phone: slot.deal?.externalPhone ?? undefined,
+      })),
+    })
+  }
+  function refreshBriefSources(parts: BriefParts) {
+    // Export verification is separate from the planner's Plan B status.
+    reloadWedding()
+    if (parts.timeline) { reloadTimeline(); reloadContexts() }
+    if (parts.contacts) reloadCrew()
+  }
   // Timeline and event context must share a version; other fields are captured observed state.
   useEffect(() => {
     if (!weddingId || !scope || !role || role === 'vendor' || !online || connectionLost || !revalidated
@@ -918,6 +983,11 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
           <ToolTabs title={t('Инструменты дня X')} tabs={[
             { id: 'light', label: t('Свет для съёмки'), content:
               <GoldenHourCalculator defaultDate={offline?.weddingDate ?? liveWedding?.date} defaultCity={liveWedding?.city?.name} /> },
+            ...(showBrief ? [
+              { id: 'brief', label: t('Папка Дня X'), retireOnHide: true, content:
+                <DayXMasterPdfCard key={briefSession} weddingId={weddingId} material={briefMaterial} revision={q.data?.etag ?? null}
+                  ready={briefReady} readable={briefReadable} readFresh={readFreshBrief} invalidate={refreshBriefSources} /> },
+            ] : []),
             ...(scope && showKit ? [
               { id: 'kit', label: t('Контакты и сумка'), content: <>
                 {!offlineMode && !checkingAccess && !cacheDenied && revalidated && isDayXContactRole(role)
