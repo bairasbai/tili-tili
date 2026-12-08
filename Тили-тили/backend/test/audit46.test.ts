@@ -476,6 +476,7 @@ describe.skipIf(!live)('хвосты планов: бэкенд', () => {
 
   it('П8: сбой записи одной сводки откатывает всю отправку и сохраняет возможность повтора', async () => {
     const w = await newWedding(await dbDate(14))
+    const neighbor = await newWedding(await dbDate(14))
     const coordinator = await newUser()
     const db = app.db!
     await db.query("insert into wedding_members(wedding_id,user_id,role) values ($1,$2,'coordinator')", [w.weddingId, coordinator.userId])
@@ -490,21 +491,24 @@ describe.skipIf(!live)('хвосты планов: бэкенд', () => {
         return client.query(sql, values)
       },
     })) }
-    const markers = async () =>
-      (await db.query('select key from job_marks where key like $1', [`catering:${w.weddingId}:%`])).rows
+    const markers = async (weddingId: string) =>
+      (await db.query('select key from job_marks where key like $1', [`catering:${weddingId}:%`])).rows
     try {
       await expect(cateringSummary(app)).rejects.toThrow('сводка кейтеринга')
     } finally {
       app.db = db
     }
     expect(attempts).toBe(2)
-    expect(await markers()).toEqual([])
+    expect(await markers(w.weddingId)).toEqual([])
     expect((await notes(w)).some(n => n.title === title)).toBe(false)
     expect((await notes(coordinator)).some(n => n.title === title)).toBe(false)
+    expect(await markers(neighbor.weddingId)).toHaveLength(1)
+    expect((await notes(neighbor)).filter(n => n.title === title)).toHaveLength(1)
     await Promise.all([cateringSummary(app), cateringSummary(app)])
-    expect(await markers()).toHaveLength(1)
+    expect(await markers(w.weddingId)).toHaveLength(1)
     expect((await notes(w)).filter(n => n.title === title)).toHaveLength(1)
     expect((await notes(coordinator)).filter(n => n.title === title)).toHaveLength(1)
+    expect((await notes(neighbor)).filter(n => n.title === title)).toHaveLength(1)
   })
 
   it('П8: плановая задача пропускает свадьбу, отменённую между выбором и записью сводки', async () => {
