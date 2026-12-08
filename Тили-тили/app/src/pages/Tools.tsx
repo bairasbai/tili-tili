@@ -1179,8 +1179,15 @@ function InviteEditorContent() {
   const reloadGuests = gq.reload
   const reloadMembership = mine.reload
   const inviteCheck = useRef(0)
+  const resetCopy = useRef<(() => void) | null>(null)
+  const startCopy = (reset: () => void) => {
+    resetCopy.current?.()
+    resetCopy.current = reset
+  }
   const recheckInvites = useCallback(() => {
     inviteCheck.current++
+    resetCopy.current?.()
+    resetCopy.current = null
     setIssuedLink(null)
     setReissueFor(null)
     reloadGuests()
@@ -1388,8 +1395,8 @@ function InviteEditorContent() {
                     <>
                     {weddingId && id && g.inviteUrl && ready(gq) && !gq.refreshing && ready(mine) && !mine.refreshing &&
                       <GuestInviteQr weddingId={weddingId} guestId={id} guestName={g.name} issuedUrl={g.inviteUrl}
-                        onRefresh={recheckInvites} onInvalidated={invalidateInvite} />}
-                    {weddingId && id && <GuestInviteCopy weddingId={weddingId} guestId={id} url={url} />}
+                        onAccessCheckFailed={invalidateInvite} />}
+                    {weddingId && id && <GuestInviteCopy weddingId={weddingId} guestId={id} url={url} onCopyStarted={startCopy} />}
                     </>
                   ) : g.inviteUrlUsed ? (
                     reissueFor === id ? (

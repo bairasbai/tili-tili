@@ -718,11 +718,41 @@ describe('D3-05 именные ссылки: выданная копируетс
     expect((await screen.findByRole<HTMLInputElement>('textbox', manual)).value).toBe(guests[1]!.inviteUrl)
     currentGuests = guests.map(guest => guest.id === 'g2' ? { ...guest, inviteUrl: changedUrl } : guest)
     fireEvent.click(screen.getByRole('button', { name: 'Показать QR: Ссылка выдана' }))
-    await screen.findByText('Именная ссылка изменилась. Обновите список гостей.')
+    await screen.findByText('Именная ссылка изменилась.')
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByRole('textbox', manual)).toBeNull()
     fireEvent.click(await screen.findByRole('button', copy))
     expect((await screen.findByRole<HTMLInputElement>('textbox', manual)).value).toBe(changedUrl)
+    expect(calls.some(call => call.method === 'POST')).toBe(false)
+  })
+
+  it('убирает старую ручную копию, когда API недоступен при проверке QR', async () => {
+    let guestResponse: typeof guests | typeof DOWN = guests
+    serve(base({ '/weddings/w1/guests': () => guestResponse }))
+    await open('/wedding/invites', 'Ссылка выдана')
+    const copy = { name: 'Копировать' }
+    const manual = { name: 'Скопируйте именную ссылку вручную' }
+    fireEvent.click(await screen.findByRole('button', copy))
+    await screen.findByRole('textbox', manual)
+    guestResponse = DOWN
+    fireEvent.click(screen.getByRole('button', { name: 'Показать QR: Ссылка выдана' }))
+    await screen.findAllByText('Сервер недоступен. Попробуйте позже')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('textbox', manual)).toBeNull()
+    expect(screen.queryByRole('button', copy)).toBeNull()
+  })
+
+  it('оставляет ручную копию только для последнего выбранного гостя', async () => {
+    const nextUrl = 'https://tili-tili.ru/i/AAAA-CCCC'
+    const calls = serve(base({ '/weddings/w1/guests': guests.map(guest => guest.id === 'g3' ?
+      { ...guest, name: 'Вторая ссылка', inviteUrl: nextUrl } : guest) }))
+    await open('/wedding/invites', 'Вторая ссылка')
+    const copy = { name: 'Копировать' }
+    const manual = { name: 'Скопируйте именную ссылку вручную' }
+    fireEvent.click(within(screen.getByText('Ссылка выдана').parentElement!).getByRole('button', copy))
+    expect((await screen.findByRole<HTMLInputElement>('textbox', manual)).value).toBe(guests[1]!.inviteUrl)
+    fireEvent.click(within(screen.getByText('Вторая ссылка').parentElement!).getByRole('button', copy))
+    expect((await screen.findByRole<HTMLInputElement>('textbox', manual)).value).toBe(nextUrl)
     expect(calls.some(call => call.method === 'POST')).toBe(false)
   })
 

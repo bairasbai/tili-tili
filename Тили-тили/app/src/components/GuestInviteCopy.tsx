@@ -4,14 +4,14 @@ import { t } from '@/lib/i18n'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { copyText } from '@/lib/utils'
 
-type Props = { weddingId: string; guestId: string; url: string }
+type Props = { weddingId: string; guestId: string; url: string; onCopyStarted?: (reset: () => void) => void }
 
-export function GuestInviteCopy({ weddingId, guestId, url }: Props) {
+export function GuestInviteCopy({ weddingId, guestId, url, onCopyStarted }: Props) {
   const scope = useLegacySessionKey(JSON.stringify([weddingId, guestId, url]))
-  return <CopyButton key={scope} scope={scope} url={url} />
+  return <CopyButton key={scope} scope={scope} url={url} onCopyStarted={onCopyStarted} />
 }
 
-function CopyButton({ scope, url }: { scope: string; url: string }) {
+function CopyButton({ scope, url, onCopyStarted }: Pick<Props, 'url' | 'onCopyStarted'> & { scope: string }) {
   const capture = useLegacyActionScope(scope)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pending = useRef(false)
@@ -22,8 +22,16 @@ function CopyButton({ scope, url }: { scope: string; url: string }) {
   async function copy() {
     if (pending.current) return
     const action = capture()
-    const isCurrent = () => navigator.onLine && action.isCurrent()
+    let cancelled = false
+    const isCurrent = () => !cancelled && navigator.onLine && action.isCurrent()
     if (!isCurrent()) return
+    onCopyStarted?.(() => {
+      cancelled = true
+      if (!action.isCurrent()) return
+      if (timer.current !== null) clearTimeout(timer.current)
+      pending.current = false
+      setState('idle')
+    })
     if (timer.current !== null) clearTimeout(timer.current)
     pending.current = true
     setState('pending')
@@ -37,7 +45,7 @@ function CopyButton({ scope, url }: { scope: string; url: string }) {
     } catch {
       if (isCurrent()) setState('failed')
     } finally {
-      pending.current = false
+      if (!cancelled) pending.current = false
     }
   }
 
