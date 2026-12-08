@@ -13,9 +13,11 @@ import { rub } from '@/lib/money'
 import { useStore } from '@/lib/store'
 import type { Slot } from '@/lib/types'
 import type { components } from '@/lib/api/schema'
+import { ApiError } from '@/lib/api/client'
 import { useApi, explainError, noWedding } from '@/lib/api/useApi'
 import { getBuses, getGuests, getHotels, getMenuPoll, getWeddingEvents } from '@/lib/api/weddingData'
-import { addBus, addHotel, deleteBus, deleteHotel, notifyPickup, patchBus, putMenuPoll, remindMenuPoll, type BroadcastResult, type MenuOptionDraft, type ShuttleTripFields } from '@/lib/api/weddingWrite'
+import { addBus, addHotel, deleteBus, deleteHotel, notifyPickup, patchBus, putMenuPoll, remindMenuPoll, type BroadcastResult, type ShuttleTripFields } from '@/lib/api/weddingWrite'
+import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
 import { shortWeddingDate } from '@/lib/weddingDate'
 import { parseWholeRubles } from '@/lib/paymentAmount'
 
@@ -483,8 +485,20 @@ export function Logistics() {
 
 /* ---------- КЕЙТЕРИНГ: опрос гостей по меню ---------- */
 
+type MenuPoll = components['schemas']['MenuPoll']
+
+function menuAccessRefused(error: unknown): boolean {
+  return error instanceof ApiError && [401, 403, 404, 410].includes(error.status)
+}
+
 export function Catering() {
   const { weddingId } = useStore()
+  const session = useLegacySessionKey(weddingId ?? '')
+  return <CateringPoll key={session} weddingId={weddingId} session={session} />
+}
+
+function CateringPoll({ weddingId, session }: { weddingId: string | null; session: string }) {
+  const capture = useLegacyActionScope(session, weddingId)
   const [adding, setAdding] = useState(false)
   const [optName, setOptName] = useState('')
   /* Итог напоминания — словами из ответа сервера (см. `remind`). */
@@ -499,7 +513,7 @@ export function Catering() {
    * блюдами и готовыми голосами (4 / 2 / 1). Гость голосовал у себя, пара
    * видела свои цифры — два разных ответа на один вопрос, и оба неверные.
    */
-  const q = useApi(() => weddingId ? getMenuPoll(weddingId) : noWedding(), [weddingId])
+  const q = useApi(() => weddingId ? getMenuPoll(weddingId, capture()) : noWedding(), [weddingId, capture])
   const poll = q.data
   const options = poll?.options ?? []
   const answered = options.reduce((a, o) => a + (o.votes ?? 0), 0)
@@ -514,37 +528,61 @@ export function Catering() {
    * ждёт кейтеринг.
    */
   const portions = poll?.expectedPortions ?? 0
-  const gq = useApi(() => weddingId ? getGuests(weddingId) : noWedding(), [weddingId])
+  const gq = useApi(() => weddingId ? getGuests(weddingId, capture()) : noWedding(), [weddingId, capture])
   const attending = (gq.data ?? []).filter(g => g.status === 'yes').length
   const pending = Math.max(0, attending - answered)
 
-  const write = async (fn: () => Promise<unknown>) => {
+  const [receipt, setReceipt] = useState<{ saved: MenuPoll; shown: MenuPoll | null } | null>(null)
+  const [accessRefused, setAccessRefused] = useState(false)
+  const refusal = [q, gq].find(result => menuAccessRefused(result.failure))
+  const accessRestored = ready(q) && !q.refreshing && ready(gq) && !gq.refreshing
+  if (refusal && !accessRefused) setAccessRefused(true)
+  if (!refusal && accessRefused && accessRestored) setAccessRefused(false)
+  const hidePoll = Boolean(refusal) || (accessRefused && !accessRestored)
+  const allowReceipt = !hidePoll && (!q.failure || q.failure.status === 0 || q.failure.status >= 500)
+  const receiptSuperseded = receipt && (!allowReceipt || (poll !== null && receipt.shown !== poll))
+  if (receiptSuperseded) setReceipt(null)
+  const editablePoll = receipt && !receiptSuperseded ? receipt.saved : poll
+
+  const reload = () => { q.reload(); gq.reload() }
+
+  const write = async (fn: (id: string, action: LegacyAction) => Promise<void>) => {
+    if (hidePoll) return
     if (!weddingId) { setErr(t('Сначала создайте свадьбу — опрос живёт в ней')); return }
+    const action = capture()
     setBusy(true)
     setErr(null)
-    try { await fn(); q.reload() } catch (e) { setErr(explainError(e)) } finally { setBusy(false) }
+    try {
+      await fn(weddingId, action)
+      action.assertCurrent()
+      reload()
+    } catch (e) {
+      if (!action.isCurrent()) return
+      setErr(explainError(e))
+      if (menuAccessRefused(e) || (e instanceof ApiError && e.code === 'stale_menu_poll')) {
+        if (menuAccessRefused(e)) setAccessRefused(true)
+        setReceipt(null)
+        reload()
+      }
+    } finally {
+      if (action.isCurrent()) setBusy(false)
+    }
   }
 
-  /*
-   * Последний опрос, который сервер принял, и ответ, что был на экране в тот
-   * момент. Пока свежий ответ его не заменил — или пропал, если перечитывание
-   * сорвалось, — следующий PUT строится отсюда: опрос на экране в это окно
-   * прежний, и PUT из него удалял только что добавленный вариант, а из пустого
-   * экрана — все варианты вместе с голосами (ревью R3-02).
-   */
-  const [sent, setSent] = useState<{ weddingId: string; question: string; options: MenuOptionDraft[]; shown: typeof poll } | null>(null)
-  const accepted = sent && sent.weddingId === weddingId && (sent.shown === poll || poll === null) ? sent : null
-
-  /* Опрос заменяется целиком: отдельного пути «добавить вариант» нет, и
-     отправлять надо все прежние варианты — пропущенный сервер поймёт как
-     удалённый вместе с голосами за него. */
-  const addOption = () => void write(async () => {
-    if (!optName.trim()) return
-    const question = accepted ? accepted.question : (poll?.question || t('Что приготовить на горячее?'))
-    const kept = accepted ? accepted.options : options.map(o => ({ id: o.id, name: o.name ?? '' }))
-    const next = [...kept, { name: optName.trim() }]
-    await putMenuPoll(weddingId!, question, next)
-    setSent({ weddingId: weddingId!, question, options: next, shown: poll })
+  const addOption = () => void write(async (id, action) => {
+    const name = optName.trim()
+    if (!name || !editablePoll?.revision || q.refreshing) return
+    const kept = editablePoll.options.map(({ id, name, icon }) => ({ id, name, icon }))
+    const saved = await putMenuPoll(id, {
+      revision: editablePoll.revision,
+      question: editablePoll.question,
+      options: [...kept, { name }],
+    }, action.assertCurrent)
+    action.assertCurrent()
+    // После сбоя GET следующий PUT может использовать полностью подтверждённый сервером список.
+    setReceipt(saved?.revision && saved.options?.length && saved.options.every(option => option.id && option.name)
+      ? { saved, shown: poll }
+      : null)
     setOptName(''); setAdding(false)
   })
 
@@ -553,17 +591,29 @@ export function Catering() {
    * SMS и почты нет, очереди доставки тоже. До ревью D3-06 кнопка отвечала
    * «В очереди ✓», обещая доставку, которой нет. Говорим по ответу сервера.
    */
-  const remind = () => void write(async () => {
+  const remind = () => void write(async (id, action) => {
     setReminded(null)
-    const res = await remindMenuPoll(weddingId!)
+    const res = await remindMenuPoll(id, action.assertCurrent)
+    action.assertCurrent()
     setReminded(res?.debounced
       ? t('Команде уже сообщали меньше минуты назад — повторно не пишем.')
       : `${broadcastSummary(res)} · ${t('гостям пока не доставляется — напомните сами')}`)
   })
 
+  const title = <TopBar back title={t('Меню и кейтеринг')} sub={t('Опрос гостей · сводка для площадки')} />
+  if (hidePoll) {
+    const accessCheck = refusal ?? (!ready(q) || q.refreshing ? q : gq)
+    return (
+      <div className="pb-28">
+        {title}
+        <AsyncState q={{ ...accessCheck, reload, loading: accessCheck.loading || accessCheck.refreshing }} />
+        {err && <p role="alert" className="px-5 mt-3 text-[12px] text-[var(--rose-ink)]">{err}</p>}
+      </div>
+    )
+  }
   return (
     <div className="pb-28">
-      <TopBar back title={t('Меню и кейтеринг')} sub={t('Опрос гостей · сводка для площадки')} />
+      {title}
       <AsyncState q={q} />
       {err && <p role="alert" className="px-5 mt-3 text-[12px] text-[var(--rose-ink)]">{err}</p>}
 
@@ -594,11 +644,8 @@ export function Catering() {
         {adding ? (
           <div className="mt-4 flex gap-2">
             <input value={optName} onChange={e => setOptName(e.target.value)} placeholder={t('Название блюда')} className="flex-1 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
-            {/* Закрыта и пока опрос перечитывается: PUT из прежнего опроса
-                удалил бы только что добавленный вариант. И когда опроса нет
-                вовсе (первый GET упал, принятой копии нет): PUT из пустого
-                экрана стёр бы варианты вместе с голосами. */}
-            <button disabled={busy || q.refreshing || (poll === null && !accepted)} onClick={addOption} className="press h-11 px-5 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold disabled:opacity-50">{t('Добавить')}</button>
+            {/* Для записи нужна версия опроса из последнего принятого ответа. */}
+            <button disabled={busy || q.refreshing || !editablePoll?.revision} onClick={addOption} className="press h-11 px-5 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold disabled:opacity-50">{t('Добавить')}</button>
           </div>
         ) : (
           <button onClick={() => setAdding(true)} className="press mt-4 w-full card-s py-3 text-[12px] font-semibold flex items-center justify-center gap-2"><Plus size={14} />{t('Добавить вариант блюда')}</button>

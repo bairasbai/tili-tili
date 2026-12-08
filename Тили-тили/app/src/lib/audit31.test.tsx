@@ -538,7 +538,9 @@ describe('R3-02: анти-вишлист — «Добавить» и крест�
 })
 
 const MENU = '/weddings/w1/menu-poll'
-const POLL = { question: 'Что на горячее?', options: [{ id: 'o1', name: 'Мясо', votes: 2 }], expectedPortions: 3 }
+const POLL = { revision: 'a'.repeat(64), sentAt: null, question: 'Что на горячее?',
+  options: [{ id: 'o1', name: 'Мясо', votes: 2 }], expectedPortions: 3 }
+const UPDATED_MENU = 'b'.repeat(64)
 const optionNames = (c: Call) => (c.body as { options: { name: string }[] }).options.map(o => o.name)
 
 describe('R3-02: варианты меню — «Добавить» закрыта, пока опрос перечитывается; следующий PUT несёт все варианты', () => {
@@ -572,7 +574,7 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     await new Promise(resolve => setTimeout(resolve, 50))
     expect(puts(calls, MENU).length, 'второй PUT со старого опроса').toBe(1)
 
-    fresh.release({ ...POLL, options: [...POLL.options, { id: 'o2', name: 'Рыба', votes: 0 }] })
+    fresh.release({ ...POLL, revision: UPDATED_MENU, options: [...POLL.options, { id: 'o2', name: 'Рыба', votes: 0 }] })
     await waitFor(() => expect(text(r)).toContain('Рыба'))
     await waitFor(() => expect(disabled('Добавить')).toBe(false))
     fireEvent.click(screen.getByText('Добавить'))
@@ -580,10 +582,21 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     expect(optionNames(puts(calls, MENU)[1]!)).toEqual(['Мясо', 'Рыба', 'Суп'])
   })
 
-  it('перечитывание после PUT сорвалось — следующий PUT несёт принятые сервером вопрос и варианты', async () => {
+  it('после сбоя перечитывания сохраняет выданные сервером идентификаторы блюд, значки и голоса', async () => {
     let polls = 0
+    let nextId = 2
+    let saved = [{ ...POLL.options[0]!, icon: '🍖' as string | undefined }]
+    const initial = { ...POLL, options: saved }
     const calls = serve(base({
-      [MENU]: (c: Call) => (c.method === 'PUT' ? c.body : ++polls === 1 ? POLL : DOWN),
+      [MENU]: (c: Call) => {
+        if (c.method !== 'PUT') return ++polls === 1 ? initial : DOWN
+        const body = c.body as { question: string; options: { id?: string; name: string; icon?: string }[] }
+        saved = body.options.map(option => {
+          const id = option.id ?? `o${nextId++}`
+          return { id, name: option.name, icon: option.icon, votes: saved.find(dish => dish.id === id)?.votes ?? 0 }
+        })
+        return { ...POLL, revision: UPDATED_MENU, question: body.question, options: saved }
+      },
       '/weddings/w1/guests': [],
     }))
     const r = renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
@@ -594,15 +607,74 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     await waitFor(() => expect(puts(calls, MENU).length).toBe(1))
     await waitFor(() => expect(polls).toBe(2))
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Сервер недоступен'), { timeout: 4000 })
+    saved = saved.map(dish => dish.id === 'o2' ? { ...dish, votes: 1 } : dish)
 
     openForm()
     typeOption('Суп')
     await waitFor(() => expect(disabled('Добавить')).toBe(false))
     fireEvent.click(screen.getByText('Добавить'))
     await waitFor(() => expect(puts(calls, MENU).length).toBe(2))
-    const second = puts(calls, MENU)[1]!.body as { question: string; options: { id?: string; name: string }[] }
-    expect(second.options.map(o => o.name), 'PUT из пустого экрана стёр бы «Мясо» и «Рыба» вместе с голосами').toEqual(['Мясо', 'Рыба', 'Суп'])
-    expect(second.question).toBe('Что на горячее?')
+    const second = puts(calls, MENU)[1]!.body
+    expect(second).toMatchObject({ revision: UPDATED_MENU, question: POLL.question,
+      options: [{ id: 'o1', name: 'Мясо', icon: '🍖' }, { id: 'o2', name: 'Рыба' }, { name: 'Суп' }],
+    })
+    expect(saved.find(dish => dish.id === 'o2')).toMatchObject({ name: 'Рыба', votes: 1 })
+  })
+
+  it('при конфликте перечитывает параллельную правку и сохраняет введённое блюдо в форме', async () => {
+    let reads = 0
+    let writes = 0
+    const refreshed = gate()
+    const parallel = { ...POLL, revision: UPDATED_MENU, options: [...POLL.options, { id: 'o2', name: 'Рыба', votes: 1 }] }
+    const calls = serve(base({
+      [MENU]: (c: Call) => {
+        if (c.method !== 'PUT') return ++reads === 1 ? POLL : refreshed.reply
+        if (++writes === 1) return { __status: 409, body: { error: {
+          code: 'stale_menu_poll', message: 'Опрос меню уже изменён. Перечитайте его перед сохранением.',
+        } } }
+        return { ...parallel, revision: 'c'.repeat(64), options: [...parallel.options, { id: 'o3', name: 'Суп', votes: 0 }] }
+      },
+      '/weddings/w1/guests': [],
+    }))
+    const r = renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
+    await waitFor(() => expect(text(r)).toContain('Мясо'))
+    openForm()
+    typeOption('Суп')
+    fireEvent.click(screen.getByText('Добавить'))
+    expect(await screen.findByText('Опрос меню уже изменён. Перечитайте его перед сохранением.')).toBeTruthy()
+    expect(disabled('Добавить')).toBe(true)
+    expect((screen.getByPlaceholderText('Название блюда') as HTMLInputElement).value).toBe('Суп')
+    refreshed.release(parallel)
+    await waitFor(() => expect(text(r)).toContain('Рыба'))
+    expect(puts(calls, MENU)).toHaveLength(1)
+    fireEvent.click(screen.getByText('Добавить'))
+    await waitFor(() => expect(puts(calls, MENU)).toHaveLength(2))
+    expect(puts(calls, MENU)[1]!.body).toMatchObject({ revision: UPDATED_MENU,
+      options: [{ id: 'o1', name: 'Мясо' }, { id: 'o2', name: 'Рыба' }, { name: 'Суп' }],
+    })
+  })
+
+  it('скрывает опрос и форму после отзыва доступа, даже если чтение меню завершилось сетевой ошибкой', async () => {
+    let reads = 0
+    let guestReads = 0
+    const calls = serve(base({
+      [MENU]: (c: Call) => c.method === 'PUT'
+        ? { ...POLL, revision: UPDATED_MENU, options: [...POLL.options, { id: 'o2', name: 'Рыба', votes: 0 }] }
+        : ++reads === 1 ? POLL : DOWN,
+      '/weddings/w1/guests': () => ++guestReads === 1 ? [] : { __status: 404, body: { error: {
+        code: 'not_found', message: 'Свадьба не найдена',
+      } } },
+    }))
+    const r = renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
+    await waitFor(() => expect(text(r)).toContain('Мясо'))
+    openForm()
+    typeOption('Рыба')
+    fireEvent.click(screen.getByText('Добавить'))
+    expect(await screen.findByText('Свадьба не найдена')).toBeTruthy()
+    expect(text(r)).not.toContain('Мясо')
+    expect(screen.queryByText('Добавить вариант блюда')).toBeNull()
+    expect(screen.queryByPlaceholderText('Название блюда')).toBeNull()
+    expect(puts(calls, MENU)).toHaveLength(1)
   })
 })
 
@@ -645,7 +717,7 @@ describe('R3-02 (хвост): первая загрузка списка сор�
   })
 
   it('варианты меню: GET упал → «Добавить» закрыта, PUT нет', async () => {
-    const calls = serve(base({ [MENU]: DOWN }))
+    const calls = serve(base({ [MENU]: DOWN, '/weddings/w1/guests': [] }))
     renderAt('/logistics/catering', <Route path="/logistics/catering" element={<Catering />} />)
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Сервер недоступен'), { timeout: 4000 })
     fireEvent.click(screen.getByText('Добавить вариант блюда'))
