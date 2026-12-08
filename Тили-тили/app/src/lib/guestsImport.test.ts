@@ -31,6 +31,16 @@ describe('CSV для существующего импорта', () => {
     expect(parseGuestList(rest, 'csv')).toMatchObject([{ name: 'Ирина', error: 'phone' }])
     expect(guestListRemainder(original, [], 'csv')).toBe('')
   })
+
+  it('читает только разделитель структуры, сохраняя запятые внутри полей CSV с точкой с запятой', () => {
+    const file = 'Имя;Телефон;Комментарий;+1\nАнна, Петрова;;подруга, коллега;да'
+    expect(parseGuestList(file, 'csv')).toMatchObject([{ name: 'Анна, Петрова', plusOne: true }])
+  })
+
+  it('не сдвигает пустое имя и последний столбец в файле с табуляцией', () => {
+    const file = 'Имя\tТелефон\t+1\n\t+79170001111\tда\nИрина\t\t'
+    expect(parseGuestList(file, 'csv')).toMatchObject([{ name: '', error: 'name' }, { name: 'Ирина', plusOne: false }])
+  })
 })
 
 describe('parseGuestList: строка = гость', () => {
