@@ -734,7 +734,8 @@ describe('D3-05 именные ссылки: выданная копируетс
     await screen.findByRole('button', copy)
     roleAvailable = false
     fireEvent.focus(window)
-    const retry = await screen.findByRole('button', { name: 'Повторить' })
+    const accessError = await screen.findByText('Сервер недоступен. Попробуйте позже')
+    const retry = within(accessError.parentElement!).getByRole('button', { name: 'Повторить' })
     expect(screen.queryByRole('button', copy)).toBeNull()
     currentGuests = guests.map(guest => guest.id === 'g2' ? { ...guest, inviteUrl: changedUrl } : guest)
     roleAvailable = true
