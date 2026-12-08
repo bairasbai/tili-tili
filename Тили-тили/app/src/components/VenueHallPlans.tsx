@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { api, ApiError, url } from '@/lib/api/client'
 import type { components } from '@/lib/api/schema'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { key, t } from '@/lib/i18n'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
-import { FLOOR_WIDTH, floorHeight, floorShapeSize } from '@/lib/seatingFloor'
+import { FLOOR_WIDTH, floorHeight, floorTableSize } from '@/lib/seatingFloor'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
 type Preset = components['schemas']['VenueHallPreset']
@@ -23,7 +24,7 @@ const presetLabels = {
 const button = 'press min-h-11 rounded-lg border border-[var(--line)] px-3 text-sm disabled:opacity-50'
 const field = 'mt-1 min-h-11 w-full rounded-lg border border-[var(--line)] bg-[var(--bg)] px-3'
 
-function HallDiagram({ tables }: { tables: readonly HallTable[] }) {
+export function VenueHallDiagram({ tables }: { tables: readonly HallTable[] }) {
   const height = floorHeight(tables.length)
   const seats = tables.reduce((total, table) => total + table.seats, 0)
   return <>
@@ -31,8 +32,7 @@ function HallDiagram({ tables }: { tables: readonly HallTable[] }) {
     <div aria-hidden="true" className="relative overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--bg)]"
       style={{ aspectRatio: `${FLOOR_WIDTH} / ${height}` }}>
       {tables.map((table, index) => {
-        const size = floorShapeSize[table.shape]
-        const [width, tableHeight] = table.rotation === 90 ? [size.height, size.width] : [size.width, size.height]
+        const { width, height: tableHeight } = floorTableSize(table)
         return <span key={index}
           className={`absolute grid -translate-x-1/2 -translate-y-1/2 place-items-center border border-[var(--line)] text-xs tabular-nums ${table.head ? 'bg-[var(--rose-soft)]' : 'bg-[var(--card)]'}`}
           style={{
@@ -126,7 +126,7 @@ function HallEditor({ scope, published }: { scope: string; published: boolean })
             {q.data.presets.map(({ id }) => <option key={id} value={id}>{t(presetLabels[id])}</option>)}
           </select>
         </label>
-        {tables && <HallDiagram tables={tables} />}
+        {tables && <VenueHallDiagram tables={tables} />}
         <div className="flex flex-wrap gap-2">
           <button className={button} disabled={!active || !draft.name.trim() || (draft.published && !published)}>
             {t(draft.published ? 'Сохранить изменения' : 'Сохранить черновик')}
@@ -144,7 +144,7 @@ function HallEditor({ scope, published }: { scope: string; published: boolean })
   </section>
 }
 
-export function PublishedVenueHalls({ vendorId }: { vendorId: string }) {
+export function PublishedVenueHalls({ vendorId, weddingId }: { vendorId: string; weddingId?: string | null }) {
   const capture = useLegacyActionScope(vendorId)
   const q = useApi(() => api.get(url('/catalog/vendors/{vendorId}/hall-plans', { vendorId }), capture()),
     [vendorId, capture])
@@ -173,7 +173,13 @@ export function PublishedVenueHalls({ vendorId }: { vendorId: string }) {
       </button>
       {open === plan.id && (q.refreshing
         ? <p role="status" className="text-sm">{t('Загружаем…')}</p>
-        : <HallDiagram tables={plan.tables} />)}
+        : <>
+          <VenueHallDiagram tables={plan.tables} />
+          {weddingId && <Link className={`${button} inline-flex items-center`}
+            to={{ pathname: '/wedding/seating', search: '?' + new URLSearchParams({ venue: vendorId, hall: plan.id, wedding: weddingId }) }}>
+            {t('Открыть в рассадке')}
+          </Link>}
+        </>)}
     </div>)}
   </section>
 }

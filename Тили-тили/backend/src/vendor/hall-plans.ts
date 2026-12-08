@@ -1,4 +1,6 @@
+import { VENDOR_LIVE_JOIN } from '../catalog/vendors.js'
 import type { components } from '../contract/api.generated.js'
+import type { Queryable } from '../plugins/db.js'
 
 type HallPreset = components['schemas']['VenueHallPreset']
 type HallTable = components['schemas']['VenueHallTable']
@@ -15,4 +17,20 @@ export const venueHallTables: Readonly<Record<HallPreset, readonly HallTable[]>>
   l_shape: [head(6), long(240, 200, 30, 90), long(380, 280, 18)],
   lines: [head(6), long(220, 200, 24), long(500, 200, 24)],
   tent: [head(4), round(160, 180, 10), round(360, 180, 10), round(560, 180, 10), round(260, 280, 10), round(460, 280, 10)],
+}
+
+type PublicHallPlan = components['schemas']['PublicVenueHallPlan']
+
+export async function readPublishedVenueHalls(client: Queryable, vendorId: string): Promise<PublicHallPlan[] | null> {
+  const { rows: [venue] } = await client.query<{ plans: PublicHallPlan[] }>(
+    `select coalesce((
+      select jsonb_agg(jsonb_build_object('id',h.id,'name',h.name,'preset',h.preset,
+        'tables',h.tables,'version',h.version) order by h.name,h.id)
+      from vendor_hall_plans h where h.vendor_id=v.id and h.published
+    ),'[]'::jsonb) as plans
+    from vendors v ${VENDOR_LIVE_JOIN}
+    where v.id=$1 and v.category_id='venue' and v.published_at is not null`,
+    [vendorId],
+  )
+  return venue?.plans ?? null
 }
