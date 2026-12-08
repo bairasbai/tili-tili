@@ -23992,6 +23992,12 @@ components:
         - $ref: '#/components/schemas/Vendor'
         - type: object
           properties:
+            possibleDuplicate:
+              type: boolean
+              description: |
+                Служебная подсказка модератору. У другого действующего владельца
+                есть опубликованная анкета артиста или площадки с похожим
+                названием в том же городе и категории.
             createdAt:
               type: string
               format: date-time
