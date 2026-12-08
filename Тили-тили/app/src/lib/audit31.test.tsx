@@ -15,8 +15,8 @@
  * Проверяется то, что ушло на сервер и что видно на экране, а не то, что
  * нарисовал обработчик (приём из `audit25`/`audit30`).
  */
-import { render, cleanup, waitFor, fireEvent, screen, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { act, render, cleanup, waitFor, fireEvent, screen, within } from '@testing-library/react'
+import { Link, MemoryRouter, Route, Routes, useNavigate } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { StoreProvider, useStore } from './store'
 import { enableDevicePush } from '@/lib/push'
@@ -24,7 +24,7 @@ import { SlotDetail, Timeline } from '@/pages/Wedding'
 import { Deal } from '@/pages/Tools'
 import { DayX, PlanB } from '@/pages/Smart'
 import { WishlistManage } from '@/pages/Wishlist'
-import { Catering } from '@/pages/Logistics'
+import Catering from '@/pages/Catering'
 import { shiftPreviewFixture } from '@/test/timelineShiftFixture'
 import { planBPreviewFixture } from '@/test/planBPreviewFixture'
 
@@ -545,10 +545,104 @@ const optionNames = (c: Call) => (c.body as { options: { name: string }[] }).opt
 
 describe('R3-02: варианты меню — «Добавить» закрыта, пока опрос перечитывается; следующий PUT несёт все варианты', () => {
   beforeEach(couple)
-  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
   const openForm = () => fireEvent.click(screen.getByText('Добавить вариант блюда'))
   const typeOption = (value: string) => fireEvent.change(screen.getByPlaceholderText('Название блюда'), { target: { value } })
+
+  it('после возврата по истории приложения ждёт список гостей даже с уже полученным меню', async () => {
+    function Back() {
+      const navigate = useNavigate()
+      return <button onClick={() => navigate(-1)}>Назад к меню</button>
+    }
+    const menuAfterBack = gate()
+    const guestsAfterBack = gate()
+    let returning = false
+    const calls = serve(base({
+      [MENU]: () => returning ? menuAfterBack.reply : POLL,
+      '/weddings/w1/guests': () => returning ? guestsAfterBack.reply : [],
+    }))
+    renderAt('/wedding/catering', <>
+      <Route path="/wedding/catering" element={<><Link to="/wedding/other">Другая страница</Link><Catering /></>} />
+      <Route path="/wedding/other" element={<Back />} />
+    </>)
+    await screen.findByText('Мясо')
+    fireEvent.click(screen.getByRole('link', { name: 'Другая страница' }))
+
+    returning = true
+    fireEvent.click(screen.getByRole('button', { name: 'Назад к меню' }))
+    await waitFor(() => expect(calls.filter(c => c.path === MENU)).toHaveLength(2))
+    await act(async () => menuAfterBack.release(POLL))
+    expect(screen.queryByText('Мясо')).toBeNull()
+    expect(screen.queryByText('Добавить вариант блюда')).toBeNull()
+    guestsAfterBack.release([])
+    await screen.findByText('Мясо')
+  })
+
+  it('скрывает меню без сети и возвращает его вместе с черновиком после двух свежих ответов', async () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+    const freshMenu = gate()
+    const freshGuests = gate()
+    let rechecking = false
+    serve(base({
+      [MENU]: () => rechecking ? freshMenu.reply : POLL,
+      '/weddings/w1/guests': () => rechecking ? freshGuests.reply : [],
+    }))
+    renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
+    await screen.findByText('Мясо')
+    openForm()
+    typeOption('Суп')
+
+    online.mockReturnValue(false)
+    fireEvent(window, new Event('offline'))
+    expect(screen.queryByText('Мясо')).toBeNull()
+    expect(screen.queryByPlaceholderText('Название блюда')).toBeNull()
+
+    rechecking = true
+    online.mockReturnValue(true)
+    fireEvent(window, new Event('online'))
+    expect(screen.queryByText('Мясо')).toBeNull()
+    await act(async () => freshMenu.release({ ...POLL, options: [{ id: 'o2', name: 'Овощи' }] }))
+    expect(screen.queryByText('Овощи')).toBeNull()
+    freshGuests.release([])
+    await screen.findByText('Овощи')
+    expect(screen.getByDisplayValue('Суп')).toBeTruthy()
+  })
+
+  it('при возврате во вкладку скрывает меню и напоминание, если доступ к гостям отозван', async () => {
+    let revoked = false
+    const freshMenu = gate()
+    const oldReminder = gate()
+    const remindPath = `${MENU}/remind`
+    const menuWithPending = { ...POLL, confirmedGuests: 3, unselectedGuests: 2 }
+    const calls = serve(base({
+      [MENU]: () => revoked ? freshMenu.reply : menuWithPending,
+      [remindPath]: oldReminder.reply,
+      '/weddings/w1/guests': () => revoked
+        ? { __status: 403, body: { error: { code: 'forbidden', message: 'Участие отозвано' } }, headers: {} }
+        : [],
+    }))
+    renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
+    await screen.findByText('Мясо')
+    fireEvent.click(screen.getByText('Напомнить'))
+    await waitFor(() => expect(posts(calls, remindPath)).toHaveLength(1))
+    revoked = true
+    fireEvent(window, new Event('focus'))
+    expect(screen.queryByText('Мясо')).toBeNull()
+    await waitFor(() => expect(calls.filter(c => c.path === '/weddings/w1/guests')).toHaveLength(2))
+    await act(async () => freshMenu.release(menuWithPending))
+    expect(screen.getByText('Участие отозвано')).toBeTruthy()
+    expect(screen.queryByText('Мясо')).toBeNull()
+    expect(screen.queryByText('Добавить вариант блюда')).toBeNull()
+    expect(screen.queryByText('Напомнить')).toBeNull()
+
+    revoked = false
+    fireEvent(window, new Event('focus'))
+    await screen.findByText('Мясо')
+    await act(async () => oldReminder.release({ notified: 1, recipients: 45 }))
+    await waitFor(() => expect(disabled('Напомнить')).toBe(false))
+    expect(screen.queryByText(/касается гостей: 45/)).toBeNull()
+  })
 
   it('добавили «Рыба» → пока свежий опрос в пути, «Добавить» закрыта; после ответа «Суп» уходит вместе с «Мясо» и «Рыба»', async () => {
     let polls = 0
@@ -734,15 +828,17 @@ describe('R3-02 (хвост): первая загрузка списка сор�
     expect(puts(calls, ANTI).length).toBe(0)
   })
 
-  it('варианты меню: GET упал → «Добавить» закрыта, PUT нет', async () => {
-    const calls = serve(base({ [MENU]: DOWN, '/weddings/w1/guests': [] }))
-    renderAt('/logistics/catering', <Route path="/logistics/catering" element={<Catering />} />)
+  it('варианты меню: при сбое первого GET редактор скрыт, повтор загружает опрос без PUT', async () => {
+    let available = false
+    const calls = serve(base({ [MENU]: () => available ? POLL : DOWN, '/weddings/w1/guests': [] }))
+    renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Сервер недоступен'), { timeout: 4000 })
-    fireEvent.click(screen.getByText('Добавить вариант блюда'))
-    fireEvent.change(screen.getByPlaceholderText('Название блюда'), { target: { value: 'Рыба' } })
-    expect(disabled('Добавить'), '«Добавить» открыта при неизвестном опросе — PUT [Рыба] стёр бы варианты с голосами').toBe(true)
-    fireEvent.click(screen.getByText('Добавить'))
-    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(screen.queryByText('Добавить вариант блюда')).toBeNull()
+    expect(screen.queryByPlaceholderText('Название блюда')).toBeNull()
+
+    available = true
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+    await screen.findByText('Добавить вариант блюда')
     expect(puts(calls, MENU).length).toBe(0)
   })
 })

@@ -172,6 +172,7 @@ export const EN: Record<string, string> = {
   'Площадки, договоры и стиль': 'Venues, contracts and style',
   'Сводка для ресторана доступна паре.': 'The banquet summary is available to the couple.',
   'Подключитесь к сети, чтобы увидеть сводку для ресторана.': 'Connect to the internet to view the banquet summary.',
+  'Подключитесь к сети, чтобы открыть опрос меню.': 'Connect to the internet to view the menu poll.',
   'Данные изменились. Проверьте сводку и скачайте PDF снова.': 'The details changed. Check the summary and download the PDF again.',
   'Подтвердили участие': 'Confirmed guests',
   'Есть отметки о питании': 'Guests with dietary requirements',
