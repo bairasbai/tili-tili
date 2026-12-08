@@ -18,7 +18,7 @@ import { AlbumPhotoImage } from '@/components/AlbumPhotoImage'
 import { ContractAttachments } from '@/components/ContractAttachments'
 import { VenueCostAudit } from '@/components/VenueCostAudit'
 import { addBudgetItem, addGuest, addGuestMember, addTask as addTaskApi, autogenTimeline, deleteBudgetItem, deleteGuest, deleteTask, importGuests, patchGuest, patchTask, putTimeline, remindGuests, renameTask, resetBudgetCategoryLimit, setBudgetCategoryLimit, setBudgetItemDealLink, setBudgetReserve, setTaskApplicability, setTaskDone, toTimelineDraft, type GuestImportRow, type TimelineDraft } from '@/lib/api/weddingWrite'
-import { decodeGuestFile, GUEST_FILE_MAX_BYTES, guestListRemainder, guestNameKey, normalizeRuPhone, parseGuestList, type GuestListFormat } from '@/lib/guestsImport'
+import { decodeGuestFile, GUEST_FILE_MAX_BYTES, guestCsvDelimiter, guestListRemainder, guestNameKey, normalizeRuPhone, parseGuestList, type GuestListFormat } from '@/lib/guestsImport'
 import { listMyWeddings, setBudgetTotal } from '@/lib/api/wedding'
 import { getShortlist, removeShortlistCandidate } from '@/lib/api/shortlist'
 import { rub } from '@/lib/money'
@@ -1988,14 +1988,15 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
     try {
       const text = decodeGuestFile(await file.arrayBuffer())
       if (!isCurrent() || !input.isConnected) return
-      const format = /\.csv$/i.test(file.name) ? 'csv' : 'text'
+      const csv = /\.csv$/i.test(file.name)
       // Allow the optional CSV heading but bound the number of preview rows.
-      const limit = format === 'csv' ? IMPORT_MAX + 1 : IMPORT_MAX
+      const limit = csv ? IMPORT_MAX + 1 : IMPORT_MAX
       let entries = 0
       for (const [line] of text.matchAll(/[^\r\n]+/g)) {
         if (line.trim() && ++entries > limit) break
       }
       if (entries > limit) { setBulkErr(t('В одном файле не больше 300 гостей. Разделите список.')); return }
+      const format = csv ? guestCsvDelimiter(text) : 'text'
       const rows = parseGuestList(text, format)
       if (rows.length > IMPORT_MAX) { setBulkErr(t('В одном файле не больше 300 гостей. Разделите список.')); return }
       if (!rows.length) { setBulkErr(t('В файле нет строк с гостями.')); return }

@@ -40,7 +40,10 @@ const PLUS_ONE_TAIL = /\s+(?:(?:с\s*)?\+\s*1|плюс\s+один|plus\s+one)$/i
 const PHONE_CHARS = /^[\d\s+\-().]+$/
 
 export const GUEST_FILE_MAX_BYTES = 1024 * 1024
-export type GuestListFormat = 'text' | 'csv'
+const CSV_DELIMITERS = [';', ',', '\t'] as const
+type CsvDelimiter = typeof CSV_DELIMITERS[number]
+export type GuestListFormat = 'text' | CsvDelimiter
+const guestLines = (text: string) => text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/).filter(line => line.trim())
 
 /** Declared input format, with a single guest per line. */
 export function decodeGuestFile(bytes: ArrayBuffer): string {
@@ -49,7 +52,7 @@ export function decodeGuestFile(bytes: ArrayBuffer): string {
   return text
 }
 
-function readFields(line: string, delimiter: string): string[] | null {
+function readFields(line: string, delimiter: CsvDelimiter): string[] | null {
   if (!line.includes('"')) return line.split(delimiter).map(field => field.trim())
   const fields: string[] = []
   let field = ''
@@ -132,13 +135,12 @@ function parseLine(raw: string, index: number): ParsedGuest {
 /** Предел имени гостя — как у сервера (`maxLength: 120` в схеме импорта). */
 export const NAME_MAX = 120
 
-function csvDelimiter(lines: string[]): string {
+export function guestCsvDelimiter(text: string): CsvDelimiter {
   // A heading or first row with multiple fields selects a single delimiter for all rows.
-  const separators = [';', ',', '\t']
-  for (const line of lines) {
-    let selected = ','
+  for (const line of guestLines(text)) {
+    let selected: CsvDelimiter = ','
     let count = 1
-    for (const delimiter of separators) {
+    for (const delimiter of CSV_DELIMITERS) {
       const size = readFields(line, delimiter)?.length ?? 0
       if (size > count) { selected = delimiter; count = size }
     }
@@ -147,7 +149,7 @@ function csvDelimiter(lines: string[]): string {
   return ','
 }
 
-function csvHeader(line: string, delimiter: string) {
+function csvHeader(line: string, delimiter: CsvDelimiter) {
   const fields = readFields(line, delimiter) ?? []
   const column = (pattern: RegExp) => fields.findIndex(field => pattern.test(field))
   const name = column(/^(имя|фио|name)$/i)
@@ -155,8 +157,7 @@ function csvHeader(line: string, delimiter: string) {
   return { name, phone: column(/^(телефон|номер телефона|phone)$/i), plusOne: column(/^(\+\s*1|плюс один|plus one)$/i) }
 }
 
-function parseCsv(lines: string[]): ParsedGuest[] {
-  const delimiter = csvDelimiter(lines)
+function parseCsv(lines: string[], delimiter: CsvDelimiter): ParsedGuest[] {
   const header = csvHeader(lines[0] ?? '', delimiter)
   const indexes = header ?? { name: 0, phone: 1, plusOne: 2 }
   return (header ? lines.slice(1) : lines).map((raw, index) => {
@@ -175,13 +176,10 @@ function parseCsv(lines: string[]): ParsedGuest[] {
 }
 
 export function guestListRemainder(original: string, rows: string[], format: GuestListFormat): string {
-  if (format !== 'csv' || !rows.length) return rows.join('\n')
-  const lines = guestLines(original)
-  const first = lines[0]
-  return (first && csvHeader(first, csvDelimiter(lines)) ? [first, ...rows] : rows).join('\n')
+  if (format === 'text' || !rows.length) return rows.join('\n')
+  const first = guestLines(original)[0]
+  return (first && csvHeader(first, format) ? [first, ...rows] : rows).join('\n')
 }
-
-const guestLines = (text: string) => text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/).filter(line => line.trim())
 
 /**
  * Текст → строки гостей. Строка = гость; пустые строки и строки из пробелов
@@ -190,5 +188,5 @@ const guestLines = (text: string) => text.replace(/^\uFEFF/, '').split(/\r\n|\r|
  */
 export function parseGuestList(text: string, format: GuestListFormat = 'text'): ParsedGuest[] {
   const lines = guestLines(text)
-  return format === 'csv' ? parseCsv(lines) : lines.map((line, index) => parseLine(line.trim(), index))
+  return format === 'text' ? lines.map((line, index) => parseLine(line.trim(), index)) : parseCsv(lines, format)
 }
