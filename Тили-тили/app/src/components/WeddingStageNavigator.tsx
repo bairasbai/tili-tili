@@ -62,9 +62,10 @@ function StageLinks({ stage, recommended }: { stage: typeof STAGES[number]; reco
 }
 
 /** Suggestions, not permissions or progress. Every other tool remains where it was. */
-export function WeddingStageNavigator({ stage }: { stage: WeddingStageRecommendation }) {
+export function WeddingStageNavigator({ stage, missingZone = false }: { stage: WeddingStageRecommendation; missingZone?: boolean }) {
   const headingId = useId()
   const recommended = STAGES.find(item => item.id === stage)
+  const unavailable = missingZone ? t('Без часового пояса этап подготовки не определяется.') : t('Без даты этап подготовки не определяется.')
   return (
     <section aria-labelledby={headingId} className="card mx-5 mt-4 px-4 py-3">
       <h2 id={headingId} className="text-[14px] font-semibold">{t('Инструменты по этапам подготовки')}</h2>
@@ -72,7 +73,7 @@ export function WeddingStageNavigator({ stage }: { stage: WeddingStageRecommenda
         <div className="mt-2"><StageLinks stage={recommended} recommended /></div>
       ) : (
         <p className="mt-1 text-[12px] text-[var(--ink2)]">
-          {stage === 'past' ? t('Дата свадьбы уже прошла.') : t('Без даты этап подготовки не определяется.')}
+          {stage === 'past' ? t('Дата свадьбы уже прошла.') : unavailable}
         </p>
       )}
       <details>

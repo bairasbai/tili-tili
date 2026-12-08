@@ -28,13 +28,37 @@ vi.mock('@/lib/localPdf', () => ({
 
 const material = { timeline: [{ name: 'Сбор', location: 'Зал +1 202-555-0101' }], contexts: [], team: [{ label: 'Зал', phone: '+1 202-555-0199' }] }
 const read = async (parts: BriefParts) => ({ revision: parts.timeline ? 'v1' : null, material })
-const section = (session: string, ready: BriefParts, readFresh = read) =>
-  <DayXMasterPdfCard key={session} weddingId="w1" material={material} revision="v1" ready={ready} readFresh={readFresh} invalidate={vi.fn()} />
+const section = (session: string, ready: BriefParts, readFresh = read, readable = ready) =>
+  <DayXMasterPdfCard key={session} weddingId="w1" material={material} revision="v1" ready={ready}
+    readable={readable} readFresh={readFresh} invalidate={vi.fn()} />
 const ready = { timeline: true, contacts: true }
 
 describe('Day X PDF tab and permission fencing', () => {
   beforeEach(() => { state.hooks = []; state.finish = null; state.downloads = 0; setI18nLang('ru') })
   afterEach(cleanup)
+
+  it('finishes an in-flight export through a background read of the same snapshot', async () => {
+    const fresh = vi.fn(read)
+    const view = render(section('a', ready, fresh))
+    fireEvent.click(screen.getByRole('button', { name: 'Скачать PDF Дня X' }))
+    await waitFor(() => expect(state.hooks).toHaveLength(1))
+    view.rerender(section('a', { timeline: false, contacts: false }, fresh, ready))
+    expect(state.hooks[0]?.isCurrent()).toBe(true)
+    await act(async () => { state.finish?.() })
+    expect(state.downloads).toBe(1)
+    expect(fresh).toHaveBeenCalledTimes(2)
+    expect((screen.getByRole('button', { name: 'Скачать PDF Дня X' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('still cancels a pending export when the selected sources become unavailable', async () => {
+    const view = render(section('a', ready))
+    fireEvent.click(screen.getByRole('button', { name: 'Скачать PDF Дня X' }))
+    await waitFor(() => expect(state.hooks).toHaveLength(1))
+    view.rerender(section('a', { timeline: false, contacts: true }))
+    expect(state.hooks[0]?.isCurrent()).toBe(false)
+    await act(async () => { state.finish?.() })
+    expect(state.downloads).toBe(0)
+  })
 
   it('irreversibly retires a pending export on PDF → other tool → PDF', async () => {
     const fresh = vi.fn(read)

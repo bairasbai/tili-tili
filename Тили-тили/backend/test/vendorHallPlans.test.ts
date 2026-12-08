@@ -48,6 +48,7 @@ describe.skipIf(!databaseUrl)('venue hall plans through the API on PostgreSQL', 
 
   afterAll(async () => {
     try {
+      if (weddings.length) await app?.db?.query('delete from weddings where id=any($1::uuid[])', [weddings])
       if (users.length) await app?.db?.query('delete from users where id=any($1::uuid[])', [users])
     } finally {
       await app?.close()
@@ -69,7 +70,7 @@ describe.skipIf(!databaseUrl)('venue hall plans through the API on PostgreSQL', 
         values($1,$2,$3,'Synthetic venue',(select id from cities order by id limit 1),case when $4 then now() else null end)`,
       [vendorId, userId, category, published])
     }
-    return { vendorId, headers: { authorization: 'Bearer ' + await signAccessToken(secret, { sub: userId, sid: session }) } }
+    return { userId, vendorId, headers: { authorization: 'Bearer ' + await signAccessToken(secret, { sub: userId, sid: session }) } }
   }
 
   function write(owner: Awaited<ReturnType<typeof actor>>, id: string, payload: Write) {
@@ -77,6 +78,28 @@ describe.skipIf(!databaseUrl)('venue hall plans through the API on PostgreSQL', 
   }
 
   const draft: Write = { name: 'Первый зал', preset: 'round', version: 0, published: false }
+
+  const weddings: string[] = []
+
+  async function wedding(owner: Awaited<ReturnType<typeof actor>>) {
+    const id = randomUUID()
+    weddings.push(id)
+    await app.db!.query(`insert into weddings(id,owner_id,title,date,tz,invite_code)
+      values($1,$2,'Synthetic seating','2027-06-01','Europe/Moscow',$3)`, [id, owner.userId, randomUUID()])
+    await app.db!.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'couple')", [id, owner.userId])
+    return id
+  }
+
+  const tablesPath = (id: string) => `/weddings/${id}/tables`
+  function importHall(
+    weddingId: string, member: Awaited<ReturnType<typeof actor>>, vendorId: string,
+    hallId: string, version = 1, key = randomUUID(),
+  ) {
+    return app.inject({
+      method: 'POST', url: `${tablesPath(weddingId)}/import-hall-plan`,
+      headers: { ...member.headers, 'Idempotency-Key': key }, payload: { vendorId, hallId, version },
+    })
+  }
 
   it('persists independent halls, publishes only the chosen plan and withdraws access', async () => {
     const owner = await actor('venue'), visitor = await actor(), id = randomUUID(), another = randomUUID()
@@ -93,7 +116,7 @@ describe.skipIf(!databaseUrl)('venue hall plans through the API on PostgreSQL', 
     expect(ownerRead.statusCode, ownerRead.body).toBe(200)
     expect(ownerRead.json().presets).toHaveLength(5)
     expect(ownerRead.json().plans).toHaveLength(2)
-    expect((await publicList()).json()).toEqual([{ id, name: draft.name, preset: 'round', tables: venueHallTables.round }])
+    expect((await publicList()).json()).toEqual([{ id, name: draft.name, preset: 'round', tables: venueHallTables.round, version: 2 }])
     expect((await app.inject({ url: publicUrl(owner.vendorId), headers: noConsent.headers })).statusCode).toBe(403)
     const second = await write(owner, another, { ...draft, name: 'Другой зал', preset: 'tent', published: true, version: 1 })
     expect(second.statusCode, second.body).toBe(200)
@@ -130,5 +153,90 @@ describe.skipIf(!databaseUrl)('venue hall plans through the API on PostgreSQL', 
     expect(writes.find(result => result.statusCode === 409)?.json().error.code).toBe('stale_hall_plan')
     const current = await app.inject({ url: workspaceUrl, headers: owner.headers })
     expect(current.json().plans).toMatchObject([{ id, version: 2, published: false }])
+  })
+
+  it('copies layout and rotation for another account and never repeats the same import after deletion', async () => {
+    const vendor = await actor('venue'), owner = await actor(), partner = await actor(), outsider = await actor()
+    const weddingId = await wedding(owner), hallId = randomUUID(), key = randomUUID()
+    await app.db!.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'couple')", [weddingId, partner.userId])
+    expect((await write(vendor, hallId, { ...draft, preset: 'u_shape', published: true })).statusCode).toBe(200)
+    expect((await importHall(weddingId, outsider, vendor.vendorId, hallId)).statusCode).toBe(404)
+    const first = await importHall(weddingId, owner, vendor.vendorId, hallId.toUpperCase(), 1, key)
+    expect(first.statusCode, first.body).toBe(201)
+    expect(first.json()).toEqual({ tableCount: 3 })
+    const getTables = () => app.inject({ url: tablesPath(weddingId), headers: partner.headers })
+    const read = await getTables()
+    expect(read.statusCode, read.body).toBe(200)
+    const tables = read.json<Array<{ id: string }>>()
+    expect(tables).toMatchObject(venueHallTables.u_shape.map(({ x, y, rotation, shape, seats }) => ({
+      capacity: seats, guestIds: [], initialPlacement: { x, y, rotation, shape },
+    })))
+    const conflict = await importHall(weddingId, owner, vendor.vendorId, hallId)
+    expect(conflict.statusCode).toBe(409)
+    expect(conflict.json().error.code).toBe('seating_not_empty')
+    expect((await write(vendor, hallId, { ...draft, preset: 'tent', version: 1, published: true })).statusCode).toBe(200)
+    expect((await getTables()).json()).toEqual(tables)
+    for (const { id } of tables) {
+      expect((await app.inject({ method: 'DELETE', url: `${tablesPath(weddingId)}/${id}`, headers: owner.headers })).statusCode).toBe(204)
+    }
+    const replay = await importHall(weddingId, owner, vendor.vendorId, hallId.toUpperCase(), 1, key)
+    expect(replay.statusCode, replay.body).toBe(201)
+    expect(replay.json()).toEqual(first.json())
+    expect((await getTables()).json()).toEqual([])
+  })
+
+  it('rejects withdrawn and stale plans and serializes imports against other seating writes', async () => {
+    const vendor = await actor('venue'), owner = await actor()
+    const hallId = randomUUID(), weddingId = await wedding(owner)
+    expect((await write(vendor, hallId, { ...draft, published: true })).statusCode).toBe(200)
+    expect((await write(vendor, hallId, { ...draft, name: 'Новое название', version: 1, published: true })).statusCode).toBe(200)
+    const stale = await importHall(weddingId, owner, vendor.vendorId, hallId)
+    expect(stale.statusCode).toBe(409)
+    expect(stale.json().error.code).toBe('stale_hall_plan')
+    await app.db!.query('update vendors set published_at=null where id=$1', [vendor.vendorId])
+    const withdrawn = await importHall(weddingId, owner, vendor.vendorId, hallId, 2)
+    expect(withdrawn.statusCode).toBe(409)
+    expect(withdrawn.json().error.code).toBe('hall_plan_unavailable')
+    await app.db!.query('update vendors set published_at=now() where id=$1', [vendor.vendorId])
+
+    const outcomes = await Promise.all([
+      importHall(weddingId, owner, vendor.vendorId, hallId, 2),
+      importHall(weddingId, owner, vendor.vendorId, hallId, 2),
+    ])
+    expect(outcomes.map(result => result.statusCode).sort()).toEqual([201, 409])
+    const second = await wedding(owner)
+    const [manual, imported] = await Promise.all([
+      app.inject({ method: 'POST', url: tablesPath(second), payload: { name: 'Ручной стол', capacity: 8 }, headers: owner.headers }),
+      importHall(second, owner, vendor.vendorId, hallId, 2),
+    ])
+    expect(manual.statusCode, manual.body).toBe(201)
+    expect([201, 409]).toContain(imported.statusCode)
+    const current = await app.inject({ url: tablesPath(second), headers: owner.headers })
+    expect(current.json()).toHaveLength(imported.statusCode === 201 ? 6 : 1)
+    expect(current.json()).toContainEqual({ id: manual.json().id, name: 'Ручной стол', capacity: 8, guestIds: [] })
+  })
+
+  it('keeps the manually added table and its assigned guest when the import is rejected', async () => {
+    const vendor = await actor('venue'), owner = await actor()
+    const hallId = randomUUID(), weddingId = await wedding(owner)
+    expect((await write(vendor, hallId, { ...draft, published: true })).statusCode).toBe(200)
+    const guestPath = `/weddings/${weddingId}/guests`
+    const added = await app.inject({ method: 'POST', url: tablesPath(weddingId), payload: { name: 'Ручной стол' }, headers: owner.headers })
+    expect(added.statusCode, added.body).toBe(201)
+    const guest = await app.inject({ method: 'POST', url: guestPath, payload: { name: 'Гость теста' }, headers: owner.headers })
+    expect(guest.statusCode, guest.body).toBe(201)
+    const tableId: string = added.json().id, guestId: string = guest.json().id
+    const assigned = await app.inject({
+      method: 'PATCH', url: `${guestPath}/${guestId}`, headers: owner.headers,
+      payload: { tableId, expectedTableId: null },
+    })
+    expect(assigned.statusCode, assigned.body).toBe(200)
+    const refused = await importHall(weddingId, owner, vendor.vendorId, hallId)
+    expect(refused.statusCode).toBe(409)
+    expect(refused.json().error.code).toBe('seating_not_empty')
+    const tables = await app.inject({ url: tablesPath(weddingId), headers: owner.headers })
+    const guests = await app.inject({ url: guestPath, headers: owner.headers })
+    expect(tables.json()).toEqual([{ id: tableId, name: 'Ручной стол', capacity: 8, guestIds: [guestId] }])
+    expect(guests.json()).toMatchObject([{ id: guestId, tableId }])
   })
 })

@@ -92,7 +92,7 @@ export default function Home() {
   const bq = useApi(() => weddingId && isCouple === true ? getBudget(weddingId) : Promise.resolve(null), [weddingId, isCouple])
   const gq = useApi(() => weddingId ? getGuests(weddingId, captureTips()) : Promise.resolve([]), [weddingId, captureTips])
   const prebookedKey = slots.filter(s => s.state === 'prebooked').map(s => s.id).join(',')
-  const tq = useApi(() => weddingId ? getTasks(weddingId) : Promise.resolve([]), [weddingId, prebookedKey])
+  const tq = useApi(() => weddingId ? getTasks(weddingId, false, captureTips()) : Promise.resolve([]), [weddingId, prebookedKey, captureTips])
   const wq = useApi(() => weddingId ? getWedding(weddingId, { assertCurrent: captureTips().assertCurrent }) : Promise.resolve(null), [weddingId, captureTips])
   // A date cached in the store can still belong to the previous wedding during selection.
   const confirmedWedding = currentRole !== null && weddingId && ready(wq) && !wq.refreshing && wq.data?.id === weddingId
@@ -149,11 +149,13 @@ export default function Home() {
   const priorityExplanation = priorityReason ? tr(priorityReason.explanation) : ''
   const blockDate = priority?.reason === 'blocks_timeline' ? formatWeddingDate(priority.referenceDate) : ''
   const priorityDateLabel = blockDate ? tr('Блок запланирован на {date}.').replace('{date}', blockDate) : ''
-  const serverGuests = gq.data ?? []
+  const guestsReady = ready(gq) && !gq.refreshing
+  const serverGuests = guestsReady ? gq.data ?? [] : []
   const persons = (status: 'yes' | 'no' | 'pending') =>
     serverGuests.filter(g => (g.status ?? 'pending') === status).length
 
-  const serverTasks = tq.data ?? []
+  const tasksReady = ready(tq) && !tq.refreshing
+  const serverTasks = tasksReady ? tq.data ?? [] : []
   const upcomingTasks = serverTasks.filter(task => !task.done).sort((a, b) => compareKnownDates(a.due, b.due))
   const doneCount = serverTasks.filter(x => x.done).length
   const totalTasks = serverTasks.length
@@ -176,7 +178,7 @@ export default function Home() {
       ? tr('Чек-лист готов. Начните с первого пункта — остальные подтянутся по срокам.')
       /* «Добавьте гостей» — только когда список пришёл и он пуст. Пустой
          массив до ответа и после отказа — это «неизвестно», а не «никого». */
-      : ready(gq) && serverGuests.length === 0
+      : guestsReady && serverGuests.length === 0
         ? tr('Добавьте гостей — от их числа зависят площадка, кейтеринг и рассадка.')
         : tr('Спросите Тиля, если не знаете, с чего продолжить.')
   /* Ни имени, ни города не выдумываем: пустая свадьба выглядит пустой, а не
@@ -222,9 +224,9 @@ export default function Home() {
                 ответу, которого не было. */}
             {[
               [daysToShow, tr('дней до')],
-              [weddingId && ready(tq) ? `${donePct}%` : '—', tr('готово')],
-              [weddingId ? num(gq, persons('yes')) : '—', tr('гостей')],
-              [slotsState === 'ready' ? `${booked.length + prebooked.length}/${slots.length}` : '—', tr('команда')],
+              [weddingId && tasksReady ? `${donePct}%` : '—', tr('готово')],
+              [weddingId && guestsReady ? persons('yes') : '—', tr('гостей')],
+              [confirmedWedding && slotsState === 'ready' ? `${booked.length + prebooked.length}/${slots.length}` : '—', tr('команда')],
             ].map(([v, l]) => (
               <div key={String(l)} className="bg-[var(--card)]/25 rounded-2xl py-3 text-center backdrop-blur-sm">
                 <b className="text-[19px] block tabular">{v}</b>
@@ -359,7 +361,7 @@ export default function Home() {
         </div>
       </div>}
 
-      {isCouple === true && ready(gq) && !gq.refreshing && gq.data?.length === 0 && (
+      {isCouple === true && guestsReady && gq.data?.length === 0 && (
         <FirstVisitGuide focusAfterDismiss={() => quickActions.current?.focus()} />
       )}
 
@@ -381,7 +383,8 @@ export default function Home() {
         ))}
       </section>
 
-      {stageWedding && <WeddingStageNavigator key={tipScope} stage={recommendWeddingStage(stageDays)} />}
+      {stageWedding && <WeddingStageNavigator key={tipScope} stage={recommendWeddingStage(stageDays)}
+        missingZone={!!stageWedding.date && !countdownZone} />}
 
       {/* Ближайшие дедлайны */}
       {weddingId && <div className="px-5 fade-up" style={{ animationDelay: '.22s' }}>
@@ -390,7 +393,7 @@ export default function Home() {
           {/* Пустая карточка молчала и при отказе сервера, и при пустом
               чек-листе — человек не отличал «всё сделано» от «не загрузилось». */}
           <AsyncState q={tq} forbiddenText={tr('Чек-лист ведёт пара — у вашей роли к нему доступа нет.')} />
-          {ready(tq) && upcomingTasks.length === 0 && (
+          {tasksReady && upcomingTasks.length === 0 && (
             <p className="py-4 text-[12px] text-[var(--soft)] text-center">{totalTasks ? tr('Все задачи закрыты ✓') : tr('Чек-лист пуст — добавьте первую задачу')}</p>
           )}
           {upcomingTasks.slice(0, 3).map((t, i, arr) => (
@@ -417,9 +420,9 @@ export default function Home() {
             {/* «0 подтвердили · 0 ждут ответа» без ответа сервера — не факт о
                 гостях, а его отсутствие. Числа только вместе со списком. */}
             <p className="text-[11px] text-[var(--soft)] mt-0.5">
-              {ready(gq)
+              {guestsReady
                 ? `${persons('yes')}${tr(' подтвердили')} · ${persons('pending')} ${tr('ждут ответа')}`
-                : gq.loading ? tr('Загружаем…') : gq.forbidden ? tr('Гостей ведёт пара — у вашей роли к ним доступа нет.') : tr('Ответы гостей не загрузились')}
+                : gq.loading || gq.refreshing ? tr('Загружаем…') : gq.forbidden ? tr('Гостей ведёт пара — у вашей роли к ним доступа нет.') : tr('Ответы гостей не загрузились')}
             </p>
           </div>
           <span className="text-[9px] font-bold px-2.5 py-1.5 rounded-full bg-[var(--rose-soft)] text-[var(--rose-ink)] shrink-0">RSVP →</span>

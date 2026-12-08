@@ -36,9 +36,8 @@ function wallAsUtc(wall: WeddingCivilTime): number {
 }
 
 export function weddingCivilDateIn(zone: string | null | undefined, timestamp: number): string | null {
-  if (!Number.isFinite(timestamp)) return null
-  // Keep the existing stage calendar fallback when the optional venue zone is missing/unavailable.
-  const formatter = weddingCivilFormatter(zone) ?? weddingCivilFormatter()
+  if (!zone || !Number.isFinite(timestamp)) return null
+  const formatter = weddingCivilFormatter(zone)
   if (!formatter) return null
   const { year, month, day } = weddingCivilParts(formatter, timestamp)
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`

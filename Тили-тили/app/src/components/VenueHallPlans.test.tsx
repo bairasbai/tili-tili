@@ -10,7 +10,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 type Plan = components['schemas']['PublicVenueHallPlan']
 const plan: Plan = {
-  id: 'hall', name: 'Первый зал', preset: 'round',
+  id: 'hall', name: 'Первый зал', preset: 'round', version: 1,
   tables: [{ x: 360, y: 100, shape: 'long', seats: 4, head: true, rotation: 0 }],
 }
 

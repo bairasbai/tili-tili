@@ -26,6 +26,10 @@ describe('recommendWeddingStage', () => {
     expect(stage('2027-02-01', 'Asia/Yekaterinburg', beforeMidnightUTC)).toBe('final')
   })
 
+  it.each([null, undefined, 'invalid/zone'])('does not infer the stage from the device when the wedding zone is %s', zone => {
+    expect(stage('2027-02-01', zone, new Date('2027-01-01T20:00:00Z'))).toBeNull()
+  })
+
   it('uses calendar days over a daylight saving transition', () => {
     const beforeDST = new Date('2027-03-12T19:00:00Z')
     expect(stage('2027-04-12', 'America/New_York', beforeDST)).toBe('mid')

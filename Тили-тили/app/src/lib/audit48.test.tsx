@@ -9,6 +9,7 @@
  * Харнесс `serve` — из audit45/46/47.
  */
 import { render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
+import { useLayoutEffect, useRef } from 'react'
 import { MemoryRouter } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import App from '@/App'
@@ -165,12 +166,17 @@ describe('обход ролей: главная помощника', () => {
 
   it('Б1: смена свадьбы ждёт свежую роль и сразу убирает сведения о прежней свадьбе', async () => {
     const nextWedding = { ...WEDDING, id: 'w2', title: 'Галя ♥ Дима', date: '2027-08-22' }
+    const firstNewFrame: Array<string | null> = []
+    const counters = (root: HTMLElement) => ['готово', 'гостей'].map(label =>
+      [...root.querySelectorAll('span')].find(node => node.textContent === label)?.previousElementSibling?.textContent ?? null)
     let switching = false
     let resolveMembership!: (value: Response) => void
     const pending = new Promise<Response>(resolve => { resolveMembership = resolve })
     const calls = serve(base({
       '/weddings': [{ ...WEDDING, role: 'couple' }, { ...nextWedding, role: 'couple' }],
       '/weddings/w1/tips': { items: [{ title: 'PRIVATE_BUDGET_TIP', body: 'PRIVATE_BUDGET_BODY' }] },
+      '/weddings/w1/tasks': [{ id: 't1', title: 'Первая задача', done: true }],
+      '/weddings/w1/guests': [{ id: 'g1', name: 'Первый гость', status: 'yes' }],
       '/weddings/w2': nextWedding, '/weddings/w2/slots': [],
       '/weddings/w2/guests': [], '/weddings/w2/tasks': [],
     }))
@@ -179,21 +185,27 @@ describe('обход ролей: главная помощника', () => {
       switching && new URL(String(input), 'http://local').pathname.replace(/^\/api/, '') === '/weddings'
         ? pending : respond(input, init)))
     function SwitchWedding() {
-      const { setWeddingId } = useStore()
-      return <><button onClick={() => setWeddingId('w2')}>Switch wedding</button><Home /></>
+      const { weddingId, setWeddingId } = useStore()
+      const home = useRef<HTMLDivElement>(null)
+      useLayoutEffect(() => {
+        if (weddingId === 'w2' && home.current) firstNewFrame.push(...counters(home.current))
+      }, [weddingId])
+      return <><button onClick={() => setWeddingId('w2')}>Switch wedding</button><div ref={home}><Home /></div></>
     }
     const r = render(<MemoryRouter><StoreProvider><SwitchWedding /></StoreProvider></MemoryRouter>)
     await waitFor(() => expect(text(r)).toContain('PRIVATE_BUDGET_TIP'))
-    expect(await screen.findByRole('heading', { name: 'С чего начать подготовку' })).toBeTruthy()
+    await waitFor(() => expect(counters(r.container)).toEqual(['100%', '1']))
+    expect(await screen.findByRole('heading', { name: 'Инструменты по этапам подготовки' })).toBeTruthy()
     switching = true
     fireEvent.click(screen.getByRole('button', { name: 'Switch wedding' }))
+    expect(firstNewFrame).toEqual(['—', '—'])
     await waitFor(() => expect(calls.some(c => c.path === '/weddings/w2')).toBe(true))
     expect(text(r)).not.toContain('PRIVATE_BUDGET_TIP')
     expect(text(r)).not.toContain(WEDDING.title)
     expect(text(r)).not.toContain(formatWeddingDate(WEDDING.date))
     expect(text(r)).not.toContain(nextWedding.title)
     expect(text(r)).not.toContain(formatWeddingDate(nextWedding.date))
-    expect(screen.queryByRole('heading', { name: 'С чего начать подготовку' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Инструменты по этапам подготовки' })).toBeNull()
     expect(calls.filter(c => /\/weddings\/w2\/(budget|tips)$/.test(c.path))).toHaveLength(0)
     expect((screen.getByRole('button', { name: /Бюджет/ }) as HTMLButtonElement).disabled).toBe(true)
     resolveMembership(new Response(JSON.stringify([{ ...nextWedding, role: 'helper' }]), { headers: { 'Content-Type': 'application/json' } }))
@@ -204,7 +216,7 @@ describe('обход ролей: главная помощника', () => {
     })
     expect(text(r)).not.toContain(WEDDING.title)
     expect(text(r)).not.toContain(formatWeddingDate(WEDDING.date))
-    expect(screen.queryByRole('heading', { name: 'С чего начать подготовку' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Инструменты по этапам подготовки' })).toBeNull()
     expect(calls.filter(c => /\/weddings\/w2\/(budget|tips)$/.test(c.path))).toHaveLength(0)
   })
 

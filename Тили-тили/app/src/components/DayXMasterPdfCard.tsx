@@ -3,11 +3,12 @@ import { OwnedPdfButton } from './OwnedPdfButton'
 import { canPrepareDayXBrief, dayXBriefPages, type BriefMaterial, type BriefParts } from '@/lib/dayXBrief'
 import { getI18nLang, t } from '@/lib/i18n'
 
-export function DayXMasterPdfCard({ weddingId, material, revision, ready, readFresh, invalidate }: {
+export function DayXMasterPdfCard({ weddingId, material, revision, ready, readable, readFresh, invalidate }: {
   weddingId: string
   material: BriefMaterial
   revision: string | null
   ready: BriefParts
+  readable: BriefParts
   readFresh: (parts: BriefParts) => Promise<{ material: BriefMaterial; revision: string | null }>
   invalidate: (parts: BriefParts) => void
 }) {
@@ -59,7 +60,8 @@ export function DayXMasterPdfCard({ weddingId, material, revision, ready, readFr
     {needsRetry && <p role="status" className="text-[12px] opacity-75">
       {t('Папка не скачана. Проверьте данные и повторите.')}
     </p>}
-    <OwnedPdfButton weddingId={weddingId} snapshot={snapshot} disabled={!canPrepareDayXBrief(parts, ready) || pages.length === 0}
+    <OwnedPdfButton weddingId={weddingId} snapshot={snapshot}
+      disabled={!canPrepareDayXBrief(parts, readable) || pages.length === 0} startDisabled={!canPrepareDayXBrief(parts, ready)}
       label={t('Скачать PDF Дня X')} canExport={() => navigator.onLine && !!panel.current && !panel.current.closest('[hidden]')} verifyAccess={verifyAccess}
       createDocument={() => ({ filename: 'tili-day-x.pdf', title: t('Папка Дня X'), body: pages, pageSize: 'A4' })} />
   </div>

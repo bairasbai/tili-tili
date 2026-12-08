@@ -1127,7 +1127,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
           {freeOnDate && <span className="text-[9px] font-bold px-2.5 py-1.5 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)] whitespace-nowrap">{t('● Свободен на вашу дату')}</span>}
         </div>
         <p className="text-[13px] text-[var(--ink2)] leading-relaxed mt-3 font-light">{v.about}</p>
-        {v.id && v.categoryId === 'venue' && <PublishedVenueHalls key={v.id} vendorId={v.id} />}
+        {v.id && v.categoryId === 'venue' && <PublishedVenueHalls key={v.id} vendorId={v.id} weddingId={weddingId} />}
         {v.categoryId === ARTIST_CATEGORY_ID && (v.artistGenre || v.artistSetDuration || v.artistRider) && (
           <dl className="card-s mt-3 space-y-2 p-4 text-xs break-words">
             {v.artistGenre && <div><dt className="font-semibold">{t('Жанр')}</dt><dd>{artistGenreLabel(v.artistGenre)}</dd></div>}

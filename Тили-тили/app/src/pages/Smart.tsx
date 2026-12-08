@@ -723,12 +723,17 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
   const team = offlineMode ? offline?.team ?? [] : checkingAccess || accessDenied ? [] : liveTeam
   const briefSession = useLegacySessionKey(JSON.stringify([weddingId, scope?.userId, role]))
   const captureBriefAccess = useLegacyActionScope(briefSession, weddingId)
-  const showBrief = online && !w.failure && isDayXContactRole(role)
-  const briefAccessReady = showBrief && ready(w) && !w.refreshing
+  const showBrief = !offlineMode && !checkingAccess && !w.failure && isDayXContactRole(role)
+  const briefAccessReadable = showBrief && ready(w)
+  // Periodic re-reads block new exports. Active exports keep their snapshot and
+  // still verify the selected data with the server before generating and saving.
+  const briefReadable = {
+    timeline: briefAccessReadable && ready(q) && ready(contexts) && sameContextVersion,
+    contacts: briefAccessReadable && ready(crewRead),
+  }
   const briefReady = {
-    timeline: briefAccessReady && ready(q) && !q.refreshing && ready(contexts) && !contexts.refreshing
-      && sameContextVersion,
-    contacts: briefAccessReady && ready(crewRead) && !crewRead.refreshing,
+    timeline: briefReadable.timeline && !w.refreshing && !q.refreshing && !contexts.refreshing,
+    contacts: briefReadable.contacts && !w.refreshing && !crewRead.refreshing,
   }
   const briefMaterial: BriefMaterial = {
     title: w.data?.title, date: w.data?.date, zone: w.data?.tz,
@@ -981,7 +986,7 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
             ...(showBrief ? [
               { id: 'brief', label: t('Папка Дня X'), retireOnHide: true, content:
                 <DayXMasterPdfCard key={briefSession} weddingId={weddingId} material={briefMaterial} revision={q.data?.etag ?? null}
-                  ready={briefReady} readFresh={readFreshBrief} invalidate={refreshBriefSources} /> },
+                  ready={briefReady} readable={briefReadable} readFresh={readFreshBrief} invalidate={refreshBriefSources} /> },
             ] : []),
             ...(scope && showKit ? [
               { id: 'kit', label: t('Контакты и сумка'), content: <>
