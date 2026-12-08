@@ -487,6 +487,10 @@ export function Logistics() {
 
 type MenuPoll = components['schemas']['MenuPoll']
 
+function menuAccessRefused(error: unknown): boolean {
+  return error instanceof ApiError && [401, 403, 404, 410].includes(error.status)
+}
+
 export function Catering() {
   const { weddingId } = useStore()
   const session = useLegacySessionKey(weddingId ?? '')
@@ -529,12 +533,21 @@ function CateringPoll({ weddingId, session }: { weddingId: string | null; sessio
   const pending = Math.max(0, attending - answered)
 
   const [receipt, setReceipt] = useState<{ saved: MenuPoll; shown: MenuPoll | null } | null>(null)
-  const allowReceipt = !q.failure || q.failure.status === 0 || q.failure.status >= 500
+  const [accessRefused, setAccessRefused] = useState(false)
+  const refusal = [q, gq].find(result => menuAccessRefused(result.failure))
+  const accessRestored = ready(q) && !q.refreshing && ready(gq) && !gq.refreshing
+  if (refusal && !accessRefused) setAccessRefused(true)
+  if (!refusal && accessRefused && accessRestored) setAccessRefused(false)
+  const hidePoll = Boolean(refusal) || (accessRefused && !accessRestored)
+  const allowReceipt = !hidePoll && (!q.failure || q.failure.status === 0 || q.failure.status >= 500)
   const receiptSuperseded = receipt && (!allowReceipt || (poll !== null && receipt.shown !== poll))
   if (receiptSuperseded) setReceipt(null)
   const editablePoll = receipt && !receiptSuperseded ? receipt.saved : poll
 
+  const reload = () => { q.reload(); gq.reload() }
+
   const write = async (fn: (id: string, action: LegacyAction) => Promise<void>) => {
+    if (hidePoll) return
     if (!weddingId) { setErr(t('Сначала создайте свадьбу — опрос живёт в ней')); return }
     const action = capture()
     setBusy(true)
@@ -542,14 +555,14 @@ function CateringPoll({ weddingId, session }: { weddingId: string | null; sessio
     try {
       await fn(weddingId, action)
       action.assertCurrent()
-      q.reload()
+      reload()
     } catch (e) {
       if (!action.isCurrent()) return
       setErr(explainError(e))
-      if (e instanceof ApiError && (e.code === 'stale_menu_poll' || [401, 403, 404].includes(e.status))) {
+      if (menuAccessRefused(e) || (e instanceof ApiError && e.code === 'stale_menu_poll')) {
+        if (menuAccessRefused(e)) setAccessRefused(true)
         setReceipt(null)
-        q.reload()
-        if ([401, 403, 404].includes(e.status)) gq.reload()
+        reload()
       }
     } finally {
       if (action.isCurrent()) setBusy(false)
@@ -587,9 +600,20 @@ function CateringPoll({ weddingId, session }: { weddingId: string | null; sessio
       : `${broadcastSummary(res)} · ${t('гостям пока не доставляется — напомните сами')}`)
   })
 
+  const title = <TopBar back title={t('Меню и кейтеринг')} sub={t('Опрос гостей · сводка для площадки')} />
+  if (hidePoll) {
+    const accessCheck = refusal ?? (!ready(q) || q.refreshing ? q : gq)
+    return (
+      <div className="pb-28">
+        {title}
+        <AsyncState q={{ ...accessCheck, reload, loading: accessCheck.loading || accessCheck.refreshing }} />
+        {err && <p role="alert" className="px-5 mt-3 text-[12px] text-[var(--rose-ink)]">{err}</p>}
+      </div>
+    )
+  }
   return (
     <div className="pb-28">
-      <TopBar back title={t('Меню и кейтеринг')} sub={t('Опрос гостей · сводка для площадки')} />
+      {title}
       <AsyncState q={q} />
       {err && <p role="alert" className="px-5 mt-3 text-[12px] text-[var(--rose-ink)]">{err}</p>}
 

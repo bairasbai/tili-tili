@@ -925,18 +925,23 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
   app.post('/weddings/:weddingId/menu-poll/remind', async (request, reply) => {
     const weddingId = request.member!.weddingId
     return withIdempotency(db(), request, reply, 'menu.remind', async () => {
-      const { rows } = await db().query<{ n: string }>(
-        `select count(*)::text as n from guests g
-          where g.wedding_id = $1 and g.rsvp = 'yes'
-            and not exists (select 1 from menu_votes v where v.guest_id = g.id)`,
-        [weddingId],
-      )
-      await db().query(
-        `insert into menu_polls (wedding_id, sent_at) values ($1, now())
-         on conflict (wedding_id) do update set sent_at = now()`,
-        [weddingId],
-      )
-      const n = Number(rows[0]!.n)
+      const n = await db().tx(async (client) => {
+        // Первое напоминание тоже может создать опрос. Берём блокировки в порядке PUT.
+        await lockSeatingAccess(client, request)
+        const { rows } = await client.query<{ n: string }>(
+          `select count(*)::text as n from guests g
+            where g.wedding_id = $1 and g.rsvp = 'yes'
+              and not exists (select 1 from menu_votes v where v.guest_id = g.id)`,
+          [weddingId],
+        )
+        await client.query(
+          `insert into menu_polls (wedding_id, sent_at) values ($1, now())
+           on conflict (wedding_id) do update set sent_at = now()`,
+          [weddingId],
+        )
+        await assertSeatingToken(request)
+        return Number(rows[0]!.n)
+      })
       return {
         status: 202,
         body: await broadcast(
@@ -948,7 +953,7 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
           request.caller!.userId,
         ),
       }
-    })
+    }, true, async client => { await lockSeatingAccess(client, request) })
   })
 
   /* ── гостевые пути ────────────────────────────────────────────────── */
@@ -1229,9 +1234,9 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
     async (request) => {
       const { guestToken } = request.params as { guestToken: string }
       const { optionId, guestId } = request.body as { optionId: string; guestId?: string }
-      const guest = await guestByToken(db(), guestToken)
 
-      const memberIds = await db().tx(async (client) => {
+      return db().tx(async (client) => {
+        const guest = await lockGuestInvitationForPartyWrite(client, guestToken)
         const { rows: option } = await client.query(
           'select 1 from menu_options where id = $1 and wedding_id = $2',
           [optionId, guest.weddingId],
@@ -1259,9 +1264,8 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
           'update guests set menu_option_id = $2 where id = any($1::uuid[])',
           [ids, optionId],
         )
-        return ids
+        return { guestId: guestId ?? guest.guestId, guestIds: ids, optionId }
       })
-      return { guestId: guestId ?? guest.guestId, guestIds: memberIds, optionId }
     },
   )
 

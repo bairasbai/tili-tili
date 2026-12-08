@@ -653,6 +653,29 @@ describe('R3-02: варианты меню — «Добавить» закрыт
       options: [{ id: 'o1', name: 'Мясо' }, { id: 'o2', name: 'Рыба' }, { name: 'Суп' }],
     })
   })
+
+  it('скрывает опрос и форму после отзыва доступа, даже если чтение меню завершилось сетевой ошибкой', async () => {
+    let reads = 0
+    let guestReads = 0
+    const calls = serve(base({
+      [MENU]: (c: Call) => c.method === 'PUT'
+        ? { ...POLL, revision: UPDATED_MENU, options: [...POLL.options, { id: 'o2', name: 'Рыба', votes: 0 }] }
+        : ++reads === 1 ? POLL : DOWN,
+      '/weddings/w1/guests': () => ++guestReads === 1 ? [] : { __status: 404, body: { error: {
+        code: 'not_found', message: 'Свадьба не найдена',
+      } } },
+    }))
+    const r = renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
+    await waitFor(() => expect(text(r)).toContain('Мясо'))
+    openForm()
+    typeOption('Рыба')
+    fireEvent.click(screen.getByText('Добавить'))
+    expect(await screen.findByText('Свадьба не найдена')).toBeTruthy()
+    expect(text(r)).not.toContain('Мясо')
+    expect(screen.queryByText('Добавить вариант блюда')).toBeNull()
+    expect(screen.queryByPlaceholderText('Название блюда')).toBeNull()
+    expect(puts(calls, MENU)).toHaveLength(1)
+  })
 })
 
 /* ── R3-02 (хвост): первая загрузка сорвалась — списка нет, писать нечего ── */
