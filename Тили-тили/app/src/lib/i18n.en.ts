@@ -7,6 +7,14 @@ import { EN_MEDIA } from './i18n.en.media'
 
 /* Английский словарь. Ключ = русская строка-источник. */
 export const EN: Record<string, string> = {
+  'Папка Дня X': 'Wedding day brief',
+  'Скачать PDF Дня X': 'Download wedding day PDF',
+  'Папка не скачана. Проверьте данные и повторите.': 'The brief was not downloaded. Check the details and try again.',
+  'PDF создаётся на устройстве. Флажок управляет только разделом контактов. Номера и другие контакты, введённые вручную в название или адрес, остаются в PDF. Проверьте файл перед отправкой.': 'The PDF is created on your device. The checkbox controls only the contacts section. Phone numbers and other contact details entered in a title or address stay in the PDF. Check the file before sharing.',
+  'Тайминг Дня X': 'Wedding day schedule',
+  'Тайминг пока не заполнен': 'The schedule is empty',
+  'Контакты команды и подрядчиков': 'Team and vendor contacts',
+  'Команда подрядчиков пока не назначена': 'No vendors are assigned yet',
   ...EN_MEDIA,
   'Схемы залов': 'Hall layouts',
   'Открыть в рассадке': 'Open in seating',
@@ -4273,4 +4281,17 @@ Object.assign(EN, {
   'Посчитать в рублях': 'Calculate in roubles',
   'Введите сумму и положительный курс.': 'Enter an amount and a positive rate.',
   'Ориентир в рублях': 'Estimated amount in roubles',
+  'Старт подготовки': 'Getting started',
+  'Больше 90 дней': 'More than 90 days',
+  'Детали и зал': 'Details and venue',
+  '31–90 дней': '31–90 days',
+  'Финиш и День X': 'Final steps and wedding day',
+  '0–30 дней': '0–30 days',
+  'Рекомендуемый этап': 'Recommended stage',
+  'Инструменты по этапам подготовки': 'Planning tools by stage',
+  'Дата свадьбы уже прошла.': 'The wedding date has passed.',
+  'Без даты этап подготовки не определяется.': 'Set a wedding date to see a recommended stage.',
+  'Без часового пояса этап подготовки не определяется.': 'Set the wedding time zone to see a recommended stage.',
+  'Другие этапы': 'Other stages',
+  'Все этапы': 'All stages',
 })
