@@ -74,9 +74,9 @@ jobs:
       - name: Local media launcher ownership and argument guards
         working-directory: .
         run: node --test deploy/local-media/test/guards.test.mjs
-      - name: Release endpoint smoke check tests
+      - name: Release command and endpoint smoke check tests
         working-directory: .
-        run: node --test deploy/test/preflight-release.test.mjs
+        run: node --test deploy/test/preflight-release.test.mjs deploy/test/release-prod.test.mjs
       # Reject stale historical source pins before starting the long native suites.
       # This source-only check never substitutes for the full preserving rehearsal below.
       - name: Historical migration source admission
