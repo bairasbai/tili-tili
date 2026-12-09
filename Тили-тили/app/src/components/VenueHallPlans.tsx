@@ -57,24 +57,43 @@ function HallEditor({ scope, published }: { scope: string; published: boolean })
   const q = useApi(() => api.get('/vendor/profile/hall-plans', capture()), [capture])
   const online = useLiveAccess(q.reload)
   const [draft, setDraft] = useState<Draft | null>(null)
+  const [baseline, setBaseline] = useState<Draft | null>(null)
   const [status, setStatus] = useState<string | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [saving, setSaving] = useState(false)
   const inFlight = useRef(false)
+  const nameField = useRef<HTMLInputElement>(null)
   const active = online && ready(q) && !q.refreshing && !saving
   const saved = q.data?.plans.find(plan => plan.id === draft?.id)
+  const changedOnServer = draft && baseline && saved && saved.version > draft.version
+  const missing = draft && draft.version > 0 && !saved
+  const needsRefresh = error instanceof ApiError && error.code === 'stale_hall_plan'
+  const canSave = active && !changedOnServer && !missing && !needsRefresh
   const tables = saved?.preset === draft?.preset
     ? saved?.tables
     : q.data?.presets.find(preset => preset.id === draft?.preset)?.tables
 
   function select(plan: Draft | null) {
     setDraft(plan)
+    setBaseline(plan)
     setStatus(null)
     setError(null)
   }
 
+  function adoptVersion(latest: Draft, original: Draft, local: Draft) {
+    setBaseline(latest)
+    setDraft({
+      ...latest,
+      name: local.name.trim() === original.name.trim() ? latest.name : local.name,
+      preset: local.preset === original.preset ? latest.preset : local.preset,
+    })
+    setError(null)
+    setStatus(key('Правки перенесены в актуальный черновик'))
+    nameField.current?.focus()
+  }
+
   async function save(plan: Draft, visible: boolean) {
-    if (!active || inFlight.current || !navigator.onLine || !plan.name.trim()) return
+    if (!canSave || inFlight.current || !navigator.onLine || !plan.name.trim()) return
     const action = capture()
     const { id, name, preset, version } = plan
     inFlight.current = true
@@ -86,6 +105,7 @@ function HallEditor({ scope, published }: { scope: string; published: boolean })
         { name: name.trim(), preset, version, published: visible }, action)
       action.assertCurrent()
       setDraft(result)
+      setBaseline(result)
       setStatus(visible ? key('Схема опубликована')
         : plan.published ? key('Схема снята с публикации') : key('Схема сохранена как черновик'))
       q.reload()
@@ -105,7 +125,7 @@ function HallEditor({ scope, published }: { scope: string; published: boolean })
     {ready(q) && q.data && <>
       <div className="flex flex-wrap gap-2">
         {q.data.plans.map(plan => <button key={plan.id} className={button} type="button"
-          aria-pressed={draft?.id === plan.id} disabled={!active} onClick={() => select(plan)}>
+          aria-pressed={draft?.id === plan.id} disabled={!active} onClick={() => { if (draft?.id !== plan.id) select(plan) }}>
           <span className="break-all">{plan.name}</span> · {t(plan.published ? 'Опубликована' : 'Черновик')}
         </button>)}
         <button className={button} type="button" disabled={!active || q.data.plans.length >= 20}
@@ -115,7 +135,7 @@ function HallEditor({ scope, published }: { scope: string; published: boolean })
       </div>
       {draft && <form className="space-y-3" onSubmit={event => { event.preventDefault(); void save(draft, draft.published) }}>
         <label className="block text-sm">{t('Название зала')}
-          <input className={field} value={draft.name} maxLength={80} required disabled={!active}
+          <input ref={nameField} className={field} value={draft.name} maxLength={80} required disabled={!active}
             onChange={event => setDraft({ ...draft, name: event.target.value })} />
         </label>
         <label className="block text-sm">{t('Расстановка столов')}
@@ -127,19 +147,30 @@ function HallEditor({ scope, published }: { scope: string; published: boolean })
           </select>
         </label>
         {tables && <VenueHallDiagram tables={tables} />}
+        {changedOnServer && saved && baseline && <div className="space-y-2">
+          <p role="alert" className="text-sm">{t('Схема изменилась. Сверьте актуальную версию перед сохранением.')}</p>
+          <p className="text-sm break-words">
+            {t('Актуальная схема зала')} · {saved.name} · {t(presetLabels[saved.preset])} · {t(saved.published ? 'Опубликована' : 'Черновик')}
+          </p>
+          <button type="button" className={button} disabled={!active}
+            onClick={() => adoptVersion(saved, baseline, draft)}>{t('Перенести мои правки в новую версию')}</button>
+        </div>}
+        {missing && <p role="alert" className="text-sm">{t('Схема зала недоступна')}</p>}
+        {needsRefresh && !changedOnServer && !missing && <button type="button" className={button}
+          disabled={!active} onClick={q.reload}>{t('Проверить актуальную схему')}</button>}
         <div className="flex flex-wrap gap-2">
-          <button className={button} disabled={!active || !draft.name.trim() || (draft.published && !published)}>
+          <button className={button} disabled={!canSave || !draft.name.trim() || (draft.published && !published)}>
             {t(draft.published ? 'Сохранить изменения' : 'Сохранить черновик')}
           </button>
-          {!draft.published && <button type="button" className={button} disabled={!active || !published || !draft.name.trim()}
+          {!draft.published && <button type="button" className={button} disabled={!canSave || !published || !draft.name.trim()}
             onClick={() => void save(draft, true)}>{t('Опубликовать схему')}</button>}
-          {saved?.published && <button type="button" className={button} disabled={!active}
+          {saved?.published && <button type="button" className={button} disabled={!canSave}
             onClick={() => void save({ ...saved, version: draft.version }, false)}>{t('Снять с публикации')}</button>}
         </div>
         {!published && <p className="text-sm">{t('Сначала опубликуйте анкету площадки')}</p>}
       </form>}
       {status && <p role="status" className="text-sm">{t(status)}</p>}
-      {error !== null && <p role="alert" className="text-sm">{explainError(error)}</p>}
+      {error !== null && !changedOnServer && !missing && <p role="alert" className="text-sm">{explainError(error)}</p>}
     </>}
   </section>
 }
