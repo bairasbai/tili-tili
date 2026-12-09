@@ -7,8 +7,8 @@ import { commandAppeal, getAffectedDecisions, getOwnAppeal, getStaffAppeal, getS
   type AppealCommand, type ComplaintAppeal, type OriginalDecision } from '@/lib/api/complaintAppeals'
 import { explainError, useApi, type AsyncData } from '@/lib/api/useApi'
 import { getI18nLang, t } from '@/lib/i18n'
-import { usePrivateRead } from '@/lib/usePrivateRead'
-import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
+import { usePrivateRead, usePrivateReadSession } from '@/lib/usePrivateRead'
+import { useLegacyActionScope, type LegacyAction } from '@/lib/useLegacyActionScope'
 
 const affectedPath = '/support/moderation'
 const staffPath = '/admin/appeals'
@@ -23,18 +23,19 @@ const number = (id: string) => '#' + id.slice(-8)
 const date = (iso: string) => new Intl.DateTimeFormat(getI18nLang() === 'en' ? 'en-GB' : 'ru-RU',
   { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso))
 
-function Page({ title, fallback, children, region }: {
-  title: string; fallback: string; children: ReactNode; region?: RefObject<HTMLDivElement | null>
+function Page({ title, fallback, children, page, region }: {
+  title: string; fallback: string; children: ReactNode; page?: RefObject<HTMLDivElement | null>
+  region?: RefObject<HTMLDivElement | null>
 }) {
-  return <div className="pb-24">
+  return <div className="pb-24" ref={page}>
     <TopBar back title={t(title)} fallback={fallback} />
     <div ref={region} role={region ? 'region' : undefined} aria-label={region ? t(title) : undefined}
       tabIndex={region ? -1 : undefined} className="px-5 mt-3 space-y-3 text-sm">{children}</div>
   </div>
 }
 
-function SignIn() {
-  return <Link to="/auth" className={secondary + ' inline-flex items-center'}>{t('Войти')}</Link>
+function SignIn({ focusRef }: { focusRef: (link: HTMLAnchorElement | null) => void }) {
+  return <Link ref={focusRef} to="/auth" className={secondary + ' inline-flex items-center'}>{t('Войти')}</Link>
 }
 
 function Offline() {
@@ -55,7 +56,7 @@ function PageButtons({ cursor, next, go }: { cursor: string | null; next: string
   </div>
 }
 
-function useAppealWrite(capture: () => LegacyAction, reload: () => void) {
+function useAppealWrite(capture: () => LegacyAction, refresh: () => void, keepFocus: () => void) {
   const pending = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -65,6 +66,7 @@ function useAppealWrite(capture: () => LegacyAction, reload: () => void) {
     const scope = capture()
     if (!scope.isCurrent()) return
     pending.current = true
+    keepFocus()
     setBusy(true)
     setError(null)
     try {
@@ -74,7 +76,7 @@ function useAppealWrite(capture: () => LegacyAction, reload: () => void) {
     } catch (reason) {
       if (!scope.isCurrent()) return
       setError(explainError(reason))
-      if (reason instanceof ApiError && [401, 403, 404, 409].includes(reason.status)) reload()
+      if (reason instanceof ApiError && [401, 403, 404, 409].includes(reason.status)) refresh()
     } finally {
       pending.current = false
       if (scope.isCurrent()) setBusy(false)
@@ -112,17 +114,19 @@ function History({ item }: { item: ComplaintAppeal }) {
 
 export function OwnerAppeal() {
   const { complaintId = '' } = useParams()
-  const key = useLegacySessionKey(complaintId)
-  return isAuthorized() ? <OwnerDetail key={key} complaintId={complaintId} />
-    : <Page title="Апелляция" fallback="/support"><SignIn /></Page>
+  const { key, page, signIn } = usePrivateReadSession(complaintId)
+  return <div ref={page}>
+    {isAuthorized() ? <OwnerDetail key={key} complaintId={complaintId} />
+      : <Page title="Апелляция" fallback="/support"><SignIn focusRef={signIn} /></Page>}
+  </div>
 }
 
 function OwnerDetail({ complaintId }: { complaintId: string }) {
   const capture = useLegacyActionScope(complaintId)
   const [draft, setDraft] = useState('')
   const q = useApi(() => getOwnAppeal(complaintId, capture()), [complaintId, capture])
-  const { region, online, checking, data } = usePrivateRead(q)
-  const write = useAppealWrite(capture, q.reload)
+  const { region, online, checking, data, keepFocus, refresh } = usePrivateRead(q)
+  const write = useAppealWrite(capture, refresh, keepFocus)
   return <Page title="Апелляция" fallback={data?.role === 'affected' ? affectedPath : '/support/complaints'} region={region}>
     <ReadStatus q={q} online={online} checking={checking} />
     {data && <Original item={data.original} />}
@@ -132,7 +136,7 @@ function OwnerDetail({ complaintId }: { complaintId: string }) {
       const message = draft.trim()
       if (message && !write.busy) void write.run(scope => submitAppeal(complaintId, message, scope), () => {
         setDraft('')
-        q.reload()
+        refresh()
       })
     }}>
       <label className="block font-semibold">{t('Почему решение стоит пересмотреть')}
@@ -148,9 +152,9 @@ function OwnerDetail({ complaintId }: { complaintId: string }) {
 }
 
 export function AffectedDecisions() {
-  const key = useLegacySessionKey('affected-decisions')
-  return <Page title="Решения модерации" fallback="/support">
-    {isAuthorized() ? <AffectedList key={key} /> : <SignIn />}
+  const { key, page, signIn } = usePrivateReadSession('affected-decisions')
+  return <Page title="Решения модерации" fallback="/support" page={page}>
+    {isAuthorized() ? <AffectedList key={key} /> : <SignIn focusRef={signIn} />}
   </Page>
 }
 
@@ -181,17 +185,20 @@ function AffectedList() {
 
 export function StaffAppeals() {
   const { appealId } = useParams()
-  const key = useLegacySessionKey(appealId ?? 'staff-appeals')
-  if (!isAuthorized()) return <Page title="Очередь апелляций" fallback="/admin"><SignIn /></Page>
-  return appealId ? <StaffDetail key={key} appealId={appealId} /> : <StaffQueue key={key} />
+  const { key, page, signIn } = usePrivateReadSession(appealId ?? 'staff-appeals')
+  return <div ref={page}>
+    {isAuthorized()
+      ? appealId ? <StaffDetail key={key} appealId={appealId} /> : <StaffQueue key={key} />
+      : <Page title="Очередь апелляций" fallback="/admin"><SignIn focusRef={signIn} /></Page>}
+  </div>
 }
 
 function StaffQueue() {
   const nav = useNavigate(), capture = useLegacyActionScope('staff-appeals')
   const [cursor, setCursor] = useState<string | null>(null)
   const q = useApi(() => getStaffAppeals(cursor, capture()), [cursor, capture])
-  const { region, online, checking, data } = usePrivateRead(q)
-  const write = useAppealWrite(capture, q.reload)
+  const { region, online, checking, data, keepFocus, refresh } = usePrivateRead(q)
+  const write = useAppealWrite(capture, refresh, keepFocus)
   return <Page title="Очередь апелляций" fallback="/admin" region={region}>
     <ReadStatus q={q} online={online} checking={checking} />
     {data && <>
@@ -223,8 +230,8 @@ function StaffDetail({ appealId }: { appealId: string }) {
   const [reason, setReason] = useState('')
   const [choice, setChoice] = useState<OriginalDecision['action'] | 'upheld' | ''>('')
   const q = useApi(() => getStaffAppeal(appealId, capture()), [appealId, capture])
-  const { region, online, checking, data } = usePrivateRead(q)
-  const write = useAppealWrite(capture, q.reload)
+  const { region, online, checking, data, keepFocus, refresh } = usePrivateRead(q)
+  const write = useAppealWrite(capture, refresh, keepFocus)
   const choiceAllowed = choice === 'upheld' || (choice !== '' && data?.allowedActions.includes(choice))
 
   function command(input: AppealCommand) {
@@ -232,7 +239,7 @@ function StaffDetail({ appealId }: { appealId: string }) {
       setReason('')
       setChoice('')
       if (input.action === 'release') nav(staffPath, { replace: true })
-      else q.reload()
+      else refresh()
     })
   }
 

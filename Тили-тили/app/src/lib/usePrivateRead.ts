@@ -1,8 +1,25 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { ready } from '@/components/AsyncState'
+import { isAuthorized } from './api/client'
 import type { AsyncData } from './api/useApi'
 import { useLiveAccess } from './offlineProgramHooks'
+import { useLegacySessionKey } from './useLegacyActionScope'
+
+export function usePrivateReadSession(scope: string) {
+  const page = useRef<HTMLDivElement>(null)
+  const focusSignIn = useRef(false)
+  const rememberFocus = useCallback(() => {
+    focusSignIn.current = !isAuthorized() && page.current?.contains(document.activeElement) === true
+  }, [])
+  const key = useLegacySessionKey(scope, rememberFocus)
+  const signIn = useCallback((link: HTMLAnchorElement | null) => {
+    if (!link || !focusSignIn.current) return
+    focusSignIn.current = false
+    if (document.activeElement === document.body) link.focus({ preventScroll: true })
+  }, [])
+  return { key, page, signIn }
+}
 
 /** Keep a private response out of the restored document until the server confirms access. */
 export function usePrivateRead<T>(query: AsyncData<T>) {
@@ -18,13 +35,17 @@ export function usePrivateRead<T>(query: AsyncData<T>) {
     }
   }, [])
 
+  const refresh = useCallback(() => {
+    keepFocus()
+    reload()
+  }, [keepFocus, reload])
+
   const recheck = useCallback(() => {
     if (inHistory.current || rechecking.current || document.visibilityState === 'hidden') return
     rechecking.current = true
-    keepFocus()
-    reload()
+    refresh()
     setSuspended(false)
-  }, [keepFocus, reload])
+  }, [refresh])
   const online = useLiveAccess(recheck, true)
 
   useLayoutEffect(() => {
@@ -61,5 +82,5 @@ export function usePrivateRead<T>(query: AsyncData<T>) {
   }, [keepFocus, recheck])
 
   const checking = suspended || query.refreshing
-  return { region, online, checking, data: online && !checking && ready(query) ? query.data : null }
+  return { region, online, checking, keepFocus, refresh, data: online && !checking && ready(query) ? query.data : null }
 }

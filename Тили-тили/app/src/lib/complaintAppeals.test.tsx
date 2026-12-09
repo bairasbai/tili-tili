@@ -111,6 +111,56 @@ describe('апелляции в интерфейсе', () => {
     expect(screen.queryByText(reason)).toBeNull()
   })
 
+  it('после отказа обновить сеанс переводит фокус на вход и удаляет прежний черновик', async () => {
+    const success = { role: 'affected', original, appeal: null }
+    const denied = { error: { code: 'unauthorized', message: 'Сеанс завершён' } }
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(reply(success))
+      .mockResolvedValueOnce(reply(denied, 401))
+      .mockResolvedValueOnce(reply(denied, 401))
+      .mockResolvedValueOnce(reply(success))
+    vi.stubGlobal('fetch', fetcher)
+    mount(ownerPath)
+
+    const label = 'Почему решение стоит пересмотреть'
+    const input = await screen.findByLabelText<HTMLTextAreaElement>(label)
+    fireEvent.change(input, { target: { value: message } })
+    input.focus()
+    fireEvent(window, new Event('focus'))
+
+    const signIn = await screen.findByRole('link', { name: 'Войти' })
+    expect(fetcher.mock.calls[2]?.[0]).toMatch(/\/auth\/refresh$/)
+    expect(document.activeElement).toBe(signIn)
+    expect(screen.queryByText('Исходное решение')).toBeNull()
+    expect(screen.queryByLabelText(label)).toBeNull()
+
+    act(() => saveTokens(tokens('two')))
+    expect((await screen.findByLabelText<HTMLTextAreaElement>(label)).value).toBe('')
+  })
+
+  it('удерживает фокус внутри апелляции при отказе сохранить решение', async () => {
+    const complaintText = 'Закрытые материалы жалобы'
+    const denied = { error: { code: 'not_found', message: 'Апелляция не найдена' } }
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(reply({ original, appeal, allowedActions: ['dismiss'], complaintText }))
+      .mockResolvedValueOnce(reply(denied, 404))
+      .mockResolvedValueOnce(reply(denied, 404))
+    vi.stubGlobal('fetch', fetcher)
+    mount(`/admin/appeals/${id}`)
+
+    fireEvent.change(await screen.findByLabelText('Решение по апелляции'), { target: { value: 'upheld' } })
+    fireEvent.change(screen.getByLabelText('Пояснение для заявителя'), { target: { value: reason } })
+    const submit = screen.getByRole('button', { name: 'Сохранить решение' })
+    submit.focus()
+    fireEvent.click(submit)
+
+    expect(await screen.findByText('Апелляция не найдена')).toBeTruthy()
+    expect(screen.queryByText(complaintText)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Сохранить решение' })).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Апелляция' }))
+    expect(fetcher.mock.calls[1]?.[1]?.method).toBe('POST')
+  })
+
   it('скрывает материалы при повторной проверке и отзыве роли сотрудника', async () => {
     const complaintText = 'Закрытые материалы жалобы'
     const denied = 'Раздел для сотрудников платформы'
