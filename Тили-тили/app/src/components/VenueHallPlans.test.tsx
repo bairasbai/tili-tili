@@ -81,7 +81,8 @@ it('keeps a dirty hall draft and waits for explicit review of a newer version', 
   fireEvent.change(name, { target: { value: 'Моё название' } })
   fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
 
-  expect(await screen.findByRole('button', { name: 'Название второй сессии · Черновик' })).toBeTruthy()
+  const currentHall = await screen.findByRole('button', { name: 'Название второй сессии · Черновик' })
+  fireEvent.click(currentHall)
   expect(name.value).toBe('Моё название')
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить изменения' }).disabled).toBe(true)
   expect(put).toHaveBeenCalledTimes(1)
@@ -111,6 +112,7 @@ it('preserves a remote rename if only the table layout was edited locally', asyn
   const put = vi.spyOn(api, 'put').mockResolvedValue({ ...after, preset: 'lines', version: 3 })
   render(<VenueHallEditor profileId="venue" published />)
   fireEvent.click(await screen.findByRole('button', { name: 'Первый зал · Опубликована' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Название зала' }), { target: { value: before.name + ' ' } })
   const preset = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Расстановка столов' })
   fireEvent.change(preset, { target: { value: 'lines' } })
   fireEvent(window, new Event('focus'))

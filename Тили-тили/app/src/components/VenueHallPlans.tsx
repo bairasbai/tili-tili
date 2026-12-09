@@ -82,7 +82,7 @@ function HallEditor({ scope, published }: { scope: string; published: boolean })
     setBaseline(latest)
     setDraft({
       ...latest,
-      name: local.name === original.name ? latest.name : local.name,
+      name: local.name.trim() === original.name.trim() ? latest.name : local.name,
       preset: local.preset === original.preset ? latest.preset : local.preset,
     })
     setError(null)
@@ -122,7 +122,7 @@ function HallEditor({ scope, published }: { scope: string; published: boolean })
     {ready(q) && q.data && <>
       <div className="flex flex-wrap gap-2">
         {q.data.plans.map(plan => <button key={plan.id} className={button} type="button"
-          aria-pressed={draft?.id === plan.id} disabled={!active} onClick={() => select(plan)}>
+          aria-pressed={draft?.id === plan.id} disabled={!active} onClick={() => { if (draft?.id !== plan.id) select(plan) }}>
           <span className="break-all">{plan.name}</span> · {t(plan.published ? 'Опубликована' : 'Черновик')}
         </button>)}
         <button className={button} type="button" disabled={!active || q.data.plans.length >= 20}

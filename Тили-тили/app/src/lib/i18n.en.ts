@@ -40,6 +40,7 @@ export const EN: Record<string, string> = {
   'Опубликована': 'Published',
   'Опубликовать схему': 'Publish layout',
   'Схема опубликована': 'Layout published',
+  'Сохранить черновик': 'Save draft',
   'Схема сохранена как черновик': 'Layout saved as a draft',
   'Схема снята с публикации': 'Layout unpublished',
   'Сначала опубликуйте анкету площадки': 'Publish your venue profile first',
