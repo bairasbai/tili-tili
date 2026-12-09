@@ -438,6 +438,73 @@ describe('день X: «сейчас» и тайминг перечитываю�
 describe('гостевой альбом', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+  it.each([false, true])('скрывает старые кадры из истории и перечитывает альбом, по QR=%s', async isCard => {
+    localStorage.clear()
+    localStorage.setItem('tt_guest_token', 'synthetic-album')
+    const card = 'A'.repeat(43)
+    const path = '/join/synthetic-album/album'
+    const route = isCard ? '/invite/album#album=' + card : '/invite/album'
+    const oldUrl = 'https://example.test/old.webp'
+    const currentUrl = 'https://example.test/current.webp'
+    const current = { uploadEnabled: false, photos: [{ id: 'current', approved: true, url: currentUrl }] }
+    let release!: (data: unknown) => void
+    const response = new Promise<unknown>(resolve => { release = resolve })
+    let reads = 0
+    const calls = serve({ [path]: () => ++reads === 1
+      ? { uploadEnabled: true, photos: [{ id: 'old', approved: true, url: oldUrl }] } : response })
+    const title = 'Фотография из альбома'
+    await open(route, 'Фотоальбом гостей')
+    expect((await screen.findByRole('img', { name: title })).getAttribute('src')).toBe(oldUrl)
+    expect(screen.getByRole('button', { name: 'Отправить фото' })).toBeTruthy()
+
+    fireEvent(window, new Event('pagehide'))
+    expect(screen.queryByRole('img', { name: title })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Отправить фото' })).toBeNull()
+    const restored = new Event('pageshow')
+    Object.defineProperty(restored, 'persisted', { value: true })
+    fireEvent(window, restored)
+    await waitFor(() => expect(calls.filter(call => call.path === path)).toHaveLength(2))
+    expect(calls.filter(call => call.path === path).every(call =>
+      isCard ? new URLSearchParams(call.url.split('?')[1]).get('card') === card : !call.url.includes('?'))).toBe(true)
+    expect(screen.queryByRole('img', { name: title })).toBeNull()
+
+    if (isCard) {
+      await act(async () => release(withStatus(401, 'invalid_guest_token', 'Приглашение отозвано')))
+      expect(await screen.findByText('Откройте личное приглашение в этом браузере и отсканируйте код ещё раз.')).toBeTruthy()
+      expect(screen.queryByRole('img', { name: title })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Отправить фото' })).toBeNull()
+    } else {
+      await act(async () => release(current))
+      expect((await screen.findByRole('img', { name: title })).getAttribute('src')).toBe(currentUrl)
+    }
+  })
+
+  it('сразу при возврате блокирует отправку из прежней формы', async () => {
+    localStorage.clear()
+    localStorage.setItem('tt_guest_token', 'synthetic-album')
+    const path = '/join/synthetic-album/album'
+    let reads = 0
+    let release!: (data: unknown) => void
+    const pending = new Promise<unknown>(resolve => { release = resolve })
+    const calls = serve({
+      [path]: () => ++reads === 1 ? { uploadEnabled: true, photos: [] } : pending,
+      [path + '/uploads']: withStatus(401, 'invalid_guest_token', 'Приглашение отозвано'),
+    })
+    await open('/invite/album', 'Фотоальбом гостей')
+    const form = (await screen.findByRole('button', { name: 'Отправить фото' })).closest('form')!
+    fireEvent.change(screen.getByLabelText(/Выбрать фото для альбома/), {
+      target: { files: [new File(['example'], 'sample.png', { type: 'image/png' })] },
+    })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Согласен на публикацию/ }))
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(calls.filter(call => call.method === 'POST' && call.path === path + '/uploads')).toHaveLength(0)
+    await act(async () => release(withStatus(401, 'invalid_guest_token', 'Приглашение отозвано')))
+    expect(await screen.findByText('Приглашение отозвано')).toBeTruthy()
+  })
+
   it('скрывает фото офлайн и перечитывает доступ после возвращения связи', async () => {
     localStorage.clear()
     localStorage.setItem('tt_guest_token', 'synthetic-album')

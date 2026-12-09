@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
 import { Link, useLocation } from 'react-router'
 import { AlbumPhotoImage } from '@/components/AlbumPhotoImage'
 import { AsyncState, ready } from '@/components/AsyncState'
@@ -9,7 +10,7 @@ import type { MediaProgress } from '@/lib/api/media'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { guestDayGeneration, guestDayIsCurrent, subscribeGuestDayChanges } from '@/lib/guestDayOffline'
 import { t } from '@/lib/i18n'
-import { useProgramOnline } from '@/lib/offlineProgramHooks'
+import { useLiveAccess } from '@/lib/offlineProgramHooks'
 
 export default function GuestAlbum() {
   const generation = useSyncExternalStore(subscribeGuestDayChanges, guestDayGeneration)
@@ -36,12 +37,46 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
     ? getGuestAlbum(token, { assertCurrent })
     : getGuestAlbum(token, { assertCurrent }, card), [token, assertCurrent, card])
   const { reload } = album
-  const online = useProgramOnline(reload)
-  useEffect(() => {
-    window.addEventListener('focus', reload)
-    return () => window.removeEventListener('focus', reload)
+  const [suspended, setSuspended] = useState(() => document.visibilityState === 'hidden')
+  const pageInHistory = useRef(false)
+  const accessPending = useRef(true)
+  const recheck = useCallback(() => {
+    if (pageInHistory.current || document.visibilityState === 'hidden') return
+    accessPending.current = true
+    reload()
+    setSuspended(false)
   }, [reload])
-  const fresh = online && ready(album) && !album.refreshing
+  const online = useLiveAccess(recheck, true)
+  const checking = suspended || album.refreshing
+  const fresh = online && !checking && ready(album) && album.data !== null
+  useLayoutEffect(() => { accessPending.current = !fresh }, [fresh])
+  useEffect(() => {
+    const suspend = () => {
+      accessPending.current = true
+      // Remove private photos before the browser saves this page in its history.
+      flushSync(() => setSuspended(true))
+    }
+    const hidePage = () => {
+      pageInHistory.current = true
+      suspend()
+    }
+    const showPage = (event: PageTransitionEvent) => {
+      if (!event.persisted || !pageInHistory.current) return
+      pageInHistory.current = false
+      if (navigator.onLine) recheck()
+    }
+    const visibility = () => { if (document.visibilityState === 'hidden') suspend() }
+    window.addEventListener('pagehide', hidePage)
+    window.addEventListener('pageshow', showPage)
+    window.addEventListener('offline', suspend)
+    document.addEventListener('visibilitychange', visibility)
+    return () => {
+      window.removeEventListener('pagehide', hidePage)
+      window.removeEventListener('pageshow', showPage)
+      window.removeEventListener('offline', suspend)
+      document.removeEventListener('visibilitychange', visibility)
+    }
+  }, [recheck])
   const canUpload = fresh && album.data?.uploadEnabled === true
   const [file, setFile] = useState<{ value: File; key: string } | null>(null)
   const [consent, setConsent] = useState(false)
@@ -54,7 +89,7 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
   useEffect(() => () => operation.current?.abort(), [])
 
   async function submit() {
-    if (!file || !consent || operation.current || !canUpload) return
+    if (!file || !consent || operation.current || !canUpload || accessPending.current) return
     const controller = new AbortController()
     operation.current = controller
     setError(null)
@@ -83,13 +118,13 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
   const photos = fresh ? album.data?.photos ?? [] : []
   const deniedCard = card !== undefined && !!album.failure && [401, 403, 404, 410].includes(album.failure.status)
   return <>
-    {deniedCard
-      ? <p role="status">{t('Откройте личное приглашение в этом браузере и отсканируйте код ещё раз.')}</p>
-      : <AsyncState q={album} />}
+    {!online ? <p role="status" className="text-[13px]">{t('Фото доступны при подключении к интернету')}</p>
+      : checking ? <p role="status" className="text-[13px]">{t('Проверяем доступ…')}</p>
+        : deniedCard ? <p role="status">{t('Откройте личное приглашение в этом браузере и отсканируйте код ещё раз.')}</p>
+          : <AsyncState q={album} />}
     {fresh && card !== undefined && <Link to="/invite" className="press inline-flex min-h-11 items-center underline">{t('К приглашению')}</Link>}
-    {!online && <p role="status" className="text-[13px]">{t('Фото доступны при подключении к интернету')}</p>}
     {ready(album) && (album.data?.uploadEnabled ? (
-      <form className="card p-4 space-y-3" onSubmit={event => { event.preventDefault(); void submit() }}>
+      <form hidden={!fresh} className="card p-4 space-y-3" onSubmit={event => { event.preventDefault(); void submit() }}>
         <label className="block text-[13px] font-semibold">
           {t('Выбрать фото для альбома')}
           <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" disabled={!canUpload || !!progress} className="block mt-2 w-full text-[12px]" onChange={event => {
@@ -111,7 +146,7 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
         {error && <p role="alert" className="text-[13px] text-[var(--rose-ink)]">{error}</p>}
         {done && <p role="status" className="text-[13px]">{t('Фото отправлено паре на модерацию')}</p>}
       </form>
-    ) : <p className="text-[13px]">{t('Загрузка фото пока не подключена')}</p>)}
+    ) : fresh && <p className="text-[13px]">{t('Загрузка фото пока не подключена')}</p>)}
     {fresh && photos.length === 0 && <p className="text-[13px]">{t('Кадров пока нет')}</p>}
     {photos.length > 0 && <div className="grid grid-cols-3 gap-2.5">
       {photos.map(photo => <div key={photo.id} className="aspect-square overflow-hidden rounded-[16px]">
