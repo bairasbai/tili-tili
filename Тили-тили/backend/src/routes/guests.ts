@@ -29,6 +29,8 @@ const SHARE_TTL_DAYS = 30
  */
 const REDEEM_RETRY_MINUTES = 10
 
+const guestInviteUrl = (origin: string, code: string) => `${origin}/i/${code}`
+
 interface GuestNeedsRow {
   child_needs: string | null
   accessibility_needs: string | null
@@ -101,7 +103,7 @@ const GUEST_COLUMNS = `
  * номер не нужен — им приходит `hasPhone`, чтобы видеть, кому напоминание
  * не уйдёт. Комментарий гость пишет паре, а не команде.
  */
-export function toGuest(r: GuestRow, asCouple: boolean) {
+export function toGuest(r: GuestRow, asCouple: boolean, publicWebOrigin: string) {
   /* Transitional fallback is deliberately local to serialization. Old unit
    * fixtures and rolling clients can still describe a pre-020 row while every
    * row read from the migrated database already has party metadata. */
@@ -130,7 +132,7 @@ export function toGuest(r: GuestRow, asCouple: boolean) {
     busId: r.bus_id,
     hotelId: r.hotel_id,
     ...(asCouple ? {
-      inviteUrl: partyPosition === 1 && r.invite_code ? `https://tili-tili.ru/i/${r.invite_code}` : null,
+      inviteUrl: partyPosition === 1 && r.invite_code ? guestInviteUrl(publicWebOrigin, r.invite_code) : null,
     } : {}),
     inviteUrlUsed: partyPosition === 1 && r.invite_used === true,
   }
@@ -198,9 +200,9 @@ export function normalizedPhoneOr422(raw: string | undefined): string | null | u
 export const REMIND_MAX_PER_CALL = 300
 
 /** Текст напоминания: имя гостя — одной строкой и коротко, оно набрано парой, а не нами. */
-export function remindText(name: string, code: string): string {
+export function remindText(name: string, code: string, publicWebOrigin: string): string {
   const who = name.replace(/\s+/g, ' ').trim().slice(0, 40)
-  return `${who}, напоминаем о свадьбе: ответьте, пожалуйста, придёте ли вы — https://tili-tili.ru/i/${code}`
+  return `${who}, напоминаем о свадьбе: ответьте, пожалуйста, придёте ли вы — ${guestInviteUrl(publicWebOrigin, code)}`
 }
 
 /** Ключ имени для дедупликации: регистр и лишние пробелы — не другой гость. */
@@ -216,6 +218,7 @@ export function personCount(guests: { status: string; plusOne?: boolean }[]): nu
 }
 
 export async function guestRoutes(app: FastifyInstance): Promise<void> {
+  const { publicWebOrigin } = app.appConfig
   const db = () => {
     if (!app.db) throw new AppError(503, 'db_unavailable', 'База недоступна')
     return app.db
@@ -223,7 +226,7 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
 
   const loadGuest = async (client: Queryable, guestId: string, role: Role) => {
     const { rows } = await client.query<GuestRow>(`select ${GUEST_COLUMNS} from guests g where g.id = $1`, [guestId])
-    return rows[0] ? toGuest(rows[0], seesInviteUrl(role)) : null
+    return rows[0] ? toGuest(rows[0], seesInviteUrl(role), publicWebOrigin) : null
   }
 
   /* ── список и добавление ──────────────────────────────────────────── */
@@ -234,7 +237,7 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
         `select ${GUEST_COLUMNS} from guests g where g.wedding_id = $1 order by g.created_at`,
         [request.member!.weddingId],
       )
-      const guests = rows.map((r) => toGuest(r, seesInviteUrl(role)))
+      const guests = rows.map((r) => toGuest(r, seesInviteUrl(role), publicWebOrigin))
       await assertSeatingToken(request)
       return guests
     })
@@ -975,7 +978,7 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
       }
       attempted++
       try {
-        await app.sms.send(guest.phone, remindText(guest.name, guest.code))
+        await app.sms.send(guest.phone, remindText(guest.name, guest.code, publicWebOrigin))
         sent++
       } catch {
         // Отказ провайдера на одном номере не должен ронять всю рассылку:
@@ -1070,7 +1073,7 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
         [code],
       )
       await assertSeatingToken(request)
-      return { url: `https://tili-tili.ru/i/${code}`, expiresAt: saved[0]!.expires_at.toISOString() }
+      return { url: guestInviteUrl(publicWebOrigin, code), expiresAt: saved[0]!.expires_at.toISOString() }
     })
   })
 
