@@ -1018,6 +1018,8 @@ export const EN: Record<string, string> = {
   'Сотрудник взял обращение': 'An agent took the request',
   'Обращение возвращено в очередь': 'Request returned to the queue',
   'Свадьба по обращению': 'Wedding related to this request',
+  'Выбранная свадьба недоступна': 'The selected wedding is unavailable',
+  'Выберите доступную свадьбу или отправьте общий вопрос.': 'Choose an available wedding or send a general request.',
   'Общий вопрос': 'General question',
   'Открыть карточку свадьбы': 'Open the wedding summary',
   'Идентификатор обращения': 'Support request ID',

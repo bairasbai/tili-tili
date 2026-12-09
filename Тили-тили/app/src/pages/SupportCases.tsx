@@ -5,10 +5,10 @@ import { TopBar } from '@/components/chrome'
 import { ApiError, isAuthorized, newIdempotencyKey } from '@/lib/api/client'
 import { commandSupportCase, createSupportCase, getStaffSupportCase, getStaffSupportQueue,
   getSupportCase, getSupportCases, type SupportCommand, type SupportDetail } from '@/lib/api/support'
-import { explainError, useApi } from '@/lib/api/useApi'
+import { explainError, useApi, type AsyncData } from '@/lib/api/useApi'
 import { listMyWeddings } from '@/lib/api/wedding'
 import { getI18nLang, t } from '@/lib/i18n'
-import { useLiveAccess } from '@/lib/offlineProgramHooks'
+import { usePrivateRead } from '@/lib/usePrivateRead'
 import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
 
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]'
@@ -65,8 +65,10 @@ function PageButtons({ cursor, next, go }: { cursor: string | null; next: string
   </div>
 }
 
-function OfflineCases() {
-  return <p role="status" className="text-sm text-[var(--soft)]">{t('Подключитесь к интернету, чтобы открыть обращения')}</p>
+function ReadStatus({ q, online, checking }: { q: AsyncData<unknown>; online: boolean; checking: boolean }) {
+  if (!online) return <p role="status" className="text-sm text-[var(--soft)]">{t('Подключитесь к интернету, чтобы открыть обращения')}</p>
+  if (checking) return <p role="status" className="text-sm text-[var(--soft)]">{t('Проверяем доступ…')}</p>
+  return <AsyncState q={q} forbiddenText={q.forbiddenText} />
 }
 
 export function SupportCases() {
@@ -83,19 +85,26 @@ function OwnerCases() {
   const [weddingId, setWeddingId] = useState('')
   const q = useApi(() => getSupportCases(cursor, capture()), [cursor, capture])
   const weddings = useApi(() => listMyWeddings(capture()), [capture])
-  const online = useLiveAccess(q.reload)
-  const write = useCaseWrite(capture, q.reload)
-  const editable = online && ready(q) && !q.refreshing && !write.busy
-  const choices = ready(weddings) ? weddings.data?.filter(wedding => wedding.role === 'couple') ?? [] : []
+  const { region, online, checking, data } = usePrivateRead(q, weddings.reload)
+  const write = useCaseWrite(capture, () => {
+    q.reload()
+    weddings.reload()
+  })
+  const editable = data !== null && !write.busy
+  const checkingWeddings = weddings.loading || weddings.refreshing
+  const choices = data && !checkingWeddings && ready(weddings)
+    ? weddings.data?.filter(wedding => wedding.role === 'couple') ?? []
+    : []
+  const invalidWedding = Boolean(weddingId) && !choices.some(wedding => wedding.id === weddingId)
   const draft = { subject: subject.trim(), message: message.trim(), ...(weddingId ? { weddingId } : {}) }
+  const canSubmit = editable && !invalidWedding && Boolean(draft.subject && draft.message)
 
-  return <section className="space-y-3 text-sm">
+  return <div ref={region} role="region" tabIndex={-1} aria-label={t('Мои обращения')} className={`space-y-3 text-sm ${focus}`}>
     <h2 className="font-semibold">{t('Мои обращения')}</h2>
-    <AsyncState q={q} forbiddenText={q.forbiddenText} />
-    {!online && <OfflineCases />}
-    {ready(q) && q.data && <form className="card-s space-y-3 p-4" onSubmit={event => {
+    <ReadStatus q={q} online={online} checking={checking} />
+    {data && <form className="card-s space-y-3 p-4" onSubmit={event => {
       event.preventDefault()
-      if (editable && draft.subject && draft.message) void write.run(draft,
+      if (canSubmit) void write.run(draft,
         options => createSupportCase(draft, options), id => nav(`${ownerUrl}/${id}`))
     }}>
       <label className="block font-semibold">{t('Тема обращения')}
@@ -104,30 +113,36 @@ function OwnerCases() {
       <label className="block font-semibold">{t('Опишите вопрос')}
         <textarea className={inputClass} rows={4} maxLength={4000} required disabled={!editable} value={message} onChange={event => setMessage(event.target.value)} />
       </label>
-      {choices.length > 0 && <label className="block font-semibold">{t('Свадьба по обращению')}
+      {(weddingId || choices.length > 0) && <label className="block font-semibold">{t('Свадьба по обращению')}
         <select className={inputClass} disabled={!editable} value={weddingId} onChange={event => setWeddingId(event.target.value)}>
+          {invalidWedding && <option value={weddingId} disabled>
+            {t(checkingWeddings ? 'Проверяем доступ…' : 'Выбранная свадьба недоступна')}
+          </option>}
           <option value="">{t('Общий вопрос')}</option>
           {choices.map(wedding => <option key={wedding.id} value={wedding.id}>{wedding.title}</option>)}
         </select>
       </label>}
-      <button type="submit" className={primary} disabled={!editable || !draft.subject || !draft.message}>
+      {invalidWedding && !checkingWeddings && <p role="status" className="text-[var(--soft)]">
+        {t('Выберите доступную свадьбу или отправьте общий вопрос.')}
+      </p>}
+      <button type="submit" className={primary} disabled={!canSubmit}>
         {write.busy ? t('Отправляем…') : t('Отправить обращение')}
       </button>
     </form>}
-    {write.error && <p role="alert" className="text-[var(--rose-ink)]">{write.error}</p>}
-    {online && ready(q) && !q.refreshing && q.data && <>
-      {q.data.items.length === 0 && !cursor && <p className="text-[var(--soft)]">{t('Обращений пока нет')}</p>}
+    {data && write.error && <p role="alert" className="text-[var(--rose-ink)]">{write.error}</p>}
+    {data && <>
+      {data.items.length === 0 && !cursor && <p className="text-[var(--soft)]">{t('Обращений пока нет')}</p>}
       <ul className="space-y-2">
-        {q.data.items.map(item => <li key={item.id}>
+        {data.items.map(item => <li key={item.id}>
           <Link to={`${ownerUrl}/${item.id}`} className="press card-s block p-3">
             <span className="block break-words font-semibold">{item.subject}</span>
             <span className="text-xs text-[var(--soft)]">{number(item.id)} · {t(statusLabels[item.status])}</span>
           </Link>
         </li>)}
       </ul>
-      <PageButtons cursor={cursor} next={q.data.nextCursor} go={setCursor} />
+      <PageButtons cursor={cursor} next={data.nextCursor} go={setCursor} />
     </>}
-  </section>
+  </div>
 }
 
 export function StaffSupport() {
@@ -140,17 +155,18 @@ function StaffQueue() {
   const nav = useNavigate(), capture = useLegacyActionScope('staff-support-list')
   const [cursor, setCursor] = useState<string | null>(null)
   const q = useApi(() => getStaffSupportQueue(cursor, capture()), [cursor, capture])
-  const online = useLiveAccess(q.reload), write = useCaseWrite(capture, q.reload)
+  const { region, online, checking, data } = usePrivateRead(q)
+  const write = useCaseWrite(capture, q.reload)
   return <div className="pb-24">
     <TopBar back title={t('Очередь поддержки')} fallback="/admin" />
-    <div className="px-5 mt-3 space-y-3 text-sm">
-      <AsyncState q={q} forbiddenText={q.forbiddenText} />
-      {!online && <OfflineCases />}
-      {write.error && <p role="alert" className="text-[var(--rose-ink)]">{write.error}</p>}
-      {online && ready(q) && !q.refreshing && q.data && <>
-        {q.data.items.length === 0 && !cursor && <p className="text-[var(--soft)]">{t('В очереди пока нет обращений')}</p>}
+    <div ref={region} role="region" aria-label={t('Очередь поддержки')} tabIndex={-1}
+      className={`px-5 mt-3 space-y-3 text-sm ${focus}`}>
+      <ReadStatus q={q} online={online} checking={checking} />
+      {data && write.error && <p role="alert" className="text-[var(--rose-ink)]">{write.error}</p>}
+      {data && <>
+        {data.items.length === 0 && !cursor && <p className="text-[var(--soft)]">{t('В очереди пока нет обращений')}</p>}
         <ul className="space-y-2">
-          {q.data.items.map(item => <li key={item.id} className="card-s p-3 flex flex-wrap items-center justify-between gap-3">
+          {data.items.map(item => <li key={item.id} className="card-s p-3 flex flex-wrap items-center justify-between gap-3">
             <div>
               <strong>{number(item.id)}</strong>
               <p className="text-xs text-[var(--soft)]">{dateLabel(item.createdAt)} · {t(statusLabels[item.status === 'open' && item.assignedToMe ? 'in_progress' : item.status])}</p>
@@ -162,7 +178,7 @@ function StaffQueue() {
                   id => nav(`${staffUrl}/${id}`))}>{t('Взять обращение')}</button>}
           </li>)}
         </ul>
-        <PageButtons cursor={cursor} next={q.data.nextCursor} go={setCursor} />
+        <PageButtons cursor={cursor} next={data.nextCursor} go={setCursor} />
       </>}
     </div>
   </div>
@@ -191,16 +207,14 @@ function CaseHistory({ item }: { item: SupportDetail }) {
 function CaseDetail({ caseId, staff }: { caseId: string; staff: boolean }) {
   const nav = useNavigate(), capture = useLegacyActionScope(JSON.stringify([staff, caseId]))
   const [answer, setAnswer] = useState('')
-  const region = useRef<HTMLDivElement>(null)
-  const protectedContent = useRef<HTMLDivElement>(null)
   const q = useApi(() => (staff ? getStaffSupportCase : getSupportCase)(caseId, capture()), [staff, caseId, capture])
+  const { region, online, checking, data: item } = usePrivateRead(q)
   const { reload } = q
   const refresh = useCallback(() => {
-    if (protectedContent.current?.contains(document.activeElement)) region.current?.focus()
+    if (region.current?.contains(document.activeElement)) region.current.focus({ preventScroll: true })
     reload()
-  }, [reload])
-  const online = useLiveAccess(refresh), write = useCaseWrite(capture, refresh)
-  const item = online && ready(q) && !q.refreshing ? q.data : null
+  }, [region, reload])
+  const write = useCaseWrite(capture, refresh)
   function command(input: SupportCommand) {
     void write.run(input, options => commandSupportCase(caseId, input, options), () => {
       setAnswer('')
@@ -213,9 +227,8 @@ function CaseDetail({ caseId, staff }: { caseId: string; staff: boolean }) {
     <TopBar back title={t('Обращение в поддержку')} fallback={staff ? staffUrl : '/support'} />
     <div ref={region} role="region" aria-label={t('Обращение в поддержку')} tabIndex={-1}
       className={`px-5 mt-3 space-y-3 text-sm ${focus}`}>
-      <AsyncState q={q} forbiddenText={q.forbiddenText} />
-      {!online && <OfflineCases />}
-      <div ref={protectedContent} className="space-y-3 empty:hidden">
+      <ReadStatus q={q} online={online} checking={checking} />
+      <div className="space-y-3 empty:hidden">
         {item && <CaseHistory item={item} />}
         {staff && item?.status === 'in_progress' && item.weddingId &&
           <Link className={secondary + ' inline-flex items-center'} to={`/admin/wedding?${new URLSearchParams({ caseId, weddingId: item.weddingId })}`}>
@@ -235,7 +248,7 @@ function CaseDetail({ caseId, staff }: { caseId: string; staff: boolean }) {
           </div>
         </form>}
       </div>
-      {write.error && <p role="alert" className="text-[var(--rose-ink)]">{write.error}</p>}
+      {item && write.error && <p role="alert" className="text-[var(--rose-ink)]">{write.error}</p>}
     </div>
   </div>
 }
