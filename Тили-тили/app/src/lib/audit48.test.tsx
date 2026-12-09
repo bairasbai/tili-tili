@@ -405,6 +405,38 @@ describe('обход ролей: главная помощника', () => {
     }
   })
 
+  it.each([{ status: 403, draft: true }, { status: 404, draft: false }])(
+    'скрывает действия бюджета при отказе нового чтения $status', async ({ status, draft }) => {
+      const route = '/weddings/w1/budget'
+      const allowed = base()[route]
+      let denied = false
+      serve(base({
+        [route]: () => denied ? withStatus(status, 'budget_denied', 'Бюджет недоступен') : allowed,
+      }))
+      render(<MemoryRouter><StoreProvider><Budget /></StoreProvider></MemoryRouter>)
+      const add = await screen.findByRole('button', { name: 'Добавить расход' })
+      const input = /Статья расхода/
+      if (draft) {
+        fireEvent.click(add)
+        fireEvent.change(screen.getByPlaceholderText(input), { target: { value: 'Несохранённый расход' } })
+      }
+      denied = true
+      fireEvent.focus(window)
+      await screen.findByText(status === 403 ? 'Бюджет ведёт пара — у вашей роли к нему доступа нет.' : 'Бюджет недоступен')
+      expect(screen.queryByRole('button', { name: /График платежей/ })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Добавить расход' })).toBeNull()
+      expect(screen.queryByPlaceholderText(input)).toBeNull()
+
+      denied = false
+      fireEvent.focus(window)
+      if (draft) {
+        expect((await screen.findByPlaceholderText<HTMLInputElement>(input)).value).toBe('Несохранённый расход')
+      } else {
+        expect(await screen.findByRole('button', { name: 'Добавить расход' })).toBeTruthy()
+      }
+    },
+  )
+
   it('возврат к слоту через историю читает бронь заново при прежней роли', async () => {
     const slot = { id: 's-photo', categoryId: 'photo', label: 'Фотограф', deal: DEAL, tileState: 'booked' }
     let currentSlot = slot

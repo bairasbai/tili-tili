@@ -791,6 +791,7 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
   const beginBudgetAction = useLegacyActionScope(JSON.stringify([weddingId, accessPending]), weddingId)
   const tipsQ = useApi(() => !weddingId ? noWedding() : isCouple === true ? getTips(weddingId) : Promise.resolve({ items: [] }), [weddingId, isCouple])
   const server = q.data
+  const canShowBudget = !accessPending && ready(q) && server !== null
   const choices = server?.dealChoices ?? []
   /*
    * Общий бюджет может быть не задан: квиз с «пока не знаем» оставляет
@@ -851,7 +852,7 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
   const write = async (id: string, fn: () => Promise<unknown>) => {
     /* Без свадьбы записывать некуда. Молчаливый выход отсюда читается как
        поломка: кнопка нажимается и ничего не происходит. */
-    if (busyId || isCouple !== true || accessPending || requestedAccessRevision.current !== accessRevision) return
+    if (busyId || !canShowBudget || requestedAccessRevision.current !== accessRevision) return
     setErrAt(id)
     if (!weddingId) { setErr(t('Сначала создайте свадьбу — бюджет живёт в ней')); return }
     setBusyId(id)
@@ -933,7 +934,7 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
           : isCouple === false ? <p>{t('Бюджет ведёт пара — у вашей роли к нему доступа нет.')}</p>
           : membership.refreshing || (isCouple === true && waitingForBudget) ? <p role="status">{t('Загружаем…')}</p> : <AsyncState q={membership} />}
       </div>}
-      {!accessPending && ready(q) && <div className="px-5 mt-3"><button className="press w-full card p-4 text-left font-semibold" onClick={() => nav('/wedding/payments')}>{t('График платежей')} →</button>
+      {canShowBudget && <div className="px-5 mt-3"><button className="press w-full card p-4 text-left font-semibold" onClick={() => nav('/wedding/payments')}>{t('График платежей')} →</button>
         {server?.paymentSummary && <BudgetPaymentSummary summary={server.paymentSummary} />}
         <Link to="/wedding/purchases" className="press block w-full card p-4 mt-2 text-left font-semibold">{t('Покупки и аренда')} →</Link>
         {server?.rentalDeposits && <BudgetRentalDeposits summary={server.rentalDeposits} />}
@@ -943,7 +944,7 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
         {/* Сводка — только когда бюджет пришёл. Без ответа здесь стояло
             «0 ₽ · 0% · из 0 ₽ запланировано», и это не «пусто», а
             «неизвестно»: такой экран пара читает как «денег не осталось». */}
-        {!accessPending && ready(q) && (
+        {canShowBudget && (
         <div className="card p-5">
           {hasUnpricedDeals && <p className="text-xs text-[var(--soft)]">{t('Известные обязательства')}</p>}
           <div className="flex justify-between items-end">
@@ -1054,8 +1055,8 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
         </div>
         )}
         {weddingId && wasCouple && ready(budgetQ) && budgetQ.data?.value && <FamilyContributions key={weddingId} weddingId={weddingId} checkingAccess={accessPending || budgetQ.refreshing} />}
-        {!accessPending && <>
-        {import.meta.env.VITE_BUDGET_CURRENCY_ESTIMATE_ENABLED === 'true' && weddingId && ready(q) && !q.refreshing &&
+        {canShowBudget && <>
+        {import.meta.env.VITE_BUDGET_CURRENCY_ESTIMATE_ENABLED === 'true' && weddingId && !q.refreshing &&
           <BudgetCurrencyEstimate />}
         {/* Подсказка строится из настоящих чисел, а не вписана в разметку.
             Здесь стояло «Площадка и кейтеринг на 86% лимита. Зафиксируйте меню
