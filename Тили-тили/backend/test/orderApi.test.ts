@@ -389,7 +389,13 @@ describe.skipIf(!DB)('order HTTP contract, current access and transactional repl
     expect(replacements.statusCode, replacements.body).toBe(200)
     const feedAfterEdit = await app.inject({ url: '/vendor/updates', headers: f.vendorOwner.headers })
     expect(feedAfterEdit.statusCode, feedAfterEdit.body).toBe(200)
+    expect(feedAfterEdit.json()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'menu', text: 'Опрос меню изменён' }),
+    ]))
     expect(feedAfterEdit.body).not.toContain('Новый суп')
+    const latestNotice = await app.db!.query(`select text from vendor_updates
+      where vendor_id=$1 and wedding_id=$2 and kind='menu' order by created_at desc,id desc limit 1`, [f.vendor, f.wedding])
+    expect(latestNotice.rows).toEqual([{ text: 'Опрос меню изменён' }])
     const stillPending = await agreement(f.vendorOwner)
     expect(stillPending.json().pending.id).toBe(pendingId)
     expect(stillPending.body).not.toContain('Новый суп')
