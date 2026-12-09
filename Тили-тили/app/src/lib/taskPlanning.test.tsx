@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, useNavigate } from 'react-router'
 import { StoreProvider } from './store'
 import { Budget, Checklist, Guests } from '@/pages/Wedding'
+import { TaskPlanningEditor } from '@/components/TaskPlanning'
 import { setI18nLang } from './i18n'
 import { notificationRoute } from './api/notifications'
 import { checklistStage, shortPreparationPriorities } from './checklistPlan'
@@ -217,6 +218,93 @@ describe('017: планирование задач через интерфейс
     await screen.findByText('Изменение отклонено сервером')
     expect((within(editor).getByLabelText('Дата выполнения') as HTMLInputElement).value).toBe('2027-04-01')
   })
+  it('сохранение срока из старого редактора не возвращает снятое назначение', async () => {
+    tasks[0]!.assignee = { userId: 'u2', name: 'Боря' }
+    tasks[0]!.reminderDaysBefore = 0
+    open(); await screen.findByRole('button', { name: /^Выбрать площадку/ }); clickTask('Выбрать площадку')
+    fireEvent.click(screen.getByRole('button', { name: 'Ответственный и срок' }))
+    const editor = screen.getByRole('group', { name: 'Планирование задачи' })
+    expect(within(editor).getByLabelText<HTMLSelectElement>('Ответственный').value).toBe('u2')
+    tasks[0]!.assignee = null
+    tasks[0]!.reminderDaysBefore = null
+    fireEvent.change(within(editor).getByLabelText('Дата выполнения'), { target: { value: '2027-04-01' } })
+    fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить планирование' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]).toEqual({ path: '/weddings/w1/tasks/t1', body: { due: '2027-04-01', dueMode: 'relative' } })
+    expect(tasks[0]).toMatchObject({ assignee: null, reminderDaysBefore: null, due: '2027-04-01' })
+  })
+  it.each([
+    ['Ответственный', 'u2', { assigneeId: 'u2' }],
+    ['Поведение при переносе свадьбы', 'fixed', { dueMode: 'fixed' }],
+  ] as const)('сохранение «%s» из старого редактора сохраняет новый срок', async (field, value, patch) => {
+    open(); await screen.findByRole('button', { name: /^Выбрать площадку/ }); clickTask('Выбрать площадку')
+    fireEvent.click(screen.getByRole('button', { name: 'Ответственный и срок' }))
+    const editor = screen.getByRole('group', { name: 'Планирование задачи' })
+    const oldDate = within(editor).getByLabelText<HTMLInputElement>('Дата выполнения').value
+    expect(oldDate).not.toBe('2027-04-01')
+    tasks[0]!.due = '2027-04-01'
+    tasks[0]!.dueMode = 'fixed'
+
+    fireEvent.change(within(editor).getByLabelText(field), { target: { value } })
+    fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить планирование' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]!.body).toEqual(patch)
+    expect(tasks[0]).toMatchObject({ due: '2027-04-01', dueMode: 'fixed' })
+  })
+  it('включение напоминания из старого редактора сохраняет новый срок', async () => {
+    open(); await screen.findByRole('button', { name: /^Выбрать площадку/ }); clickTask('Выбрать площадку')
+    fireEvent.click(screen.getByRole('button', { name: 'Ответственный и срок' }))
+    const editor = screen.getByRole('group', { name: 'Планирование задачи' })
+    tasks[0]!.due = '2027-04-01'
+    tasks[0]!.dueMode = 'fixed'
+
+    fireEvent.click(within(editor).getByLabelText('Напомнить ответственному'))
+    fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить планирование' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]!.body).toEqual({ reminderDaysBefore: 1 })
+    expect(tasks[0]).toMatchObject({ due: '2027-04-01', dueMode: 'fixed' })
+  })
+  it('закрывает нетронутый редактор без запроса', async () => {
+    open(); await screen.findByRole('button', { name: /^Выбрать площадку/ }); clickTask('Выбрать площадку')
+    fireEvent.click(screen.getByRole('button', { name: 'Ответственный и срок' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить планирование' }))
+    expect(screen.queryByRole('group', { name: 'Планирование задачи' })).toBeNull()
+    expect(writes).toEqual([])
+  })
+  it.each([
+    [null, { dueMode: 'relative' }],
+    ['2027-04-01', { due: '2027-04-01', dueMode: 'relative' }],
+  ] as const)('переключает срок %s в относительный режим', async (due, patch) => {
+    tasks[0]!.due = due
+    tasks[0]!.dueMode = 'fixed'
+    open(); await screen.findByRole('button', { name: /^Выбрать площадку/ }); clickTask('Выбрать площадку')
+    fireEvent.click(screen.getByRole('button', { name: 'Ответственный и срок' }))
+    const editor = screen.getByRole('group', { name: 'Планирование задачи' })
+    fireEvent.change(within(editor).getByLabelText('Поведение при переносе свадьбы'), { target: { value: 'relative' } })
+    fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить планирование' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]!.body).toEqual(patch)
+  })
+  it('обновление открытого редактора снимает прежнее назначение и не возвращает старое напоминание', async () => {
+    const task: Task = { ...tasks[0]!, assignee: { userId: 'u2', name: 'Боря' }, reminderDaysBefore: 0, reminderTime: '08:30' }
+    const onSave = vi.fn(async () => true)
+    const props = { members: TEAM, membersReady: true, hasWeddingDate: true, onSave, onCancel: vi.fn() }
+    const { rerender } = render(<TaskPlanningEditor {...props} task={task} />)
+    fireEvent.change(screen.getByLabelText('Дата выполнения'), { target: { value: '2027-04-01' } })
+    const unassigned = { ...task, assignee: null, reminderDaysBefore: null }
+    rerender(<TaskPlanningEditor {...props} task={unassigned} />)
+    const assignee = screen.getByLabelText<HTMLSelectElement>('Ответственный')
+    const due = screen.getByLabelText<HTMLInputElement>('Дата выполнения')
+    const reminder = screen.getByLabelText<HTMLInputElement>('Напомнить ответственному')
+    expect(assignee.value).toBe('')
+    expect(due.value).toBe('2027-04-01')
+    expect(reminder.checked).toBe(false)
+    expect(reminder.disabled).toBe(true)
+    fireEvent.change(assignee, { target: { value: 'u1' } })
+    expect(reminder.checked).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить планирование' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ assigneeId: 'u1', due: '2027-04-01', dueMode: 'relative' }))
+  })
   it('команда недоступна — нельзя случайно стереть ответственного', async () => {
     failMembers = true; open(); await screen.findByRole('button', { name: /^Выбрать площадку/ }); clickTask('Выбрать площадку')
     fireEvent.click(screen.getByRole('button', { name: 'Ответственный и срок' }))
@@ -226,6 +314,22 @@ describe('017: планирование задач через интерфейс
     fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить планирование' }))
     await waitFor(() => expect(writes).toHaveLength(1))
     expect(writes[0]!.body).not.toHaveProperty('assigneeId')
+  })
+  it('правка срока у неназначенной задачи не отменяет напоминание из обновлённых данных', async () => {
+    const task: Task = { ...tasks[0]!, assignee: null, reminderDaysBefore: null }
+    const onSave = vi.fn(async () => true)
+    const props = { members: TEAM, membersReady: true, hasWeddingDate: true, onSave, onCancel: vi.fn() }
+    const { rerender } = render(<TaskPlanningEditor {...props} task={task} />)
+    fireEvent.change(screen.getByLabelText('Дата выполнения'), { target: { value: '2027-04-01' } })
+    const assigned = { ...task, assignee: { userId: 'u2', name: 'Боря' }, reminderDaysBefore: 0, reminderTime: '08:30' }
+    rerender(<TaskPlanningEditor {...props} task={assigned} />)
+
+    expect(screen.getByLabelText<HTMLSelectElement>('Ответственный').value).toBe('u2')
+    expect(screen.getByLabelText<HTMLInputElement>('Дата выполнения').value).toBe('2027-04-01')
+    expect(screen.getByLabelText<HTMLInputElement>('Напомнить ответственному').checked).toBe(true)
+    expect(screen.getByLabelText<HTMLSelectElement>('За сколько дней до срока').value).toBe('0')
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить планирование' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ due: '2027-04-01', dueMode: 'relative' }))
   })
   it('поля задач не появляются в бюджете и гостях', async () => {
     const b = open(<Budget />)
@@ -242,21 +346,28 @@ describe('017: планирование задач через интерфейс
 
 
 describe('017-B: reminder controls and notification navigation', () => {
-  it('creates a reminder through the same save, preserving zero and custom time', async () => {
-    open(); await screen.findByRole('button', { name: /^Выбрать площадку/ })
-    fireEvent.click(screen.getByRole('button', { name: '+ Задача' }))
-    const form = screen.getByRole('group', { name: 'Новая задача' })
-    fireEvent.change(within(form).getByPlaceholderText('Новая задача…'), { target: { value: 'Передать меню' } })
-    fireEvent.change(within(form).getByLabelText('Ответственный'), { target: { value: 'u2' } })
-    fireEvent.change(within(form).getByLabelText('Дата выполнения'), { target: { value: '2027-05-05' } })
-    fireEvent.click(within(form).getByLabelText('Напомнить ответственному'))
-    fireEvent.change(within(form).getByLabelText('За сколько дней до срока'), { target: { value: '0' } })
-    fireEvent.change(within(form).getByLabelText('Время напоминания'), { target: { value: '11:30' } })
-    expect(writes).toHaveLength(0)
-    fireEvent.click(within(form).getByRole('button', { name: 'Добавить' }))
-    await waitFor(() => expect(writes).toHaveLength(1))
-    expect(writes[0]!.body).toMatchObject({ reminderDaysBefore: 0, reminderTime: '11:30', assigneeId: 'u2' })
-  })
+  it.each([{ custom: false, days: 1, time: '09:00' }, { custom: true, days: 0, time: '11:30' }])(
+    'создание задачи сохраняет напоминание с параметрами $days и $time',
+    async ({ custom, days, time }) => {
+      open(); await screen.findByRole('button', { name: /^Выбрать площадку/ })
+      fireEvent.click(screen.getByRole('button', { name: '+ Задача' }))
+      const form = screen.getByRole('group', { name: 'Новая задача' })
+      fireEvent.change(within(form).getByPlaceholderText('Новая задача…'), { target: { value: 'Передать меню' } })
+      fireEvent.change(within(form).getByLabelText('Ответственный'), { target: { value: 'u2' } })
+      fireEvent.change(within(form).getByLabelText('Дата выполнения'), { target: { value: '2027-05-05' } })
+      fireEvent.click(within(form).getByLabelText('Напомнить ответственному'))
+      if (custom) {
+        fireEvent.change(within(form).getByLabelText('За сколько дней до срока'), { target: { value: String(days) } })
+        fireEvent.change(within(form).getByLabelText('Время напоминания'), { target: { value: time } })
+      }
+      expect(writes).toHaveLength(0)
+      const add = within(form).getByRole<HTMLButtonElement>('button', { name: 'Добавить' })
+      expect(add.disabled).toBe(false)
+      fireEvent.click(add)
+      await waitFor(() => expect(writes).toHaveLength(1))
+      expect(writes[0]!.body).toMatchObject({ reminderDaysBefore: days, reminderTime: time, assigneeId: 'u2' })
+    },
+  )
   it('shows the saved reminder and can disable it without clearing the assignee', async () => {
     tasks[0]!.reminderDaysBefore = 3; tasks[0]!.reminderTime = '11:30'
     open(); await screen.findByRole('button', { name: /^Выбрать площадку/ }); clickTask('Выбрать площадку')
@@ -266,7 +377,8 @@ describe('017-B: reminder controls and notification navigation', () => {
     fireEvent.click(within(editor).getByLabelText('Напомнить ответственному'))
     fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить планирование' }))
     await waitFor(() => expect(writes).toHaveLength(1))
-    expect(writes[0]!.body).toMatchObject({ reminderDaysBefore: null, assigneeId: 'u1' })
+    expect(writes[0]!.body).toMatchObject({ reminderDaysBefore: null })
+    expect(writes[0]!.body).not.toHaveProperty('assigneeId')
   })
   it('removing the assignee also turns off an enabled reminder', async () => {
     tasks[0]!.reminderDaysBefore = 1
@@ -292,6 +404,18 @@ describe('017-B: reminder controls and notification navigation', () => {
     open(); await screen.findByRole('button', { name: /^Купить открытки/ }); clickTask('Купить открытки')
     fireEvent.click(screen.getByRole('button', { name: 'Ответственный и срок' }))
     expect(screen.getByLabelText('Напомнить ответственному').hasAttribute('disabled')).toBe(true)
+  })
+  it('включение напоминания использует время из обновлённых данных', async () => {
+    const task: Task = { ...tasks[0]!, reminderDaysBefore: null, reminderTime: '08:30' }
+    const onSave = vi.fn(async () => true)
+    const props = { members: TEAM, membersReady: true, hasWeddingDate: true, onSave, onCancel: vi.fn() }
+    const { rerender } = render(<TaskPlanningEditor {...props} task={task} />)
+    fireEvent.click(screen.getByLabelText('Напомнить ответственному'))
+    rerender(<TaskPlanningEditor {...props} task={{ ...task, reminderTime: '10:00' }} />)
+
+    expect(screen.getByLabelText<HTMLInputElement>('Время напоминания').value).toBe('10:00')
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить планирование' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ reminderDaysBefore: 1 }))
   })
   it('a deep link opens the target task even in a different period', async () => {
     render(<MemoryRouter initialEntries={['/wedding/checklist?task=t2']}><StoreProvider><Checklist /></StoreProvider></MemoryRouter>)
