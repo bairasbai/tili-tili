@@ -10,10 +10,11 @@ import { recomputeAllRatings } from '../reviews/rating.js'
 import { reportJobFailure } from '../plugins/sentry.js'
 import { uuidv7 } from '../ids.js'
 import { plural } from '../text/plural.js'
-import { personCount } from '../routes/guests.js'
 import { prepareUserResourceErasure, prepareWeddingResourceErasure } from '../resources/erasure.js'
 import { releasePreparedDealResources } from '../resources/commitments.js'
 import { readCompletionReminderCandidates } from '../wedding/completion.js'
+import { readMenuPoll } from '../wedding/menu.js'
+import type { Role } from '../wedding/access.js'
 import { createTelegramSender } from '../telegram/bot.js'
 import { cleanupTelegramGuestNotices, sendDueTelegramGuestNotices } from '../telegram/guest-notices.js'
 import { DELETE_OLD_SMS_RESERVATIONS } from '../auth/sms-budget.js'
@@ -714,6 +715,22 @@ async function claimJobKey(db: Queryable, key: string): Promise<boolean> {
   return (res.rowCount ?? 0) > 0
 }
 
+/** The caller holds the wedding lock. Lock recipient rows before taking sorted push quota locks. */
+async function lockJobWeddingRecipients(client: Queryable, weddingId: string, roles: readonly Role[]) {
+  const { rows: recipients } = await client.query<{ id: string; tz: string | null; quota_key: number }>(`
+    select u.id,w.tz,hashtext(u.id::text) as quota_key
+      from wedding_members m join users u on u.id=m.user_id and u.deleted_at is null
+      join weddings w on w.id=m.wedding_id
+     where m.wedding_id=$1 and m.role=any($2::text[])
+     order by u.id for share of u,m`, [weddingId, roles])
+  if (recipients.length > 0) {
+    await client.query(`
+      select user_id from notification_prefs where user_id=any($1::uuid[])
+      order by user_id for share`, [recipients.map(recipient => recipient.id)])
+  }
+  return recipients.sort((a,b) => a.quota_key-b.quota_key)
+}
+
 /**
  * «После свадьбы» (раздел 5, План §18.5): отзывы на +1…+7, альбом на +3…+7
  * (только когда гости что-то прислали — напоминать о пустом альбоме нечем),
@@ -784,17 +801,8 @@ export async function afterWedding(app: FastifyInstance): Promise<number> {
           })
         }
         if (steps.length === 0) return 0
-        const { rows: recipients } = await client.query<{ id: string; tz: string | null; quota_key: number }>(`
-          select u.id,w.tz,hashtext(u.id::text) as quota_key
-            from wedding_members m join users u on u.id=m.user_id and u.deleted_at is null
-            join weddings w on w.id=m.wedding_id
-           where m.wedding_id=$1 and m.role='couple'
-           order by u.id for share of u,m`, [w.id])
+        const recipients = await lockJobWeddingRecipients(client, w.id, ['couple'])
         if (recipients.length === 0) return 0
-        await client.query(`
-          select user_id from notification_prefs where user_id=any($1::uuid[])
-          order by user_id for share`, [recipients.map(recipient => recipient.id)])
-        recipients.sort((a,b) => a.quota_key-b.quota_key)
         const now = new Date()
         let placed = 0
         for (const { step, item } of steps) {
@@ -821,61 +829,55 @@ export async function afterWedding(app: FastifyInstance): Promise<number> {
  */
 export async function cateringSummary(app: FastifyInstance): Promise<number> {
   const db = app.db!
-  const { rows } = await db.query<{ id: string; date: string; days: number }>(
-    `select w.id, to_char(w.date, 'YYYY-MM-DD') as date, (w.date - current_date)::int as days
-       from weddings w
-      where w.date in (current_date + 14, current_date + 7)
-        and w.archived_at is null and w.cancelled_at is null`,
+  const { rows } = await db.query<{ id: string }>(
+    `select id from weddings
+      where date in (current_date + 14, current_date + 7)
+        and archived_at is null and cancelled_at is null`,
   )
   const pass = startPass('catering')
   let sent = 0
-  for (const w of rows) {
-    const ok = await isolated(app, pass, { weddingId: w.id }, 'не удалось отправить сводку кейтерингу', async () => {
-      if (!(await claimJobKey(db, `catering:${w.id}:${w.date}:${w.days}`))) return false
-      const { rows: guests } = await db.query<{
-        status: string
-        plus_one: boolean
-        diet: string | null
-        transfer: string | null
-      }>('select rsvp as status, plus_one, diet, transfer from guests where wedding_id = $1', [w.id])
-      const portions = personCount(guests.map((g) => ({ status: g.status, plusOne: g.plus_one })))
-      const { rows: options } = await db.query<{ name: string; votes: string }>(
-        `select o.name, (select count(*)::text from menu_votes v where v.option_id = o.id) as votes
-           from menu_options o where o.wedding_id = $1 order by o.sort, o.name`,
-        [w.id],
-      )
-      const coming = guests.filter((g) => g.status === 'yes')
-      const diets = coming.filter((g) => g.diet).length
-      const transfer = coming.filter((g) => g.transfer === 'need').length
-      const dishes = options
-        .filter((o) => Number(o.votes) > 0)
-        .map((o) => `${o.name} — ${o.votes}`)
-        .join(', ')
-      const parts = [
-        `Порций: ${portions}`,
-        dishes ? `по опросу: ${dishes}` : 'опрос меню без ответов',
-        `особое питание: ${diets}`,
-        `трансфер нужен: ${transfer}`,
-      ]
-      await notifyWedding(
-        db,
-        w.id,
-        null,
-        {
+  for (const { id } of rows) {
+    await isolated(app, pass, { weddingId: id }, 'не удалось отправить сводку кейтерингу', async () => {
+      const placed = await db.tx(async client => {
+        const { rows: [w] } = await client.query<{ date: string; days: number }>(
+          `select to_char(date,'YYYY-MM-DD') as date,date-current_date as days from weddings
+            where id=$1 and date in (current_date + 14, current_date + 7)
+              and archived_at is null and cancelled_at is null for update`,
+          [id],
+        )
+        if (!w) return false
+        const recipients = await lockJobWeddingRecipients(client, id, ['couple', 'coordinator'])
+        if (recipients.length === 0 || !await claimJobKey(client, `catering:${id}:${w.date}:${w.days}`)) return false
+
+        const { expectedPortions, options } = await readMenuPoll(client, id)
+        const { rows: [counts] } = await client.query<{ dietary: number; transfer: number }>(
+          `select count(*) filter (where diet is not null or coalesce(diet_note ~ '[^[:space:]]',false))::int as dietary,
+                  count(*) filter (where transfer='need')::int as transfer
+             from guests where wedding_id=$1 and rsvp='yes'`,
+          [id],
+        )
+        const dishes = options.filter(option => option.confirmedVotes > 0)
+          .map(option => `${option.name} — ${option.confirmedVotes}`).join(', ')
+        const parts = [
+          `Порций: ${expectedPortions}`,
+          dishes ? `по опросу: ${dishes}` : 'опрос меню без ответов',
+          `особое питание: ${counts!.dietary}`,
+          `трансфер нужен: ${counts!.transfer}`,
+        ]
+        const item = {
           kind: 'system',
           title: w.days === 14 ? 'Сводка для кейтеринга' : 'Сводка для кейтеринга — свежая версия',
           body: `${parts.join(' · ')}. Передайте кейтерингу с экрана меню`,
-          link: '/catering',
-        },
-        new Date(),
-        false,
-        ['couple', 'coordinator'],
-      )
-      return true
+          link: `/wedding/catering?wedding=${id}`,
+        } as const
+        const now = new Date()
+        for (const recipient of recipients) await notify(client, { ...item, userId: recipient.id }, now, recipient.tz)
+        return true
+      })
+      if (placed) sent += 1
     })
-    if (ok) sent += 1
   }
-  reportPass(app, pass)
+  if (pass.failed > 0) throw new Error(`Не обработана сводка кейтеринга для ${pass.failed} из ${pass.total} свадеб`)
   return sent
 }
 

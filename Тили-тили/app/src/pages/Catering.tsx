@@ -1,8 +1,9 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Plus, Users, UtensilsCrossed } from 'lucide-react'
 import { AiTip, Bar, TopBar } from '@/components/chrome'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { BanquetSummaryCard } from '@/components/BanquetSummaryCard'
+import type { CateringSession } from '@/components/CateringEntry'
 import { ApiError } from '@/lib/api/client'
 import type { components } from '@/lib/api/schema'
 import { useApi, explainError, noWedding } from '@/lib/api/useApi'
@@ -22,14 +23,39 @@ function menuAccessRefused(error: unknown): boolean {
   return error instanceof ApiError && [401, 403, 404, 410].includes(error.status)
 }
 
-export default function Catering() {
+export default function Catering({ targetWeddingId, verifiedSession }: {
+  targetWeddingId?: string
+  verifiedSession?: CateringSession
+}) {
   const { weddingId } = useStore()
-  const session = useLegacySessionKey(weddingId ?? '')
-  return <CateringPoll key={session} weddingId={weddingId} session={session} />
+  const menuWeddingId = targetWeddingId ?? weddingId
+  const session = useLegacySessionKey(menuWeddingId ?? '')
+  // The lazy screen can resume without rendering its route parent first.
+  const accessCurrent = verifiedSession?.action.isCurrent() ?? true
+  const renewScope = verifiedSession?.renewScope
+  useEffect(() => {
+    if (!accessCurrent) renewScope?.()
+  }, [accessCurrent, renewScope])
+  if (!accessCurrent) return <p role="status" className="px-5 py-6">{t('Проверяем доступ…')}</p>
+  return <CateringPoll key={session} weddingId={menuWeddingId} session={session}
+    requireCurrentSelection={!targetWeddingId} verifiedAction={verifiedSession?.action} />
 }
 
-function CateringPoll({ weddingId, session }: { weddingId: string | null; session: string }) {
-  const capture = useLegacyActionScope(session, weddingId)
+function CateringPoll({ weddingId, session, requireCurrentSelection, verifiedAction }: {
+  weddingId: string | null
+  session: string
+  requireCurrentSelection: boolean
+  verifiedAction?: LegacyAction
+}) {
+  const captureLocal = useLegacyActionScope(session, requireCurrentSelection ? weddingId : undefined)
+  const capture = useCallback((): LegacyAction => {
+    const local = captureLocal()
+    if (!verifiedAction) return local
+    return {
+      assertCurrent: () => { verifiedAction.assertCurrent(); local.assertCurrent() },
+      isCurrent: () => verifiedAction.isCurrent() && local.isCurrent(),
+    }
+  }, [captureLocal, verifiedAction])
   const [adding, setAdding] = useState(false)
   const [optName, setOptName] = useState('')
   /* Итог напоминания — словами из ответа сервера (см. `remind`). */
@@ -82,6 +108,7 @@ function CateringPoll({ weddingId, session }: { weddingId: string | null; sessio
     if (hidePoll || !navigator.onLine) return
     if (!weddingId) { setErr(t('Сначала создайте свадьбу — опрос живёт в ней')); return }
     const action = capture()
+    if (!action.isCurrent()) return
     setBusy(true)
     setErr(null)
     try {
@@ -223,7 +250,8 @@ function CateringPoll({ weddingId, session }: { weddingId: string | null; sessio
       <TopBar back title={t('Меню и кейтеринг')} sub={t('Опрос гостей · сводка для площадки')} />
       {pollContent}
       <div className="px-5 mt-3 space-y-2.5">
-        {weddingId && <BanquetSummaryCard weddingId={weddingId} accessDenied={access === 'denied' || Boolean(refusal)} />}
+        {weddingId && <BanquetSummaryCard weddingId={weddingId} requireCurrentSelection={requireCurrentSelection}
+          accessDenied={access === 'denied' || Boolean(refusal)} />}
         {!hidePoll && <AiTip text={t('Опрос встроен в приглашения: гость отвечает на RSVP и сразу выбирает горячее — один тап, без регистрации.')} />}
       </div>
     </div>
