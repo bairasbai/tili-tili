@@ -866,7 +866,7 @@ export async function cateringSummary(app: FastifyInstance): Promise<number> {
           kind: 'system',
           title: w.days === 14 ? 'Сводка для кейтеринга' : 'Сводка для кейтеринга — свежая версия',
           body: `${parts.join(' · ')}. Передайте кейтерингу с экрана меню`,
-          link: '/catering',
+          link: `/wedding/catering?wedding=${id}`,
         } as const
         const now = new Date()
         for (const recipient of recipients) await notify(client, { ...item, userId: recipient.id }, now, recipient.tz)

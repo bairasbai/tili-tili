@@ -455,7 +455,7 @@ describe.skipIf(!live)('хвосты планов: бэкенд', () => {
     const summaries = async (member: { token: string }) => (await notes(member)).filter(n => n.title.startsWith('Сводка для кейтеринга'))
     await Promise.all([cateringSummary(app), cateringSummary(app)])
     expect(await summaries(w)).toEqual([expect.objectContaining({
-      link: '/catering', title: 'Сводка для кейтеринга',
+      link: `/wedding/catering?wedding=${w.weddingId}`, title: 'Сводка для кейтеринга',
       body: expect.stringContaining('Порций: 2 · по опросу: Рыба — 1, Мясо — 1 · особое питание: 1 · трансфер нужен: 1'),
     })])
     expect(await summaries(coordinator)).toHaveLength(1)
