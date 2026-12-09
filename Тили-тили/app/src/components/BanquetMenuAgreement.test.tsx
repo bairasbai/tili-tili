@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router'
 import { BanquetMenuAgreement } from './BanquetMenuAgreement'
@@ -65,15 +65,23 @@ it('keeps the additional banquet draft across a successful access recheck and di
   let menu = { revision: 'first', options: [{ name: 'Рыба' }] }
   let holdAccess = false
   let denied = false
+  let refuseWrite = false
+  let mixedReadErrors = false
   let release!: () => void
+  let releaseLateRefusal!: () => void
   const pendingAccess = new Promise<void>(resolve => { release = resolve })
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  const pendingRefusal = new Promise<void>(resolve => { releaseLateRefusal = resolve })
+  const refusal = () => Response.json({ error: { code: 'forbidden', message: 'Бронь недоступна' } }, { status: 403 })
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input)
     if (path.endsWith('/banquet-menu-bookings')) {
       if (holdAccess) await pendingAccess
-      if (denied) return Response.json({ error: { code: 'forbidden', message: 'Бронь недоступна' } }, { status: 403 })
+      if (denied) return refusal()
       return Response.json({ bookings: [booking, otherBooking] })
     }
+    if (path.endsWith('/agreement') && mixedReadErrors) return Response.json(
+      { error: { code: 'unavailable', message: 'Временный сбой' } }, { status: 503 },
+    )
     if (path.endsWith('/agreement')) return Response.json({
       role: 'couple', event: path.includes('/other/') ? otherEvent : event,
       recipient, sendWindow: 'regular', approved: null, confirmed: null, pending: null,
@@ -81,8 +89,15 @@ it('keeps the additional banquet draft across a successful access recheck and di
     if (path.endsWith('/preview')) return Response.json({
       revision: 'preview', summary: { dishes: [], confirmedGuests: 0, unselectedGuests: 0, guestsWithDietaryNotes: 0 },
     })
-    if (path.endsWith('/banquet-menu')) return Response.json(path.includes('/other/')
-      ? { revision: menu.revision, options: [{ name: 'Десерт' }] } : menu)
+    if (path.endsWith('/banquet-menu')) {
+      if (init?.method === 'PUT' && refuseWrite) return refusal()
+      if (mixedReadErrors) {
+        await pendingRefusal
+        return refusal()
+      }
+      return Response.json(path.includes('/other/')
+        ? { revision: menu.revision, options: [{ name: 'Десерт' }] } : menu)
+    }
     throw new Error(`Unexpected test route: ${path}`)
   }))
 
@@ -114,5 +129,21 @@ it('keeps the additional banquet draft across a successful access recheck and di
   fireEvent.change(picker, { target: { value: 'booking/other' } })
   expect((await screen.findByRole('textbox', { name: label }) as HTMLTextAreaElement).value).toBe('Десерт')
   fireEvent.change(picker, { target: { value: 'booking/banquet' } })
+  const current = await screen.findByRole('textbox', { name: label }) as HTMLTextAreaElement
+  expect(current.value).toBe('Овощи')
+
+  refuseWrite = true
+  fireEvent.change(current, { target: { value: 'Черновик до отказа записи' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить блюда' }))
+  await screen.findByRole('alert')
+  expect((await screen.findByRole('textbox', { name: label }) as HTMLTextAreaElement).value).toBe('Овощи')
+
+  fireEvent.change(screen.getByRole('textbox', { name: label }), { target: { value: 'Черновик до отказа чтения' } })
+  mixedReadErrors = true
+  fireEvent.focus(window)
+  await screen.findByText('Сервер недоступен. Попробуйте позже')
+  await act(async () => releaseLateRefusal())
+  mixedReadErrors = false
+  fireEvent.focus(window)
   expect((await screen.findByRole('textbox', { name: label }) as HTMLTextAreaElement).value).toBe('Овощи')
 })

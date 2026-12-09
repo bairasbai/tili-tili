@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useId, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { ApiError } from '@/lib/api/client'
 import { changeBanquetAgreement, getBanquetAgreement, getBanquetPreview, getDealBanquetBookings,
@@ -7,7 +7,7 @@ import { changeBanquetAgreement, getBanquetAgreement, getBanquetPreview, getDeal
 import { explainError, useApi } from '@/lib/api/useApi'
 import { t } from '@/lib/i18n'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
-import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
 import { formatWeddingDate } from '@/lib/weddingDate'
 
 function BanquetPortionCounts({ summary }: { summary: BanquetSummary }) {
@@ -33,8 +33,8 @@ type DishesDraft = { booking: string; revision: MenuOptions['revision']; text: s
 const bookingKey = (booking: BanquetBooking) => booking.dealId + '/' + booking.event.id
 const press = 'press card-s min-h-11 px-3 py-2 text-xs font-semibold disabled:opacity-50'
 
-function accessRefused(error: ApiError | null | undefined) {
-  return error !== null && error !== undefined && [401, 403, 404, 410].includes(error.status)
+function accessRefused(error: unknown) {
+  return error instanceof ApiError && [401, 403, 404, 410].includes(error.status)
 }
 
 export function BanquetMenuAgreement(props: Owner & { requestKeys: RetryKeys }) {
@@ -81,26 +81,36 @@ function BanquetBookings({ weddingId, dealId, requestKeys }: Owner & { requestKe
 
 function BanquetBookingMenu({ booking, weddingId, requestKeys, draft, setDraft }: {
   booking: BanquetBooking; weddingId?: string; requestKeys: RetryKeys
-  draft: DishesDraft | null; setDraft: (value: DishesDraft | null) => void
+  draft: DishesDraft | null; setDraft: Dispatch<SetStateAction<DishesDraft | null>>
 }) {
   const { dealId, event: { id: eventId }, isMain } = booking
   const key = bookingKey(booking)
   const capture = useLegacyActionScope(key, weddingId)
+  const clearOnRefusal = useCallback((error: unknown, access: LegacyAction) => {
+    if (accessRefused(error) && access.isCurrent()) {
+      setDraft(current => current?.booking === key ? null : current)
+    }
+  }, [key, setDraft])
   const q = useApi(async () => {
     const access = capture()
+    const observe = <T,>(request: Promise<T>) => request.catch(error => {
+      clearOnRefusal(error, access)
+      throw error
+    })
     const [agreement, preview, menu] = await Promise.all([
-      getBanquetAgreement(dealId, eventId, access),
-      weddingId ? getBanquetPreview(dealId, eventId, access) : null,
-      weddingId && !isMain ? getEventBanquetMenu(weddingId, eventId, access) : null,
+      observe(getBanquetAgreement(dealId, eventId, access)),
+      weddingId ? observe(getBanquetPreview(dealId, eventId, access)) : null,
+      weddingId && !isMain ? observe(getEventBanquetMenu(weddingId, eventId, access)) : null,
     ])
     access.assertCurrent()
-    if (agreement.role !== (weddingId ? 'couple' : 'vendor')) throw new ApiError('http', 403, 'forbidden', t('Доступ к меню изменился'))
+    if (agreement.role !== (weddingId ? 'couple' : 'vendor')) {
+      const error = new ApiError('http', 403, 'forbidden', t('Доступ к меню изменился'))
+      clearOnRefusal(error, access)
+      throw error
+    }
     return { agreement, preview, menu }
-  }, [capture, dealId, eventId, isMain, weddingId])
+  }, [capture, clearOnRefusal, dealId, eventId, isMain, weddingId])
   const online = useLiveAccess(q.reload, true)
-  useEffect(() => {
-    if (accessRefused(q.failure)) setDraft(null)
-  }, [q.failure, setDraft])
   const inFlight = useRef(false)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
@@ -116,6 +126,7 @@ function BanquetBookingMenu({ booking, weddingId, requestKeys, draft, setDraft }
       await write(access)
       if (access.isCurrent()) setLate(false)
     } catch (error) {
+      clearOnRefusal(error, access)
       if (access.isCurrent()) setFailure(explainError(error))
     } finally {
       inFlight.current = false
