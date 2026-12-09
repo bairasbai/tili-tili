@@ -13,12 +13,17 @@ import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { seatingAssignmentsAgree } from '@/lib/seatingAssignments'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
-export function BanquetSummaryCard({ weddingId, accessDenied = false }: { weddingId: string; accessDenied?: boolean }) {
+type BanquetScope = { weddingId: string; requireCurrentSelection: boolean }
+
+export function BanquetSummaryCard({ weddingId, requireCurrentSelection = true, accessDenied = false }: {
+  weddingId: string; requireCurrentSelection?: boolean; accessDenied?: boolean
+}) {
   const session = useLegacySessionKey(weddingId)
-  return <SummaryDisclosure key={session} weddingId={weddingId} accessDenied={accessDenied} />
+  return <SummaryDisclosure key={session} weddingId={weddingId} requireCurrentSelection={requireCurrentSelection}
+    accessDenied={accessDenied} />
 }
 
-function SummaryDisclosure({ weddingId, accessDenied }: { weddingId: string; accessDenied: boolean }) {
+function SummaryDisclosure({ accessDenied, ...scope }: BanquetScope & { accessDenied: boolean }) {
   const menuRequestKeys = useRef(new Map<string, string>())
   const [open, setOpen] = useState(false)
   const id = useId()
@@ -30,9 +35,9 @@ function SummaryDisclosure({ weddingId, accessDenied }: { weddingId: string; acc
     </h2>
     <div id={`${id}-report`} hidden={!open}>
       {open && <>
-        <BanquetPortions weddingId={weddingId} />
-        <BanquetMenuAgreement weddingId={weddingId} requestKeys={menuRequestKeys} />
-        <BanquetReport weddingId={weddingId} />
+        <BanquetPortions {...scope} />
+        <BanquetMenuAgreement {...scope} requestKeys={menuRequestKeys} />
+        <BanquetReport {...scope} />
       </>}
     </div>
   </section>
@@ -55,8 +60,8 @@ async function readBanquet(weddingId: string, assertCurrent: () => void) {
   return buildBanquetSummary(guests, tables)
 }
 
-function BanquetReport({ weddingId }: { weddingId: string }) {
-  const capture = useLegacyActionScope(weddingId, weddingId)
+function BanquetReport({ weddingId, requireCurrentSelection }: BanquetScope) {
+  const capture = useLegacyActionScope(weddingId, requireCurrentSelection ? weddingId : undefined)
   const q = useApi(() => readBanquet(weddingId, capture().assertCurrent), [weddingId, capture])
   const online = useLiveAccess(q.reload, true)
   const [changed, setChanged] = useState(false)
@@ -93,15 +98,15 @@ function BanquetReport({ weddingId }: { weddingId: string }) {
     </dl>
     <p className="text-[11px] text-[var(--soft)]">{t('Торт и напитки — ориентиры для заказа по числу подтвердивших гостей.')}</p>
     <OwnedPdfButton weddingId={weddingId} snapshot={summary} label={t('Скачать PDF для ресторана')}
-      canExport={() => navigator.onLine} verifyAccess={verifyAccess}
+      canExport={() => navigator.onLine} verifyAccess={verifyAccess} requireCurrentSelection={requireCurrentSelection}
       createDocument={() => ({ title: t('Сводка для ресторана'), body: banquetPdfSections(summary), filename: 'tili-banquet.pdf' })}
       className="press w-full min-h-11 card-s text-[12px] font-semibold flex items-center justify-center gap-2" />
     <p className="text-[11px] text-[var(--soft)]">{t('В PDF входят имена, столы и отметки о питании. Передайте его ответственному за меню.')}</p>
   </div>
 }
 
-function BanquetPortions({ weddingId }: { weddingId: string }) {
-  const capture = useLegacyActionScope(weddingId, weddingId)
+function BanquetPortions({ weddingId, requireCurrentSelection }: BanquetScope) {
+  const capture = useLegacyActionScope(weddingId, requireCurrentSelection ? weddingId : undefined)
   const q = useApi(() => getBanquetMenuSummary(weddingId, capture()), [weddingId, capture])
   const online = useLiveAccess(q.reload, true)
   if (!online || q.forbidden) return null
