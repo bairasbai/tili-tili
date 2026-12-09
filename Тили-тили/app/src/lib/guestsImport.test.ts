@@ -35,6 +35,22 @@ describe('CSV для существующего импорта', () => {
     expect(parseGuestList(remaining!.raw, draft.format)).toMatchObject([{ name: 'Ирина', error: 'phone' }])
   })
 
+  it('берёт группу только из подписанной колонки и сохраняет отдельное значение +1', () => {
+    expect(parseCsv('+1;Сторона;Имя;Телефон\nда;"Друзья; семья";Анна;+79170001111')).toMatchObject([
+      { name: 'Анна', group: 'Друзья; семья', phone: '+79170001111', plusOne: true },
+    ])
+    expect(parseCsv('Name,Group\nAnna,Friends')).toMatchObject([{ name: 'Anna', group: 'Friends' }])
+    expect(parseCsv('Анна,+79170001111,+1,Семья')[0]!.group).toBeUndefined()
+    expect(parseGuestList('Анна, +79170001111, Семья')[0]!.group).toBeUndefined()
+  })
+
+  it('помечает только строку с группой длиннее серверного лимита', () => {
+    const allowedGroup = '💐'.repeat(60)
+    expect(parseCsv(`Name,Side\nAnna,${allowedGroup}\nIra,${allowedGroup}a\nMark,`)).toMatchObject([
+      { name: 'Anna', group: allowedGroup }, { name: 'Ira', error: 'group' }, { name: 'Mark', plusOne: false },
+    ])
+  })
+
   it('помнит разделитель CSV без заголовка после частичной отправки', () => {
     const draft = prepareGuestCsv('Анна,,\nИрина,123;\nИгорь,Имя')!
     const [, ...remaining] = parseGuestList(draft.text, draft.format)
