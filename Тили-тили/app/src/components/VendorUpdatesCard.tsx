@@ -18,7 +18,7 @@ export function VendorUpdatesCard({ ack, onAcknowledge }: {
   const pageInHistory = useRef(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const list = useRef<HTMLDivElement>(null)
-  const [suspended, setSuspended] = useState(false)
+  const [suspended, setSuspended] = useState(() => document.visibilityState === 'hidden')
   const { data, reload } = updates
 
   const invalidate = useCallback(() => {

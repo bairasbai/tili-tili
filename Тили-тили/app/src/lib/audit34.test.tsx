@@ -511,6 +511,38 @@ describe('T3: дашборд — карточка «Чаты с парами» �
     await act(async () => pending.release({}))
   })
 
+  it('повторная загрузка профиля в скрытой вкладке не восстанавливает приватные строки', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    try {
+      let profileReads = 0
+      let updatesReads = 0
+      const pending = gate()
+      const calls = serve(cabinet({
+        '/vendor/profile': () => ++profileReads === 2 ? withStatus(503, 'db_unavailable', 'Сбой анкеты') : PROFILE,
+        '/vendor/updates': () => ++updatesReads === 1 ? [cancelledUpdate] : pending.reply,
+      }))
+      openDash()
+      await screen.findByText(cancelledUpdate.text)
+
+      visibility.mockReturnValue('hidden')
+      fireEvent(document, new Event('visibilitychange'))
+      fireEvent(window, new Event('online'))
+      await screen.findByRole('button', { name: 'Повторить' })
+      fireEvent(window, new Event('online'))
+      await waitFor(() => expect(gets(calls, '/vendor/updates')).toHaveLength(2))
+      await act(async () => pending.release([activeUpdate]))
+      expect(screen.queryByText(activeUpdate.text)).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Учтено' })).toBeNull()
+
+      visibility.mockReturnValue('visible')
+      fireEvent(document, new Event('visibilitychange'))
+      await screen.findByText(activeUpdate.text)
+      expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
+    } finally {
+      visibility.mockRestore()
+    }
+  })
+
   it('строка «Настройки» → /vendor-app/settings', async () => {
     serve(cabinet())
     const r = openDash()
