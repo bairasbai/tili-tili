@@ -403,6 +403,69 @@ describe('T3: дашборд — карточка «Чаты с парами» �
     expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
   })
 
+  it('не отправляет ACK из старого кадра сразу после возврата на вкладку', async () => {
+    const fresh = gate()
+    const ackPath = '/vendor/updates/canceled/ack'
+    let reads = 0
+    const calls = serve(cabinet({
+      '/vendor/updates': () => ++reads === 1 ? [cancelledUpdate] : fresh.reply,
+      [ackPath]: {},
+    }))
+    openDash()
+    const staleButton = await screen.findByRole('button', { name: 'Учтено' })
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+      staleButton.click()
+    })
+    expect(posts(calls, ackPath)).toHaveLength(0)
+    expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
+    fresh.release([activeUpdate])
+    await screen.findByText(activeUpdate.text)
+  })
+
+  it('две активации до перерисовки дают один ACK и фокус переходит к заголовку', async () => {
+    const receipt = gate()
+    const ackPath = '/vendor/updates/canceled/ack'
+    let reads = 0
+    const calls = serve(cabinet({
+      '/vendor/updates': () => ++reads === 1 ? [cancelledUpdate, activeUpdate] : [activeUpdate],
+      [ackPath]: receipt.reply,
+    }))
+    openDash()
+    await screen.findByText(cancelledUpdate.text)
+    const button = screen.getAllByRole('button', { name: 'Учтено' })[0]!
+    button.focus()
+    act(() => {
+      button.click()
+      button.click()
+    })
+    expect(posts(calls, ackPath)).toHaveLength(1)
+    await act(async () => receipt.release({}))
+    await waitFor(() => expect(screen.queryByText(cancelledUpdate.text)).toBeNull())
+    expect(screen.getByText(activeUpdate.text)).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Обновления от пар' }))
+  })
+
+  it('перед сохранением страницы в истории скрывает карточку до свежего чтения', async () => {
+    const fresh = gate()
+    let reads = 0
+    serve(cabinet({
+      '/vendor/updates': () => ++reads === 1 ? [cancelledUpdate, activeUpdate] : fresh.reply,
+    }))
+    openDash()
+    await screen.findByText(cancelledUpdate.text)
+    fireEvent(window, new Event('pagehide'))
+    expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
+    expect(screen.queryByText(activeUpdate.text)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Учтено' })).toBeNull()
+    const show = new Event('pageshow')
+    Object.defineProperty(show, 'persisted', { value: true })
+    fireEvent(window, show)
+    expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
+    fresh.release([activeUpdate])
+    await screen.findByText(activeUpdate.text)
+  })
+
   it('строка «Настройки» → /vendor-app/settings', async () => {
     serve(cabinet())
     const r = openDash()
