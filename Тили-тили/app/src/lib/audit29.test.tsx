@@ -505,7 +505,7 @@ describe('гостевой альбом', () => {
     expect(await screen.findByText('Приглашение отозвано')).toBeTruthy()
   })
 
-  it.each([false, true])('не передаёт задержанный файл после отказа с параллельным чтением=%s', async overlapping => {
+  it.each(['none', 'error', 'success'] as const)('не передаёт задержанный файл после реального отказа, второй ответ=%s', async overlapping => {
     localStorage.clear()
     localStorage.setItem('tt_guest_token', 'synthetic-album')
     const path = '/join/synthetic-album/album'
@@ -537,18 +537,19 @@ describe('гостевой альбом', () => {
     await waitFor(() => expect(calls.filter(call => call.path === path + '/uploads')).toHaveLength(1))
     fireEvent(window, new Event('focus'))
     await waitFor(() => expect(reads).toBe(2))
-    if (overlapping) {
+    if (overlapping !== 'none') {
       fireEvent(window, new Event('focus'))
       await waitFor(() => expect(reads).toBe(3))
     }
-    await act(async () => rejectAccess(withStatus(401, 'invalid_guest_token', 'Приглашение отозвано')))
-    if (overlapping) await act(async () => unavailable(withStatus(503, 'temporary', 'Сервер временно недоступен')))
+    if (overlapping === 'success') await act(async () => unavailable({ uploadEnabled: true, photos: [] }))
+    await act(async () => rejectAccess(withStatus(401, 'unauthorized', 'Ссылка недействительна')))
+    if (overlapping === 'error') await act(async () => unavailable(withStatus(503, 'temporary', 'Сервер временно недоступен')))
     await act(async () => release({
       uploadId: 'synthetic-id', method: 'POST', uploadUrl: storage, fields: { key: 'synthetic-only' },
       expiresAt: '2028-01-01T00:00:00Z',
     }))
     expect(calls.filter(call => call.path === storage || call.path.endsWith('/complete'))).toHaveLength(0)
-    expect(await screen.findByText('Приглашение отозвано')).toBeTruthy()
+    expect(await screen.findByText('Ссылка недействительна')).toBeTruthy()
   })
 
   it('после временного сбоя возвращает то же поле с выбранным файлом', async () => {

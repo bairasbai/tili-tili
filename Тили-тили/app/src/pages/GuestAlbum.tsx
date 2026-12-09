@@ -69,7 +69,7 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
       else if (read >= latestAllowedRead.current) revokeUpload()
       return result
     } catch (cause) {
-      if (cause instanceof ApiError && cause.code === 'invalid_guest_token') {
+      if (cause instanceof ApiError && cause.status === 401) {
         revokedInvitation.current = true
         accessPending.current = true
         revokeUpload()
