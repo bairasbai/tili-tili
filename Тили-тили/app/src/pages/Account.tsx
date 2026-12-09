@@ -7,6 +7,7 @@ import { CityPicker } from '@/components/CityPicker'
 import { AttentionSettings } from '@/components/AttentionSettings'
 import { AccountDataExport } from '@/components/AccountDataExport'
 import { AccountRemovalNotice } from '@/components/AccountRemovalNotice'
+import { ConsentDocuments } from '@/components/ConsentDocuments'
 import { ServicePlans } from '@/components/ServicePlans'
 import { useStore } from '@/lib/store'
 import { Check } from 'lucide-react'
@@ -17,7 +18,7 @@ import { explainError, useApi } from '@/lib/api/useApi'
 import { getPolicy } from '@/lib/api/legal'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
-import { LEGAL_TEXT_VERSION, formatRedaction } from '@/lib/legal'
+import { LEGAL_TEXT_VERSION } from '@/lib/legal'
 import { endSession, getMe, getPushSubscriptions, getSessions, patchMe, signOutEverywhere, signOutHere, forgetLocally, withdrawConsent, JOIN_CODE_KEY, SESSION_EXPIRED_STATE } from '@/lib/api/auth'
 import { cateringNoticeWedding, getNotificationChannels, getNotifications, markAllNotificationsRead, markNotificationRead, notificationRoute, unscopedCateringNoticePath, type NotificationPush } from '@/lib/api/notifications'
 import { getVendorProfile } from '@/lib/api/vendor'
@@ -318,31 +319,11 @@ export function Auth() {
             <input type="tel" autoComplete="tel" value={phone} onChange={e => changePhone(e.target.value)}
               inputMode="tel" placeholder="917 123-45-67" className="bg-transparent outline-none text-[15px] w-full placeholder:text-[var(--soft2)]" />
           </div>
-          <button
-            onClick={() => consentIsCurrent() && setConsent(!consent)}
-            disabled={!canConsent}
-            className="press w-full flex items-start gap-3 mt-5 text-left disabled:opacity-60"
-            role="checkbox"
-            aria-checked={consent}
-            aria-label={t('Я согласен на обработку персональных данных')}
-          >
-            <span className={cn('w-[22px] h-[22px] rounded-[7px] shrink-0 flex items-center justify-center mt-0.5 border-[1.5px]', consent ? 'grad border-transparent' : 'border-[var(--line)] bg-[var(--card)]')}>
-              {consent && <Check size={13} className="text-[var(--on-grad)]" />}
-            </span>
-            <span className="text-[11px] text-[var(--ink2)] leading-relaxed">
-              {t('Я согласен на обработку персональных данных и принимаю')}{' '}
-              <b onClick={e => { e.stopPropagation(); nav('/legal/offer') }} className="text-[var(--rose-deep)] underline underline-offset-2">{t('оферту')}</b>{' '}
-              {t('и')}{' '}
-              <b onClick={e => { e.stopPropagation(); nav('/legal/privacy') }} className="text-[var(--rose-deep)] underline underline-offset-2">{t('политику конфиденциальности')}</b>
-              {/* Под какой именно редакцией подписывается человек. Раньше здесь
-                  не было ни номера, ни даты. */}
-              {serverVersion && !versionMismatch && (
-                <span className="block text-[10px] text-[var(--soft2)] mt-1">
-                  {t('редакция от')} {formatRedaction(serverVersion, getI18nLang())}
-                </span>
-              )}
-            </span>
-          </button>
+          <div className="mt-5">
+            <ConsentDocuments checked={consent} disabled={!canConsent}
+              policyVersion={versionMismatch ? null : serverVersion}
+              onToggle={() => consentIsCurrent() && setConsent(value => !value)} />
+          </div>
           <button
             onClick={() => consentIsCurrent() && setAdult(!adult)}
             disabled={!canConsent}

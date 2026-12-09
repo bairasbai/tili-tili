@@ -127,19 +127,19 @@ describe('F4-F: гейт устаревшего согласия', () => {
     }
   })
 
-  it('F-T2b: ссылки «оферту» и «политику конфиденциальности» на самом гейте уводят на документы', async () => {
+  it('F-T2b: отдельные ссылки гейта открывают оферту и политику', async () => {
     withGate()
     serve({ '/legal/policy': POLICY })
     render(<MemoryRouter initialEntries={['/home']}><App /><LocationProbe /></MemoryRouter>)
     await waitFor(() => expect(gateHeading()).toBeTruthy())
-    fireEvent.click(screen.getByText(t('оферту')))
+    fireEvent.click(screen.getByRole('link', { name: t('Оферта') }))
     await waitFor(() => expect(screen.getByText(/Редакция от/)).toBeTruthy())
     expect(screen.getByTestId('loc').textContent).toBe('/legal/offer')
     cleanup()
 
     render(<MemoryRouter initialEntries={['/home']}><App /><LocationProbe /></MemoryRouter>)
     await waitFor(() => expect(gateHeading()).toBeTruthy())
-    fireEvent.click(screen.getByText(t('политику конфиденциальности')))
+    fireEvent.click(screen.getByRole('link', { name: t('Политика конфиденциальности') }))
     await waitFor(() => expect(screen.getByText(/Редакция от/)).toBeTruthy())
     expect(screen.getByTestId('loc').textContent).toBe('/legal/privacy')
   })

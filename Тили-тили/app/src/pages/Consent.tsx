@@ -2,12 +2,13 @@ import { startTransition, useEffect, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Check } from 'lucide-react'
 import { AccountRemovalNotice } from '@/components/AccountRemovalNotice'
+import { ConsentDocuments } from '@/components/ConsentDocuments'
 import { cn } from '@/lib/utils'
-import { getI18nLang, t, reloadToRoot } from '@/lib/i18n'
+import { t, reloadToRoot } from '@/lib/i18n'
 import { api, ApiError, clearConsentOutdated, onSessionExpired } from '@/lib/api/client'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { getPolicy } from '@/lib/api/legal'
-import { LEGAL_TEXT_VERSION, formatRedaction } from '@/lib/legal'
+import { LEGAL_TEXT_VERSION } from '@/lib/legal'
 import { getMe, signOutHere, withdrawConsent, forgetLocally, SESSION_EXPIRED_STATE } from '@/lib/api/auth'
 import { disableDevicePush } from '@/lib/push'
 import { listMyWeddings } from '@/lib/api/wedding'
@@ -175,29 +176,11 @@ export function ConsentGate({ onDone }: { onDone: () => void }) {
         {t('Чтобы продолжить, прочитайте новую редакцию и подтвердите согласие')}
       </p>
 
-      <button
-        onClick={() => canConsent && setConsent(!consent)}
-        disabled={!canConsent}
-        className="press w-full flex items-start gap-3 mt-8 text-left disabled:opacity-60"
-        role="checkbox"
-        aria-checked={consent}
-        aria-label={t('Я согласен на обработку персональных данных')}
-      >
-        <span className={cn('w-[22px] h-[22px] rounded-[7px] shrink-0 flex items-center justify-center mt-0.5 border-[1.5px]', consent ? 'grad border-transparent' : 'border-[var(--line)] bg-[var(--card)]')}>
-          {consent && <Check size={13} className="text-[var(--on-grad)]" />}
-        </span>
-        <span className="text-[11px] text-[var(--ink2)] leading-relaxed">
-          {t('Я согласен на обработку персональных данных и принимаю')}{' '}
-          <b onClick={e => { e.stopPropagation(); nav('/legal/offer') }} className="text-[var(--rose-deep)] underline underline-offset-2">{t('оферту')}</b>{' '}
-          {t('и')}{' '}
-          <b onClick={e => { e.stopPropagation(); nav('/legal/privacy') }} className="text-[var(--rose-deep)] underline underline-offset-2">{t('политику конфиденциальности')}</b>
-          {serverVersion && !versionMismatch && (
-            <span className="block text-[10px] text-[var(--soft2)] mt-1">
-              {t('редакция от')} {formatRedaction(serverVersion, getI18nLang())}
-            </span>
-          )}
-        </span>
-      </button>
+      <div className="mt-8">
+        <ConsentDocuments checked={consent} disabled={!canConsent}
+          policyVersion={versionMismatch ? null : serverVersion}
+          onToggle={() => canConsent && setConsent(value => !value)} />
+      </div>
 
       <button
         onClick={() => canConsent && setAdult(!adult)}
