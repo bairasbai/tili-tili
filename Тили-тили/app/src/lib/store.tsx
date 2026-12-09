@@ -1,13 +1,14 @@
 /* eslint-disable react-refresh/only-export-components -- провайдер контекста и хук
    доступа к нему живут в одном файле: это стандартный паттерн React, а правило
    касается только скорости hot-reload, а не поведения приложения. */
-import { createContext, startTransition, useCallback, useContext, useMemo, useRef, useState, type ReactNode, useEffect, useLayoutEffect } from 'react'
+import { createContext, startTransition, useCallback, useContext, useId, useMemo, useRef, useState, type ReactNode, useEffect, useLayoutEffect } from 'react'
 import type { Slot, SlotState } from './types'
 import type { components } from './api/schema'
 import { setI18nLang, type Lang } from './i18n'
-import { accessTokenForWs, beginLocalSessionAction, isAuthorized, onSessionChanged, onSessionExpired } from './api/client'
+import { ApiError, accessTokenForWs, beginLocalSessionAction, isAuthorized, onSessionChanged, onSessionExpired } from './api/client'
 import { offlineScope } from './offlineAccess'
-import { useProgramOnline } from './offlineProgramHooks'
+import { useLiveAccess, useProgramOnline } from './offlineProgramHooks'
+import { forgetReferenceDrafts } from './weddingMoodboard'
 import { reconcileOfflineDay } from './offlineDay'
 import { forgetLocally } from './api/auth'
 import { confirmWeddingReschedule, listMyWeddings, pickMyWedding, setWeddingDateOnServer, type MyWedding, type WeddingDateConfirmation } from './api/wedding'
@@ -112,6 +113,8 @@ interface Store {
   paySlot: (slotId: string, amount?: number) => Promise<void>
   /** Перечитать мозаику: состояние плиток считает сервер. */
   refreshSlots: () => void
+  slotsReadScope: SlotsScope | null
+  confirmSlotsRole: (weddingId: string, role: SlotRole, view: string) => void
   favorites: string[]
   toggleFav: (id: string) => void
   lang: 'ru' | 'en'
@@ -134,8 +137,10 @@ const DEAL_LABEL: Record<string, string | undefined> = {
   done: 'Выполнено',
 }
 
-/** Мозаика с сервера и чья она: список без свадьбы, к которой относится, — ничей. */
-type SlotsSnapshot = { weddingId: string; list: ServerSlot[]; state: 'ready' | 'error' }
+type SlotRole = NonNullable<MyWedding['role']>
+type SlotsScope = { weddingId: string; role: SlotRole; view: string }
+type SlotsRead = { weddingId: string; scope: SlotsScope | null; tick: number; sessionRevision: number }
+type SlotsSnapshot = SlotsRead & { list: ServerSlot[]; state: 'ready' | 'error' }
 /* Один и тот же пустой список, а не `[]` на каждую отрисовку: от него зависит `useMemo` мозаики. */
 const NO_SLOTS: ServerSlot[] = []
 
@@ -166,6 +171,8 @@ function favoriteSelection(list: string[], id: string, selected: boolean) {
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
+  const [slotsTick, setSlotsTick] = useState(0)
+  const refreshSlots = useCallback(() => setSlotsTick(n => n + 1), [])
   const online = useProgramOnline()
   /* Здесь и ниже доступ к хранилищу только через safeGet/safeSet: инициализаторы
      выполняются в фазе рендера, и SecurityError от заблокированных данных сайта
@@ -331,27 +338,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
    * отрисовке, что и смена свадьбы, без setState в эффекте.
    */
   const [slotsSnap, setSlotsSnap] = useState<SlotsSnapshot | null>(null)
-  const [slotsTick, setSlotsTick] = useState(0)
+  const [slotsScope, setSlotsScope] = useState<SlotsScope | null>(null)
+  const confirmSlotsRole = useCallback((id: string, role: SlotRole, view: string) => {
+    setSlotsScope(previous => previous?.weddingId === id && previous.role === role && previous.view === view
+      ? previous : { weddingId: id, role, view })
+  }, [])
+  const requestedSlotsScope = slotsScope?.weddingId === weddingId ? slotsScope : null
   useEffect(() => {
     /* Пока свадьбы нет, спрашивать нечего — просто ничего не запрашиваем. */
     if (!weddingId || !isAuthorized() || !online) return
     const read = beginStoreRead(() => mounted.current && sessionEpoch.current === sessionRevision && selectedWedding.current === weddingId)
+    const request: SlotsRead = { weddingId, scope: requestedSlotsScope, tick: slotsTick, sessionRevision }
     void getSlots(weddingId, { assertCurrent: read.assertCurrent })
-      .then(list => { if (read.isCurrent()) setSlotsSnap(prev => read.isCurrent() ? { weddingId, list: list ?? [], state: 'ready' } : prev) })
-      /* Отказ раньше глотался молча. Мозаика оставалась пустой — и экраны
-         слота и сделки говорили «Загружаем…» до конца сеанса, потому что
-         выводили загрузку из нулевой длины списка. Прежний список той же
-         свадьбы при отказе перечитывания остаётся — он её, а не чужой. */
-      .catch(() => {
-        if (read.isCurrent()) setSlotsSnap(prev => read.isCurrent() ? { weddingId, list: prev?.weddingId === weddingId ? prev.list : [], state: 'error' } : prev)
+      .then(list => { if (read.isCurrent()) setSlotsSnap(prev => read.isCurrent() ? { ...request, list: list ?? [], state: 'ready' } : prev) })
+      .catch(error => {
+        if (!read.isCurrent()) return
+        const denied = error instanceof ApiError && [401, 403, 404].includes(error.status)
+        setSlotsSnap(prev => read.isCurrent() ? {
+          ...request,
+          list: !denied && prev?.weddingId === weddingId ? prev.list : [],
+          state: 'error',
+        } : prev)
       })
     return read.close
-  }, [online, sessionRevision, weddingId, slotsTick])
-  /** Перечитать мозаику после действия: состояние плитки считает сервер. */
-  const refreshSlots = useCallback(() => setSlotsTick(n => n + 1), [])
+  }, [online, sessionRevision, weddingId, slotsTick, requestedSlotsScope])
 
   const currentSnap = slotsSnap && slotsSnap.weddingId === weddingId ? slotsSnap : null
   const serverSlots = currentSnap?.list ?? NO_SLOTS
+  const slotsReadScope = online && currentSnap?.state === 'ready' && currentSnap.tick === slotsTick
+    && currentSnap.sessionRevision === sessionRevision && currentSnap.scope === requestedSlotsScope ? currentSnap.scope : null
 
   /* «Грузим» ставим здесь, а не в эффекте: синхронный setState в теле эффекта
      запрещён линтом, а знать об этом экранам надо с первой отрисовки. */
@@ -516,6 +531,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     let wasAuthorized = isAuthorized()
     let monitor = beginLocalSessionAction()
     const change = () => {
+      forgetReferenceDrafts()
       const authorized = isAuthorized()
       if (wasAuthorized) {
         /* Tokens already belong to the new principal; forgetLocally would erase them. */
@@ -626,6 +642,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     slots,
     slotsState: slotsPhase,
     refreshSlots,
+    slotsReadScope,
+    confirmSlotsRole,
     /*
      * Действия над слотом уходят на сервер и перечитывают мозаику.
      *
@@ -769,7 +787,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
      * и два гостя спокойно занимали одну вещь, каждый в своей копии списка.
      * Экраны подарков ходят на сервер напрямую (`lib/api/gifts.ts`).
      */
-  }), [sessionRevision, onboarded, weddingId, setWeddingIdState, weddingsState, adoptWeddings, forgetSession, weddingDate, setWeddingDateState, quiz, setQuiz, slots, slotsPhase, refreshSlots, needWedding, beginSlotWrite, favorites, lang, city, cityRegion, theme])
+  }), [sessionRevision, onboarded, weddingId, setWeddingIdState, weddingsState, adoptWeddings, forgetSession, weddingDate, setWeddingDateState, quiz, setQuiz, slots, slotsPhase, refreshSlots, slotsReadScope, confirmSlotsRole, needWedding, beginSlotWrite, favorites, lang, city, cityRegion, theme])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
@@ -778,4 +796,15 @@ export function useStore() {
   const s = useContext(Ctx)
   if (!s) throw new Error('store missing')
   return s
+}
+
+export function useSlotsForRole(role: SlotRole | null | undefined, routeId = ''): boolean {
+  const { weddingId, confirmSlotsRole, refreshSlots, slotsReadScope } = useStore()
+  const view = useId() + ':' + routeId
+  const reload = useCallback(() => { if (weddingId) refreshSlots() }, [weddingId, refreshSlots])
+  const online = useLiveAccess(reload, true)
+  useEffect(() => {
+    if (weddingId && role) confirmSlotsRole(weddingId, role, view)
+  }, [weddingId, role, view, confirmSlotsRole])
+  return online && role != null && slotsReadScope?.role === role && slotsReadScope.view === view
 }

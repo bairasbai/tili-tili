@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WeddingEvents from '@/pages/WeddingEvents'
@@ -7,7 +7,9 @@ import type { WeddingEvent } from './api/weddingEvents'
 import { setI18nLang } from './i18n'
 
 const store = vi.hoisted(() => ({ weddingId: 'w1' as string | null }))
+const downloadMemo = vi.hoisted(() => vi.fn<(options: { title: string; body: string; filename: string; isCurrent: () => boolean }) => Promise<boolean>>())
 vi.mock('./store', () => ({ useStore: () => store }))
+vi.mock('./localPdf', () => ({ downloadTextPdf: downloadMemo }))
 type Call = { path: string; method: string; body: Record<string, unknown> | null; headers: Headers }
 const main: WeddingEvent = { id: 'main', name: 'Main', kind: 'ceremony', date: '2027-06-14', timeZone: 'Europe/Moscow', location: 'Main hall', isMain: true, rsvpDeadline: null }
 const extra: WeddingEvent = { id: 'extra', name: 'Second', kind: 'second_day', date: null, timeZone: null, location: null, isMain: false, rsvpDeadline: null }
@@ -42,6 +44,7 @@ async function loaded() { await screen.findByText('Main', { exact: true }); awai
 function change(label: string, value: string) { fireEvent.change(screen.getByLabelText(label, { exact: true }), { target: { value } }) }
 function editExtra() { fireEvent.click(button('Изменить мероприятие: Second')) }
 beforeEach(() => {
+  downloadMemo.mockReset().mockResolvedValue(true)
   localStorage.clear(); localStorage.setItem('tt_auth', JSON.stringify({ accessToken: 'a', refreshToken: 'r' }))
   store.weddingId = 'w1'; setI18nLang('ru'); vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
 })
@@ -66,6 +69,82 @@ describe('event management through the versioned API', () => {
     expect(writes(state)[0]).toMatchObject({ method: 'POST', path: '/weddings/w1/events', body: { name: 'New event', kind: 'other', date: null, timeZone: null, location: null } })
     expect(writes(state)[0]!.headers.get('If-Match')).toBe('"1"')
     expect(state.calls.filter(c => c.method === 'GET' && c.path.endsWith('/events'))).toHaveLength(2)
+  })
+  it.each([
+    ['registration', 'Церемония в ЗАГСе', 'registration'],
+    ['nikah', 'Никах', 'nikah'],
+    ['church', 'Венчание', 'ceremony'],
+    ['matchmaking', 'Выкуп / сваты', 'other'],
+    ['secondDay', 'Второй день', 'second_day'],
+  ])('uses existing event kind for template %s and saves only on submit', async (id, name, kind) => {
+    const state = fixture(); open(); await loaded()
+    fireEvent.click(button('Добавить мероприятие'))
+    change('Шаблон мероприятия', id)
+    expect((screen.getByLabelText('Название мероприятия') as HTMLInputElement).value).toBe(name)
+    expect((screen.getByLabelText('Тип мероприятия') as HTMLSelectElement).value).toBe(kind)
+    change('Шаблон мероприятия', '')
+    expect((screen.getByLabelText('Название мероприятия') as HTMLInputElement).value).toBe('')
+    expect((screen.getByLabelText('Тип мероприятия') as HTMLSelectElement).value).toBe('other')
+    change('Шаблон мероприятия', id)
+    expect(writes(state)).toHaveLength(0)
+    fireEvent.click(button('Сохранить'))
+    await screen.findByText('Мероприятие сохранено')
+    expect(writes(state)).toHaveLength(1)
+    expect(writes(state)[0]!.body).toEqual({ name, kind, date: null, timeZone: null, location: null })
+    expect(writes(state)[0]!.headers.get('If-Match')).toBe('"1"')
+  })
+  it('preserves manually edited fields, retires a previous export and leaves the list untouched on cancel', async () => {
+    const state = fixture(); open(); await loaded()
+    fireEvent.click(button('Добавить мероприятие'))
+    change('Шаблон мероприятия', 'nikah')
+    fireEvent.click(button('Скачать памятку'))
+    await waitFor(() => expect(downloadMemo).toHaveBeenCalledOnce())
+    const first = downloadMemo.mock.calls[0][0]
+    expect(first).toMatchObject({ title: 'Никах', filename: 'tili-ceremony-memo.pdf' })
+    expect(first.body).toContain('согласованные правила одежды')
+    change('Название мероприятия', 'Семейный обряд')
+    change('Название мероприятия', 'Никах')
+    change('Тип мероприятия', 'banquet')
+    change('Шаблон мероприятия', 'church')
+    expect((screen.getByLabelText('Название мероприятия') as HTMLInputElement).value).toBe('Никах')
+    expect((screen.getByLabelText('Тип мероприятия') as HTMLSelectElement).value).toBe('banquet')
+    expect(first.isCurrent()).toBe(false)
+    fireEvent.click(button('Отмена'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(writes(state)).toHaveLength(0)
+    editExtra()
+    expect(screen.queryByLabelText('Шаблон мероприятия')).toBeNull()
+  })
+  it('starts a new memo while the previous export is still finishing', async () => {
+    let resolve!: () => void
+    const pending = new Promise<void>(done => { resolve = done })
+    downloadMemo.mockImplementationOnce(async ({ isCurrent }) => { await pending; return isCurrent() })
+    fixture(); open(); await loaded()
+    fireEvent.click(button('Добавить мероприятие'))
+    change('Шаблон мероприятия', 'nikah')
+    fireEvent.click(button('Скачать памятку'))
+    await waitFor(() => expect(downloadMemo).toHaveBeenCalledOnce())
+    change('Шаблон мероприятия', 'church')
+    fireEvent.click(button('Скачать памятку'))
+    await waitFor(() => expect(downloadMemo).toHaveBeenCalledTimes(2))
+    expect(downloadMemo.mock.calls[0][0].isCurrent()).toBe(false)
+    expect(downloadMemo.mock.calls[1][0].title).toBe('Венчание')
+    await act(async () => { resolve() })
+  })
+  it('retires a running memo export when the versioned write conflicts', async () => {
+    let resolve!: () => void
+    const pending = new Promise<void>(done => { resolve = done })
+    downloadMemo.mockImplementationOnce(async ({ isCurrent }) => { await pending; return isCurrent() })
+    const state = fixture({ write: async () => { state.version = '"2"'; return refusal(409) } }); open(); await loaded()
+    fireEvent.click(button('Добавить мероприятие'))
+    change('Шаблон мероприятия', 'secondDay')
+    fireEvent.click(button('Скачать памятку'))
+    await waitFor(() => expect(downloadMemo).toHaveBeenCalledOnce())
+    fireEvent.click(button('Сохранить'))
+    await screen.findByText('Real refusal')
+    expect(downloadMemo.mock.calls[0][0].isCurrent()).toBe(false)
+    expect(writes(state)).toHaveLength(1)
+    await act(async () => { resolve() })
   })
   it('shows unknown values honestly and does not allow deleting the main event', async () => {
     fixture(); open(); await loaded()

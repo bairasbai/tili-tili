@@ -197,14 +197,11 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
         [userId, membership.inserted ? 'invite.accepted' : 'member.role_changed', invite.wedding_id, JSON.stringify({ role: invite.role })],
       )
       await calendar.assertCurrent(); await assertSeatingToken(request)
-      return { ...await member(userId, membership.role, membership.joined_at), weddingId: invite.wedding_id }
+      const { rows } = await client.query<{ name: string | null }>('select name from users where id = $1', [userId])
+      return { user: { id: userId, name: rows[0]?.name ?? '' }, role: membership.role,
+        joinedAt: membership.joined_at.toISOString(), weddingId: invite.wedding_id }
     })
   })
-
-  async function member(userId: string, role: Role, joinedAt: Date) {
-    const { rows } = await db().query<{ name: string | null }>('select name from users where id = $1', [userId])
-    return { user: { id: userId, name: rows[0]?.name ?? '' }, role, joinedAt: joinedAt.toISOString() }
-  }
 
   /* ── реферальная программа ────────────────────────────────────────── */
   app.get('/users/me/referral', { preHandler: app.requireConsent }, async (request) => {

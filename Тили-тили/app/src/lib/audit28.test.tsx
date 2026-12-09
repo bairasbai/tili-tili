@@ -665,7 +665,7 @@ describe('D3-05 именные ссылки: выданная копируетс
 
   const guests = [
     { id: 'g1', name: 'Уже открыл', status: 'yes', plusOne: false, inviteUrl: null, inviteUrlUsed: true },
-    { id: 'g2', name: 'Ссылка выдана', status: 'pending', plusOne: false, inviteUrl: 'https://tili-tili.ru/i/ABCD', inviteUrlUsed: false },
+    { id: 'g2', name: 'Ссылка выдана', status: 'pending', plusOne: false, inviteUrl: 'https://tili-tili.ru/i/ABCD-EFGH', inviteUrlUsed: false },
     { id: 'g3', name: 'Без ссылки', status: 'pending', plusOne: false, inviteUrl: null, inviteUrlUsed: false },
   ]
 
@@ -677,10 +677,126 @@ describe('D3-05 именные ссылки: выданная копируетс
     expect(calls.some(c => c.method === 'POST')).toBe(false)
   })
 
+  it.each(['focus', 'visibilitychange', 'pageshow'])('прячет ручную копию без сети и перепроверяет доступ при %s', async event => {
+    let role = 'couple'
+    const online = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    try {
+      const calls = serve(base({ '/weddings': () => [{ ...WEDDING, role }], '/weddings/w1/guests': guests }))
+      await open('/wedding/invites', 'Ссылка выдана')
+      fireEvent.click(await screen.findByRole('button', { name: 'Копировать' }))
+      const label = 'Скопируйте именную ссылку вручную'
+      expect((await screen.findByRole<HTMLInputElement>('textbox', { name: label })).value).toBe(guests[1]!.inviteUrl)
+      online.mockReturnValue(false)
+      fireEvent(window, new Event('offline'))
+      expect(screen.queryByRole('textbox', { name: label })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Копировать' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Выдать ссылку' })).toBeNull()
+
+      online.mockReturnValue(true)
+      fireEvent(window, new Event('online'))
+      fireEvent.click(await screen.findByRole('button', { name: 'Копировать' }))
+      await screen.findByRole('textbox', { name: label })
+      role = 'helper'
+      if (event === 'focus') fireEvent.focus(window)
+      else if (event === 'visibilitychange') fireEvent(document, new Event(event))
+      else fireEvent(window, Object.assign(new Event(event), { persisted: true }))
+      expect(screen.queryByRole('textbox', { name: label })).toBeNull()
+      await screen.findByText('Оформление и ссылки — у пары')
+      expect(screen.queryByRole('button', { name: 'Копировать' })).toBeNull()
+      expect(calls.some(call => call.method === 'POST')).toBe(false)
+    } finally {
+      online.mockRestore()
+      visibility.mockRestore()
+    }
+  })
+
+  it('показывает ошибку формата, не предлагая выдать новую ссылку вместо непригодной', async () => {
+    const calls = serve(base({ '/weddings/w1/guests': [{ ...guests[1], inviteUrl: 'https://tili-tili.ru/i/BAD' }] }))
+    await open('/wedding/invites', 'Ссылка выдана')
+    await screen.findByText('Не удалось проверить именную ссылку.')
+    expect(screen.queryByRole('button', { name: 'Копировать' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Показать QR: Ссылка выдана' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Выдать ссылку' })).toBeNull()
+    expect(calls.some(call => call.method === 'POST')).toBe(false)
+  })
+
+  it('перечитывает ссылки при повторе неудавшейся проверки роли', async () => {
+    const changedUrl = 'https://tili-tili.ru/i/AAAA-CCCC'
+    let roleAvailable = true
+    let currentGuests = guests
+    serve(base({
+      '/weddings': () => roleAvailable ? [{ ...WEDDING, role: 'couple' }] : DOWN,
+      '/weddings/w1/guests': () => currentGuests,
+    }))
+    await open('/wedding/invites', 'Ссылка выдана')
+    const copy = { name: 'Копировать' }
+    await screen.findByRole('button', copy)
+    roleAvailable = false
+    fireEvent.focus(window)
+    const accessError = await screen.findByText('Сервер недоступен. Попробуйте позже')
+    const retry = within(accessError.parentElement!).getByRole('button', { name: 'Повторить' })
+    expect(screen.queryByRole('button', copy)).toBeNull()
+    currentGuests = guests.map(guest => guest.id === 'g2' ? { ...guest, inviteUrl: changedUrl } : guest)
+    roleAvailable = true
+    fireEvent.click(retry)
+    fireEvent.click(await screen.findByRole('button', copy))
+    expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Скопируйте именную ссылку вручную' })).value).toBe(changedUrl)
+  })
+
+  it('убирает старую ручную копию, когда проверка QR увидела замену ссылки', async () => {
+    const changedUrl = 'https://tili-tili.ru/i/AAAA-CCCC'
+    let currentGuests = guests
+    const calls = serve(base({ '/weddings/w1/guests': () => currentGuests }))
+    await open('/wedding/invites', 'Ссылка выдана')
+    const copy = { name: 'Копировать' }
+    const manual = { name: 'Скопируйте именную ссылку вручную' }
+    fireEvent.click(await screen.findByRole('button', copy))
+    expect((await screen.findByRole<HTMLInputElement>('textbox', manual)).value).toBe(guests[1]!.inviteUrl)
+    currentGuests = guests.map(guest => guest.id === 'g2' ? { ...guest, inviteUrl: changedUrl } : guest)
+    fireEvent.click(screen.getByRole('button', { name: 'Показать QR: Ссылка выдана' }))
+    await screen.findByText('Именная ссылка изменилась.')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('textbox', manual)).toBeNull()
+    fireEvent.click(await screen.findByRole('button', copy))
+    expect((await screen.findByRole<HTMLInputElement>('textbox', manual)).value).toBe(changedUrl)
+    expect(calls.some(call => call.method === 'POST')).toBe(false)
+  })
+
+  it('убирает старую ручную копию, когда API недоступен при проверке QR', async () => {
+    let guestResponse: typeof guests | typeof DOWN = guests
+    serve(base({ '/weddings/w1/guests': () => guestResponse }))
+    await open('/wedding/invites', 'Ссылка выдана')
+    const copy = { name: 'Копировать' }
+    const manual = { name: 'Скопируйте именную ссылку вручную' }
+    fireEvent.click(await screen.findByRole('button', copy))
+    await screen.findByRole('textbox', manual)
+    guestResponse = DOWN
+    fireEvent.click(screen.getByRole('button', { name: 'Показать QR: Ссылка выдана' }))
+    await screen.findAllByText('Сервер недоступен. Попробуйте позже')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('textbox', manual)).toBeNull()
+    expect(screen.queryByRole('button', copy)).toBeNull()
+  })
+
+  it('оставляет ручную копию только для последнего выбранного гостя', async () => {
+    const nextUrl = 'https://tili-tili.ru/i/AAAA-CCCC'
+    const calls = serve(base({ '/weddings/w1/guests': guests.map(guest => guest.id === 'g3' ?
+      { ...guest, name: 'Вторая ссылка', inviteUrl: nextUrl } : guest) }))
+    await open('/wedding/invites', 'Вторая ссылка')
+    const copy = { name: 'Копировать' }
+    const manual = { name: 'Скопируйте именную ссылку вручную' }
+    fireEvent.click(within(screen.getByText('Ссылка выдана').parentElement!).getByRole('button', copy))
+    expect((await screen.findByRole<HTMLInputElement>('textbox', manual)).value).toBe(guests[1]!.inviteUrl)
+    fireEvent.click(within(screen.getByText('Вторая ссылка').parentElement!).getByRole('button', copy))
+    expect((await screen.findByRole<HTMLInputElement>('textbox', manual)).value).toBe(nextUrl)
+    expect(calls.some(call => call.method === 'POST')).toBe(false)
+  })
+
   it('открытая ссылка: «Открыта ✓ · Перевыпустить», первое нажатие только предупреждает', async () => {
     const calls = serve(base({
       '/weddings/w1/guests': guests,
-      '/weddings/w1/guests/g1/invite-link': { url: 'https://tili-tili.ru/i/NEW1', expiresAt: '2027-01-01T00:00:00.000Z' },
+      '/weddings/w1/guests/g1/invite-link': { url: 'https://tili-tili.ru/i/NEW1-ABCD', expiresAt: '2027-01-01T00:00:00.000Z' },
     }))
     const r = await open('/wedding/invites', 'Уже открыл')
     expect(text(r)).toContain('Открыта ✓')
@@ -688,6 +804,39 @@ describe('D3-05 именные ссылки: выданная копируетс
     expect(calls.some(c => c.method === 'POST'), 'перевыпуск ушёл без подтверждения').toBe(false)
     fireEvent.click(screen.getByText('Точно перевыпустить? Гость потеряет ссылку и резерв подарка'))
     await waitFor(() => expect(calls.some(c => c.method === 'POST' && c.path === '/weddings/w1/guests/g1/invite-link')).toBe(true))
+  })
+
+  it('загружает новую ссылку с сервера, если фокус вернулся во время её выдачи', async () => {
+    const newUrl = 'https://tili-tili.ru/i/NEW1-ABCD'
+    let linkIssued = false
+    const calls = serve(base({
+      '/weddings/w1/guests': () => linkIssued ? guests.map(guest =>
+        guest.id === 'g3' ? { ...guest, inviteUrl: newUrl } : guest) : guests,
+      '/weddings/w1/guests/g3/invite-link': { url: newUrl },
+    }))
+    let completeIssuance!: () => void
+    const waitForIssuance = new Promise<void>(resolve => { completeIssuance = resolve })
+    const fetchBeforeDelay = globalThis.fetch
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = fetchBeforeDelay(input, init)
+      if (init?.method !== 'POST' || !String(input).endsWith('/guests/g3/invite-link')) return response
+      return waitForIssuance.then(() => {
+        linkIssued = true
+        return response
+      })
+    })
+    await open('/wedding/invites', 'Без ссылки')
+    fireEvent.click(await screen.findByRole('button', { name: 'Выдать ссылку' }))
+    await waitFor(() => expect(calls.some(call => call.method === 'POST')).toBe(true))
+    const guestReads = () => calls.filter(call => call.method === 'GET' && call.path === '/weddings/w1/guests').length
+    const beforeFocus = guestReads()
+    fireEvent.focus(window)
+    await waitFor(() => expect(guestReads()).toBeGreaterThan(beforeFocus))
+    await screen.findByRole('button', { name: 'Копировать' })
+    await act(async () => { completeIssuance() })
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Копировать' })).toHaveLength(2))
+    expect(screen.queryByRole('button', { name: 'Выдать ссылку' })).toBeNull()
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(1)
   })
 })
 
@@ -717,7 +866,7 @@ describe('D3-06 рассылки говорят правду: команда у�
 
   it('меню: «Напомнить» — команда уведомлена, а не «В очереди»', async () => {
     serve(base({
-      '/weddings/w1/menu-poll': { question: 'Что на горячее?', options: [{ id: 'o1', name: 'Мясо', votes: 0 }], expectedPortions: 1 },
+      '/weddings/w1/menu-poll': { question: 'Что на горячее?', options: [{ id: 'o1', name: 'Мясо', votes: 0, confirmedVotes: 0 }], expectedPortions: 1, unselectedGuests: 1 },
       '/weddings/w1/guests': [{ id: 'g1', name: 'Ольга', status: 'yes', plusOne: false }],
       '/weddings/w1/menu-poll/remind': { broadcastId: 'y', recipients: 1, notified: 1, debounced: false },
     }))

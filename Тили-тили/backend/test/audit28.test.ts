@@ -4,10 +4,10 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import * as Sentry from '@sentry/node'
 import { buildApp } from '../src/app.js'
 import { withTerminalDayFixture } from './helpers/dayFixture.js'
-import { hashCode } from '../src/auth/otp.js'
-import { signAccessToken } from '../src/auth/tokens.js'
+import { hashCode, MAX_ATTEMPTS } from '../src/auth/otp.js'
+import { createRefreshToken, hashRefreshToken, signAccessToken } from '../src/auth/tokens.js'
 import { uuidv7 } from '../src/ids.js'
-import { createDb } from '../src/plugins/db.js'
+import { createDb, type Queryable } from '../src/plugins/db.js'
 import * as ratelimit from '../src/plugins/ratelimit.js'
 import { notify, notifyWedding } from '../src/notify/notify.js'
 import { announceDealEvents, eraseDeletedUsers, rsvpDigest } from '../src/jobs/index.js'
@@ -253,10 +253,19 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
 
   /* ── вход и сессии ────────────────────────────────────────────────── */
 
-  it('D1-01: выгнанное устройство со своим же текущим refresh получает 401, остальные сессии живы', async () => {
+  it.each(['текущий', 'предыдущий внутри окна', 'предыдущий после окна'])('D1-01: завершённое устройство предъявляет %s refresh, остальные сессии живы', async (tokenKind) => {
     const phone = nextPhone()
     const kicked = await signIn(phone, 'Старый телефон')
     await consent(kicked.accessToken)
+    if (tokenKind !== 'текущий') {
+      const rotated = await app.inject({ method: 'POST', url: '/auth/refresh', payload: { refreshToken: kicked.refreshToken } })
+      expect(rotated.statusCode).toBe(200)
+    }
+    if (tokenKind === 'предыдущий после окна') {
+      await app.db!.query("update sessions set rotated_at = now() - interval '1 minute' where user_id = $1", [
+        kicked.user.id,
+      ])
+    }
     await pretendMinutePassed(phone)
     const keeper = await signIn(phone, 'Новый телефон')
 
@@ -265,7 +274,7 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
       (await app.inject({ method: 'DELETE', url: '/users/me/sessions', headers: auth(keeper.accessToken) })).statusCode,
     ).toBe(204)
 
-    // Старое устройство штатно идёт обновлять пару своим текущим refresh.
+    // Старое устройство пытается обновить пару после завершения своей сессии.
     const res = await app.inject({ method: 'POST', url: '/auth/refresh', payload: { refreshToken: kicked.refreshToken } })
     expect(res.statusCode).toBe(401)
     expect(res.json().error.code).toBe('unauthorized')
@@ -273,10 +282,133 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
     /* До фикса это считалось кражей и гасило ВСЕ сессии — включая ту,
      * с которой человек только что «выгнал постороннего». */
     expect((await app.inject({ method: 'GET', url: '/users/me', headers: auth(keeper.accessToken) })).statusCode).toBe(200)
+    const kept = await app.inject({ method: 'POST', url: '/auth/refresh', payload: { refreshToken: keeper.refreshToken } })
+    expect(kept.statusCode).toBe(200)
     const { rows } = await app.db!.query("select 1 from audit_log where actor_id = $1 and action = 'auth.refresh_reuse'", [
       kicked.user.id,
     ])
     expect(rows).toHaveLength(0)
+  })
+
+  it('keeps the replacement session when an earlier refresh resumes after account recovery', async () => {
+    const old = await signIn(nextPhone())
+    await consent(old.accessToken)
+    const refresh = (token: string) => app.inject({ method: 'POST', url: '/auth/refresh', payload: { refreshToken: token } })
+    expect((await refresh(old.refreshToken)).statusCode).toBe(200)
+    const db = app.db!
+    await db.query("update sessions set rotated_at = now() - interval '1 minute' where user_id = $1", [old.user.id])
+    const presented = hashRefreshToken(old.refreshToken)
+    const replacement = createRefreshToken()
+    const newPhone = nextPhone()
+    const query = db.query
+    const discovery = vi.spyOn(db, 'query').mockImplementation(async (sql, values) => {
+      const result = await query(sql, values)
+      if (sql.includes('prev_refresh_hash = $1') && values?.[0] === presented) {
+        // Emulate the account transaction the recovery route will execute.
+        await db.tx(async (client) => {
+          await client.query('update users set phone = $2 where id = $1', [old.user.id, newPhone])
+          await client.query('update sessions set revoked_at = clock_timestamp() where user_id = $1', [old.user.id])
+          await client.query('insert into sessions (id, user_id, refresh_hash) values ($1, $2, $3)', [
+            uuidv7(), old.user.id, hashRefreshToken(replacement),
+          ])
+        })
+      }
+      return result
+    })
+    try {
+      const response = await refresh(old.refreshToken)
+      expect(response.statusCode).toBe(401)
+      expect(response.json().error.code).toBe('unauthorized')
+    } finally {
+      discovery.mockRestore()
+    }
+    const kept = await refresh(replacement)
+    expect(kept.statusCode).toBe(200)
+    expect(kept.json().user.phone).toBe(newPhone)
+    const reuse = await db.query("select 1 from audit_log where actor_id = $1 and action = 'auth.refresh_reuse'", [old.user.id])
+    expect(reuse.rowCount).toBe(0)
+  })
+
+  it('keeps the original account locked until the refresh response contains the original phone', async () => {
+    const phone = nextPhone()
+    const old = await signIn(phone)
+    const db = app.db!
+    const tx = db.tx
+    const replacementPhone = nextPhone()
+    let accountWasLocked = false
+    const refreshProfile = (query: Queryable['query']): Queryable['query'] => async (sql, values) => {
+      if (sql.startsWith('select id, name, phone from users') && values?.[0] === old.user.id) {
+        try {
+          await tx(async (client) => {
+            await client.query('select id from users where id = $1 for update nowait', [old.user.id])
+          })
+        } catch (error) {
+          if ((error as { code?: string }).code !== '55P03') throw error
+          accountWasLocked = true
+        }
+      }
+      return query(sql, values)
+    }
+    const query = db.query
+    const pooled = vi.spyOn(db, 'query').mockImplementation(refreshProfile(query))
+    const transactional = vi.spyOn(db, 'tx').mockImplementation((action) =>
+      tx((client) => action({ query: refreshProfile(client.query) })),
+    )
+    const refresh = (token: string) => app.inject({ method: 'POST', url: '/auth/refresh', payload: { refreshToken: token } })
+    const response = await refresh(old.refreshToken).finally(() => {
+      transactional.mockRestore()
+      pooled.mockRestore()
+    })
+    expect(response.statusCode).toBe(200)
+    expect(accountWasLocked).toBe(true)
+    expect(response.json().user.phone).toBe(phone)
+
+    await db.tx(async (client) => {
+      await client.query('update users set phone = $2 where id = $1', [old.user.id, replacementPhone])
+      await client.query('update sessions set revoked_at = clock_timestamp() where user_id = $1', [old.user.id])
+    })
+    expect((await refresh(response.json().refreshToken as string)).statusCode).toBe(401)
+  })
+
+  it('expires an idle previous refresh without closing another device', async () => {
+    const phone = nextPhone()
+    const stale = await signIn(phone, 'Неактивный телефон')
+    await consent(stale.accessToken)
+    const refresh = (token: string) => app.inject({ method: 'POST', url: '/auth/refresh', payload: { refreshToken: token } })
+    expect((await refresh(stale.refreshToken)).statusCode).toBe(200)
+    await pretendMinutePassed(phone)
+    const kept = await signIn(phone, 'Действующий телефон')
+    await app.db!.query(
+      `update sessions set last_used_at = now() - interval '31 days', rotated_at = now() - interval '31 days'
+        where user_id = $1 and device = 'Неактивный телефон'`,
+      [stale.user.id],
+    )
+    expect((await refresh(stale.refreshToken)).statusCode).toBe(401)
+    expect((await refresh(kept.refreshToken)).statusCode).toBe(200)
+  })
+
+  it('rejects logout on the retired device after recovery has replaced its session', async () => {
+    const old = await signIn(nextPhone())
+    await consent(old.accessToken)
+    const db = app.db!
+    const replacement = createRefreshToken()
+    const tx = db.tx
+    const probe = vi.spyOn(db, 'tx').mockImplementationOnce(async (action) => {
+      await tx(async (client) => {
+        await client.query('update users set phone = $2 where id = $1', [old.user.id, nextPhone()])
+        await client.query('update sessions set revoked_at = clock_timestamp() where user_id = $1', [old.user.id])
+        await client.query('insert into sessions (id, user_id, refresh_hash) values ($1, $2, $3)', [
+          uuidv7(), old.user.id, hashRefreshToken(replacement),
+        ])
+      })
+      return tx(action)
+    })
+    const logout = await app.inject({
+      method: 'DELETE', url: '/users/me/sessions', headers: auth(old.accessToken),
+    }).finally(() => probe.mockRestore())
+    expect(logout.statusCode).toBe(401)
+    const kept = await app.inject({ method: 'POST', url: '/auth/refresh', payload: { refreshToken: replacement } })
+    expect(kept.statusCode).toBe(200)
   })
 
   it('D1-06: три одновременных refresh одним токеном — одна пара выдана, остальным refresh_superseded, ничего не погашено', async () => {
@@ -306,6 +438,86 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
       payload: { refreshToken: won[0]!.json().refreshToken as string },
     })
     expect(next.statusCode).toBe(200)
+  })
+
+  it.each([false, true])('keeps a valid SMS usable after a session write fails (restoring=%s)', async (restoring) => {
+    const phone = nextPhone()
+    const previous = restoring ? await signIn(phone) : null
+    if (previous) {
+      await consent(previous.accessToken)
+      const removed = await app.inject({ method: 'DELETE', url: '/users/me/consent', headers: auth(previous.accessToken) })
+      expect(removed.statusCode).toBe(204)
+      await pretendMinutePassed(phone)
+    }
+    const sent = await app.inject({ method: 'POST', url: '/auth/otp', payload: { phone }, remoteAddress: IP })
+    expect(sent.statusCode).toBe(200)
+    await app.db!.query('update otp_codes set attempts = $2 where phone = $1 and consumed_at is null', [phone, MAX_ATTEMPTS - 1])
+    const device = `audit28-atomic-${RUN}`
+    const payload = { phone, code: await readCode(phone), device }
+    const verify = () => app.inject({ method: 'POST', url: '/auth/otp/verify', payload })
+
+    await withTrigger('sessions', 'insert', `if new.device = '${device}' then raise exception 'fixture session write failed'; end if;`, async () => {
+      expect((await verify()).statusCode).toBe(500)
+    })
+
+    const code = await app.db!.query('select attempts from otp_codes where phone = $1 and consumed_at is null', [phone])
+    expect(code.rows).toEqual([{ attempts: MAX_ATTEMPTS - 1 }])
+    const account = await app.db!.query<{ id: string; deleted_at: Date | null }>('select id, deleted_at from users where phone = $1', [phone])
+    if (previous) {
+      expect(account.rows).toEqual([{ id: previous.user.id, deleted_at: expect.any(Date) }])
+      const audit = await app.db!.query(`select action from audit_log
+        where actor_id = $1 and action in ('auth.login', 'user.restored')`, [previous.user.id])
+      expect(audit.rows).toEqual([{ action: 'auth.login' }])
+    } else {
+      expect(account.rows).toEqual([])
+    }
+
+    const replies = await Promise.all([verify(), verify()])
+    expect(replies.map(reply => reply.statusCode).sort()).toEqual([200, 401])
+    const result = replies.find(reply => reply.statusCode === 200)!.json() as { user: { id: string }; consentRequired: boolean }
+    expect(result.consentRequired).toBe(true)
+    const userId = result.user.id
+    if (previous) expect(userId).toBe(previous.user.id)
+    const sessions = await app.db!.query('select id from sessions where user_id = $1 and revoked_at is null', [userId])
+    const logins = await app.db!.query("select 1 from audit_log where actor_id = $1 and action = 'auth.login'", [userId])
+    expect(sessions.rowCount).toBe(1)
+    expect(logins.rowCount).toBe(previous ? 2 : 1)
+  })
+
+  it('keeps an account restored by SMS after cleanup has selected the old record', async () => {
+    const phone = nextPhone()
+    const original = await signIn(phone)
+    await consent(original.accessToken)
+    const removed = await app.inject({ method: 'DELETE', url: '/users/me/consent', headers: auth(original.accessToken) })
+    expect(removed.statusCode).toBe(204)
+    const db = app.db!
+    await db.query("update users set deleted_at = now() - interval '31 days' where id = $1", [original.user.id])
+    const query = db.query
+    let restored: Awaited<ReturnType<typeof signIn>> | undefined
+
+    const selected = vi.spyOn(db, 'query').mockImplementation(async (sql, values) => {
+      const result = await query(sql, values)
+      if (sql.includes('order by deleted_at limit 100')) {
+        selected.mockRestore()
+        expect(result.rows.some((row) => row.id === original.user.id)).toBe(true)
+        // At selection the job saw the old row. Let a valid login complete before it acquires the lock.
+        await db.query("update users set deleted_at = now() - interval '1 day' where id = $1", [original.user.id])
+        await pretendMinutePassed(phone)
+        restored = await signIn(phone)
+      }
+      return result
+    })
+    try {
+      await eraseDeletedUsers(app)
+    } finally {
+      selected.mockRestore()
+    }
+
+    expect(restored?.user.id).toBe(original.user.id)
+    const account = await db.query('select deleted_at from users where id = $1', [original.user.id])
+    expect(account.rows).toEqual([{ deleted_at: null }])
+    const sessions = await db.query('select id from sessions where user_id = $1 and revoked_at is null', [original.user.id])
+    expect(sessions.rowCount).toBe(1)
   })
 
   it('D1-07: восемь параллельных неверных кодов — только 401 и 429, без 500; попыток ровно пять', async () => {
@@ -385,6 +597,80 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
 
   /* ── профиль ──────────────────────────────────────────────────────── */
 
+  it.each(['/users/me', '/users/me/consent'])('rejects %s when the account session ends after the pre-handler', async (url) => {
+    const phone = nextPhone()
+    const old = await signIn(phone, 'Старый телефон')
+    await consent(old.accessToken)
+    await pretendMinutePassed(phone)
+    const current = await signIn(phone, 'Новый телефон')
+    const db = app.db!
+    const tx = db.tx
+    const probe = vi.spyOn(db, 'tx').mockImplementationOnce(async (action) => {
+      const ended = await app.inject({ method: 'DELETE', url: '/users/me/sessions', headers: auth(current.accessToken) })
+      expect(ended.statusCode).toBe(204)
+      return tx(action)
+    })
+
+    try {
+      const result = await app.inject({ method: 'DELETE', url, headers: auth(old.accessToken) })
+      // Withdrawing and the intervening logout each open a transaction.
+      expect(probe).toHaveBeenCalledTimes(2)
+      expect(result.statusCode).toBe(401)
+      expect(result.json().error.code).toBe('unauthorized')
+    } finally {
+      probe.mockRestore()
+    }
+
+    expect((await app.inject({ method: 'GET', url: '/users/me', headers: auth(current.accessToken) })).statusCode).toBe(200)
+    const audit = await db.query(
+      "select action from audit_log where actor_id = $1 and action in ('user.deleted', 'consent.withdrawn')",
+      [current.user.id],
+    )
+    expect(audit.rows).toEqual([])
+    if (url === '/users/me/consent') {
+      await db.query('update consents set policy_version = $2 where user_id = $1', [current.user.id, '2026-09-01'])
+      expect((await app.inject({ method: 'GET', url: '/users/me', headers: auth(current.accessToken) })).statusCode).toBe(403)
+    }
+    expect((await app.inject({ method: 'DELETE', url, headers: auth(current.accessToken) })).statusCode).toBe(204)
+  })
+
+  it.each(['/users/me', '/users/me/consent'])('clears recovery attempts and pending links on %s', async (url) => {
+    const phone = nextPhone()
+    const original = await signIn(phone)
+    await consent(original.accessToken)
+    const other = await signIn(nextPhone())
+    const db = app.db!
+    const seed = async (userId: string, currentPhone: string) => {
+      const email = `${userId}@example.invalid`
+      const challenge = uuidv7()
+      await db.query(
+        'insert into account_recovery_settings(user_id, verified_email, verified_at) values ($1,$2,statement_timestamp())',
+        [userId, email],
+      )
+      await db.query(`insert into account_recovery_challenges(id,user_id,revision,purpose,origin_session_id,email,phone,expires_at)
+        select $1,user_id,0,'configure',id,$3,$4,statement_timestamp()+interval '10 minutes'
+          from sessions where user_id=$2`, [challenge, userId, email, currentPhone])
+      await db.query(`insert into account_recovery_challenges(id,user_id,revision,purpose,email,expires_at)
+        values ($1,$2,0,'recover',$3,statement_timestamp()+interval '10 minutes')`, [uuidv7(), userId, email])
+      await db.query(`insert into account_recovery_mail(id,user_id,revision,kind,recipient,challenge_id,available_at,expires_at)
+        values ($1,$2,0,'challenge_link',$3,$4,statement_timestamp()+interval '1 day',statement_timestamp()+interval '2 days')`,
+      [uuidv7(), userId, email, challenge])
+    }
+    await seed(original.user.id, phone)
+    await seed(other.user.id, other.user.phone)
+    const counts = async (userId: string) => (await db.query<{ attempts: number; links: number }>(`select
+      (select count(*)::int from account_recovery_challenges where user_id=$1) as attempts,
+      (select count(*)::int from account_recovery_mail where user_id=$1) as links`, [userId])).rows[0]
+
+    expect(await counts(original.user.id)).toEqual({ attempts: 2, links: 1 })
+    expect((await app.inject({ method: 'DELETE', url, headers: auth(original.accessToken) })).statusCode).toBe(204)
+    expect(await counts(original.user.id)).toEqual({ attempts: 0, links: 0 })
+    expect(await counts(other.user.id)).toEqual({ attempts: 2, links: 1 })
+    await pretendMinutePassed(phone)
+    expect((await signIn(phone)).user.id).toBe(original.user.id)
+    expect(await counts(original.user.id)).toEqual({ attempts: 0, links: 0 })
+  })
+
   it('D1-24: тихие часы «25:00» — 422 от схемы, а не 500 от приведения к time', async () => {
     const user = await newUser()
     const res = await app.inject({
@@ -398,6 +684,62 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
   })
 
   /* ── команда свадьбы ──────────────────────────────────────────────── */
+
+  it.each(['helper', 'coordinator'] as const)('%s can leave only their own membership and loses access to the wedding', async (role) => {
+    const owner = await newUser()
+    const weddingId = await newWedding(owner.token)
+    const participant = await join(owner, weddingId, role)
+    const other = await join(owner, weddingId, 'helper')
+    const otherOwner = await newUser()
+    const otherWeddingId = await newWedding(otherOwner.token)
+    const code = await invite(otherOwner, otherWeddingId, 'helper')
+    const accepted = await app.inject({ method: 'POST', url: `/invites/${code}/accept`, headers: auth(participant.token) })
+    expect(accepted.statusCode).toBe(200)
+    const url = `/weddings/${weddingId}/my-membership`
+
+    expect((await app.inject({ method: 'DELETE', url, headers: auth(owner.token) })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'DELETE', url, headers: auth(otherOwner.token) })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'DELETE', url: `/weddings/${weddingId}/members/${other.userId}`, headers: auth(participant.token) })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'DELETE', url, headers: auth(participant.token) })).statusCode).toBe(204)
+    expect((await app.inject({ method: 'DELETE', url, headers: auth(participant.token) })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'GET', url: `/weddings/${weddingId}/members`, headers: auth(participant.token) })).statusCode).toBe(404)
+    const accessible = await app.inject({ method: 'GET', url: '/weddings', headers: auth(participant.token) })
+    expect(accessible.statusCode).toBe(200)
+    expect(accessible.json().map((wedding: { id: string }) => wedding.id)).toEqual([otherWeddingId])
+    expect(await memberRole(weddingId, owner.userId)).toBe('couple')
+    expect(await memberRole(weddingId, other.userId)).toBe('helper')
+  })
+
+  it('serializes self-removal with promotion and never removes a couple member', async () => {
+    const owner = await newUser()
+    const weddingId = await newWedding(owner.token)
+    const helper = await join(owner, weddingId, 'helper')
+    const [promotion, leaving] = await Promise.all([
+      app.inject({ method: 'PATCH', url: `/weddings/${weddingId}/members/${helper.userId}`,
+        headers: auth(owner.token), payload: { role: 'couple' } }),
+      app.inject({ method: 'DELETE', url: `/weddings/${weddingId}/my-membership`, headers: auth(helper.token) }),
+    ])
+    if (promotion.statusCode === 200) {
+      expect([403, 409]).toContain(leaving.statusCode)
+      expect(await memberRole(weddingId, helper.userId)).toBe('couple')
+    } else {
+      expect([404, 409]).toContain(promotion.statusCode)
+      expect(leaving.statusCode).toBe(204)
+      expect(await memberRole(weddingId, helper.userId)).toBeNull()
+    }
+    expect(await memberRole(weddingId, owner.userId)).toBe('couple')
+  })
+
+  it('allows leaving a legacy cancelled wedding that remains in the membership list', async () => {
+    const owner = await newUser()
+    const weddingId = await newWedding(owner.token)
+    const helper = await join(owner, weddingId, 'helper')
+    await app.db!.query('update weddings set cancelled_at=now() where id=$1', [weddingId])
+    const left = await app.inject({ method: 'DELETE', url: `/weddings/${weddingId}/my-membership`, headers: auth(helper.token) })
+    expect(left.statusCode).toBe(204)
+    expect(await memberRole(weddingId, helper.userId)).toBeNull()
+    expect(await memberRole(weddingId, owner.userId)).toBe('couple')
+  })
 
   it('D1-09: понижение себя до helper при мягко удалённом партнёре — 409 last_couple', async () => {
     const owner = await newUser()

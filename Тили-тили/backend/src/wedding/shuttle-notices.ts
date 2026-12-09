@@ -1,10 +1,12 @@
 import type { GuestCaller } from '../guests/access.js'
 import { uuidv7 } from '../ids.js'
 import type { Queryable } from '../plugins/db.js'
+import { queueTelegramGuestNotice } from '../telegram/guest-notices.js'
 
 /** The route edit and its passenger snapshot share the exclusive wedding lock. */
-export async function recordPickupNotices(client: Queryable, weddingId: string, busId: string, previous: string | null) {
-  const result = await client.query(`insert into shuttle_pickup_notices(
+export async function recordPickupNotices(client: Queryable, weddingId: string, busId: string, previous: string | null, telegram = false) {
+  const changeId = uuidv7()
+  const result = await client.query<{ guest_id: string }>(`insert into shuttle_pickup_notices(
       wedding_id,change_id,guest_id,bus_id,program_event_id,route_label,event_label,previous_pickup,pickup)
     select r.wedding_id,$3,g.id,r.id,r.program_event_id,r.name,e.name,$4,r.pickup
       from bus_routes r join bus_bookings b on b.bus_id=r.id
@@ -12,8 +14,9 @@ export async function recordPickupNotices(client: Queryable, weddingId: string, 
       left join wedding_events e on e.wedding_id=r.wedding_id and e.id=r.program_event_id
       where r.wedding_id=$1 and r.id=$2 and r.pickup is distinct from $4
         and (r.program_event_id is null or exists(select 1 from guest_event_invitations i
-          where i.wedding_id=r.wedding_id and i.event_id=r.program_event_id and i.guest_id=g.id))`,
-  [weddingId,busId,uuidv7(),previous])
+          where i.wedding_id=r.wedding_id and i.event_id=r.program_event_id and i.guest_id=g.id))
+    returning guest_id`, [weddingId,busId,changeId,previous])
+  if (telegram) await queueTelegramGuestNotice(client, weddingId, result.rows.map(row => row.guest_id), 'shuttle', changeId)
   return result.rowCount ?? 0
 }
 

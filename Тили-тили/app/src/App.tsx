@@ -1,11 +1,13 @@
-import { Fragment, Suspense, lazy, useEffect, useReducer } from 'react'
-import { Navigate, Route, Routes, useLocation } from 'react-router'
+import { Fragment, Suspense, lazy, useEffect, useLayoutEffect, useReducer } from 'react'
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { StoreProvider, useStore } from '@/lib/store'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { TabBar, VendorTabBar, OfflineBanner } from '@/components/chrome'
 import { AppUpdate } from '@/components/AppUpdate'
-import { t } from '@/lib/i18n'
-import { CONSENT_OUTDATED_KEY, consentOutdated, isAuthorized, onConsentOutdated } from '@/lib/api/client'
+import { getI18nLang, t } from '@/lib/i18n'
+import { safeGet } from '@/lib/usePersist'
+import { CONSENT_OUTDATED_KEY, consentOutdated, isAuthorized, onConsentOutdated, onSessionChanged, onSessionExpired } from '@/lib/api/client'
+import { captureRecoveryLink, clearRecoveryLink, clearSetupRecoveryLink, recoveryLinkPath } from '@/lib/recoveryLink'
 import Onboarding from '@/pages/Onboarding'
 import Quiz from '@/pages/Quiz'
 import Home from '@/pages/Home'
@@ -41,6 +43,8 @@ const load = {
   admin: () => import('@/pages/Admin'),
 }
 
+const AccountRecovery = lazy(() => import('@/pages/AccountRecovery'))
+const RecoverySettings = lazy(() => import('@/pages/RecoverySettings'))
 const SearchCategories = lazy(() => load.search().then(m => ({ default: m.SearchCategories })))
 const VendorList = lazy(() => load.search().then(m => ({ default: m.VendorList })))
 const VendorDetail = lazy(() => load.search().then(m => ({ default: m.VendorDetail })))
@@ -54,6 +58,7 @@ const ArchivedContracts = lazy(() => import('./pages/ArchivedContracts'))
 const Budget = lazy(() => load.wedding().then(m => ({ default: m.Budget })))
 const WeddingItemSets = lazy(() => import('./pages/WeddingItemSets'))
 const WeddingPurchases = lazy(() => import('./pages/WeddingPurchases'))
+const PreParty = lazy(() => import('./pages/PreParty'))
 const Checklist = lazy(() => load.wedding().then(m => ({ default: m.Checklist })))
 const WeddingDecisions = lazy(() => import('./pages/WeddingDecisions'))
 const WeddingTaskDelegations = lazy(() => import('./pages/TaskDelegations').then(module => ({ default: module.WeddingTaskDelegations })))
@@ -91,6 +96,7 @@ const InviteEditor = lazy(() => load.tools().then(m => ({ default: m.InviteEdito
 const Assistant = lazy(() => load.smart().then(m => ({ default: m.Assistant })))
 const Compare = lazy(() => load.smart().then(m => ({ default: m.Compare })))
 const DayX = lazy(() => load.smart().then(m => ({ default: m.DayX })))
+const Speech = lazy(() => import('@/pages/Speech'))
 const After = lazy(() => load.smart().then(m => ({ default: m.After })))
 const PlanB = lazy(() => load.smart().then(m => ({ default: m.PlanB })))
 
@@ -123,7 +129,7 @@ const WishlistManage = lazy(() => load.wishlist().then(m => ({ default: m.Wishli
 const GiftPick = lazy(() => load.wishlist().then(m => ({ default: m.GiftPick })))
 
 const Logistics = lazy(() => load.logistics().then(m => ({ default: m.Logistics })))
-const Catering = lazy(() => load.logistics().then(m => ({ default: m.Catering })))
+const Catering = lazy(() => import('@/pages/Catering'))
 
 /* Панель платформы — один чанк на весь раздел: сотрудников единицы, и качать
    его паре, которая туда никогда не зайдёт, незачем. */
@@ -206,15 +212,16 @@ function Shell() {
   // новый экран — всегда с верха страницы (иначе на телефоне кажется, что «ничего не нажалось»)
   useEffect(() => { window.scrollTo(0, 0) }, [loc.pathname])
   const p = loc.pathname
+  const enterRecoveredAccount = p === '/auth' && loc.state?.recoveryLogin === true
   /* Гейт держит вошедшего с устаревшей подписью на любом несвободном пути —
      гостевые токены и документы не трогает (F4, RL-1). */
-  const gated = consentOutdated() && isAuthorized() && !consentGateFree(p)
+  const gated = consentOutdated() && isAuthorized() && !consentGateFree(p) && !enterRecoveredAccount
   /* Кабинет подрядчика — со своей навигацией (фича 007): на всех `/vendor-app*`,
      кроме переписки, где низ занимает поле ввода — как у пары в `/us/chats/:id`. */
   const vendorTab = p.startsWith('/vendor-app') && !p.startsWith('/vendor-app/chats/')
   const noTab =
     gated ||
-    ['/', '/quiz', '/invite', '/auth', '/dayx', '/assistant', '/gifts', '/delegated-tasks', '/staff-duties'].includes(p) ||
+    ['/', '/quiz', '/invite', '/auth', '/settings/recovery', '/dayx', '/assistant', '/gifts', '/delegated-tasks', '/staff-duties'].includes(p) ||
     /* Гость без аккаунта: нижняя навигация пары ему ни к чему и на чате дня. */
     p.startsWith('/invite/') ||
     p.startsWith('/i/') ||
@@ -255,6 +262,7 @@ function Shell() {
           <Route path="/home" element={onboarded ? <Home /> : <Navigate to="/" replace />} />
           <Route path="/notifications" element={<Notifications />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/settings/recovery" element={<RecoverySettings key={loc.key} />} />
           <Route path="/archived-contracts" element={<ArchivedContracts />} />
           <Route path="/support" element={<Support />} />
           <Route path="/support/cases/:caseId" element={<SupportCaseScreen />} />
@@ -270,11 +278,13 @@ function Shell() {
           <Route path="/favorites" element={<Favorites />} />
           <Route path="/notes" element={<Notes />} />
           <Route path="/tools/alcohol" element={<AlcoholCalc />} />
+          <Route path="/tools/speech" element={<Speech />} />
           <Route path="/wedding" element={<WeddingTeam />} />
           <Route path="/wedding/slot/:id" element={<SlotDetail />} />
           <Route path="/wedding/budget" element={<Budget />} />
           <Route path="/wedding/item-sets" element={<WeddingItemSets />} />
           <Route path="/wedding/purchases" element={<WeddingPurchases />} />
+          <Route path="/wedding/pre-party" element={<PreParty />} />
               <Route path="/wedding/payments" element={<PaymentSchedule />} />
           <Route path="/wedding/checklist" element={<Checklist />} />
           <Route path="/wedding/decisions" element={<WeddingDecisions />} />
@@ -360,11 +370,43 @@ function Shell() {
 }
 
 export default function App() {
+  const { pathname, hash, key } = useLocation()
+  const navigate = useNavigate()
+  const recovering = pathname === '/auth/recovery'
+  const configuringRecovery = pathname === '/settings/recovery'
+  useLayoutEffect(() => {
+    const changed = onSessionChanged(clearSetupRecoveryLink)
+    const expired = onSessionExpired(clearSetupRecoveryLink)
+    return () => { changed(); expired() }
+  }, [])
+  useEffect(() => {
+    if (!recovering) {
+      if (!configuringRecovery) clearRecoveryLink()
+      return
+    }
+    const theme = safeGet('tt_theme') === 'dark' ? 'dark' : 'light'
+    document.documentElement.lang = getI18nLang()
+    document.documentElement.dataset.theme = theme
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#1E1A16' : '#FBF6F1')
+  }, [configuringRecovery, recovering])
+  useEffect(() => {
+    const followLink = () => {
+      const kind = captureRecoveryLink(window.location.hash)
+      if (kind) void navigate(recoveryLinkPath(kind), { replace: true })
+    }
+    if (hash) followLink()
+    window.addEventListener('hashchange', followLink)
+    return () => window.removeEventListener('hashchange', followLink)
+  }, [hash, navigate])
   return (
     <ErrorBoundary>
-      <StoreProvider>
-        <Shell />
-      </StoreProvider>
+      {recovering ? (
+        <div className="app-shell no-tab">
+          <Suspense fallback={<RouteLoading />}><AccountRecovery key={key} /></Suspense>
+        </div>
+      ) : (
+        <StoreProvider><Shell /></StoreProvider>
+      )}
     </ErrorBoundary>
   )
 }

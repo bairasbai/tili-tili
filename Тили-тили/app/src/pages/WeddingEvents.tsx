@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { CalendarCheck, CalendarDays, MapPin, Pencil, Plus, RefreshCw, Save, Trash2, Users, X } from 'lucide-react'
 import { TopBar } from '@/components/chrome'
@@ -10,9 +10,11 @@ import { listMyWeddings } from '@/lib/api/wedding'
 import { ArrivalDetails } from '@/components/ArrivalDetails'
 import { getWeddingEventsSnapshot } from '@/lib/api/weddingData'
 import { createWeddingEvent, deleteWeddingEvent, patchWeddingEvent, type CreateWeddingEvent, type PatchWeddingEvent, type WeddingEvent } from '@/lib/api/weddingEvents'
+import { ceremonyTemplateIds, ceremonyTemplates, type CeremonyTemplateId } from '@/lib/ceremonyTemplates'
 import { key, t } from '@/lib/i18n'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
 import { useStore } from '@/lib/store'
+import { useLegacyActionScope } from '@/lib/useLegacyActionScope'
 import { formatWeddingDate } from '@/lib/weddingDate'
 
 const kinds: Record<WeddingEvent['kind'], string> = {
@@ -125,6 +127,11 @@ function EventDialog({ weddingId, opened, enabled, stale, canReopen, onReopen, o
   const [busy, setBusy] = useState(false)
   const [blocked, setBlocked] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [templateId, setTemplateId] = useState<CeremonyTemplateId | ''>('')
+  const manuallyEdited = useRef({ name: false, kind: false })
+  const templateHint = useId()
+  const template = templateId ? ceremonyTemplates[templateId] : null
+  const locked = busy || !enabled || blocked || stale
   const alive = useRef(false)
   const submitting = useRef(false)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
@@ -161,14 +168,44 @@ function EventDialog({ weddingId, opened, enabled, stale, canReopen, onReopen, o
       if (!(e instanceof ApiError && e.status === 422)) { setBlocked(true); onRefresh() }
     } finally { if (alive.current) { submitting.current = false; setBusy(false) } }
   }
-  const update = <K extends keyof Fields>(field: K, value: Fields[K]) => { setFields(old => ({ ...old, [field]: value })); setError(null) }
+  const update = <K extends keyof Fields>(field: K, value: Fields[K]) => {
+    if (field === 'name') manuallyEdited.current.name = value.trim().length > 0
+    if (field === 'kind') manuallyEdited.current.kind = true
+    setFields(old => ({ ...old, [field]: value }))
+    setError(null)
+  }
+  function applyTemplate(id: CeremonyTemplateId | '') {
+    const selected = id ? ceremonyTemplates[id] : null
+    setTemplateId(id)
+    const { name, kind } = manuallyEdited.current
+    setFields(fields => ({
+      ...fields,
+      name: name ? fields.name : selected ? t(selected.title) : '',
+      kind: kind ? fields.kind : selected?.kind ?? 'other',
+    }))
+    setError(null)
+  }
+
   const title = opened.mode === 'delete' ? t('Удалить мероприятие') : original ? t('Изменить мероприятие') : t('Добавить мероприятие')
   return <Dialog open onOpenChange={next => { if (!next && !submitting.current) onClose() }}>
     <DialogContent data-theme="dark" aria-describedby={undefined} showCloseButton={false} onCloseAutoFocus={e => e.preventDefault()} onEscapeKeyDown={e => { if (submitting.current) e.preventDefault() }} onInteractOutside={e => { if (submitting.current) e.preventDefault() }} className="bg-[var(--card)] text-[var(--ink)] max-h-[85dvh] overflow-y-auto p-4">
       <header className="flex items-start justify-between gap-2"><DialogTitle className="text-[16px] font-semibold leading-6 break-words">{title}</DialogTitle><button type="button" title={t('Закрыть')} aria-label={t('Закрыть')} disabled={busy} onClick={onClose} className={iconButton}><X size={18} /></button></header>
       <form onSubmit={e => { e.preventDefault(); void submit() }} className="space-y-3">
-        {opened.mode === 'delete' ? <p className="text-[14px] break-words [overflow-wrap:anywhere]">{original?.name}</p> : <fieldset disabled={busy || !enabled || blocked || stale} className="min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <label className="text-[12px] sm:col-span-2">{t('Название мероприятия')}<input autoFocus required maxLength={200} value={fields.name} onChange={e => update('name', e.target.value)} className={fieldClass} /></label>
+        {opened.mode === 'delete' ? <p className="text-[14px] break-words [overflow-wrap:anywhere]">{original?.name}</p> : <fieldset disabled={locked} className="min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {!original && <div className="space-y-2 sm:col-span-2">
+            <label className="block text-[12px]">{t('Шаблон мероприятия')}
+              <select autoFocus aria-describedby={templateHint} value={templateId} onChange={e => applyTemplate(e.target.value as CeremonyTemplateId | '')} className={fieldClass}>
+                <option value="">{t('Без шаблона')}</option>
+                {ceremonyTemplateIds.map(id => <option key={id} value={id}>{t(ceremonyTemplates[id].title)}</option>)}
+              </select>
+            </label>
+            <p id={templateHint} className="text-[12px] text-[var(--soft)]">{t('Шаблон сохраняет название и тип, если вы указали их вручную.')}</p>
+            {template && <div className="rounded-lg bg-[var(--bg)] p-3 text-[12px]">
+              <ul className="list-disc space-y-1 pl-4">{template.steps.map(step => <li key={step}>{t(step)}</li>)}</ul>
+              <CeremonyMemo key={`${templateId}:${locked}`} template={template} disabled={locked} />
+            </div>}
+          </div>}
+          <label className="text-[12px] sm:col-span-2">{t('Название мероприятия')}<input autoFocus={!!original} required maxLength={200} value={fields.name} onChange={e => update('name', e.target.value)} className={fieldClass} /></label>
           <label className="text-[12px] min-w-0">{t('Тип мероприятия')}<select aria-label={t('Тип мероприятия')} value={fields.kind} onChange={e => update('kind', e.target.value as WeddingEvent['kind'])} className={fieldClass}>{Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}</select></label>
           {original?.isMain ? <div className="text-[12px] min-w-0"><p>{t('Дата')}: {original.date ? formatWeddingDate(original.date) : t('Дата не задана')}</p><Link to="/us" className="inline-flex items-center gap-1 mt-2 font-semibold text-[var(--rose-ink)]"><CalendarDays size={16} />{t('Дата свадьбы')}</Link></div>
             : <label className="text-[12px] min-w-0">{t('Дата')}<input type="date" min="2000-01-01" max="2100-12-31" value={fields.date} onChange={e => update('date', e.target.value)} className={fieldClass} /></label>}
@@ -187,4 +224,37 @@ function EventDialog({ weddingId, opened, enabled, stale, canReopen, onReopen, o
       </form>
     </DialogContent>
   </Dialog>
+}
+
+function CeremonyMemo({ template, disabled }: { template: (typeof ceremonyTemplates)[CeremonyTemplateId]; disabled: boolean }) {
+  const capture = useLegacyActionScope('wedding-event-ceremony-memo')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(false)
+  const pending = useRef(false)
+
+  async function save() {
+    if (disabled || pending.current) return
+    const action = capture()
+    pending.current = true
+    setBusy(true)
+    setError(false)
+    try {
+      const { downloadTextPdf } = await import('@/lib/localPdf')
+      await downloadTextPdf({ title: t(template.title), body: template.steps.map(step => t(step)).join('\n\n'),
+        filename: 'tili-ceremony-memo.pdf', isCurrent: action.isCurrent })
+    } catch {
+      if (action.isCurrent()) setError(true)
+    } finally {
+      pending.current = false
+      if (action.isCurrent()) setBusy(false)
+    }
+  }
+
+  return <>
+    <button type="button" onClick={() => void save()} disabled={disabled || busy} aria-busy={busy}
+      className={`press mt-2 min-h-11 font-semibold text-[var(--rose-ink)] disabled:opacity-50 ${eventFocus}`}>
+      {t(busy ? 'Готовим PDF…' : 'Скачать памятку')}
+    </button>
+    {error && <p role="alert" className="text-[var(--rose-ink)]">{t('Не удалось сохранить PDF. Повторите.')}</p>}
+  </>
 }

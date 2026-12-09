@@ -1,6 +1,7 @@
 import { api, url } from './client'
 import { t } from '../i18n'
 import { plural } from '../utils'
+import type { ArtistGenre } from '../artistProfile'
 
 /*
  * Каталог: категории, подрядчики, избранное.
@@ -28,6 +29,7 @@ export interface Vendor {
   id?: string
   name?: string
   categoryId?: string
+  artistGenre?: ArtistGenre
   city?: string
   priceFrom?: { amount?: number; currency?: string } | null
   rating?: number | null
@@ -44,6 +46,7 @@ export interface Vendor {
 export interface VendorFilters {
   q?: string
   categoryId?: string
+  artistGenre?: ArtistGenre
   city?: string
   date?: string | null
   /** Верхняя граница «цены от», в копейках. */
@@ -71,6 +74,7 @@ function query(f: VendorFilters): string {
   const p = new URLSearchParams()
   if (f.q) p.set('q', f.q)
   if (f.categoryId) p.set('categoryId', f.categoryId)
+  if (f.artistGenre) p.set('artistGenre', f.artistGenre)
   if (f.city) p.set('city', f.city)
   /* Ноль — значение, а не «не задано»: «только город» уходит как radiusKm=0. */
   if (f.radiusKm !== undefined) p.set('radiusKm', String(f.radiusKm))

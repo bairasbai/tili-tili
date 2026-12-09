@@ -156,7 +156,8 @@ jobs:
         wp01=json.loads((pathlib.Path(os.environ['E2E_RESULT_DIR'])/'wp01-private-pdf-result.json').read_text())
         assert wp01['passed']==['private-pdf-keyboard-ru','private-pdf-keyboard-en'] and not wp01['page_errors']
         wp04=json.loads((pathlib.Path(os.environ['E2E_RESULT_DIR'])/'wp04-event-rsvp-result.json').read_text())
-        assert wp04['passed']==['separate-event-rsvp-ru','separate-event-rsvp-en'] and not wp04['page_errors']
+        assert wp04['passed']==['separate-event-rsvp-ru','lost-couple-decision-response-ru',
+                                'separate-event-rsvp-en','lost-couple-decision-response-en'] and not wp04['page_errors']
         wp09=json.loads((pathlib.Path(os.environ['E2E_RESULT_DIR'])/'wp09-delegations-result.json').read_text())
         assert wp09['passed']==['task-delegation-keyboard-ru','task-delegation-keyboard-en',
                                 'coordinator-employee-access-ru','coordinator-employee-access-en'] and not wp09['page_errors']

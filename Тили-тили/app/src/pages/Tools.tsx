@@ -1,6 +1,6 @@
-import { createElement, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createElement, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { Download, Check, Copy, FileText, Plus, Armchair, Bus, Pencil, Trash2, RefreshCw } from 'lucide-react'
+import { Download, Check, FileText, Plus, Armchair, Bus, Pencil, Trash2, RefreshCw } from 'lucide-react'
 import { contractTemplates } from '@/lib/contractTemplates'
 import { dressPalettes } from '@/lib/dressPalettes'
 import { fmt } from '@/lib/money'
@@ -25,21 +25,29 @@ import { getVendorBookingPolicy } from '@/lib/api/orders'
 import { listMyWeddings, saveInviteDesign } from '@/lib/api/wedding'
 import { createContract, guestInviteLink } from '@/lib/api/weddingWrite'
 import { chatRouteForVendor } from '@/lib/api/chats'
-import { ApiError, beginLocalSessionAction, isAuthorized, onSessionChanged, onSessionExpired } from '@/lib/api/client'
+import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired } from '@/lib/api/client'
 import { ready } from '@/components/AsyncState'
 import { getBuses, getGuests, getWedding, getDocuments } from '@/lib/api/weddingData'
 import { addTable, deleteTable, patchGuest, patchTable } from '@/lib/api/weddingWrite'
 import { catIcon } from '@/lib/icons'
-import { cn, copyText, escapeHtml, pct } from '@/lib/utils'
+import { cn, escapeHtml, pct } from '@/lib/utils'
+import { isGuestInviteUrl } from '@/lib/guestInviteUrl'
 import { getI18nLang, t } from '@/lib/i18n'
 import { formatWeddingDate } from '@/lib/weddingDate'
 import { useSeating, type SeatingRead } from '@/lib/useSeating'
-import { useRegisteredProgramNamespace } from '@/lib/offlineProgramHooks'
+import { useLiveAccess, useRegisteredProgramNamespace } from '@/lib/offlineProgramHooks'
 import { offlineGeneration, onOfflineSeatingRefused } from '@/lib/offlineAccess'
 import { OwnedPdfButton } from '@/components/OwnedPdfButton'
 import { SeatingPdfButton } from '@/components/SeatingPdfButton'
+import { SeatingFloorPlan } from '@/components/SeatingFloorPlan'
+import { SeatingHallImport, type HallImportFeedback } from '@/components/SeatingHallImport'
+import { BanquetSummaryCard } from '@/components/BanquetSummaryCard'
+import { ToolTabs } from '@/components/ToolTabs'
 import { contractPdfBody } from '@/lib/documentPdf'
 import { InvitationDesigner } from '@/components/InvitationDesigner'
+import { GuestInviteQr } from '@/components/GuestInviteQr'
+import { GuestInviteCopy } from '@/components/GuestInviteCopy'
+import { WeddingMicrositeSettings } from '@/components/WeddingMicrositeSettings'
 import { slotEventContext, slotEventPrecondition } from '@/lib/slotEventContext'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { legacyCommandAttempt, uncertainLegacyCommand, type LegacyCommandAttempt } from '@/lib/legacyCommandAttempt'
@@ -702,6 +710,12 @@ type SeatingAttemptNotice = { saved: number; interrupted: boolean; error: unknow
 function SeatingReader({ weddingId, scope }: { weddingId: string | null; scope: string }) {
   const { q, copy, live, online, refusal } = useSeating(weddingId)
   const captureAction = useLegacyActionScope(scope, weddingId)
+  const hallAttempt = useRef<{ stamp: string; key: string } | null>(null)
+  const [hallFeedback, setHallFeedback] = useState<HallImportFeedback | null>(null)
+  function getHallAttemptKey(stamp: string) {
+    if (hallAttempt.current?.stamp !== stamp) hallAttempt.current = { stamp, key: newIdempotencyKey() }
+    return hallAttempt.current.key
+  }
   const autoRunning = useRef(false)
   const [previousAutoRead, setPreviousAutoRead] = useState<SeatingRead | null>(null)
   const needsFreshRead = q.data === previousAutoRead
@@ -752,6 +766,8 @@ function SeatingReader({ weddingId, scope }: { weddingId: string | null; scope: 
   }
 
   const denied = refusal || q.forbidden || (q.failure && [401, 403, 404, 410].includes(q.failure.status))
+  const hallNotice = !denied && hallFeedback && <p role={hallFeedback.kind === 'error' ? 'alert' : 'status'}
+    className="mx-5 mt-3 text-sm">{hallFeedback.text}</p>
   const failureDetail = autoNotice && !autoNotice.interrupted && (
     autoNotice.error instanceof ApiError && autoNotice.error.code === 'table_full'
       ? t(TABLE_FULL_MESSAGE) : explainError(autoNotice.error)
@@ -767,6 +783,7 @@ function SeatingReader({ weddingId, scope }: { weddingId: string | null; scope: 
   const fallback = (onFocus?: () => void) => <div className="pb-28" onFocusCapture={onFocus}>
     <TopBar back title={t('Рассадка')} />
     {notice}
+    {hallNotice}
     {refusal ? <p role="alert" className="px-5 py-4 text-[12px]">{explainError(refusal)}</p> : <AsyncState q={q} />}
     {!refusal && copy && <div className="px-5 space-y-4">
       <div role="status" className="py-3 border-b border-[var(--line)] text-[12px] leading-relaxed">
@@ -800,10 +817,12 @@ function SeatingReader({ weddingId, scope }: { weddingId: string | null; scope: 
   // Keep same-session edits in memory while seating and access are refreshed.
   return <SeatingEditor weddingId={weddingId} q={q} live={live} fallback={fallback} captureAction={captureAction}
     autoBusy={autoBusy} autoBlocked={needsFreshRead} autoNotice={notice} saveAssignments={saveAssignments}
+    getHallAttemptKey={getHallAttemptKey} hallNotice={hallNotice} onHallFeedback={setHallFeedback}
     clearAutoNotice={() => setAutoNotice(null)} />
 }
 
-function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, autoBlocked, autoNotice, saveAssignments, clearAutoNotice }: {
+function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, autoBlocked, autoNotice, saveAssignments, clearAutoNotice,
+  getHallAttemptKey, hallNotice, onHallFeedback }: {
   weddingId: string
   q: AsyncData<SeatingRead>
   live: boolean
@@ -814,6 +833,9 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
   autoNotice: ReactNode
   saveAssignments: (assignments: SeatingAssignment[]) => Promise<void>
   clearAutoNotice: () => void
+  getHallAttemptKey: (stamp: string) => string
+  hallNotice: ReactNode
+  onHallFeedback: (message: HallImportFeedback | null) => void
 }) {
   const [selected, setSelected] = useState<string | null>(null)
   const [manualBusy, setBusy] = useState(false)
@@ -850,6 +872,7 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
       id: tb.id ?? '',
       name: tb.name ?? '',
       capacity,
+      initialPlacement: tb.initialPlacement,
       guests,
       seated,
       available: capacity - seated,
@@ -878,7 +901,7 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
     } catch (e) {
       if (action.isCurrent()) {
         onFailure(e)
-        if (e instanceof ApiError && (e.isDown || e.code === 'seating_changed')) q.reload()
+        if (e instanceof ApiError && (e.isDown || e.code === 'seating_changed' || e.code === 'seating_not_empty')) q.reload()
       }
     } finally {
       if (action.isCurrent()) setBusy(false)
@@ -964,15 +987,39 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
   }
 
   const selectedName = selectedGuest?.name
+  const exportDisabled = busy || editId !== null || selected !== null || !ready(q)
+  const toolLink = 'press card-s flex min-h-11 items-center px-4 py-2 text-sm font-semibold'
 
   if (!live) return fallback(() => { pendingFocus.current = null })
   return (
     <div className="pb-28">
       <TopBar back title={t('Рассадка')} sub={selectedName ? `${t('Сажаем: ')}${selectedName}${t(' — выберите стол')}` : t('Выберите гостя, затем стол')} />
+      {hallNotice}
       <AsyncState q={guestsQ} />
       {/* Столы — второй запрос со своими состояниями: раньше его отказ
           выглядел как «столов пока нет». */}
       {ready(guestsQ) && <AsyncState q={tablesQ} />}
+      {q.data && <div className="mx-5">
+        <SeatingHallImport weddingId={weddingId} tableCount={tables.length} busy={busy} captureAction={captureAction}
+          write={write} getAttemptKey={getHallAttemptKey} onFeedback={onHallFeedback} />
+        <ToolTabs title={t('Инструменты банкета')} tabs={[
+          { id: 'hall', label: t('Зал и печать'), content: <>
+            {!!tables.length && <SeatingFloorPlan weddingId={weddingId} generation={q.data.generation} tables={tables} reload={q.reload} />}
+            <SeatingPdfButton weddingId={weddingId} data={q.data} disabled={exportDisabled} />
+            <SeatingPdfButton placeCards weddingId={weddingId} data={q.data} disabled={exportDisabled} />
+            <BanquetSummaryCard weddingId={weddingId} />
+          </> },
+          { id: 'program', label: t('Ведущий, музыка и речи'), content: <>
+            <Link className={toolLink} to="/dayx">{t('День X')}</Link>
+            <Link className={toolLink} to="/tools/speech">{t('Клятвы и тосты')}</Link>
+          </> },
+          { id: 'planning', label: t('Площадки, договоры и стиль'), content: <>
+            <Link className={toolLink} to="/compare">{t('Сравнение подрядчиков')}</Link>
+            <Link className={toolLink} to="/wedding">{t('Свадьба')}</Link>
+            <Link className={toolLink} to="/notes">{t('Заметки и идеи')}</Link>
+          </> },
+        ]} />
+      </div>}
       <div className="px-5 mt-3">
         <div className="px-1 py-3 flex flex-wrap items-center gap-2 border-b border-[var(--line)]">
           <h2 id="seating-unassigned" tabIndex={-1} className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold shrink-0 focus-visible:outline-2">{t('Без стола:')}</h2>
@@ -1057,10 +1104,6 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
           <span className="ml-auto">{t('из ответа гостя')}</span>
         </div>
         <button disabled={busy} onClick={addNewTable} className="press w-full card-s py-4 text-[13px] font-semibold flex items-center justify-center gap-2 disabled:opacity-50"><Plus size={15} />{t('Добавить стол')}</button>
-        {/* Убраны подсказка про «тётю Люду и дядю Рафика», которых нет среди
-            гостей, и плашка «подрядчик получает обновление и подтверждает»:
-            рассадка никому не рассылается. */}
-        <SeatingPdfButton weddingId={weddingId} data={q.data} disabled={busy || editId !== null || selected !== null || !ready(q)} />
       </div>
     </div>
   )
@@ -1068,6 +1111,12 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
 
 /* Редактор приглашений: сценарий → текст → вопросы гостям → именные ссылки */
 export function InviteEditor() {
+  const { weddingId } = useStore()
+  const scope = useLegacySessionKey(JSON.stringify(['invitations', weddingId]))
+  return <InviteEditorContent key={scope} />
+}
+
+function InviteEditorContent() {
   const nav = useNavigate()
   const { weddingDate, weddingId } = useStore()
   /*
@@ -1104,11 +1153,10 @@ export function InviteEditor() {
   const saved = savedSnap === designSnap
   const [busyId, setBusyId] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  /* Ссылки, выданные в этом сеансе: сервер отдаёт их и в списке гостей
-     (`inviteUrl`), но список перечитывается после ответа, а копировать
-     хочется сразу. */
-  const [links, setLinks] = useState<Record<string, string>>({})
-  const [copied, setCopied] = useState<string | null>(null)
+  /* Локальная выдача нужна только до замены снимка, на котором её запустили. */
+  const [issuedLink, setIssuedLink] = useState<{
+    guestId: string; url: string; previous: Awaited<ReturnType<typeof getGuests>> | null
+  } | null>(null)
   /* Перевыпуск открытой ссылки — необратимое действие: первое нажатие
      только предупреждает, и предупреждение стоит у конкретного гостя. */
   const [reissueFor, setReissueFor] = useState<string | null>(null)
@@ -1126,8 +1174,43 @@ export function InviteEditor() {
    * Пока роль едет — «Загружаем…», не пришла — причина и «Повторить».
    */
   const mine = useApi(() => listMyWeddings(), [])
-  const iAmCouple = (mine.data?.find(w => w.id === weddingId)?.role ?? null) === 'couple'
   const roleKnown = ready(mine) && !!mine.data
+  const iAmCouple = roleKnown && mine.data?.find(w => w.id === weddingId)?.role === 'couple'
+  const inviteRoleReady = iAmCouple && !mine.refreshing
+  const reloadGuests = gq.reload
+  const reloadMembership = mine.reload
+  const inviteCheck = useRef(0)
+  const resetCopy = useRef<(() => void) | null>(null)
+  const startCopy = (reset: () => void) => {
+    setErr(null)
+    resetCopy.current?.()
+    resetCopy.current = reset
+  }
+  const recheckInvites = useCallback(() => {
+    inviteCheck.current++
+    resetCopy.current?.()
+    resetCopy.current = null
+    setIssuedLink(null)
+    setReissueFor(null)
+    reloadGuests()
+    reloadMembership()
+  }, [reloadGuests, reloadMembership])
+  const invitesOnline = useLiveAccess(recheckInvites)
+  useEffect(() => {
+    const visible = () => { if (document.visibilityState === 'visible') recheckInvites() }
+    const restored = (event: PageTransitionEvent) => { if (event.persisted) recheckInvites() }
+    document.addEventListener('visibilitychange', visible)
+    window.addEventListener('pageshow', restored)
+    return () => {
+      document.removeEventListener('visibilitychange', visible)
+      window.removeEventListener('pageshow', restored)
+    }
+  }, [recheckInvites])
+  const captureInvite = useLegacyActionScope(weddingId ?? '', weddingId)
+  const invalidateInvite = (reason: string) => {
+    setErr(reason)
+    recheckInvites()
+  }
 
   const run = async (id: string, fn: () => Promise<unknown>) => {
     if (!weddingId) { setErr(t('Сначала создайте свадьбу — приглашения живут в ней')); return }
@@ -1155,20 +1238,25 @@ export function InviteEditor() {
    * (ревью D3-05).
    */
   const issueLink = (guestId: string) => void run(guestId, async () => {
-    const res = await guestInviteLink(weddingId!, guestId)
-    if (res?.url) setLinks(m => ({ ...m, [guestId]: res.url! }))
+    if (!inviteRoleReady || !invitesOnline || !navigator.onLine || !ready(gq) || gq.refreshing) return
+    const action = captureInvite()
+    if (!action.isCurrent()) return
+    const check = inviteCheck.current
+    const res = await guestInviteLink(weddingId!, guestId, action).catch(error => {
+      if (action.isCurrent() && navigator.onLine) recheckInvites()
+      throw error
+    })
+    if (!action.isCurrent() || !navigator.onLine) return
+    if (inviteCheck.current === check && res?.url) setIssuedLink({ guestId, url: res.url, previous: gq.data })
     setReissueFor(null)
     gq.reload()
   })
 
-  const copy = (url: string) => {
-    copyText(url)
-    setCopied(url); setTimeout(() => setCopied(null), 1600)
-  }
   return (
     <div className="pb-28">
       <TopBar back title={t('Приглашения')} sub={t('10 сценариев · ссылка · RSVP')} />
       {weddingId && ready(wq) && roleKnown && <div className="px-5"><InvitationDesigner weddingId={weddingId} legacyText={inviteText} canEdit={iAmCouple} /></div>}
+      {weddingId && ready(wq) && wq.data && roleKnown && iAmCouple && <WeddingMicrositeSettings weddingId={weddingId} />}
       {/* Свадьба — свой запрос: название, город, текст, тема и дресс-код
           приходят из него. Пока он не ответил, редактора нет: редактировать
           умолчания вместо серверного текста и есть та ошибка, которую здесь
@@ -1200,7 +1288,7 @@ export function InviteEditor() {
 
         {/* Роль ещё не пришла или не пришла вовсе — на месте редактора
             состояние запроса, а не пустота (R-179). */}
-        {weddingId && <AsyncState q={mine} />}
+        {weddingId && <AsyncState q={{ ...mine, reload: recheckInvites }} />}
         {roleKnown && !iAmCouple && (
           <p className="text-[12px] text-[var(--soft)] leading-relaxed px-1 mt-4">{t('Оформление и ссылки — у пары')}</p>
         )}
@@ -1276,10 +1364,10 @@ export function InviteEditor() {
         )}
 
         {/*
-          * Именные ссылки вместо «разослать».
+          * Именные ссылки и их QR.
           *
           * Здесь стояли счётчик «гостей в рассылке» с кнопками ±, нарисованный
-          * QR-квадрат, общая ссылка `tili-tili.ru/i/alina-timur` и кнопка
+          * общая ссылка `tili-tili.ru/i/alina-timur` и кнопка
           * «Разослать приглашения», которая меняла только надпись на экране.
           * Ничего не отправлялось, и ссылки такой не существовало.
           *
@@ -1291,29 +1379,43 @@ export function InviteEditor() {
           <span className="text-[10px] tracking-[.18em] uppercase text-[var(--soft)] font-semibold">{t('Именные ссылки')}</span>
           <p className="text-[10.5px] text-[var(--soft)] mt-2 leading-relaxed">
             {t('Каждая ссылка открывается один раз и подставляет имя гостя. Отправьте её сами — так приглашение не разойдётся по чужим чатам.')}
+            {' '}{t('Семья получает одну ссылку на основного гостя.')}
           </p>
           {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)] mt-2">{err}</p>}
+          {!invitesOnline && <p role="status" className="mt-2 text-[11px] text-[var(--soft)]">{t('Нет связи. Именные ссылки скрыты.')}</p>}
           <div className="mt-3 space-y-2">
+            {weddingId && <AsyncState q={{ ...gq, reload: recheckInvites }} />}
             {!guestList.length && ready(gq) && (
               <p className="text-[12px] text-[var(--soft)] py-2">{t('Список гостей пуст — добавьте гостей, чтобы выдать ссылки')}</p>
             )}
             {guestList.map(g => {
+              if (g.isPrimary === false || (g.partyPosition ?? 1) !== 1) {
+                return <div key={g.id} className="truncate text-[12.5px]"><span>{g.name}</span></div>
+              }
               const id = g.id ?? ''
               /* Выданная и ещё не открытая ссылка приходит в списке гостей —
                  её копируют, а не выпускают заново. */
-              const url = links[id] ?? g.inviteUrl ?? null
+              const nextUrl = gq.refreshing && issuedLink?.guestId === id && issuedLink.previous === gq.data
+                ? issuedLink.url : null
+              const url = nextUrl ?? (!gq.refreshing ? g.inviteUrl : null)
+              const actionsReady = inviteRoleReady && invitesOnline && ready(gq) && (!gq.refreshing || !!nextUrl)
               const busyHere = busyId === id
               return (
-                <div key={g.id} className="flex items-center gap-2">
-                  <span className="flex-1 text-[12.5px] truncate">{g.name}</span>
+                <div key={g.id} className="flex flex-wrap items-center gap-2">
+                  <span className="min-w-0 flex-1 text-[12.5px] truncate">{g.name}</span>
                   {/* Не паре ссылки сервер не отдаёт и выдавать не даёт: только
                       факт, что гость уже открыл свою (RF-09). */}
                   {!iAmCouple ? (
                     g.inviteUrlUsed ? <span className="text-[10.5px] text-[var(--sage-deep)] font-semibold shrink-0">{t('Открыта ✓')}</span> : null
+                  ) : !actionsReady ? null : url != null && !isGuestInviteUrl(url, window.location.origin) ? (
+                    <span role="alert" className="text-[10.5px] text-[var(--rose-ink)]">{t('Не удалось проверить именную ссылку.')}</span>
                   ) : url ? (
-                    <button onClick={() => copy(url)} className="press text-[11px] font-bold px-3 py-1.5 rounded-full bg-[var(--bg)] flex items-center gap-1.5">
-                      {copied === url ? <><Check size={12} className="text-[var(--sage-deep)]" />{t('Скопировано')}</> : <><Copy size={12} />{t('Копировать')}</>}
-                    </button>
+                    <>
+                    {weddingId && id && g.inviteUrl && ready(gq) && !gq.refreshing && ready(mine) && !mine.refreshing &&
+                      <GuestInviteQr weddingId={weddingId} guestId={id} guestName={g.name} issuedUrl={g.inviteUrl}
+                        onAccessCheckFailed={invalidateInvite} />}
+                    {weddingId && id && <GuestInviteCopy weddingId={weddingId} guestId={id} url={url} onCopyStarted={startCopy} />}
+                    </>
                   ) : g.inviteUrlUsed ? (
                     reissueFor === id ? (
                       <button disabled={busyHere} onClick={() => issueLink(id)} className="press text-[10.5px] font-bold px-3 py-1.5 rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight disabled:opacity-50">

@@ -1,24 +1,29 @@
 import type { FastifyInstance } from 'fastify'
 import { AppError, conflict, notFound, forbidden, validationFailed } from '../errors.js'
-import { uuidv7 } from '../ids.js'
+import { UUID_ID, uuidv7 } from '../ids.js'
 import type { Queryable } from '../plugins/db.js'
 import { holdDatesOf } from '../catalog/holds.js'
 import { exportVendorCalendar } from '../catalog/calendar-export.js'
+import { issueVendorCalendarFeed, readVendorCalendarFeed, revokeVendorCalendarFeed, vendorCalendarFeedStatus } from '../catalog/calendar-feed.js'
 import { CalendarImportError, EXTERNAL_CALENDAR_FILE_LIMIT, EXTERNAL_CALENDAR_MAX_DAYS, readCalendarImport } from '../catalog/calendar-import.js'
 import { assertCalendarZone, externalBusyDates, freshCalendarConfirmationSql, writeExternalCalendar } from '../catalog/external-calendar.js'
 import { assertRealDate } from '../wedding/dates.js'
-import { VENDOR_COLUMNS, loadDetail, type VendorRow } from '../catalog/vendors.js'
+import { PUBLIC_VENDOR_VIDEO_ROW, VENDOR_DETAIL_COLUMNS, loadDetail, type VendorRow } from '../catalog/vendors.js'
 import { profileCompleteness } from '../vendor/completeness.js'
+import { ARTIST_CATEGORY_ID, artistProfilePatch, artistProfileProperties, assertArtistProfileTypes, type ArtistProfilePatch } from '../vendor/artist-profile.js'
 import { lockResourceScope } from '../resources/model.js'
 import { assertServicePlanAccess } from '../service-plans/access.js'
 import { assertLegacyDateBookingAllowed } from '../resources/booking-boundary.js'
 import { lockVendorProfileWrite } from '../vendor/profile-locks.js'
 import { replacePortfolio } from '../media/portfolio.js'
+import { isPortfolioVideoAddress, legacyVideoAddress } from '../media/vendor-video.js'
 import { assertSeatingToken } from '../wedding/access.js'
 import { lockOrderPrincipal } from '../orders/context.js'
 
 const MONEY_MAX = Number.MAX_SAFE_INTEGER
 export const MAX_VIDEO_SECONDS = 180
+const PORTFOLIO_VIDEO_LIMIT = 60
+type VideoRow = { id: string; url: string; durationS: number }
 
 /**
  * Ссылка из анкеты подставляется в галерею на странице у пары. `javascript:`
@@ -40,7 +45,7 @@ const MONEY_SCHEMA = {
   },
 } as const
 
-interface UpsertBody {
+interface UpsertBody extends ArtistProfilePatch {
   name: string
   categoryId: string
   city: { name: string; region: string }
@@ -54,6 +59,15 @@ interface UpsertBody {
   portfolioUrls?: string[]
   media?: { kind: 'photo' | 'video'; url: string; durationS?: number | null }[]
 }
+
+// $9 is the normalized patch. The JSON key distinguishes clear from preserve.
+const ARTIST_PROFILE_UPDATE = `
+  artist_genre = case when $3 <> '${ARTIST_CATEGORY_ID}' then null
+    when $9::jsonb ? 'artistGenre' then $9::jsonb->>'artistGenre' else vendors.artist_genre end,
+  artist_set_duration = case when $3 <> '${ARTIST_CATEGORY_ID}' then null
+    when $9::jsonb ? 'artistSetDuration' then $9::jsonb->>'artistSetDuration' else vendors.artist_set_duration end,
+  artist_rider = case when $3 <> '${ARTIST_CATEGORY_ID}' then null
+    when $9::jsonb ? 'artistRider' then $9::jsonb->>'artistRider' else vendors.artist_rider end`
 
 export async function vendorRoutes(app: FastifyInstance): Promise<void> {
   const db = () => {
@@ -84,14 +98,14 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
   /** `q` — клиент транзакции, когда ответ должен показать именно эту запись, а не следующую. */
   const loadMine = async (vendorId: string, q: Queryable = db()) => {
     const { rows } = await q.query<VendorRow & { about: string | null; city_region: string | null }>(
-      `select ${VENDOR_COLUMNS}, v.about, c.region as city_region
+      `select ${VENDOR_DETAIL_COLUMNS}, v.about, c.region as city_region
          from vendors v left join cities c on c.id = v.city_id
         where v.id = $1`,
       [vendorId],
     )
     // Своя анкета видна владельцу и до публикации — иначе мастер не покажет,
     // что уже заполнено.
-    const detail = await loadDetail(q, vendorId, rows[0]!)
+    const detail = await loadDetail(q, vendorId, rows[0]!, { owner: true })
     const { rows: state } = await q.query<{
       published_at: Date | null
       moderated_at: Date | null
@@ -139,16 +153,75 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
     return loadMine(id)
   })
 
+  app.get('/vendor/profile/videos', { preHandler: app.requireConsent }, async (request) => {
+    const id = await requireVendorId(request.caller!.userId)
+    const { rows } = await db().query<VideoRow>(`select id,url,duration_s as "durationS" from vendor_media
+      where vendor_id=$1 and kind='video' order by sort,id`, [id])
+    return rows
+  })
+
+  app.post('/vendor/profile/videos', {
+    preHandler: app.requireConsent,
+    schema: { body: { type: 'object', required: ['url', 'durationS'], additionalProperties: false, properties: {
+      url: { type: 'string', maxLength: 500 },
+      durationS: { type: 'integer', minimum: 1, maximum: MAX_VIDEO_SECONDS },
+    } } },
+  }, async request => {
+    const input = request.body as Pick<VideoRow, 'url' | 'durationS'>
+    if (!isPortfolioVideoAddress(input.url)) throw validationFailed({ url: 'Нужна ссылка поддерживаемой видеоплощадки без ключа доступа' })
+    return db().tx(async client => {
+      const vendorId = await lockVendorProfileWrite(client, { ...request.caller!, policyVersion: app.appConfig.policyVersion }, undefined)
+      if (!vendorId) throw forbidden('Кабинет доступен только подрядчику с анкетой')
+      const permissions = (await client.query<{ blocked: boolean; confirmed: boolean }>(`select blocked_at is not null as blocked,
+        media_rights_at is not null as confirmed from vendors where id=$1`, [vendorId])).rows[0]!
+      if (permissions.blocked) throw conflict('vendor_blocked', 'Анкета заблокирована модерацией — публикация закрыта')
+      if (!permissions.confirmed) throw forbidden('Сначала подтвердите права на портфолио')
+      const videos = (await client.query<VideoRow & { visible: boolean }>(`select m.id,m.url,m.duration_s as "durationS",
+        (${PUBLIC_VENDOR_VIDEO_ROW}) as visible from vendor_media m where m.vendor_id=$1 and m.kind='video' order by m.sort,m.id`, [vendorId])).rows
+      const existing = videos.find(video => video.visible && legacyVideoAddress(video.url) === input.url)
+      if (existing) {
+        if (existing.durationS !== input.durationS) throw conflict('video_already_saved', 'Это видео уже добавлено с другой длительностью')
+        await assertSeatingToken(request)
+        return { id: existing.id, url: existing.url, durationS: existing.durationS }
+      }
+      if (videos.length >= PORTFOLIO_VIDEO_LIMIT) throw conflict('portfolio_limit', 'В портфолио может быть до 60 видео')
+      const position = (await client.query<{ next: number }>(`select coalesce(max(sort),-1)+1 as next from vendor_media
+        where vendor_id=$1`, [vendorId])).rows[0]!
+      const saved = (await client.query<VideoRow>(`insert into vendor_media(id,vendor_id,kind,url,duration_s,sort)
+        values($1,$2,'video',$3,$4,$5) returning id,url,duration_s as "durationS"`,
+      [uuidv7(), vendorId, input.url, input.durationS, position.next])).rows[0]!
+      await assertSeatingToken(request)
+      return saved
+    })
+  })
+
+  app.delete('/vendor/profile/videos/:videoId', {
+    preHandler: app.requireConsent,
+    schema: { params: { type: 'object', required: ['videoId'], properties: { videoId: UUID_ID } } },
+  }, async (request, reply) => {
+    const { videoId } = request.params as { videoId: string }
+    await db().tx(async client => {
+      const vendorId = await lockVendorProfileWrite(client, { ...request.caller!, policyVersion: app.appConfig.policyVersion }, undefined)
+      if (!vendorId) throw forbidden('Кабинет доступен только подрядчику с анкетой')
+      const removed = await client.query(`delete from vendor_media where id=$1 and vendor_id=$2 and kind='video'`, [videoId, vendorId])
+      if (!removed.rowCount) throw notFound('Видео не найдено в вашей анкете')
+      await assertSeatingToken(request)
+    })
+    return reply.code(204).send()
+  })
+
   app.put(
     '/vendor/profile',
     {
       preHandler: app.requireConsent,
+      preValidation: async request => assertArtistProfileTypes(request.body),
       schema: {
         body: {
           type: 'object',
           required: ['name', 'categoryId', 'city'],
           additionalProperties: false,
           properties: {
+            ...artistProfileProperties,
             name: { type: 'string', minLength: 2, maxLength: 120 },
             categoryId: { type: 'string', maxLength: 40 },
             /* Регион необязателен: в ответе город приходит одной строкой, и
@@ -210,6 +283,7 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
     },
     async (request) => {
       const body = request.body as UpsertBody
+      const artist = artistProfilePatch(body.categoryId, body)
       const userId = request.caller!.userId
 
       const { rows: cat } = await db().query('select 1 from categories where id = $1', [body.categoryId])
@@ -287,14 +361,16 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
         // The creation branch retains its unique-owner conflict protection.
         const { rows: saved } = await client.query<{ id: string }>(
           lockedVendorId !== null
-            ? `update vendors set category_id=$3, city_id=$4, name=$5, about=$6, price_from=$7, phone=$8
+            ? `update vendors set category_id=$3, city_id=$4, name=$5, about=$6, price_from=$7, phone=$8, ${ARTIST_PROFILE_UPDATE}
                where id=$1 and user_id=$2 returning id`
-            : `insert into vendors (id, user_id, category_id, city_id, name, about, price_from, currency, phone)
-           values ($1, $2, $3, $4, $5, $6, $7, 'RUB', $8)
+            : `insert into vendors (id, user_id, category_id, city_id, name, about, price_from, currency, phone,
+                               artist_genre, artist_set_duration, artist_rider)
+           values ($1, $2, $3, $4, $5, $6, $7, 'RUB', $8,
+                   $9::jsonb->>'artistGenre', $9::jsonb->>'artistSetDuration', $9::jsonb->>'artistRider')
            on conflict (user_id) do update
               set category_id = excluded.category_id, city_id = excluded.city_id,
                   name = excluded.name, about = excluded.about, price_from = excluded.price_from,
-                  phone = excluded.phone
+                  phone = excluded.phone, ${ARTIST_PROFILE_UPDATE}
            returning id`,
           [
             lockedVendorId ?? uuidv7(),
@@ -305,6 +381,7 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
             body.about ?? null,
             body.priceFrom?.amount ?? null,
             body.phone ?? null,
+            JSON.stringify(artist),
           ],
         )
         const id = saved[0]!.id
@@ -612,6 +689,39 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
     return reply.type('text/calendar; charset=utf-8')
       .header('content-disposition', 'attachment; filename="availability.ics"')
       .header('cache-control', 'private, no-store').send(output)
+  })
+
+  app.get('/vendor/calendar/feed', { preHandler: app.requireConsent }, async request => {
+    const actor = { ...request.caller!, policyVersion: app.appConfig.policyVersion }
+    return db().tx(client => vendorCalendarFeedStatus(client, actor))
+  })
+
+  app.put('/vendor/calendar/feed', {
+    preHandler: app.requireConsent,
+    schema: { body: {
+      type: 'object', additionalProperties: false, required: ['expectedRevision'],
+      properties: { expectedRevision: { anyOf: [{ const: null }, { type: 'string', format: 'uuid' }] } },
+    } },
+  }, async request => {
+    const { expectedRevision } = request.body as { expectedRevision: string | null }
+    const actor = { ...request.caller!, policyVersion: app.appConfig.policyVersion }
+    return db().tx(client => issueVendorCalendarFeed(client, actor, expectedRevision))
+  })
+
+  app.delete('/vendor/calendar/feed/:revision', {
+    preHandler: app.requireConsent,
+    schema: { params: { type: 'object', required: ['revision'], properties: { revision: { type: 'string', format: 'uuid' } } } },
+  }, async (request, reply) => {
+    const { revision } = request.params as { revision: string }
+    const actor = { ...request.caller!, policyVersion: app.appConfig.policyVersion }
+    await db().tx(client => revokeVendorCalendarFeed(client, actor, revision))
+    return reply.code(204).send()
+  })
+
+  app.get('/calendar-feed/:token/availability.ics', async (request, reply) => {
+    const { token } = request.params as { token: string }
+    const output = await db().tx(client => readVendorCalendarFeed(client, token, app.appConfig.policyVersion))
+    return reply.type('text/calendar; charset=utf-8').send(output)
   })
 
   app.put(

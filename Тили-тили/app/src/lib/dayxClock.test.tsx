@@ -120,6 +120,29 @@ describe('DayX known intervals and actual event clocks', () => {
     await act(async () => { vi.advanceTimersByTime(60_000) })
     await waitFor(() => expect(panel(view).textContent).not.toContain('LIVE'))
   })
+  it('keeps the sunset form defaults during routine refresh and clears them after access denial', async () => {
+    serve([])
+    const respond = globalThis.fetch
+    let refreshing = false
+    let finish!: (response: Response) => void
+    const pending = new Promise<Response>(resolve => { finish = resolve })
+    const fetch = vi.fn((input: RequestInfo | URL) => refreshing && String(input) === '/api/weddings/w1'
+      ? pending : respond(input))
+    vi.stubGlobal('fetch', fetch)
+    await open('Тайминг пуст')
+    fireEvent.click(screen.getByText('Съёмка перед закатом'))
+    const date = await screen.findByLabelText<HTMLInputElement>('Дата съёмки')
+    await waitFor(() => expect(date.value).toBe(wedding.date))
+    fetch.mockClear()
+    refreshing = true
+    await act(async () => { vi.advanceTimersByTime(60_000) })
+    expect(fetch).toHaveBeenCalledWith('/api/weddings/w1', expect.anything())
+    expect(date.value).toBe(wedding.date)
+    finish(new Response(JSON.stringify({ error: { code: 'forbidden', message: 'Доступ отозван' } }), {
+      status: 403, headers: { 'content-type': 'application/json' },
+    }))
+    await waitFor(() => expect(screen.queryByLabelText<HTMLInputElement>('Дата съёмки')?.value ?? '').toBe(''))
+  })
   it('shows each event date, zone and full known interval', async () => {
     serve([block('main', at('13:00'), at('14:00'), 'main'), block('party', '2027-06-15T13:00:00Z', '2027-06-15T14:00:00Z', 'party')], [
       { id: 'main', name: 'Свадьба', kind: 'main', date: '2027-06-14', timeZone: 'Asia/Yekaterinburg' },

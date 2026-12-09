@@ -34,6 +34,16 @@ const MODERATION_QUEUE_FROM = `from vendors v
          left join cities c on c.id = v.city_id
         where v.moderated_at is null and v.published_at is not null and v.blocked_at is null`
 
+const MODERATION_NAME_UPPERCASE = 'ABCDEFGHIJKLMNOPQRSTUVWXYZАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ'
+
+/** Сравнение русских и английских имён одинаково работает при локали БД C и UTF-8. */
+function moderationNameKey(column: 'v.name' | 'other_vendor.name'): string {
+  return `btrim(regexp_replace(
+    translate(normalize(${column}, NFC), '${MODERATION_NAME_UPPERCASE}', '${MODERATION_NAME_UPPERCASE.toLowerCase()}') collate "C",
+    '[[:space:]«»“”"\u00a0\u2003\u202f]+', ' ', 'g'
+  )) collate "C"`
+}
+
 /**
  * Очередь заявок на верификацию — ОДНО условие на список и на счётчик.
  *
@@ -216,8 +226,24 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
      * По ней же очередь и упорядочена: до ревью 015 сортировка шла по дате
      * заведения, и черновик, опубликованный сегодня, вставал впереди анкеты,
      * ждущей проверки неделю. Ключ курсора — с микросекундами (`timestampKey`). */
-    const { rows } = await db().query<VendorRow & { created_at: Date; published_at: Date; key: string }>(
-      `select ${VENDOR_COLUMNS}, v.published_at, ${timestampKey('v.published_at')} as key
+    const nameKey = moderationNameKey('v.name')
+    const { rows } = await db().query<VendorRow & {
+      created_at: Date
+      published_at: Date
+      key: string
+      possible_duplicate: boolean
+    }>(
+      `select ${VENDOR_COLUMNS}, v.published_at, ${timestampKey('v.published_at')} as key,
+              case when v.category_id in ('show', 'venue') and ${nameKey} <> '' then exists (
+                select 1
+                  from vendors other_vendor
+                  join users other_owner on other_owner.id = other_vendor.user_id and other_owner.deleted_at is null
+                 where other_vendor.category_id = v.category_id
+                   and other_vendor.city_id = v.city_id
+                   and other_vendor.user_id <> v.user_id
+                   and other_vendor.published_at is not null and other_vendor.blocked_at is null
+                   and ${moderationNameKey('other_vendor.name')} = ${nameKey}
+              ) else false end as possible_duplicate
          ${MODERATION_QUEUE_FROM}
           and ($1::text is null or (v.published_at, v.id) > ($1::timestamptz, $2::uuid))
         order by v.published_at asc, v.id asc
@@ -230,6 +256,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
         ...toVendor(r),
         createdAt: r.created_at.toISOString(),
         publishedAt: r.published_at.toISOString(),
+        possibleDuplicate: r.possible_duplicate,
       })),
       nextCursor: paged.nextCursor,
     }

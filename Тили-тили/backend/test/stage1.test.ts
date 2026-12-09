@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import { randomInt } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
+import webpush from 'web-push'
 import { buildApp } from '../src/app.js'
 import { hashCode, normalizePhone, maskPhone } from '../src/auth/otp.js'
 import { uuidv7, uuidv7Time } from '../src/ids.js'
@@ -21,8 +22,10 @@ describe.skipIf(!live)('этап 1: вход, согласие, профиль, 
   let phoneCounter = 0
 
   beforeAll(async () => {
+    const vapid = webpush.generateVAPIDKeys()
     app = await buildApp({
       env: 'test',
+      smsProvider: null,
       databaseUrl: DB ?? null,
       redisUrl: null,
       corsOrigins: [],
@@ -32,6 +35,9 @@ describe.skipIf(!live)('этап 1: вход, согласие, профиль, 
       // мешать — база копит коды за час всех прогонов подряд.
       otpMaxPerHourTotal: 1_000_000,
       policyVersion: '2026-09-02',
+      vapidPublicKey: vapid.publicKey,
+      vapidPrivateKey: vapid.privateKey,
+      vapidSubject: 'mailto:local-push-test@example.com',
     })
     await app.ready()
     for (let i = 0; i < 20; i++) {
@@ -89,7 +95,7 @@ describe.skipIf(!live)('этап 1: вход, согласие, профиль, 
     const code = await readCode(phone)
     const res = await app.inject({ method: 'POST', url: '/auth/otp/verify', payload: { phone, code, device } })
     expect(res.statusCode).toBe(200)
-    return res.json() as { accessToken: string; refreshToken: string; expiresIn: number; user: { id: string } }
+    return res.json() as { accessToken: string; refreshToken: string; expiresIn: number; consentRequired: boolean; user: { id: string } }
   }
 
   /**
@@ -383,6 +389,64 @@ describe.skipIf(!live)('этап 1: вход, согласие, профиль, 
     expect(res.statusCode).toBe(204)
     const after = await app.inject({ method: 'GET', url: '/users/me', headers: auth(accessToken) })
     expect(after.statusCode).toBe(401)
+  })
+
+  it.each(['account', 'consent', 'legacy'] as const)('clears account push subscriptions on %s and keeps the new owner', async action => {
+    const phone = nextPhone()
+    const caller = await signIn(phone)
+    await consent(caller.accessToken)
+    const other = await signIn(`+79${RUN}${String(++phoneCounter).padStart(3, '0')}`)
+    await consent(other.accessToken)
+    const endpoint = `https://push.example.test/${caller.user.id}/phone`
+    const transferred = `https://push.example.test/${caller.user.id}/transfer`
+    const tablet = `https://push.example.test/${caller.user.id}/tablet`
+    const subscribe = async (token: string, address: string) => {
+      const response = await app.inject({ method: 'POST', url: '/users/me/push-subscriptions', headers: auth(token),
+        payload: { endpoint: address, keys: { p256dh: 'synthetic', auth: 'synthetic' } } })
+      expect(response.statusCode, response.body).toBe(201)
+    }
+    const devices = async (token: string) => {
+      const response = await app.inject({ url: '/users/me/push-subscriptions', headers: auth(token) })
+      expect(response.statusCode, response.body).toBe(200)
+      return response.json<{ id: string }[]>()
+    }
+    await subscribe(caller.accessToken, endpoint)
+    const previousId = (await devices(caller.accessToken))[0]!.id
+    await subscribe(caller.accessToken, tablet)
+    await subscribe(caller.accessToken, transferred)
+    await subscribe(other.accessToken, transferred)
+    const otherBefore = await devices(other.accessToken)
+    expect(otherBefore).toHaveLength(1)
+
+    if (action === 'legacy') {
+      // Simulate accounts already marked for removal before the subscription cleanup was deployed.
+      await app.db!.query('update users set deleted_at=now() where id=$1', [caller.user.id])
+      await app.db!.query('update sessions set revoked_at=now() where user_id=$1', [caller.user.id])
+    } else {
+      const result = await app.inject({ method: 'DELETE', url: action === 'account' ? '/users/me' : '/users/me/consent',
+        headers: auth(caller.accessToken) })
+      expect(result.statusCode, result.body).toBe(204)
+      const persisted = await app.db!.query('select id from push_subscriptions where user_id=$1', [caller.user.id])
+      expect.soft(persisted.rows).toEqual([])
+    }
+    const old = await app.inject({ url: '/users/me/push-subscriptions', headers: auth(caller.accessToken) })
+    expect(old.statusCode).toBe(401)
+    await pretendMinutePassed(phone)
+    const restored = await signIn(phone)
+    expect(restored.user.id).toBe(caller.user.id)
+    expect(restored.consentRequired).toBe(action === 'consent')
+    if (restored.consentRequired) await consent(restored.accessToken)
+    expect.soft(await devices(restored.accessToken)).toEqual([])
+    const exported = await app.inject({ url: '/users/me/export', headers: auth(restored.accessToken) })
+    expect(exported.statusCode, exported.body).toBe(200)
+    expect.soft(exported.json().pushSubscriptions).toEqual([])
+    await subscribe(restored.accessToken, endpoint)
+    const after = await devices(restored.accessToken)
+    expect.soft(after).toHaveLength(1)
+    expect.soft(after[0]?.id).not.toBe(previousId)
+    await subscribe(restored.accessToken, endpoint)
+    expect(await devices(restored.accessToken)).toEqual(after)
+    expect(await devices(other.accessToken)).toEqual(otherBefore)
   })
 
   /* ── гео ──────────────────────────────────────────────────────────── */

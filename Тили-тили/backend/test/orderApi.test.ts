@@ -8,6 +8,7 @@ import { signAccessToken } from '../src/auth/tokens.js'
 import type { Queryable } from '../src/plugins/db.js'
 import { runNativeCalendarHttpPrefixRace, type NativeCalendarHttpIdentity, type NativeCalendarWaitRow } from './helpers/nativeCalendarPrefixRace.js'
 import { prepareLegacyCalendarScope } from '../src/resources/legacy-calendar-scope.js'
+import { banquetMenuSendWindow } from '../src/orders/banquet-menu.js'
 import type { OrderDto } from '../src/orders/model.js'
 
 const DB = process.env.TEST_DATABASE_URL
@@ -15,6 +16,16 @@ const SECRET = 'order-api-test-only-'.repeat(3)
 const POLICY = '2026-09-02'
 interface Actor { id: string; session: string; consent: string; headers: { authorization: string } }
 type Method = 'POST' | 'PATCH'
+
+it('поздняя отправка начинается за два местных дня и заканчивается в полночь после банкета', () => {
+  const date = '2027-03-28', zone = 'Europe/London'
+  expect(banquetMenuSendWindow(date, zone, new Date('2027-03-25T23:59:59.999Z'))).toBe('regular')
+  expect(banquetMenuSendWindow(date, zone, new Date('2027-03-26T00:00:00.000Z'))).toBe('late')
+  expect(banquetMenuSendWindow(date, zone, new Date('2027-03-28T22:59:59.999Z'))).toBe('late')
+  expect(banquetMenuSendWindow(date, zone, new Date('2027-03-28T23:00:00.000Z'))).toBe('closed')
+  expect(banquetMenuSendWindow(date, 'Unknown/Zone', new Date('2027-03-27T01:00:00.000Z'))).toBe('unscheduled')
+})
+
 describe.skipIf(!DB)('order HTTP contract, current access and transactional replay', () => {
   let app: FastifyInstance
   const users: string[] = [], weddings: string[] = []
@@ -72,7 +83,7 @@ describe.skipIf(!DB)('order HTTP contract, current access and transactional repl
     await app.db!.query('insert into consents(id,user_id,policy_version,adult) values($1,$2,$3,true)', [consent, id, POLICY])
     return { id, session, consent, headers: { authorization: `Bearer ${await signAccessToken(SECRET, { sub: id, sid: session })}` } }
   }
-  async function fixture() {
+  async function fixture(categoryId: 'photo' | 'venue' = 'photo') {
     const owner = await actor('couple'), vendorOwner = await actor('vendor'), helper = await actor('helper'), coordinator = await actor('coordinator'), outsider = await actor('outsider'), otherVendorOwner = await actor('other vendor')
     const wedding = randomUUID(), vendor = randomUUID(), otherVendor = randomUUID(), slot = randomUUID(), deal = randomUUID(), secondEvent = randomUUID(); weddings.push(wedding)
     await app.db!.query("insert into weddings(id,owner_id,title,date,tz,invite_code,budget_total) values($1,$2,'Synthetic HTTP order','2027-06-14','Europe/Moscow',$3,99000000)", [wedding, owner.id, randomUUID()])
@@ -81,10 +92,10 @@ describe.skipIf(!DB)('order HTTP contract, current access and transactional repl
       const scope = await prepareLegacyCalendarScope(client, {
         vendorIds: [vendor, otherVendor], personIds: [vendorOwner.id, otherVendorOwner.id],
       })
-      await client.query("insert into vendors(id,user_id,category_id,name,published_at) values($1,$2,'photo','Synthetic studio',now()),($3,$4,'photo','Other synthetic studio',now())", [vendor, vendorOwner.id, otherVendor, otherVendorOwner.id])
+      await client.query("insert into vendors(id,user_id,category_id,name,published_at) values($1,$2,$5,'Synthetic studio',now()),($3,$4,$5,'Other synthetic studio',now())", [vendor, vendorOwner.id, otherVendor, otherVendorOwner.id, categoryId])
       await scope.assertCurrent()
     })
-    await app.db!.query("insert into slots(id,wedding_id,category_id,label) values($1,$2,'photo','Photographer')", [slot, wedding])
+    await app.db!.query("insert into slots(id,wedding_id,category_id,label) values($1,$2,$3,'Photographer')", [slot, wedding, categoryId])
     await app.db!.query(`insert into deals(id,wedding_id,slot_id,vendor_id,state,price,package_title_snapshot,package_includes_snapshot)
       values($1,$2,$3,$4,'booked',15000000,'Legacy photographed package','["Full day","Gallery"]')`, [deal, wedding, slot, vendor])
     await app.db!.query('update slots set deal_id=$2 where id=$1', [slot, deal])
@@ -222,6 +233,302 @@ describe.skipIf(!DB)('order HTTP contract, current access and transactional repl
     expect(performer.statusCode, performer.body).toBe(200)
     expect(performer.json().eligiblePositions).toEqual([])
     expect(performer.json().assignmentTimeZones).toEqual(customer.json().assignmentTimeZones)
+  })
+
+  it('предпросмотр меню доступен паре только для действующей брони и её мероприятия', async () => {
+    const f = await fixture('venue')
+    const weddingBookings = (user = f.owner) => app.inject({
+      url: '/weddings/' + f.wedding + '/banquet-menu-bookings', headers: user.headers,
+    })
+    const orderBookings = (user = f.vendorOwner) => app.inject({ url: f.path + '/banquet-menu-bookings', headers: user.headers })
+    const preview = (eventId: string, user = f.owner) =>
+      app.inject({ url: `${f.path}/events/${eventId}/banquet-menu/preview`, headers: user.headers })
+    const main = await preview(f.main)
+    expect(main.statusCode, main.body).toBe(200)
+    expect(main.headers['cache-control']).toBe('no-store')
+    expect(main.json()).toMatchObject({ event: { id: f.main, date: '2027-06-14', timeZone: 'Europe/Moscow' },
+      recipient: { id: f.vendor, name: 'Synthetic studio' }, summary: { confirmedGuests: 0 }, revision: expect.any(String) })
+    const listed = await weddingBookings()
+    expect(listed.statusCode, listed.body).toBe(200)
+    expect(listed.headers['cache-control']).toBe('no-store')
+    expect(listed.json().bookings).toEqual([{ dealId: f.deal, event: main.json().event, recipient: main.json().recipient, isMain: true }])
+    expect((await orderBookings()).json()).toEqual(listed.json())
+    expectDenied(await weddingBookings(f.helper), 403)
+    expectDenied(await weddingBookings(f.coordinator), 403)
+    expectDenied(await orderBookings(f.otherVendorOwner), 404)
+    expect((await preview(f.main)).json().revision).toBe(main.json().revision)
+    const uppercase = await app.inject({ url: `/deals/${f.deal.toUpperCase()}/order/events/${f.main.toUpperCase()}/banquet-menu/preview`,
+      headers: f.owner.headers })
+    expect(uppercase.statusCode, uppercase.body).toBe(200)
+    expect(uppercase.json()).toEqual(main.json())
+    expectDenied(await preview(f.main, f.vendorOwner), 403)
+    expectDenied(await preview(f.main, f.helper), 404)
+    expectDenied(await preview(f.main, f.coordinator), 404)
+    expectDenied(await preview(f.main, f.otherVendorOwner), 404)
+    expectDenied(await preview(f.secondEvent), 404)
+
+    const slot = randomUUID()
+    await app.db!.query("insert into slots(id,wedding_id,category_id,label,program_event_id) values($1,$2,'venue','Additional banquet',$3)",
+      [slot, f.wedding, f.secondEvent])
+    const assigned = await assignment(f, '1', slot, f.secondEvent)
+    const prepared = await preview(f.secondEvent)
+    expect(prepared.statusCode, prepared.body).toBe(200)
+    expect(prepared.json()).toMatchObject({ event: { id: f.secondEvent }, recipient: { id: f.vendor }, summary: { dishes: [] } })
+    expect((await orderBookings()).json().bookings).toEqual([...listed.json().bookings,
+      { dealId: f.deal, event: prepared.json().event, recipient: prepared.json().recipient, isMain: false }])
+    const saved = await app.inject({ method: 'PUT', url: `/weddings/${f.wedding}/events/${f.secondEvent}/banquet-menu`,
+      headers: f.owner.headers, payload: { expectedRevision: null, options: ['Суп'] } })
+    expect(saved.statusCode, saved.body).toBe(200)
+    const changed = await preview(f.secondEvent)
+    expect(changed.statusCode, changed.body).toBe(200)
+    expect(changed.json().summary.dishes).toEqual([{ ...saved.json().options[0], portions: 0 }])
+    expect(changed.json().revision).not.toBe(prepared.json().revision)
+    expect((await preview(f.main)).json()).toEqual(main.json())
+
+    const current = assigned.assignments[0]!
+    const revoked = await write(f, f.owner, 'POST', `/assignments/${current.id}/cancel`, {
+      expectedVersion: assigned.version, expectedAssignmentVersion: current.version,
+    })
+    expect(revoked.statusCode, revoked.body).toBe(200)
+    expectDenied(await preview(f.secondEvent), 404)
+    expect((await orderBookings()).json()).toEqual(listed.json())
+    await app.db!.query('update vendors set blocked_at=now() where id=$1', [f.vendor])
+    expectDenied(await preview(f.main), 404)
+    await app.db!.query('update vendors set blocked_at=null where id=$1', [f.vendor])
+    await app.db!.query('update slots set deal_id=null where id=$1', [f.slot])
+    expectDenied(await preview(f.main), 404)
+  })
+
+  it('согласование меню фиксирует отправленные порции, защищает роли и повтор после отзыва', async () => {
+    const f = await fixture('venue')
+    const path = `/events/${f.main}/banquet-menu`
+    const preview = async () => (await app.inject({ url: f.path + path + '/preview', headers: f.owner.headers })).json()
+    const agreement = (user = f.owner) => app.inject({ url: f.path + path + '/agreement', headers: user.headers })
+    const change = (payload: object, user = f.owner, key = randomUUID()) => write(f, user, 'POST', path + '/agreement', payload, key)
+    const team = '/weddings/' + f.wedding
+    const guest = await app.inject({ method: 'POST', url: team + '/guests', headers: f.owner.headers, payload: { name: 'Private menu guest' } })
+    expect(guest.statusCode, guest.body).toBe(201)
+    const guestId = guest.json().id as string
+    const { rows: [party] } = await app.db!.query<{ invite_token: string }>(
+      'select p.invite_token from guest_parties p join guests g on g.party_id=p.id where g.id=$1', [guestId],
+    )
+    const guestToken = encodeURIComponent(party!.invite_token)
+    const answer = await app.inject({ method: 'POST', url: `/rsvp/${guestToken}`, payload: { members: [
+      { guestId, status: 'yes', dietNote: 'Private menu note' },
+    ] } })
+    expect(answer.statusCode, answer.body).toBe(200)
+    await app.db!.query('update guests set diet_note=$2 where id=$1', [guestId, 'Private menu note'])
+    const menu = await app.inject({ method: 'PUT', url: team + '/menu-poll', headers: f.owner.headers,
+      payload: { options: [{ name: 'Рыба' }, { name: 'Овощи' }] } })
+    expect(menu.statusCode, menu.body).toBe(200)
+    const [fish, vegetables] = menu.json().options as [{ id: string }, { id: string }]
+    const vote = async (optionId: string) => {
+      const result = await app.inject({ method: 'POST', url: `/join/${guestToken}/menu-vote`, payload: { guestId, optionId } })
+      expect(result.statusCode, result.body).toBe(200)
+    }
+    await vote(fish.id)
+    const savedPreview = await preview()
+    const missingKey = await write(f, f.owner, 'POST', path + '/agreement', { action: 'approve', previewRevision: savedPreview.revision }, null)
+    expect(missingKey.statusCode, missingKey.body).toBe(400)
+    const first = await change({ action: 'approve', previewRevision: savedPreview.revision })
+    expect(first.statusCode, first.body).toBe(200)
+    expect(first.json().pending).toBeNull()
+    const placeBefore = await agreement(f.vendorOwner)
+    expect(placeBefore.statusCode, placeBefore.body).toBe(200)
+    expect(placeBefore.json()).toMatchObject({ approved: null, pending: null, confirmed: null })
+    expect(placeBefore.body).not.toContain('Рыба')
+    const feed = await app.inject({ url: '/vendor/updates', headers: f.vendorOwner.headers })
+    expect(feed.statusCode, feed.body).toBe(200)
+    expect(feed.body).not.toContain('Рыба')
+    expectDenied(await agreement(f.helper), 404)
+    expectDenied(await change({ action: 'send', versionId: first.json().approved.id, acceptLate: false }, f.vendorOwner), 403)
+
+    await vote(vegetables.id)
+    expect((await change({ action: 'send', versionId: first.json().approved.id, acceptLate: false })).json().error.code).toBe('banquet_menu_changed')
+    expect((await agreement()).json().approved.needsApproval).toBe(true)
+    const approveCurrent = async () => {
+      const result = await change({ action: 'approve', previewRevision: (await preview()).revision })
+      expect(result.statusCode, result.body).toBe(200)
+      return result.json().approved.id as string
+    }
+    const approvalKey = randomUUID()
+    const approvalInput = { action: 'approve', previewRevision: (await preview()).revision }
+    const approvedForSend = await change(approvalInput, f.owner, approvalKey)
+    expect(approvedForSend.statusCode, approvedForSend.body).toBe(200)
+    const sentId = approvedForSend.json().approved.id as string
+    const sendKey = randomUUID()
+    const sendInput = { action: 'send', versionId: sentId, acceptLate: false }
+    const sent = await change(sendInput, f.owner, sendKey)
+    expect(sent.statusCode, sent.body).toBe(200)
+    expect(sent.json()).toMatchObject({ approved: null, pending: { id: sentId, late: false } })
+    await vote(fish.id)
+    const vendorView = await agreement(f.vendorOwner)
+    expect(vendorView.json().pending.summary).toEqual({
+      confirmedGuests: 1, guestsWithDietaryNotes: 1, unselectedGuests: 0,
+      dishes: [{ id: fish.id, name: 'Рыба', portions: 0 }, { id: vegetables.id, name: 'Овощи', portions: 1 }],
+    })
+    for (const privateValue of ['Private menu guest', 'Private menu note', f.owner.id]) expect(vendorView.body).not.toContain(privateValue)
+
+    const confirmKey = randomUUID(), confirmInput = { action: 'confirm', versionId: sentId }
+    const confirmed = await change(confirmInput, f.vendorOwner, confirmKey)
+    expect(confirmed.statusCode, confirmed.body).toBe(200)
+    expect(confirmed.json()).toMatchObject({ pending: null, confirmed: { id: sentId, confirmedAt: expect.any(String) } })
+    const retry = await change(sendInput, f.owner, sendKey)
+    expect(retry.json()).toMatchObject({ pending: null, confirmed: { id: sentId } })
+    const recoverApproval = await change(approvalInput, f.owner, approvalKey)
+    expect(recoverApproval.json()).toMatchObject({ approved: null, pending: null, confirmed: { id: sentId } })
+    expect((await change(sendInput, f.owner, approvalKey)).json().error.code).toBe('idempotency_key_reused')
+    const shortLived = await app.db!.query('select 1 from idempotency_keys where key like $1 or key like $2',
+      ['%:' + sendKey, '%:' + approvalKey])
+    expect(shortLived.rowCount).toBe(0)
+
+    const pendingId = await approveCurrent()
+    expect((await change({ action: 'send', versionId: pendingId, acceptLate: false })).statusCode).toBe(200)
+    const replacements = await app.inject({ method: 'PUT', url: team + '/menu-poll', headers: f.owner.headers,
+      payload: { revision: menu.json().revision, options: [{ id: fish.id, name: 'Новый суп' }, { id: vegetables.id, name: 'Овощи' }] } })
+    expect(replacements.statusCode, replacements.body).toBe(200)
+    const feedAfterEdit = await app.inject({ url: '/vendor/updates', headers: f.vendorOwner.headers })
+    expect(feedAfterEdit.statusCode, feedAfterEdit.body).toBe(200)
+    expect(feedAfterEdit.json()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'menu', text: 'Опрос меню изменён' }),
+    ]))
+    expect(feedAfterEdit.body).not.toContain('Новый суп')
+    const latestNotice = await app.db!.query(`select text from vendor_updates
+      where vendor_id=$1 and wedding_id=$2 and kind='menu' order by created_at desc,id desc limit 1`, [f.vendor, f.wedding])
+    expect(latestNotice.rows).toEqual([{ text: 'Опрос меню изменён' }])
+    const stillPending = await agreement(f.vendorOwner)
+    expect(stillPending.json().pending.id).toBe(pendingId)
+    expect(stillPending.body).not.toContain('Новый суп')
+    const newId = await approveCurrent()
+    expect((await change({ action: 'send', versionId: newId, acceptLate: false })).statusCode).toBe(200)
+    expect((await change({ action: 'confirm', versionId: pendingId }, f.vendorOwner)).statusCode).toBe(409)
+    const raced = await Promise.all([change({ action: 'revoke', versionId: newId }), change({ action: 'confirm', versionId: newId }, f.vendorOwner)])
+    expect(raced.map(result => result.statusCode).sort()).toEqual([200, 409])
+    expect((await agreement()).json().pending).toBeNull()
+
+    await app.db!.query('update vendors set user_id=$2 where id=$1', [f.vendor, f.outsider.id])
+    expectDenied(await agreement(f.vendorOwner), 404)
+    expectDenied(await change(confirmInput, f.vendorOwner, confirmKey), 404)
+    const newcomer = await agreement(f.outsider)
+    expect(newcomer.statusCode, newcomer.body).toBe(200)
+    expect(newcomer.json()).toMatchObject({ approved: null, pending: null, confirmed: null })
+  }, 30_000)
+
+  it('перенос меню закрывает прежнее подтверждение даже после возврата на ту же дату', async () => {
+    const f = await fixture('venue')
+    const path = `/events/${f.main}/banquet-menu`
+    const change = (body: object, user = f.owner) => write(f, user, 'POST', path + '/agreement', body)
+    const publish = async () => {
+      const preview = await app.inject({ url: f.path + path + '/preview', headers: f.owner.headers })
+      expect(preview.statusCode, preview.body).toBe(200)
+      const approval = await change({ action: 'approve', previewRevision: preview.json().revision })
+      expect(approval.statusCode, approval.body).toBe(200)
+      const sent = await change({ action: 'send', versionId: approval.json().approved.id, acceptLate: false })
+      expect(sent.statusCode, sent.body).toBe(200)
+      return sent.json().pending.id as string
+    }
+    const confirmed = await publish()
+    expect((await change({ action: 'confirm', versionId: confirmed }, f.vendorOwner)).statusCode).toBe(200)
+    const pending = await publish()
+    const move = async (date: string) => {
+      const moved = await app.inject({ method: 'PATCH', url: `/weddings/${f.wedding}`, headers: f.owner.headers, payload: { date } })
+      expect(moved.statusCode, moved.body).toBe(200)
+    }
+    await move('2027-06-16')
+    const newDate = await app.inject({ url: f.path + path + '/agreement', headers: f.vendorOwner.headers })
+    expect(newDate.statusCode, newDate.body).toBe(200)
+    expect(newDate.json()).toMatchObject({
+      event: { date: '2027-06-16' },
+      pending: { id: pending, event: { date: '2027-06-14' }, needsApproval: true },
+      confirmed: { id: confirmed, event: { date: '2027-06-14' }, needsApproval: true },
+    })
+    expect((await change({ action: 'confirm', versionId: pending }, f.vendorOwner)).statusCode).toBe(409)
+    await move('2027-06-14')
+    expect((await change({ action: 'confirm', versionId: pending }, f.vendorOwner)).statusCode).toBe(409)
+    const revoked = await change({ action: 'revoke', versionId: pending })
+    expect(revoked.statusCode, revoked.body).toBe(200)
+    expect(revoked.json()).toMatchObject({ pending: null, confirmed: { id: confirmed, needsApproval: true } })
+  })
+
+  it('согласованный перенос дополнительного банкета отзывает актуальность старого меню даже при возврате даты', async () => {
+    const f = await fixture('venue')
+    const programme = `/weddings/${f.wedding}/events`
+    const call = (user: Actor, path: string, payload?: object, headers?: Record<string, string>) =>
+      app.inject({ method: payload === undefined ? 'GET' : 'POST', url: path, payload,
+        headers: { ...user.headers, ...(payload === undefined ? {} : { 'idempotency-key': randomUUID() }), ...headers } })
+    const id = (await call(f.owner, `/weddings/${f.wedding}/slots/additional`, {
+      categoryId: 'venue', programEventId: f.secondEvent, label: 'Банкет',
+    })).json().id as string
+    const booked = await call(f.owner, `/weddings/${f.wedding}/slots/${id}/book`, {
+      vendorId: f.vendor, price: { amount: 15000000, currency: 'RUB' },
+    }, { 'x-program-event-context': JSON.stringify({ id: f.secondEvent, date: '2027-06-15', timeZone: 'Europe/Moscow' }) })
+    expect(booked.statusCode, booked.body).toBe(200)
+    const dealId = booked.json().deal.id as string
+    const menu = `/deals/${dealId}/order/events/${f.secondEvent}/banquet-menu`
+    const preview = await call(f.owner, menu + '/preview')
+    expect(preview.statusCode, preview.body).toBe(200)
+    const approval = await call(f.owner, menu + '/agreement', { action: 'approve', previewRevision: preview.json().revision })
+    expect(approval.statusCode, approval.body).toBe(200)
+    const versionId = approval.json().approved.id as string
+    const sent = await call(f.owner, menu + '/agreement', { action: 'send', versionId, acceptLate: false })
+    expect(sent.statusCode, sent.body).toBe(200)
+
+    const proposals = `${programme}/${f.secondEvent}/move-proposals`
+    for (const date of ['2027-06-18', '2027-06-15']) {
+      const events = await call(f.owner, programme)
+      const proposed = await call(f.owner, proposals, { date, timeZone: 'Europe/Moscow', location: null },
+        { 'if-match': String(events.headers.etag) })
+      expect(proposed.statusCode, proposed.body).toBe(201)
+      const proposal = proposed.json()
+      const root = `/deals/${dealId}/event-moves/${proposal.id}`
+      for (const user of [f.owner, f.vendorOwner]) {
+        const response = await call(user, root)
+        expect(response.statusCode, response.body).toBe(200)
+        const { digest, readToken } = response.json()
+        const accepted = await call(user, root + '/accept', { digest, readToken })
+        expect(accepted.statusCode, accepted.body).toBe(200)
+      }
+      const applied = await call(f.owner, `${proposals}/${proposal.id}/apply`, { digest: proposal.digest })
+      expect(applied.statusCode, applied.body).toBe(200)
+      const agreement = await call(f.vendorOwner, menu + '/agreement')
+      expect(agreement.json()).toMatchObject({ event: { date }, pending: { id: versionId,
+        event: { date: '2027-06-15' }, needsApproval: true } })
+      const confirmation = await call(f.vendorOwner, menu + '/agreement', { action: 'confirm', versionId })
+      expect(confirmation.statusCode, confirmation.body).toBe(409)
+      expect(confirmation.json().error.code).toBe('banquet_menu_changed')
+    }
+  })
+
+  it('поздняя отправка дополнительного банкета требует согласия, отзыв назначения закрывает чтение и повтор', async () => {
+    const f = await fixture('venue'), slot = randomUUID()
+    await app.db!.query("update wedding_events set date=(clock_timestamp() at time zone time_zone)::date where id=$1", [f.secondEvent])
+    await app.db!.query("insert into slots(id,wedding_id,category_id,label,program_event_id) values($1,$2,'venue','Additional banquet',$3)",
+      [slot, f.wedding, f.secondEvent])
+    const assigned = await assignment(f, '1', slot, f.secondEvent)
+    const path = `/events/${f.secondEvent}/banquet-menu`
+    const change = (body: object, user = f.owner, key = randomUUID()) => write(f, user, 'POST', path + '/agreement', body, key)
+    const read = (user = f.vendorOwner) => app.inject({ url: f.path + path + '/agreement', headers: user.headers })
+    const preview = await app.inject({ url: f.path + path + '/preview', headers: f.owner.headers })
+    expect(preview.statusCode, preview.body).toBe(200)
+    const approval = await change({ action: 'approve', previewRevision: preview.json().revision })
+    expect(approval.statusCode, approval.body).toBe(200)
+    expect(approval.json().sendWindow).toBe('late')
+    const versionId = approval.json().approved.id
+    const declined = await change({ action: 'send', versionId, acceptLate: false })
+    expect(declined.json().error.code).toBe('banquet_menu_late_confirmation')
+    expect((await read()).json().pending).toBeNull()
+    const sent = await change({ action: 'send', versionId, acceptLate: true })
+    expect(sent.statusCode, sent.body).toBe(200)
+    expect(sent.json().pending).toMatchObject({ id: versionId, late: true })
+    const confirmKey = randomUUID()
+    expect((await change({ action: 'confirm', versionId }, f.vendorOwner, confirmKey)).statusCode).toBe(200)
+    const current = assigned.assignments[0]!
+    const revoked = await write(f, f.owner, 'POST', `/assignments/${current.id}/cancel`, {
+      expectedVersion: assigned.version, expectedAssignmentVersion: current.version,
+    })
+    expect(revoked.statusCode, revoked.body).toBe(200)
+    expectDenied(await read(), 404)
+    expectDenied(await change({ action: 'confirm', versionId }, f.vendorOwner, confirmKey), 404)
   })
 
   it('requires actual authentication and a session belonging to the current user', async () => {

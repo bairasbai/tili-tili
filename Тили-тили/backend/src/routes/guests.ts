@@ -13,6 +13,7 @@ import { assertSeatingToken, lockGuestReadAccess, lockSeatingAccess, requireRole
 import { lockOrderWedding } from '../orders/context.js'
 import { syncMainParticipationFromLegacy } from '../wedding/participation.js'
 import { answerGuestRsvp, createLateRequest, guestRsvpEvents } from '../wedding/rsvp-events.js'
+import { loadGuestEventMenu, saveGuestEventChoice } from '../wedding/banquet-menu.js'
 import { readKeyHeader } from '../deals/idempotency.js'
 import { publishedInvitation } from './invitationDesign.js'
 import { familyHasLodging } from './lodging.js'
@@ -73,6 +74,7 @@ const GUEST_COLUMNS = `
     order by b.bus_id limit 1) as bus_id,
   (select h.hotel_id from hotel_bookings h where h.party_id = g.party_id limit 1) as hotel_id,
   (select c.code from guest_invite_codes c where c.party_id = g.party_id and c.used_at is null
+    and c.expires_at > statement_timestamp()
     order by c.issued_at desc limit 1) as invite_code,
   (select true from guest_invite_codes c where c.party_id = g.party_id and c.used_at is not null limit 1) as invite_used`
 
@@ -1001,12 +1003,15 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
 
     return db().tx(async (client) => {
       await lockSeatingAccess(client, request)
-      const { rows } = await client.query<{ party_id: string }>(
-        'select party_id from guests where id = $1 and wedding_id = $2 for update',
+      const { rows: [guest] } = await client.query<{ party_id: string; party_position: number }>(
+        'select party_id, party_position from guests where id = $1 and wedding_id = $2 for update',
         [guestId, weddingId],
       )
-      if (rows.length === 0) throw notFound('Гость не найден')
-      const partyId = rows[0]!.party_id
+      if (!guest) throw notFound('Гость не найден')
+      if (guest.party_position !== 1) {
+        throw conflict('invite_primary_required', 'Семейная ссылка оформляется на основного гостя')
+      }
+      const partyId = guest.party_id
       await client.query('select id from guest_parties where id = $1 for update', [partyId])
       /* Прежний код гаснет: «выдать новую ссылку» означает, что старая
        * потеряна или ушла не туда.
@@ -1199,6 +1204,7 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
       guestName: primary.name,
       status: primary.rsvp,
       ...(thanks.length ? { thanks } : {}),
+      ...(app.appConfig.telegramGuest ? { telegramGuestNotices: true } : {}),
       ...(await familyHasLodging(client, guest) ? { hasLodging: true } : {}),
       /* Transitional single-person fields stay until the frontend moves to
        * members[]. plusOne is derived from real people, never from the old
@@ -1486,18 +1492,43 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
   )
 
   /* ── T012: дополнительные мероприятия по токену семьи ────────────────── */
-  app.get('/rsvp/:guestToken/events', async (request) => {
+  app.get('/rsvp/:guestToken/events', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
     const { guestToken } = request.params as { guestToken: string }
     const initial = await guestByToken(db(), guestToken)
     const events = await db().tx((client) => guestRsvpEvents(client, { weddingId: initial.weddingId, partyId: initial.partyId, token: guestToken }))
     return { events }
   })
 
+  const guestEventParams = { type: 'object', required: ['guestToken', 'eventId'], properties: { guestToken: { type: 'string' }, eventId: UUID_ID } }
+  app.get('/rsvp/:guestToken/events/:eventId/banquet-menu', { schema: { params: guestEventParams } }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const { guestToken, eventId } = request.params as { guestToken: string; eventId: string }
+    const { weddingId, partyId } = await guestByToken(db(), guestToken)
+    return db().tx(client => loadGuestEventMenu(client, { weddingId, partyId, token: guestToken, eventId }))
+  })
+
+  app.put('/rsvp/:guestToken/events/:eventId/banquet-menu/choice', { schema: {
+    params: guestEventParams,
+    body: { type: 'object', required: ['guestId', 'optionId', 'menuRevision', 'expectedRevision'], additionalProperties: false, properties: {
+      guestId: UUID_ID,
+      optionId: { ...UUID_ID, nullable: true },
+      menuRevision: UUID_ID,
+      expectedRevision: { ...UUID_ID, nullable: true },
+    } },
+  } }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const { guestToken, eventId } = request.params as { guestToken: string; eventId: string }
+    const input = request.body as { guestId: string; optionId: string | null; menuRevision: string; expectedRevision: string | null }
+    const { weddingId, partyId } = await guestByToken(db(), guestToken)
+    return db().tx(client => saveGuestEventChoice(client, { weddingId, partyId, token: guestToken, eventId }, input))
+  })
+
   app.put(
     '/rsvp/:guestToken/events/:eventId/answers',
     {
       schema: {
-        params: { type: 'object', required: ['guestToken', 'eventId'], properties: { guestToken: { type: 'string' }, eventId: UUID_ID } },
+        params: guestEventParams,
         body: {
           type: 'object',
           required: ['answers'],
@@ -1576,8 +1607,8 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
     const weddingId = request.member!.weddingId
     return db().tx(async (client) => {
       await lockGuestReadAccess(client, request)
-      const { rows: tables } = await client.query<{ id: string; name: string; capacity: number }>(
-        'select id, name, capacity from tables where wedding_id = $1 order by sort, name',
+      const { rows: tables } = await client.query<{ id: string; name: string; capacity: number; floor_placement: unknown }>(
+        'select id, name, capacity, floor_placement from tables where wedding_id = $1 order by sort, name',
         [weddingId],
       )
       const { rows: guests } = await client.query<{ id: string; table_id: string | null; name: string }>(
@@ -1588,6 +1619,7 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
         id: t.id,
         name: t.name,
         capacity: t.capacity,
+        ...(t.floor_placement ? { initialPlacement: t.floor_placement } : {}),
         // Состав стола вычисляется из назначений, а не хранится вторым списком:
         // хранимый список расходится с назначениями, и человек оказывается
         // за двумя столами сразу (ERR-0016, R-30).

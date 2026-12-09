@@ -232,14 +232,14 @@ describe('D6-12: опрос /health', () => {
  * подменёнными `window` и `sessionStorage`: проверяется тот код, который
  * уйдёт в сборку, а не его пересказ в тесте.
  */
-function runShim(pathname: string) {
+function runShim(pathname: string, hash = '') {
   const html = projectFile('index.html')
   const shim = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1]
   expect(shim, 'первый <script> в index.html не найден').toBeTruthy()
   const replaced: string[] = []
   const stored: Record<string, string> = {}
   const fakeWindow = {
-    location: { pathname, search: '', hash: '', origin: 'https://tili-tili.ru', replace: (u: string) => { replaced.push(u) } },
+    location: { pathname, search: '', hash, origin: 'https://tili-tili.ru', replace: (u: string) => { replaced.push(u) } },
   }
   const fakeStorage = { setItem: (k: string, v: string) => { stored[k] = v } }
   new Function('window', 'sessionStorage', shim!)(fakeWindow, fakeStorage)
@@ -288,6 +288,13 @@ describe('D6-06: шим deep-link', () => {
     expect(runShim('/index.html').replaced).toEqual([])
     expect(runShim('/assets/app.js').replaced).toEqual([])
   })
+
+  it('переносит фрагмент восстановления через корень без записи в sessionStorage', () => {
+    const hash = `#recovery=11111111-1111-4111-8111-111111111111&proof=${'1'.repeat(64)}`
+    const result = runShim('/app/auth/recovery', hash)
+    expect(result.stored).toEqual({})
+    expect(result.replaced).toEqual([`https://tili-tili.ru/app/${hash}`])
+  })
 })
 
 describe('D6-06: восстановление адреса в main.tsx', () => {
@@ -319,6 +326,17 @@ describe('D6-06: восстановление адреса в main.tsx', () => {
     expect(location.pathname).toBe('/wedding/guests')
     expect(sessionStorage.getItem('tt_redirect')).toBeNull()
   })
+
+  it('открывает экран восстановления без доказательства в адресной строке', async () => {
+    const proof = '1'.repeat(64)
+    history.replaceState(null, '', `/#recovery=11111111-1111-4111-8111-111111111111&proof=${proof}`)
+    sessionStorage.setItem('tt_redirect', '/wedding/guests')
+    await import('@/main')
+    expect(location.pathname).toBe('/auth/recovery')
+    expect(location.hash).toBe('')
+    expect(sessionStorage.getItem('tt_redirect')).toBeNull()
+    expect(JSON.stringify(localStorage)).not.toContain(proof)
+  })
 })
 
 /* ── D1-12 / D1-03 / D4-04 / D1-21 / D6-13: экран входа ─────────────────── */
@@ -326,7 +344,7 @@ describe('D6-06: восстановление адреса в main.tsx', () => {
 const MY_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone
 
 /** Вход: сеть по таблице, затем экран `/auth` с заглушками мест, куда он ведёт. */
-async function openAuth(routes: Routes, initial = '/auth') {
+async function openAuth(routes: Routes, initial: { pathname: string; state?: unknown } | string = '/auth') {
   const calls = serve(routes)
   const r = render(
     <MemoryRouter initialEntries={[initial]}>
@@ -336,6 +354,7 @@ async function openAuth(routes: Routes, initial = '/auth') {
           <Route path="/home" element={<p>ГЛАВНАЯ</p>} />
           <Route path="/quiz" element={<p>КВИЗ</p>} />
           <Route path="/join/:code" element={<JoinProbe />} />
+          <Route path="/vendor/:id" element={<VendorProfileProbe />} />
         </Routes>
       </StoreProvider>
     </MemoryRouter>,
@@ -346,6 +365,11 @@ async function openAuth(routes: Routes, initial = '/auth') {
 function JoinProbe() {
   const { code } = useParams()
   return <p>ПРИЁМ ПРИГЛАШЕНИЯ {code}</p>
+}
+
+function VendorProfileProbe() {
+  const { id } = useParams()
+  return <p>АНКЕТА {id}</p>
 }
 
 const checkbox = () => screen.getByRole('checkbox', { name: /обработку персональных данных/ })
@@ -441,6 +465,20 @@ describe('D1-03 / D4-04: после входа — своя свадьба, а �
     await signInThrough()
     await waitFor(() => expect(container.textContent).toContain('Кто вы?'), { timeout: 4000 })
     expect(container.textContent).not.toContain('ГЛАВНАЯ')
+  })
+
+  it('после входа возвращает к анкете по валидному UUID, даже когда свадьбы ещё нет', async () => {
+    const vendorProfileId = '53064ed4-ab9b-4c28-95b6-d4ce0b47569f'
+    await openAuth(authRoutes([]), { pathname: '/auth', state: { vendorProfileId } })
+    await signInThrough()
+    expect(await screen.findByText(`АНКЕТА ${vendorProfileId}`)).toBeTruthy()
+    expect(localStorage.getItem('tt_onboarded')).toBeNull()
+  })
+
+  it('игнорирует адрес вместо идентификатора анкеты и оставляет обычный сценарий входа', async () => {
+    await openAuth(authRoutes([]), { pathname: '/auth', state: { vendorProfileId: 'https://example.invalid/' } })
+    await signInThrough()
+    expect(await screen.findByText('Кто вы?')).toBeTruthy()
   })
 
   it('список свадеб не пришёл — не квиз и не «Кто вы?», а ошибка словами и «Продолжить»', async () => {

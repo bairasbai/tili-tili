@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 import { Search as SearchIcon, SlidersHorizontal, Play, MapPin, Calendar, Check, Phone } from 'lucide-react'
 import { fmt, rub } from '@/lib/money'
 import { CATEGORY_TILE, DEFAULT_TILE } from '@/lib/categoryTiles'
 import { getAvailability, getCategories, getVendors, getVendor, requestConcierge, reviewsPendingRating, type Vendor, type VendorFilters } from '@/lib/api/catalog'
 import { useApi, explainError } from '@/lib/api/useApi'
+import { ARTIST_CATEGORY_ID, artistGenreLabel, artistGenres, type ArtistGenre } from '@/lib/artistProfile'
+import { PublishedVenueHalls } from '@/components/VenueHallPlans'
 import { formatWeddingDate, monthGrid, monthTitle } from '@/lib/weddingDate'
+import { readReplacementSearch, replacementSearchQuery } from '@/lib/replacementSearch'
 import { ShortlistReplaceDialog, TopBar, VendorCard } from '@/components/chrome'
+import { VendorPortfolioVideos } from '@/components/VendorPortfolioVideos'
 import { AsyncState, ErrorState, ready } from '@/components/AsyncState'
 import { ComplaintSheet } from '@/components/ComplaintSheet'
 import { getVendorReviews } from '@/lib/api/reviews'
@@ -18,7 +22,7 @@ import type { components } from '@/lib/api/schema'
 import { useStore } from '@/lib/store'
 import { cn, copyText, currentMonth, plural } from '@/lib/utils'
 import { chatRouteForVendor } from '@/lib/api/chats'
-import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired } from '@/lib/api/client'
+import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired, SIGN_IN_REQUIRED } from '@/lib/api/client'
 import { listMyWeddings } from '@/lib/api/wedding'
 import { t } from '@/lib/i18n'
 import { OfferRequestComposer } from '@/components/OfferRequestComposer'
@@ -329,10 +333,15 @@ function VendorListView() {
   const nav = useNavigate()
   const location = useLocation(), intent = new URLSearchParams(location.search)
   const explicitSlot = intent.has('slotId'), explicitId = intent.get('slotId')
-  const { city, weddingDate, weddingId, slots, slotsState, refreshSlots } = useStore()
+  const replacement = readReplacementSearch(intent)
+  const replacementDate = replacement?.date
+  const detailsQuery = replacement ? replacementSearchQuery(replacement) : explicitSlot ? slotQuery(location.search) : ''
+  const { city: currentCity, weddingDate, weddingId, slots, slotsState, refreshSlots } = useStore()
+  const city = replacement?.city ?? currentCity
   const connection = useCandidateConnection()
   const [filter, setFilter] = useState('free')
   const [showFilters, setShowFilters] = useState(true)
+  const [artistGenre, setArtistGenre] = useState<ArtistGenre | ''>('')
   /* Радиус поиска (фича 011, блокер №16). Умолчание 100 — ровно то, что сервер
      делал и молча: анкета из Бирска приходила в выдачу «Уфа» без единого
      слова об этом. Теперь радиус виден и меняется: «только город» → 0. */
@@ -343,7 +352,7 @@ function VendorListView() {
   const slot = explicitSlot ? slots.find(s => s.id === explicitId && s.categoryId === catId) : slots.find(s => s.categoryId === catId)
   const readScope = JSON.stringify([weddingId, catId, location.search, slot?.programEvent, connection.revision])
   const eventContext = slotEventContext(slot, weddingDate)
-  const calendarDate = explicitSlot ? (slot && eventContext.known ? eventContext.date : null) : weddingDate
+  const calendarDate = explicitSlot ? (slot && eventContext.known ? eventContext.date : null) : replacementDate ?? weddingDate
   const exactSlots = useScopedApi(options => explicitSlot && weddingId ? getSlots(weddingId, options) : Promise.resolve(null), [explicitSlot, explicitId, weddingId], readScope, weddingId)
   const explicitValid = !explicitSlot || (!intent.has('replaceSlot') && intent.getAll('slotId').length === 1 && !!explicitId && ready(exactSlots) && !exactSlots.refreshing && !!slot && !!exactSlots.data?.some(s => s.id === explicitId && s.categoryId === catId && JSON.stringify(s.programEvent) === JSON.stringify(slot.programEvent)))
   const myWeddings = useScopedApi(options => weddingId ? listMyWeddings(options) : Promise.resolve([]), [weddingId], readScope, weddingId)
@@ -378,18 +387,19 @@ function VendorListView() {
    * страницу из тридцати записей значит показывать «топ» из случайной
    * тридцатки, а не из полутора тысяч.
    */
-  const filters: VendorFilters = {
+  const filters = useMemo<VendorFilters>(() => ({
     categoryId: catId,
+    artistGenre: catId === ARTIST_CATEGORY_ID && artistGenre ? artistGenre : undefined,
     city,
-    date: filter === 'free' ? calendarDate : null,
+    date: replacementDate ?? (filter === 'free' ? calendarDate : null),
     hasVideo: filter === 'video' ? true : undefined,
     ratingMin: filter === 'top' ? 4.8 : undefined,
     priceMax: filter === 'budget' ? 10_000_000 : undefined,
     sort: filter === 'budget' ? 'price_asc' : 'rating',
     limit: 30,
     radiusKm: radius,
-  }
-  const list = useApi(() => getVendors(filters), [catId, city, calendarDate, filter, radius])
+  }), [catId, artistGenre, city, calendarDate, replacementDate, filter, radius])
+  const list = useApi(() => getVendors(filters), [filters])
 
   /*
    * Страницы после первой.
@@ -400,10 +410,19 @@ function VendorListView() {
    * запроса: сменился фильтр или город — первая страница едет заново, а
    * хвост прошлого запроса к ней не пришивается.
    */
-  const pageKey = [catId, city, calendarDate ?? '', filter, radius].join('|')
-  const [more, setMore] = useState<{ key: string; items: Vendor[]; next: string | null }>({ key: '', items: [], next: null })
-  const [moreBusy, setMoreBusy] = useState(false)
-  const [moreErr, setMoreErr] = useState<string | null>(null)
+  const pageScope = useMemo(() => ({ filters, pending: false }), [filters])
+  const currentPageScope = useRef<typeof pageScope | null>(null)
+  useLayoutEffect(() => {
+    currentPageScope.current = pageScope
+    return () => { currentPageScope.current = null }
+  }, [pageScope])
+  const [more, setMore] = useState<{
+    scope: typeof pageScope
+    items: Vendor[]
+    next: string | null
+    busy: boolean
+    error: string | null
+  } | null>(null)
   /*
    * Заявка консьержу (План §18.12, фича 008, экран 18). Пока анкет в городе
    * мало, пустая выдача честно предлагает подбор руками за сутки: путь
@@ -423,7 +442,7 @@ function VendorListView() {
      без свадьбы или пока её карточка не пришла. Отказ на этом запросе экран
      каталога не роняет — он не про каталог. */
   const wedding = useApi(() => (weddingId ? getWedding(weddingId).catch(() => null) : Promise.resolve(null)), [weddingId])
-  const conciergeCity = wedding.data?.city?.name || city
+  const conciergeCity = replacement?.city ?? (wedding.data?.city?.name || city)
   const sendConcierge = async () => {
     setCzBusy(true)
     setCzErr(null)
@@ -435,25 +454,28 @@ function VendorListView() {
       setCz({ step: 'sent' })
     } catch (e) { setCzErr(explainError(e)) } finally { setCzBusy(false) }
   }
-  const tail = more.key === pageKey ? more : null
-  const nextCursor = tail ? tail.next : (list.data?.nextCursor ?? null)
-  const shown = [...(list.data?.items ?? []), ...(tail?.items ?? [])]
+  const visibleList = ready(list) && !list.refreshing ? list.data : null
+  const tail = visibleList && more?.scope === pageScope ? more : null
+  const nextCursor = tail ? tail.next : (visibleList?.nextCursor ?? null)
+  // Other categories keep their readable profiles while a linked slot is rechecked.
+  const displayed = catId === ARTIST_CATEGORY_ID ? visibleList : list.data
+  const shown = [...(displayed?.items ?? []), ...(tail?.items ?? [])]
+  const moreBusy = !!tail?.busy
+  const moreErr = tail?.error
 
   const loadMore = async () => {
-    if (!nextCursor || moreBusy) return
-    setMoreBusy(true)
-    setMoreErr(null)
+    if (!nextCursor || pageScope.pending || currentPageScope.current !== pageScope) return
+    pageScope.pending = true
+    const pending = { scope: pageScope, items: tail?.items ?? [], next: nextCursor, busy: true, error: null }
+    setMore(pending)
     try {
-      const page = await getVendors({ ...filters, cursor: nextCursor })
-      setMore(m => ({
-        key: pageKey,
-        items: [...(m.key === pageKey ? m.items : []), ...(page?.items ?? [])],
-        next: page?.nextCursor ?? null,
-      }))
+      const page = await getVendors({ ...pageScope.filters, cursor: nextCursor })
+      if (currentPageScope.current !== pageScope) return
+      setMore({ ...pending, items: [...pending.items, ...(page?.items ?? [])], next: page?.nextCursor ?? null, busy: false })
     } catch (e) {
-      setMoreErr(explainError(e))
+      if (currentPageScope.current === pageScope) setMore({ ...pending, busy: false, error: explainError(e) })
     } finally {
-      setMoreBusy(false)
+      pageScope.pending = false
     }
   }
 
@@ -465,7 +487,7 @@ function VendorListView() {
   /* Радиус в подписи — тот, что ушёл в запрос: «рядом» без километров
      читалось как «в городе», а сервер искал в сотне. */
   const radiusLabel = radius === 0 ? t('только город') : `${t('до')} ${radius} ${t('км')}`
-  const sub = ready(list)
+  const sub = visibleList
     ? `${nextCursor ? `${t('первые')} ${shown.length}` : `${shown.length} ${t('рядом')}`} · ${radiusLabel} · ${t('сортировка:')} ${sortLabel}`
     : undefined
 
@@ -479,11 +501,14 @@ function VendorListView() {
       {/* Описание категории — из справочника (миграция 39): что делает
           подрядчик и что у него спросить. Нет описания — нет строки. */}
       {cat?.description && <p className="px-5 mt-1 text-[11.5px] text-[var(--soft)] leading-relaxed">{cat.description}</p>}
+      {replacement && <p className="px-5 mt-3 text-[12px] text-[var(--soft)]">
+        {replacement.city} · {formatWeddingDate(replacement.date)}. {t('Подтвердите время у подрядчика перед бронированием.')}
+      </p>}
       {showFilters && <div className="px-5 flex gap-2 mt-2 overflow-x-auto no-scrollbar">
         {/* Подпись «свободны» — по выбранной дате, а не по вшитому 14.06: дату
             выбирает пара, и чип с чужим числом врёт. Без даты чип не нужен. */}
         {[
-          ...(calendarDate ? [['free', `${t('Свободны ')}${formatWeddingDate(calendarDate)}`]] : []),
+          ...(calendarDate ? [['free', `${t(replacement ? 'На дату ' : 'Свободны ')}${formatWeddingDate(calendarDate)}`]] : []),
           ['video', t('С видео')], ['top', t('Рейтинг 4.8+')], ['budget', t('до 100 тыс ₽')],
         ].map(([id, label]) => (
           <button key={id} onClick={() => setFilter(id)} className={cn('press px-4 py-2.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap', filter === id ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)] text-[var(--soft)]')} style={{ boxShadow: 'var(--shadow)' }}>
@@ -501,6 +526,14 @@ function VendorListView() {
           {[50, 100, 300].map(km => <option key={km} value={km}>{`${t('до')} ${km} ${t('км')}`}</option>)}
         </select>
       </div>}
+      {showFilters && catId === ARTIST_CATEGORY_ID && <label className="mx-5 mt-3 flex items-center gap-3 text-sm">
+        <span>{t('Жанр')}</span>
+        <select value={artistGenre} onChange={e => setArtistGenre(e.target.value as ArtistGenre | '')}
+          className="min-w-0 min-h-11 rounded-xl bg-[var(--card)] px-3">
+          <option value="">{t('Все жанры')}</option>
+          {artistGenres.map(genre => <option key={genre} value={genre}>{artistGenreLabel(genre)}</option>)}
+        </select>
+      </label>}
       <div className="px-5">
         <CandidateLoadState
           active={!!weddingId}
@@ -532,7 +565,7 @@ function VendorListView() {
             categoryTitle={cat?.title}
             categoryIcon={cat?.icon}
             tile={CATEGORY_TILE[catId] ?? DEFAULT_TILE}
-            freeOnDate={filter === 'free' && !!calendarDate}
+            freeOnDate={!replacement && !!visibleList && filter === 'free' && !!calendarDate}
             candidateAction={v.id && (canManageCandidates || shortlistEntries.some(entry => entry.vendor?.id === v.id)) ? <CandidateControl
               weddingId={weddingId}
               slotId={slot?.id}
@@ -545,7 +578,7 @@ function VendorListView() {
               onSettled={() => { shortlist.reload(); refreshSlots() }}
             /> : undefined}
             candidateStatus={candidateAccessReady && role === 'helper' && !slot ? t('Сначала пара должна добавить это место в свадьбу') : undefined}
-            onOpen={() => nav(`/vendor/${v.id}${explicitSlot ? `?${slotQuery(location.search)}` : ''}`)} />
+            onOpen={() => nav(`/vendor/${v.id}${detailsQuery ? `?${detailsQuery}` : ''}`)} />
         ))}
         {/* Кнопка стоит, пока сервер отдаёт курсор: без него список дочитан. */}
         {ready(list) && nextCursor && (
@@ -556,7 +589,7 @@ function VendorListView() {
             </button>
           </div>
         )}
-        {!list.loading && !list.error && !cats.error && !list.forbidden && !cats.forbidden && shown.length === 0 && (
+        {visibleList && !cats.error && !cats.forbidden && shown.length === 0 && (
           <div className="text-center py-10 fade-up">
             <b className="text-[14px]">{t('Под фильтр никто не подходит')}</b>
             <p className="text-[11.5px] text-[var(--soft)] mt-1.5">{t('Смягчите условия — или спросите Тиля, он расширит поиск')}</p>
@@ -617,7 +650,7 @@ export function VendorDetail() {
 function VendorDetailView({ id }: { id: string | undefined }) {
   const nav = useNavigate()
   const location = useLocation()
-  const { slots, slotsState, bookVendor, weddingDate, weddingId, refreshSlots, city: searchCity } = useStore()
+  const { slots, slotsState, bookVendor, weddingDate, weddingId, refreshSlots, city: currentCity } = useStore()
   const connection = useCandidateConnection()
   const [pkg, setPkg] = useState(0)
   const [added, setAdded] = useState(false)
@@ -646,6 +679,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
   }, [])
 
   const detail = useApi(() => id ? getVendor(id) : Promise.resolve(null), [id])
+  const needsSignIn = !isAuthorized() && detail.failure?.status === 401
   const readScope = JSON.stringify([weddingId, id, location.search])
   const candidateReadScope = `${readScope}:${connection.revision}`
   const bookingPolicy = useScopedApi(options => id ? getVendorBookingPolicy(id, options) : Promise.resolve(null), [id], readScope, weddingId)
@@ -657,12 +691,14 @@ function VendorDetailView({ id }: { id: string | undefined }) {
   const cat = (cats.data ?? []).find(c => c.id === v?.categoryId)
   const replaceSlotId = new URLSearchParams(location.search).get('replaceSlot')
   const slotIntent = new URLSearchParams(location.search), explicitSlot = slotIntent.has('slotId'), explicitId = slotIntent.get('slotId')
+  const urgentSearch = readReplacementSearch(slotIntent)
+  const searchCity = urgentSearch?.city ?? currentCity
   const replaceIntent = !!replaceSlotId
   const slot = explicitSlot ? slots.find(s => s.id === explicitId && s.categoryId === v?.categoryId) : slots.find(s => s.categoryId === v?.categoryId)
   const requestedReplaceSlot = replaceSlotId ? slots.find(s => s.id === replaceSlotId && s.categoryId === v?.categoryId) : undefined
   const contextSlot = replaceIntent ? requestedReplaceSlot : slot
   const calendarContext = slotEventContext(contextSlot, weddingDate)
-  const calendarDate = (explicitSlot || replaceIntent) && !contextSlot ? null : calendarContext.known ? calendarContext.date : null
+  const calendarDate = urgentSearch?.date ?? ((explicitSlot || replaceIntent) && !contextSlot ? null : calendarContext.known ? calendarContext.date : null)
   const noCalendarDateCopy = calendarContext.explicit || explicitSlot || replaceIntent
     ? calendarContext.date ? t('Часовой пояс неизвестен') : t('Дата не задана')
     : t('Дата свадьбы не выбрана — показаны занятые дни текущего месяца')
@@ -691,7 +727,12 @@ function VendorDetailView({ id }: { id: string | undefined }) {
      свободна» — по нему бронируют. */
   const availKnown = ready(avail)
   const heldOnDate = availKnown && !!calendarDate && holdDates.includes(calendarDate)
-  const freeOnDate = availKnown && policyKnown && !resourceMode && !!calendarDate && !busyDates.includes(calendarDate) && !heldOnDate
+  const freeOnDate = !urgentSearch && availKnown && policyKnown && !resourceMode && !!calendarDate && !busyDates.includes(calendarDate) && !heldOnDate
+  const urgentDateHint = urgentSearch && (busyDates.includes(urgentSearch.date)
+    ? t('Выбранный день отмечен как занятый.')
+    : heldOnDate
+      ? t('На выбранный день идут переговоры с другой парой.')
+      : t('Подтвердите время у подрядчика перед бронированием.'))
   /* Отзывы — публичная лента этого подрядчика, а не общая заготовка. */
   const reviews = useApi(() => id ? getVendorReviews(id) : Promise.resolve(null), [id])
   /*
@@ -747,6 +788,8 @@ function VendorDetailView({ id }: { id: string | undefined }) {
   const canReadShortlist = role === 'couple' || role === 'helper' || role === 'coordinator'
   const shortlistSlot = replaceIntent ? requestedReplaceSlot : slot
   const eventContext = slotEventContext(shortlistSlot, weddingDate, myWeddings.data?.find(w => w.id === weddingId)?.tz)
+  const differentEventDate = urgentSearch && eventContext.date !== urgentSearch.date
+  const actionDate = differentEventDate && eventContext.date ? formatWeddingDate(eventContext.date) : null
   const shortlist = useScopedApi(
     options => weddingId && shortlistSlot?.id && canReadShortlist && explicitValid ? getShortlist(weddingId, shortlistSlot.id, options) : Promise.resolve([] as ShortlistEntry[]),
     [weddingId, shortlistSlot?.id, canReadShortlist, explicitValid],
@@ -1007,11 +1050,11 @@ function VendorDetailView({ id }: { id: string | undefined }) {
       <TopBar back title={t('Анкета подрядчика')} sub={searchCity} />
       <div className="px-5 mt-8 text-center fade-up">
         {detail.loading && <p className="text-[12.5px] text-[var(--soft)]">{t('Загружаем анкету…')}</p>}
-        {detail.error && <ErrorState error={detail.error} retry={() => { detail.reload(); cats.reload() }} />}
-        {detail.forbidden && (
+        {detail.error && !needsSignIn && <ErrorState error={detail.error} retry={() => { detail.reload(); cats.reload() }} />}
+        {(detail.forbidden || needsSignIn) && (
           <>
-            <p role="alert" className="text-[12.5px] text-[var(--rose-ink)] leading-relaxed">{detail.forbiddenText}</p>
-            <button onClick={() => nav('/auth')} className="press mt-3 px-5 h-[40px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
+            <p role="alert" className="text-[12.5px] text-[var(--rose-ink)] leading-relaxed">{needsSignIn ? t(SIGN_IN_REQUIRED) : detail.forbiddenText}</p>
+            <button onClick={() => nav('/auth', { state: { vendorProfileId: id } })} className="press mt-3 px-5 h-[40px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
           </>
         )}
         {!detail.loading && !detail.error && !detail.forbidden && <p className="text-[12.5px] text-[var(--soft)]">{t('Анкета не найдена')}</p>}
@@ -1023,7 +1066,8 @@ function VendorDetailView({ id }: { id: string | undefined }) {
     <div className="pb-32">
       <TopBar back title={cat?.title ?? t('Анкета подрядчика')} sub={t('Анкета подрядчика')} right={
         <button onClick={() => {
-          const data = { title: `${v.name}${t(' — Тили-тили')}`, text: `${[cat?.title, v.city?.trim()].filter(Boolean).join(' · ')}${v.priceFrom?.amount != null ? `${t(' · от ')}${fmt(v.priceFrom.amount)}` : ''}`, url: window.location.href }
+          const url = new URL(window.location.pathname, window.location.origin).href
+          const data = { title: `${v.name}${t(' — Тили-тили')}`, text: `${[cat?.title, v.city?.trim()].filter(Boolean).join(' · ')}${v.priceFrom?.amount != null ? `${t(' · от ')}${fmt(v.priceFrom.amount)}` : ''}`, url }
           if (navigator.share) navigator.share(data).catch(() => {})
           else { copyText(`${data.title}\n${data.text}\n${data.url}`); setShared(true); setTimeout(() => setShared(false), 1500) }
         }} className="press h-10 px-4 rounded-full bg-[var(--card)] text-[11.5px] font-semibold text-[var(--rose-deep)]" style={{ boxShadow: 'var(--shadow)' }}>{shared ? t('Скопировано') : t('Поделиться')}</button>
@@ -1043,8 +1087,8 @@ function VendorDetailView({ id }: { id: string | undefined }) {
             <div key={k} className={cn('relative w-[200px] h-[250px] rounded-[22px] shrink-0', CATEGORY_TILE[v.categoryId ?? ''] ?? DEFAULT_TILE)} style={{ boxShadow: 'var(--shadow)' }}>
               <div className="absolute inset-0 rounded-[22px]" style={{ background: `radial-gradient(circle at ${30 + k * 15}% ${25 + k * 10}%, rgba(255,255,255,.7), transparent 60%)` }} />
               <span className="absolute inset-0 flex items-center justify-center text-[44px]">{cat?.icon}</span>
-              {/* Длительность ролика сервер не отдаёт — «1:40» стояло у всех
-                  одинаковым. Значок говорит только то, что известно: видео есть. */}
+              {/* Отметка в галерее использует признак из каталога. Длительность
+                  конкретного ролика показана рядом с его плеером. */}
               {k === 0 && v.hasVideo && (
                 <span className="absolute bottom-3 left-3 flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1.5 rounded-full bg-black/50 text-white"><Play size={10} /> {t('видео')}</span>
               )}
@@ -1059,6 +1103,8 @@ function VendorDetailView({ id }: { id: string | undefined }) {
             : t('Фото появятся, когда подрядчик их загрузит')}
         </p>
       </div>
+
+      {!v.blocked && <VendorPortfolioVideos media={v.media} />}
 
       <div className="px-5 mt-3">
         <div className="flex items-start justify-between gap-2">
@@ -1081,6 +1127,14 @@ function VendorDetailView({ id }: { id: string | undefined }) {
           {freeOnDate && <span className="text-[9px] font-bold px-2.5 py-1.5 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)] whitespace-nowrap">{t('● Свободен на вашу дату')}</span>}
         </div>
         <p className="text-[13px] text-[var(--ink2)] leading-relaxed mt-3 font-light">{v.about}</p>
+        {v.id && v.categoryId === 'venue' && <PublishedVenueHalls key={v.id} vendorId={v.id} weddingId={weddingId} />}
+        {v.categoryId === ARTIST_CATEGORY_ID && (v.artistGenre || v.artistSetDuration || v.artistRider) && (
+          <dl className="card-s mt-3 space-y-2 p-4 text-xs break-words">
+            {v.artistGenre && <div><dt className="font-semibold">{t('Жанр')}</dt><dd>{artistGenreLabel(v.artistGenre)}</dd></div>}
+            {v.artistSetDuration && <div><dt className="font-semibold">{t('Длительность сета')}</dt><dd>{v.artistSetDuration}</dd></div>}
+            {v.artistRider && <div><dt className="font-semibold">{t('Технические требования к площадке')}</dt><dd className="whitespace-pre-wrap">{v.artistRider}</dd></div>}
+          </dl>
+        )}
 
         {/* Контакт: только своим — тем, кто уже забронировал */}
         <div className="card-s p-4 mt-3.5 flex items-center gap-3">
@@ -1131,7 +1185,6 @@ function VendorDetailView({ id }: { id: string | undefined }) {
                 свадьбы» (§15): «только от пар» было неправдой (ревью D5-18). */}
             <p>✓ {t('Отзывы пар — только после сделки; отзывы гостей отмечены отдельно')}</p>
             <p>✓ {t('Договор из шаблона: предмет, сроки и стоимость письменно')}</p>
-            <p>✓ {t('Отменил в последний момент — каталог сразу покажет свободных на вашу дату')}</p>
           </div>
         </div>
         ) : (
@@ -1208,10 +1261,16 @@ function VendorDetailView({ id }: { id: string | undefined }) {
                 onSettled={() => { shortlist.reload(); refreshSlots() }}
               />
             </div>
+            {v.categoryId === 'show' && role === 'couple' && canAddCandidate && !alreadyCandidate && (
+              <p className="mt-2 text-[11px] text-[var(--soft)]">{t('Добавьте артиста в кандидаты, чтобы отправить приглашение на выступление.')}</p>
+            )}
             {role === 'couple' && weddingId && candidateEntry && (
               <>
                 {candidateEntry.request && <div className="card-s rounded-[16px] p-3 mt-3 text-[11px]"><OfferSummary request={candidateEntry.request} currentWeddingDate={eventContext.date} weddingTz={eventContext.timeZone} timeZoneKnown={eventContext.timeZoneKnown} /></div>}
-                <OfferRequestComposer weddingId={weddingId} slotId={candidateEntry.slotId} entries={[candidateEntry]} currentWeddingDate={eventContext.date} weddingTz={eventContext.timeZone} eventContextKey={eventContext.key} programEventContext={eventContext.precondition} canRequest={candidateAccessReady && role === 'couple' && eventContext.acquisitionReady} disabled={shortlist.refreshing} onChanged={shortlist.reload} />
+                {differentEventDate && <p className="mt-3 text-[11px] text-[var(--soft)]">
+                  {actionDate ? `${t('Дата мероприятия для запроса')} · ${actionDate}` : t('Для запроса пока нет даты мероприятия.')}
+                </p>}
+                <OfferRequestComposer weddingId={weddingId} slotId={candidateEntry.slotId} entries={[candidateEntry]} currentWeddingDate={eventContext.date} weddingTz={eventContext.timeZone} eventContextKey={eventContext.key} programEventContext={eventContext.precondition} forArtist={v.categoryId === 'show'} canRequest={candidateAccessReady && role === 'couple' && eventContext.acquisitionReady} disabled={shortlist.refreshing} onChanged={shortlist.reload} />
               </>
             )}
           </div>
@@ -1250,14 +1309,14 @@ function VendorDetailView({ id }: { id: string | undefined }) {
               const held = !busy && holdDates.includes(iso)
               return (
                 <div key={day} className={cn('aspect-square rounded-xl flex items-center justify-center text-[11.5px] font-medium',
-                  isWedding && !busy && !held ? 'grad text-[var(--on-grad)] font-bold' : busy ? 'bg-[var(--rose-soft)] text-[var(--rose-ink)] line-through' : held ? 'bg-[var(--honey)] text-[var(--honey-ink)]' : isWedding ? 'ring-2 ring-[var(--rose)] text-[var(--rose-ink)] font-bold' : 'text-[var(--ink)]')}>
+                  isWedding && !busy && !held && !urgentSearch ? 'grad text-[var(--on-grad)] font-bold' : busy ? 'bg-[var(--rose-soft)] text-[var(--rose-ink)] line-through' : held ? 'bg-[var(--honey)] text-[var(--honey-ink)]' : isWedding ? 'ring-2 ring-[var(--rose)] text-[var(--rose-ink)] font-bold' : 'text-[var(--ink)]')}>
                   {day}
                 </div>
               )
             })}
           </div>
           )}
-          <p className="text-[10px] text-[var(--soft)] mt-3 flex items-center gap-1.5"><Calendar size={11} />{resourceMode ? t('Для этой компании согласуются отдельные ресурсы и время. Календарь дней не подтверждает их доступность.') : !policyKnown ? t('Способ бронирования пока неизвестен — свободная дата не подтверждена') : !availKnown ? (avail.loading ? t('Загружаем занятость…') : t('Занятость не загрузилась — свободна ли дата, пока неизвестно')) : !calendarDate ? noCalendarDateCopy : freeOnDate ? t('Ваша дата свободна · зачёркнуты занятые') : heldOnDate ? t('На вашу дату идут переговоры с другой парой — напишите, чтобы узнать, свободен ли он') : t('Ваша дата занята — посмотрите похожих свободных ниже')}</p>
+          <p className="text-[10px] text-[var(--soft)] mt-3 flex items-center gap-1.5"><Calendar size={11} />{resourceMode ? t('Для этой компании согласуются отдельные ресурсы и время. Календарь дней не подтверждает их доступность.') : !policyKnown ? t('Способ бронирования пока неизвестен — свободная дата не подтверждена') : !availKnown ? (avail.loading ? t('Загружаем занятость…') : t('Занятость не загрузилась — свободна ли дата, пока неизвестно')) : !calendarDate ? noCalendarDateCopy : urgentDateHint || (freeOnDate ? t('Ваша дата свободна · зачёркнуты занятые') : heldOnDate ? t('На вашу дату идут переговоры с другой парой — напишите, чтобы узнать, свободен ли он') : t('Ваша дата занята — посмотрите похожих свободных ниже'))}</p>
           {!policyKnown && <button type="button" className="press min-h-11 text-xs underline" onClick={bookingPolicy.reload}>{t('Обновить способ бронирования')}</button>}
         </div>
       </div>
@@ -1329,7 +1388,10 @@ function VendorDetailView({ id }: { id: string | undefined }) {
         <div className="flex gap-2.5 overflow-x-auto no-scrollbar">
           {/* Похожие — из той же категории и города, с сервера. */}
           {(similar.data?.items ?? []).filter(x => x.id !== v.id && (!explicitSlot || x.categoryId === v.categoryId)).slice(0, 4).map(x => (
-            <button key={x.id} onClick={() => nav(`/vendor/${x.id}${explicitSlot ? `?${slotQuery(location.search)}` : ''}`)} className={cn('press w-[120px] shrink-0 card-s p-3 text-center', CATEGORY_TILE[x.categoryId ?? ''] ?? DEFAULT_TILE)}>
+            <button key={x.id} onClick={() => {
+              const query = urgentSearch ? replacementSearchQuery(urgentSearch) : explicitSlot ? slotQuery(location.search) : ''
+              nav(`/vendor/${x.id}${query ? `?${query}` : ''}`)
+            }} className={cn('press w-[120px] shrink-0 card-s p-3 text-center', CATEGORY_TILE[x.categoryId ?? ''] ?? DEFAULT_TILE)}>
               <span className="text-[24px]">{cat?.icon}</span>
               <b className="text-[10.5px] block mt-1.5 leading-tight truncate">{x.name}</b>
               {x.priceFrom?.amount != null && <span className="text-[9.5px] text-[var(--rose-ink)] font-bold tabular">{t('от')} {fmt(x.priceFrom.amount)}</span>}
@@ -1360,6 +1422,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
         ) : (
         <button onClick={add} disabled={busy || added || !candidateAccessReady || role !== 'couple' || (!resourceMode && !eventContext.acquisitionReady)} className="press flex-[1.4] min-w-0 min-h-[52px] rounded-full grad text-[var(--on-grad)] px-2 font-semibold text-[13.5px] disabled:opacity-60" style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>
           {added ? t('✓ В моей свадьбе!') : busy ? t('Подготавливаем заказ…') : resourceMode ? t('Подготовить заказ') : t('Добавить в свадьбу')}
+          {!added && !busy && differentEventDate && <span className="block text-[11px] font-medium">{actionDate ?? t('Дата не задана')}</span>}
         </button>
         ))}
       </div>

@@ -95,12 +95,14 @@ export type MyWedding = NonNullable<
  * отменить партнёр с другого устройства, и тогда сохранённый идентификатор
  * указывает в пустоту, а каждый экран получает «не найдено».
  */
-export async function listMyWeddings(options?: { assertCurrent?: () => void }): Promise<MyWedding[]> {
+export async function listMyWeddings(options?: { assertCurrent?: () => void; requireList?: boolean }): Promise<MyWedding[]> {
   options?.assertCurrent?.()
   if (!isAuthorized()) return []
   const scope = offlineScope(accessTokenForWs())
-  const list = (await api.get('/weddings', options)) ?? []
+  const response = await api.get('/weddings', options)
   options?.assertCurrent?.()
+  if (options?.requireList && !Array.isArray(response)) throw new Error('Server did not return the list of weddings')
+  const list = response ?? []
   if (sameOfflineScope(scope, offlineScope(accessTokenForWs()))) reconcileOfflineSeating(list, scope)
   return list
 }
@@ -122,6 +124,9 @@ export function pickMyWedding(list: MyWedding[]): string | null {
   const own = list.find(w => w.role === 'couple')
   return (own ?? list[0])?.id ?? null
 }
+
+export const leaveOwnMembership = (weddingId: string, options?: { assertCurrent?: () => void }) =>
+  api.delete(url('/weddings/{weddingId}/my-membership', { weddingId }), options)
 
 /**
  * Отменить свадьбу.

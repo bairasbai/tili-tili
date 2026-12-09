@@ -26,16 +26,17 @@ import { projectFile } from '@/test/projectFiles'
    (сервер хранит только отметки «нравится»). Список сверяется с App.tsx
    ниже: новый маршрут без проверки здесь — красный тест. */
 const ROUTES = [
-  '/', '/quiz', '/auth', '/invite', '/i/c1', '/join/c1',
+  '/', '/quiz', '/auth', '/auth/recovery', '/invite', '/i/c1', '/join/c1',
   /* Фича 009: чат дня X глазами гостя — по токену, без аккаунта. */
   '/invite/day-chat', '/invite/album',
   /* SB-01 / ERR-0272 (review-016): гость-подрядчик — по токену, без аккаунта. */
   '/guest-vendor/tok1',
-  '/home', '/notifications', '/settings', '/support', '/support/cases/c1', '/support/complaints',
+  '/home', '/notifications', '/settings', '/settings/recovery', '/support', '/support/cases/c1', '/support/complaints',
   '/archived-contracts', '/vendor-app/archived-contracts',
   '/support/complaints/c1/appeal', '/support/moderation', '/legal/offer', '/legal/privacy',
   '/search', '/search/photo', '/vendor/v1',
   '/wedding', '/wedding/slot/s1', '/wedding/budget', '/wedding/purchases', '/wedding/item-sets', '/wedding/payments', '/wedding/checklist',
+  '/wedding/pre-party',
   '/wedding/decisions',
   '/wedding/task-delegations',
   '/delegated-tasks', '/staff-duties',
@@ -46,7 +47,7 @@ const ROUTES = [
   '/us', '/us/chats', '/us/chats/c1', '/us/team',
   '/deal/d1', '/deal/d1/event-moves/p1', '/assistant', '/compare', '/dayx', '/after',
   '/deal/88888888-8888-4888-8888-888888888888/terms',
-  '/favorites', '/venues', '/notes', '/tools/alcohol',
+  '/favorites', '/venues', '/notes', '/tools/alcohol', '/tools/speech',
   '/vendor-app', '/vendor-app/profile', '/vendor-app/staff', '/vendor-app/deals', '/vendor-app/verification',
   '/vendor-app/leads/l1', '/vendor-app/deals/d1', '/vendor-app/reviews', '/vendor-app/analytics',
   '/vendor-app/deals/88888888-8888-4888-8888-888888888888/terms',
@@ -88,12 +89,15 @@ const MOCK_TRACES = [
  * Здесь перечислено то, чего на экране без сервера быть не должно.
  */
 const FORBIDDEN_WHEN_DOWN: Record<string, string[]> = {
+  '/auth/recovery': ['Запросить письмо', 'Номер изменён'],
+  '/settings/recovery': ['Подтвердить текущий номер', 'Резервный доступ включён.'],
   '/invite/album': ['Кадров пока нет', 'Выбрать фото для альбома', 'Загрузка фото пока не подключена'],
   '/home': ['0%', '0/0', ' подтвердили', 'ждут ответа', 'Добавьте гостей', 'Все задачи закрыты', 'Чек-лист пуст', 'Пока никто не забронирован'],
   '/wedding': ['0 забронировано', '0 из 0'],
   '/wedding/budget': ['запланировано'],
   '/wedding/item-sets': ['Вещей пока нет', 'Добавить вещь'],
   '/wedding/purchases': ['Покупок пока нет', 'Добавить покупку', 'Добавить аренду'],
+  '/wedding/pre-party': ['Сохранить личный план', 'Этот план виден только в вашем аккаунте.'],
   '/wedding/payments': ['Итоги по активным сделкам', 'Нет этапов по выбранному фильтру', 'Отметок оплат пока нет', '0 ₽'],
   '/wedding/checklist': ['Всё сделано', '0 из 0', 'Чек-лист пуст'],
   '/wedding/decisions': ['Согласований пока нет', 'Отправить на согласование'],
