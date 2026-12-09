@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { ready } from '@/components/AsyncState'
 import type { AsyncData } from './api/useApi'
@@ -9,6 +9,7 @@ export function usePrivateRead<T>(query: AsyncData<T>) {
   const { reload } = query
   const region = useRef<HTMLDivElement>(null)
   const inHistory = useRef(false)
+  const rechecking = useRef(false)
   const [suspended, setSuspended] = useState(() => document.visibilityState === 'hidden')
   const keepFocus = useCallback(() => {
     const target = region.current
@@ -18,15 +19,21 @@ export function usePrivateRead<T>(query: AsyncData<T>) {
   }, [])
 
   const recheck = useCallback(() => {
-    if (inHistory.current || document.visibilityState === 'hidden') return
+    if (inHistory.current || rechecking.current || document.visibilityState === 'hidden') return
+    rechecking.current = true
     keepFocus()
     reload()
     setSuspended(false)
   }, [keepFocus, reload])
   const online = useLiveAccess(recheck, true)
 
+  useLayoutEffect(() => {
+    if (!query.loading && !query.refreshing) rechecking.current = false
+  }, [query.data, query.error, query.failure, query.loading, query.refreshing])
+
   useEffect(() => {
     const suspend = () => {
+      rechecking.current = false
       keepFocus()
       // The browser may freeze this document immediately after pagehide.
       flushSync(() => setSuspended(true))

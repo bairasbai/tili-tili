@@ -208,11 +208,38 @@ describe('апелляции в интерфейсе', () => {
       fireEvent(document, new Event('visibilitychange'))
       await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
       expect(screen.queryByRole('button', { name: 'Сохранить решение' })).toBeNull()
+      fireEvent(window, new Event('focus'))
+      expect(fetcher).toHaveBeenCalledTimes(2)
       await act(async () => { finishReview(reply({ error: { code: 'forbidden', message: denied } }, 403)) })
       expect(await screen.findByText(denied)).toBeTruthy()
       expect(screen.queryByText(complaintText)).toBeNull()
     } finally {
       visible.mockRestore()
     }
+  })
+
+
+  it('после нового ухода не возвращает поздние данные прошлой перепроверки', async () => {
+    const complaintText = 'Закрытые материалы жалобы'
+    const staffDetail = { original, appeal, allowedActions: ['dismiss'], complaintText }
+    let finishPrevious!: (value: Response) => void
+    const oldRead = new Promise<Response>(done => { finishPrevious = done })
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(reply(staffDetail))
+      .mockReturnValueOnce(oldRead)
+      .mockResolvedValueOnce(reply({ error: { code: 'not_found', message: 'Апелляция не найдена' } }, 404))
+    vi.stubGlobal('fetch', fetcher)
+    mount('/admin/appeals/' + id)
+    expect(await screen.findByText(complaintText)).toBeTruthy()
+
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+    fireEvent(window, new PageTransitionEvent('pagehide', { persisted: true }))
+    fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }))
+    expect(await screen.findByText('Апелляция не найдена')).toBeTruthy()
+    await act(async () => { finishPrevious(reply(staffDetail)) })
+    expect(fetcher).toHaveBeenCalledTimes(3)
+    expect(screen.queryByText(complaintText)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Сохранить решение' })).toBeNull()
   })
 })
