@@ -76,6 +76,11 @@ export default defineConfig(({ mode }) => ({
       },
     },
   },
+  // Preview отдаёт сборку и /api с одного origin. Vary: Origin мешает
+  // воркеру найти заранее сохранённые модули при холодном запуске без сети.
+  preview: {
+    cors: false,
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
