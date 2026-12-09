@@ -2338,7 +2338,7 @@ async function withHistoricalMoveCancelRuntime(action, { sourceAdmissionOnly = f
       && !key.toUpperCase().startsWith('DOTENV_') && !key.toUpperCase().startsWith('NODE_CONFIG'), 'Historical runtime rejects inherited override: ' + key)
   }
   const pins = [
-    ['src/orders/event-moves.ts','0BA31442C9A85E6016ADD1A4DE9A5B9893DA59E0AD997881887CBDABBEF76D8F'],
+    ['src/orders/event-moves.ts','40554B2718B7568F2E965852A1CB1B410AAC9FF2AA6FA67911B94E5A15AAD98C'],
     ['src/deals/book.ts','E051DFA01376F174F4D89E8B8BA915836E8A087693903297AD3D8503C1AC80E1'],
     ['src/orders/context.ts','D132B741DCC7F43F3A18F0F26C96E0A850D4165CE0A9B1F17C52D6648D82EB7F'],
     ['src/auth/consent.ts','DE77885E4E83946EFF31CF4B6457707B303C0B91F81D0CBD02F92FD8F0308278'],
@@ -2364,7 +2364,7 @@ async function withHistoricalMoveCancelRuntime(action, { sourceAdmissionOnly = f
       '  await prepareLegacyCalendarScope(client, { weddingIds: [input.weddingId], actor: input.actor })\n']) {
       assert.equal(baseline.split(line).length, 2); baseline = baseline.replace(line,'')
     }
-    assert.equal(hash(baseline), '25CA77BA9A8414AFEB34FC88A835A41C4B2F4E30E00E67BA3D66063FE3864506')
+    assert.equal(hash(baseline), 'A66E789F2FBF380D9E18FFE21A8CDD5A2F9698571B579774463D8FCE3F055EBD')
     return extract(baseline,'lockMoveCustomer')
   }
   const oldLock = admit()
