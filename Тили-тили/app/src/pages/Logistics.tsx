@@ -495,15 +495,15 @@ export function Catering({ targetWeddingId }: { targetWeddingId?: string }) {
   const { weddingId } = useStore()
   const menuWeddingId = targetWeddingId ?? weddingId
   const session = useLegacySessionKey(menuWeddingId ?? '')
-  return <CateringPoll key={session} weddingId={menuWeddingId} session={session} followsWeddingSelection={!targetWeddingId} />
+  return <CateringPoll key={session} weddingId={menuWeddingId} session={session} requireCurrentSelection={!targetWeddingId} />
 }
 
-function CateringPoll({ weddingId, session, followsWeddingSelection }: {
+function CateringPoll({ weddingId, session, requireCurrentSelection }: {
   weddingId: string | null
   session: string
-  followsWeddingSelection: boolean
+  requireCurrentSelection: boolean
 }) {
-  const capture = useLegacyActionScope(session, followsWeddingSelection ? weddingId : undefined)
+  const capture = useLegacyActionScope(session, requireCurrentSelection ? weddingId : undefined)
   const [adding, setAdding] = useState(false)
   const [optName, setOptName] = useState('')
   /* Итог напоминания — словами из ответа сервера (см. `remind`). */
@@ -677,7 +677,7 @@ function CateringPoll({ weddingId, session, followsWeddingSelection }: {
             <p className="text-[10.5px] text-[var(--soft2)] mt-3 leading-relaxed">{t('Порции по ответам подтвердивших гостей доступны паре в сводке для ресторана.')}</p>
           </div>
         )}
-        {weddingId && <BanquetSummaryCard weddingId={weddingId} />}
+        {weddingId && <BanquetSummaryCard weddingId={weddingId} requireCurrentSelection={requireCurrentSelection} />}
         <AiTip text={t('Опрос встроен в приглашения: гость отвечает на RSVP и сразу выбирает горячее — один тап, без регистрации.')} />
       </div>
     </div>

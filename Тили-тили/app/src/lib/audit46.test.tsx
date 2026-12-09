@@ -193,7 +193,7 @@ describe('хвосты планов: массовые операции и счё
   it('уведомление открывает меню своей свадьбы, даже когда выбрана другая свадьба', async () => {
     const id = '019b0000-0000-7000-8000-000000000001'
     const current = { ...WEDDING, role: 'coordinator' }
-    const target = { ...current, id }
+    const target = { ...current, id, role: 'couple' }
     const title = 'Сводка свадьбы А'
     const dish = 'Блюдо свадьбы А'
     const calls = serve(base({
@@ -204,11 +204,21 @@ describe('хвосты планов: массовые операции и счё
       [`/weddings/${id}`]: target,
       [`/weddings/${id}/menu-poll`]: { options: [{ id: 'o1', name: dish }], expectedPortions: 1, unselectedGuests: 1 },
       [`/weddings/${id}/guests`]: [],
+      [`/weddings/${id}/tables`]: [],
+      [`/weddings/${id}/banquet-menu-summary`]: {
+        confirmedGuests: 1, guestsWithDietaryNotes: 0, unselectedGuests: 0,
+        dishes: [{ id: 'o1', name: 'Порция свадьбы А', portions: 1 }],
+      },
+      [`/weddings/${id}/banquet-menu-bookings`]: { bookings: [] },
     }))
     await open('/notifications', title)
     await waitFor(() => expect(calls.some(call => call.path === '/vendor/profile')).toBe(true))
     fireEvent.click(screen.getByRole('button', { name: new RegExp(title) }))
     expect(await screen.findByText(dish, { exact: true })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Сводка для ресторана' }))
+    expect(await screen.findByText('Порция свадьбы А')).toBeTruthy()
+    expect(screen.getByText('Для согласования меню нужна действующая бронь площадки.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Скачать PDF для ресторана' })).toBeTruthy()
     expect(calls.some(call => call.path === '/weddings/w1/menu-poll')).toBe(false)
     expect(localStorage.getItem('tt_wedding_id')).toBe(JSON.stringify('w1'))
   })

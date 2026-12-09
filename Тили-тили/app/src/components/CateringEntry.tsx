@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
@@ -40,12 +40,21 @@ function CateringNoticeEntry({ target, session, renderMenu }: { target: string; 
     return target
   }, [capture, target])
   const online = useLiveAccess(access.reload, true)
-  if (online && ready(access) && !access.refreshing) return renderMenu(target)
-  return <CateringEntryStatus>
-    {online
-      ? <AsyncState q={{ ...access, loading: access.loading || access.refreshing }} forbiddenText={access.forbiddenText} />
-      : <p role="status" className="px-5 py-6">{t('Нет связи с сервером')}</p>}
-  </CateringEntryStatus>
+  const current = online && ready(access) && !access.refreshing
+  const denied = [401, 403, 404, 410].includes(access.failure?.status ?? 0)
+  const [keepMenu, setKeepMenu] = useState(false)
+  if (current && !keepMenu) setKeepMenu(true)
+  if (denied && keepMenu) setKeepMenu(false)
+
+  return <>
+    {/* Keep drafts through transient checks, and discard them on a confirmed denial. */}
+    {keepMenu && !denied && <div hidden={!current} inert={!current}>{renderMenu(target)}</div>}
+    {!current && <CateringEntryStatus>
+      {online
+        ? <AsyncState q={{ ...access, loading: access.loading || access.refreshing }} forbiddenText={access.forbiddenText} />
+        : <p role="status" className="px-5 py-6">{t('Нет связи с сервером')}</p>}
+    </CateringEntryStatus>}
+  </>
 }
 
 function CateringEntryStatus({ children }: { children: ReactNode }) {
