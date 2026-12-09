@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { RefObject } from 'react'
 import { Link, useParams } from 'react-router'
 import { CalendarDays, MapPin, Pencil, RefreshCw, Save, Users } from 'lucide-react'
 import { TopBar } from '@/components/chrome'
@@ -32,6 +33,9 @@ const dateField = 'block mt-1 h-10 w-full min-w-0 rounded-lg border border-[var(
 
 type OpenedDeadline = { date: string; version: string; serial: number }
 type OpenedPerson = { guestId: string; status: 'unknown' | 'attending' | 'declined'; version: string; serial: number }
+type RsvpDecision = 'accept' | 'reject'
+type DecisionDraft = { note: string; error: string | null; denied: boolean; busy: boolean; result: EventRsvpRequest | null }
+const emptyDecisionDraft: DecisionDraft = { note: '', error: null, denied: false, busy: false, result: null }
 
 function deadlineText(deadline: EventRsvpDeadline): string {
   if (deadline.state === 'closed') return t('Срок ответа прошёл')
@@ -68,21 +72,63 @@ function EventRsvpScreen({ weddingId, eventId }: { weddingId: string | null; eve
 
   const canEditDeadline = editableCouple && !!event && !event.isMain && !!event.timeZone
   const canCorrect = editableCouple && !!event && !event.isMain
+  const showDecision = readable && !!couple && !!event && !event.isMain && !!events.data?.etag
 
   const [openedDeadline, setOpenedDeadline] = useState<OpenedDeadline | null>(null)
   const [openedPerson, setOpenedPerson] = useState<OpenedPerson | null>(null)
   const [receipt, setReceipt] = useState<string | null>(null)
+  const [decisionDrafts, setDecisionDrafts] = useState<Record<string, DecisionDraft>>({})
   const serial = useRef(0)
+  const focusedDecisionRef = useRef<string | null>(null)
+  const refreshButton = useRef<HTMLButtonElement>(null)
+  const eventsLink = useRef<HTMLAnchorElement>(null)
+  const deciding = useRef(new Set<string>())
+  const alive = useRef(false)
+
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+
+  useEffect(() => {
+    if (!focusedDecisionRef.current || (showDecision && rosterData?.requests.some(request => request.id === focusedDecisionRef.current))) return
+    focusedDecisionRef.current = null
+    if (document.activeElement !== document.body) return
+    if (refreshButton.current && !refreshButton.current.disabled) refreshButton.current.focus()
+    else eventsLink.current?.focus()
+  }, [showDecision, rosterData])
+
+  function updateDecisionDraft(id: string, changes: Partial<DecisionDraft>) {
+    setDecisionDrafts(drafts => ({ ...drafts, [id]: { ...(drafts[id] ?? emptyDecisionDraft), ...changes } }))
+  }
+
+  async function decide(request: EventRsvpRequest, decision: RsvpDecision) {
+    const draft = decisionDrafts[request.id] ?? emptyDecisionDraft
+    if (!weddingId || !eventId || !canCorrect || draft.denied || draft.result || request.state !== 'pending' || deciding.current.has(request.id)) return
+    deciding.current.add(request.id)
+    updateDecisionDraft(request.id, { busy: true, error: null })
+    try {
+      const result = await decideEventRsvpRequest(weddingId, eventId, request.id, decision, request.version, draft.note.trim() || undefined)
+      if (alive.current) { updateDecisionDraft(request.id, { result: result.request }); refresh() }
+    } catch (e) {
+      if (!alive.current) return
+      updateDecisionDraft(request.id, {
+        error: e instanceof ApiError && e.code === 'version_conflict' ? t('Ответ уже изменили — обновите') : explainError(e),
+        denied: e instanceof ApiError && (e.status === 401 || e.status === 403),
+      })
+      if (!(e instanceof ApiError && e.status === 422)) refresh()
+    } finally {
+      deciding.current.delete(request.id)
+      if (alive.current) updateDecisionDraft(request.id, { busy: false })
+    }
+  }
 
   return (
     <div className="pb-28">
       <TopBar back title={event?.name ?? t('Ответы на мероприятие')} right={
-        <button type="button" title={t('Обновить мероприятия')} aria-label={t('Обновить мероприятия')}
+        <button ref={refreshButton} type="button" title={t('Обновить мероприятия')} aria-label={t('Обновить мероприятия')}
           disabled={!!openedDeadline || !!openedPerson || events.loading || busyBackground || !online}
           onClick={refresh} className={iconButton}><RefreshCw size={18} /></button>
       } />
       <div className="px-5 space-y-4">
-        <Link to="/wedding/events" className="inline-flex items-center gap-2 text-[13px] font-semibold"><CalendarDays size={17} />{t('Мероприятия')}</Link>
+        <Link ref={eventsLink} to="/wedding/events" className="inline-flex items-center gap-2 text-[13px] font-semibold"><CalendarDays size={17} />{t('Мероприятия')}</Link>
         <AsyncState q={events} forbiddenText={events.forbiddenText} />
         {ready(events) && <AsyncState q={roster} forbiddenText={roster.forbiddenText} />}
         {ready(events) && ready(roster) && <AsyncState q={mine} forbiddenText={mine.forbiddenText} />}
@@ -164,7 +210,9 @@ function EventRsvpScreen({ weddingId, eventId }: { weddingId: string | null; eve
             <ul className="divide-y divide-[var(--line)]">
               {rosterData.requests.map(request => (
                 <RequestRow key={request.id} request={request} person={rosterData.people.find(p => p.guestId === request.guestId)}
-                  canDecide={canCorrect} weddingId={weddingId} eventId={eventId} onRefresh={refresh} onDecided={refresh} />
+                  showDecision={showDecision} canDecide={canCorrect} draft={decisionDrafts[request.id] ?? emptyDecisionDraft}
+                  focusedDecisionRef={focusedDecisionRef} onDecision={decision => void decide(request, decision)}
+                  onNoteChange={note => updateDecisionDraft(request.id, { note })} />
               ))}
             </ul>
           </section>
@@ -298,32 +346,21 @@ function DeadlineEditor({ weddingId, eventId, opened, enabled, stale, refreshing
   )
 }
 
-function RequestRow({ request, person, canDecide, weddingId, eventId, onRefresh, onDecided }: {
-  request: EventRsvpRequest; person: EventRsvpCouplePerson | undefined; canDecide: boolean
-  weddingId: string; eventId: string; onRefresh: () => void; onDecided: () => void
+function RequestRow({ request, person, showDecision, canDecide, draft, onDecision, onNoteChange, focusedDecisionRef }: {
+  request: EventRsvpRequest; person: EventRsvpCouplePerson | undefined; showDecision: boolean; canDecide: boolean
+  draft: DecisionDraft; onDecision: (decision: RsvpDecision) => void; onNoteChange: (note: string) => void
+  focusedDecisionRef: RefObject<string | null>
 }) {
-  const [note, setNote] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [blocked, setBlocked] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [local, setLocal] = useState<EventRsvpRequest | null>(null)
-  const submitting = useRef(false)
-  const alive = useRef(false)
-  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
-  const effective = local ?? request
+  const resultStatus = useRef<HTMLParagraphElement>(null)
+  const effective = draft.result ?? request
+  const disabled = !canDecide || draft.busy || draft.denied
 
-  const decide = (decision: 'accept' | 'reject') => void (async () => {
-    if (submitting.current || blocked) return
-    submitting.current = true; setBusy(true); setError(null)
-    try {
-      const result = await decideEventRsvpRequest(weddingId, eventId, request.id, decision, effective.version, note.trim() || undefined)
-      if (alive.current) { setLocal(result.request); onDecided() }
-    } catch (e) {
-      if (!alive.current) return
-      setError(e instanceof ApiError && e.code === 'version_conflict' ? t('Ответ уже изменили — обновите') : explainError(e))
-      if (!(e instanceof ApiError && e.status === 422)) { setBlocked(true); onRefresh() }
-    } finally { if (alive.current) { submitting.current = false; setBusy(false) } }
-  })()
+  useEffect(() => {
+    if (effective.state !== 'pending' && focusedDecisionRef.current === request.id) {
+      focusedDecisionRef.current = null
+      if (document.activeElement === document.body) resultStatus.current?.focus()
+    }
+  }, [effective.state, focusedDecisionRef, request.id])
 
   const statusLabel = effective.requestedStatus === 'attending' ? t('Придёт') : t('Не придёт')
   return (
@@ -331,19 +368,22 @@ function RequestRow({ request, person, canDecide, weddingId, eventId, onRefresh,
       <p className="font-medium break-words [overflow-wrap:anywhere]">{person?.name ?? effective.guestId} → {statusLabel}</p>
       {effective.comment && <p className="text-[12px] text-[var(--soft)] break-words">{t('Комментарий')}: {effective.comment}</p>}
       {effective.state !== 'pending' ? (
-        <p className="text-[12px]">{(effective.state === 'accepted' ? t('Просьба принята') : t('Просьба отклонена')) + (effective.decisionNote ? ` — ${effective.decisionNote}` : '')}</p>
-      ) : canDecide ? (
-        <div className="space-y-2">
-          <textarea value={note} disabled={busy || blocked} maxLength={500} rows={2} onChange={e => setNote(e.target.value)}
+        <p ref={resultStatus} tabIndex={-1} role="status" className="text-[12px] break-words">{(effective.state === 'accepted' ? t('Просьба принята') : t('Просьба отклонена')) + (effective.decisionNote ? ` — ${effective.decisionNote}` : '')}</p>
+      ) : showDecision ? (
+        <div className="space-y-2" onFocusCapture={() => { focusedDecisionRef.current = request.id }} onBlurCapture={e => {
+          if (focusedDecisionRef.current === request.id && !e.currentTarget.contains(e.relatedTarget)) focusedDecisionRef.current = null
+        }}>
+          <textarea value={draft.note} readOnly={disabled} maxLength={500} rows={2} onChange={e => onNoteChange(e.target.value)}
             placeholder={t('Пояснение (необязательно)')} aria-label={t('Пояснение (необязательно)')}
             className="w-full rounded-lg border border-[var(--line)] bg-[var(--bg)] p-2 text-[12px]" />
-          {error && <p role="alert" className="text-[12px] text-[var(--rose-ink)] break-words">{error}</p>}
+          {draft.error && <p role="alert" className="text-[12px] text-[var(--rose-ink)] break-words">{draft.error}</p>}
           <div className="flex gap-2">
-            <button type="button" disabled={busy || blocked} onClick={() => decide('reject')} className="press h-9 px-3 rounded-lg text-[12px] font-semibold disabled:opacity-50">{t('Отклонить')}</button>
-            <button type="button" disabled={busy || blocked} onClick={() => decide('accept')} className="press h-9 px-3 rounded-lg bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[12px] font-semibold disabled:opacity-50">
-              {busy ? t('Сохраняем…') : t('Принять')}
+            <button type="button" aria-disabled={disabled} onClick={() => onDecision('reject')} className="press h-9 px-3 rounded-lg text-[12px] font-semibold aria-disabled:opacity-50">{t('Отклонить')}</button>
+            <button type="button" aria-disabled={disabled} onClick={() => onDecision('accept')} className="press h-9 px-3 rounded-lg bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[12px] font-semibold aria-disabled:opacity-50">
+              {t('Принять')}
             </button>
           </div>
+          {draft.busy && <p role="status" className="text-[12px] text-[var(--soft)]">{t('Сохраняем…')}</p>}
         </div>
       ) : (
         <p className="text-[12px] text-[var(--soft)]">{t('Просьба ждёт решения')}</p>

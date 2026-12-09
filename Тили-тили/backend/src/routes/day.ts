@@ -25,6 +25,8 @@ import { readMenuPoll } from '../wedding/menu.js'
 import { ref } from '../contract/schemas.generated.js'
 import type { components } from '../contract/api.generated.js'
 import { readWeddingCompletion } from '../wedding/completion.js'
+import { loadBanquetMenuSummary } from '../wedding/banquet-menu.js'
+import { listVenueBanquetBookings } from '../orders/banquet-menu.js'
 import { guestReviewTeam } from '../reviews/guest-team.js'
 import { planningProperties, prepareTimelinePlanning, readTimelinePlanning, replaceTimelineRelations, type TimelinePlanning } from '../timeline/planning.js'
 
@@ -814,36 +816,22 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
   })
 
   /* ── меню ─────────────────────────────────────────────────────────── */
+  app.get('/weddings/:weddingId/banquet-menu-bookings', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    return db().tx(async client => {
+      await lockGuestReadAccess(client, request)
+      const bookings = await listVenueBanquetBookings(client, request.member!.weddingId)
+      await assertSeatingToken(request)
+      return bookings
+    })
+  })
   app.get('/weddings/:weddingId/banquet-menu-summary', async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
     return db().tx(async client => {
       await lockGuestReadAccess(client, request)
-      const { rows: [summary] } = await client.query<{
-        confirmedGuests: number
-        guestsWithDietaryNotes: number
-        dishes: { id: string; name: string; portions: number }[]
-      }>(
-        `with attending as (
-           select id, diet is not null or coalesce(diet_note ~ '[^[:space:]]', false) as special
-             from guests where wedding_id = $1 and rsvp = 'yes'
-         ), dishes as (
-           select o.id, o.name, o.sort, count(a.id)::int as portions
-             from menu_options o
-             left join menu_votes v on v.option_id = o.id
-             left join attending a on a.id = v.guest_id
-            where o.wedding_id = $1
-            group by o.id, o.name, o.sort
-         )
-         select (select count(*)::int from attending) as "confirmedGuests",
-                (select count(*)::int from attending where special) as "guestsWithDietaryNotes",
-                (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'portions', portions)
-                   order by sort, name, id), '[]'::jsonb) from dishes) as dishes`,
-        [request.member!.weddingId],
-      )
+      const summary = await loadBanquetMenuSummary(client, request.member!.weddingId)
       await assertSeatingToken(request)
-      const { confirmedGuests, guestsWithDietaryNotes, dishes } = summary!
-      const selected = dishes.reduce((total, dish) => total + dish.portions, 0)
-      return { confirmedGuests, guestsWithDietaryNotes, unselectedGuests: confirmedGuests - selected, dishes }
+      return summary
     })
   })
 
@@ -914,7 +902,7 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
           client,
           weddingId,
           'menu',
-          `Опрос меню изменён: ${saved.options.map(option => option.name).join(' · ')}`,
+          'Опрос меню изменён',
         )
         await assertSeatingToken(request)
         return saved
