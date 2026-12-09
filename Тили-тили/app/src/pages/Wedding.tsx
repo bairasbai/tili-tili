@@ -1,4 +1,4 @@
-import { createElement, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createElement, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { Wallet, ListChecks, Clock3, Users, FileText, Plus, Send, Download, Armchair, Heart, NotebookPen, Wine, Gift, Camera, Bus, UtensilsCrossed, ShieldCheck, ListPlus, RefreshCw, Pencil, LockKeyhole } from 'lucide-react'
 import { contractTemplates } from '@/lib/contractTemplates'
@@ -1988,6 +1988,8 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
    * (инвариант §5.13). Отказ — его словами, здесь же, под кнопкой.
    */
   const [bulk, setBulk] = useState(false)
+  const bulkPanelId = useId()
+  const bulkButton = useRef<HTMLButtonElement>(null)
   const [bulkText, setBulkText] = useState('')
   const [bulkFormat, setBulkFormat] = useState<GuestListFormat>('text')
   const [bulkErr, setBulkErr] = useState<string | null>(null)
@@ -2157,13 +2159,22 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
         <div className="flex shrink-0 gap-2">
           <button onClick={() => { setAdding(!adding); closeBulk() }} className="press h-10 w-10 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Добавить гостя')}><Plus size={16} /></button>
           {/* Списком — рядом с добавлением одного: одна панель за раз. */}
-          <button onClick={() => { if (bulk) closeBulk(); else setBulk(true); setAdding(false) }} className={cn('press h-10 w-10 rounded-full flex items-center justify-center', bulk ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)]')} style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Добавить списком')} title={t('Добавить списком')}><ListPlus size={16} /></button>
+          <button
+            ref={bulkButton}
+            onClick={() => { if (bulk) closeBulk(); else setBulk(true); setAdding(false) }}
+            className={cn('press h-10 w-10 rounded-full flex items-center justify-center', bulk ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)]')}
+            style={{ boxShadow: 'var(--shadow)' }}
+            aria-label={t('Добавить списком')}
+            title={t('Добавить списком')}
+            aria-expanded={bulk}
+            aria-controls={bulk ? bulkPanelId : undefined}
+          ><ListPlus size={16} /></button>
           <button onClick={() => nav('/wedding/invites')} aria-label={t('Пригласить')} title={t('Пригласить')} className="press h-10 w-10 shrink-0 sm:w-auto sm:px-4 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold flex items-center justify-center gap-1.5"><Send size={16} /><span className="hidden sm:inline">{t('Пригласить')}</span></button>
         </div>
       } />
       <AsyncState q={q} />
       {bulk && (
-        <div className="px-5 mt-3 fade-up">
+        <div id={bulkPanelId} className="px-5 mt-3 fade-up">
           <div className="card p-4 space-y-2.5">
             <p className="text-[12.5px] font-semibold">{t('Добавить списком')}</p>
             <label className="block text-[12px] font-medium">
@@ -2207,7 +2218,7 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
             )}
             <div className="flex items-center gap-2">
               <div className="flex-1" />
-              <button onClick={closeBulk} className="press px-4 py-2 text-[12px] font-semibold text-[var(--soft)]">{t('Закрыть')}</button>
+              <button onClick={() => { closeBulk(); bulkButton.current?.focus() }} className="press px-4 py-2 text-[12px] font-semibold text-[var(--soft)]">{t('Закрыть')}</button>
               <button disabled={readingFile || busyId === 'import' || clean.length === 0 || clean.length > IMPORT_MAX} onClick={() => void importList()} className="press px-5 py-2 rounded-full grad text-[var(--on-grad)] text-[12px] font-bold disabled:opacity-50">
                 {busyId === 'import' ? t('Добавляем…') : `${t('Добавить')} ${clean.length} ${plural(clean.length, t('гостя'), t('гостей'), t('гостей'))}`}
               </button>

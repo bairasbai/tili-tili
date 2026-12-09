@@ -158,6 +158,27 @@ describe('T1: «Добавить списком» — предпросмотр, 
     expect(posts(calls, IMPORT)[0]!.body).toEqual({ guests: [{ name: 'Анна, Петрова', phone: '+79170001111', plusOne: true }] })
   })
 
+  it('сообщает состояние раскрытия импорта и возвращает фокус после закрытия', async () => {
+    const calls = serve(base({ '/weddings/w1/guests': [MARK] }))
+    openGuests()
+    await screen.findByText('Марк')
+    const trigger = button('Добавить списком')
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(trigger)
+    const draft = screen.getByLabelText('Список гостей')
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    const panel = document.getElementById(trigger.getAttribute('aria-controls')!)
+    expect(panel?.contains(draft)).toBe(true)
+
+    const close = button('Закрыть')
+    close.focus()
+    fireEvent.click(close)
+    expect(screen.queryByLabelText('Список гостей')).toBeNull()
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger)
+    expect(posts(calls, IMPORT)).toEqual([])
+  })
+
   it('сохраняет прежний черновик при повреждённых кавычках или недопустимой кодировке', async () => {
     const calls = serve(base({ '/weddings/w1/guests': [] }))
     const area = await openPanel(openGuests(), 'Список пуст')
