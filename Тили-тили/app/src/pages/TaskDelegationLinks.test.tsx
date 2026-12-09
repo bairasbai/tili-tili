@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { DelegatedTasks, WeddingTaskDelegations } from './TaskDelegations'
 import { StaffDuties } from './VendorStaff'
 import { getDelegatedTasks, getWeddingTaskDelegations, issueTaskDelegation } from '@/lib/api/taskDelegations'
-import { copyText } from '@/lib/utils'
+import * as clipboard from '@/lib/utils'
 import { getOwnStaffDuties } from '@/lib/api/vendorStaff'
 
 vi.mock('@/lib/api/client', async importOriginal => ({
@@ -31,11 +31,6 @@ vi.mock('@/lib/api/wedding', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/api/wedding')>(),
   listMyWeddings: vi.fn(async () => []),
 }))
-vi.mock('@/lib/utils', async importOriginal => ({
-  ...await importOriginal<typeof import('@/lib/utils')>(),
-  copyText: vi.fn(),
-}))
-
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
@@ -43,7 +38,6 @@ afterEach(() => {
   vi.mocked(getOwnStaffDuties).mockReset()
   vi.mocked(getWeddingTaskDelegations).mockReset()
   vi.mocked(issueTaskDelegation).mockReset()
-  vi.mocked(copyText).mockReset()
   localStorage.removeItem('tt_wedding_id')
   window.history.replaceState(null, '', '/')
 })
@@ -109,6 +103,7 @@ async function openCoordinator() {
 }
 
 it('не копирует ссылку поручения из старого кадра и убирает её после отзыва', async () => {
+  const copyAction = vi.spyOn(clipboard, 'copyText').mockResolvedValue(true)
   let finish!: (board: CoordinatorBoard) => void
   const pending = new Promise<CoordinatorBoard>(resolve => { finish = resolve })
   vi.mocked(getWeddingTaskDelegations).mockResolvedValueOnce(empty).mockResolvedValueOnce(active).mockReturnValueOnce(pending)
@@ -117,12 +112,37 @@ it('не копирует ссылку поручения из старого к
     window.dispatchEvent(new Event('focus'))
     copy.click()
   })
-  expect(copyText).not.toHaveBeenCalled()
+  expect(copyAction).not.toHaveBeenCalled()
   expect(screen.queryByLabelText('Ссылка для помощника')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Скопировать ссылку' })).toBeNull()
   await act(async () => finish(empty))
   expect(await screen.findByText('Поручений пока нет')).toBeTruthy()
   expect(screen.queryByLabelText('Ссылка для помощника')).toBeNull()
+})
+
+it('не допускает запасное копирование после отзыва ссылки во время попытки записи', async () => {
+  let failNative!: (reason: Error) => void
+  const writeText = vi.fn(() => new Promise<void>((_, reject) => { failNative = reject }))
+  const nativeDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  const fallbackDescriptor = Object.getOwnPropertyDescriptor(document, 'execCommand')
+  const fallback = vi.fn(() => true)
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  Object.defineProperty(document, 'execCommand', { configurable: true, value: fallback })
+  try {
+    vi.mocked(getWeddingTaskDelegations).mockResolvedValueOnce(empty).mockResolvedValueOnce(active).mockResolvedValueOnce(empty)
+    const copy = await openCoordinator()
+    fireEvent.click(copy)
+    expect(writeText).toHaveBeenCalledTimes(1)
+    fireEvent(window, new Event('focus'))
+    await screen.findByText('Поручений пока нет')
+    await act(async () => failNative(new Error('Clipboard permission denied')))
+    expect(fallback).not.toHaveBeenCalled()
+  } finally {
+    if (nativeDescriptor) Object.defineProperty(navigator, 'clipboard', nativeDescriptor)
+    else Reflect.deleteProperty(navigator, 'clipboard')
+    if (fallbackDescriptor) Object.defineProperty(document, 'execCommand', fallbackDescriptor)
+    else Reflect.deleteProperty(document, 'execCommand')
+  }
 })
 
 it('скрывает ссылку перед сохранением страницы и возвращает только подтверждённую ссылку', async () => {

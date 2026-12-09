@@ -185,7 +185,9 @@ function WeddingBoard({ scope, weddingId, onSelectWedding }: { scope: string; we
               ? 'Ссылку может принять только указанный сотрудник в течение семи дней.'
               : 'Отправьте ссылку только выбранному помощнику. Принять её можно один раз в течение семи дней.')}</p>
             <button type="button" className={button} onClick={() => {
-              if (canCopy.current && capture().isCurrent()) copyText(link)
+              if (!canCopy.current) return
+              const origin = capture()
+              void copyText(link, () => origin.isCurrent() && canCopy.current && invitationField.current?.value === link)
             }}>{t('Скопировать ссылку')}</button>
           </div>}
         </>}

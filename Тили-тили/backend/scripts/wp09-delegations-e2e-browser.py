@@ -159,7 +159,7 @@ def verify_coordinator(browser, lang, errors):
         picker = coordinator.get_by_role('combobox', name=labels['wedding'])
         task_select = coordinator.get_by_role('combobox', name=selector)
 
-        def issue_and_accept(wedding_id, title):
+        def issue_link(wedding_id, title):
             coordinator.bring_to_front()
             if picker.input_value() != wedding_id:
                 choose_option(coordinator, picker, picker.locator(f'option[value="{wedding_id}"]'))
@@ -175,16 +175,63 @@ def verify_coordinator(browser, lang, errors):
             invitation = response.json()
             link = coordinator.get_by_role('textbox', name=link_label)
             outlined(link)
-            assert urlparse(link.input_value()).fragment == invitation['code']
+            invite_url = link.input_value()
+            assert urlparse(invite_url).fragment == invitation['code']
+            return invitation, invite_url
 
+        def issue_and_accept(wedding_id, title):
+            invitation, invite_url = issue_link(wedding_id, title)
             recipient.bring_to_front()
-            recipient.goto(link.input_value())
+            recipient.goto(invite_url)
             browser_write(recipient, region.get_by_role('button', name=accept), 'POST', MY_TASKS + '/accept', 204)
             expect(recipient).to_have_url(UI + '/delegated-tasks')
             expect(region.get_by_role('article').filter(has_text=title)).to_be_visible()
             return invitation
 
         first_title, other_title = fixture['coordinatorTaskTitle'], fixture['otherTaskTitle']
+        retired_invitation, _ = issue_link(fixture['weddingId'], fixture['replacementTaskTitle'])
+        current_board_path = f"/api/weddings/{fixture['weddingId']}/task-delegations"
+        link_field = coordinator.get_by_role('textbox', name=link_label)
+        copy_label = 'Скопировать ссылку' if lang == 'ru' else 'Copy link'
+        link_copy = coordinator.get_by_role('button', name=copy_label, exact=True)
+        expect(link_field).to_be_visible()
+        expect(link_copy).to_be_visible()
+        coordinator.context.set_offline(True)
+        expect(link_field).to_have_count(0)
+        expect(link_copy).to_have_count(0)
+
+        owner_headers = {'Authorization': 'Bearer ' + fixture['owner']['accessToken']}
+        deleted = coordinator.request.delete(UI + current_board_path + '/' + retired_invitation['id'], headers=owner_headers)
+        assert deleted.status == 204, deleted.status
+        held_invitation_reads = []
+
+        def should_read_invitation(message):
+            return message.request.method == 'GET' and urlparse(message.url).path == current_board_path
+
+        def hold_invitation_board(route):
+            if route.request.method == 'GET' and not held_invitation_reads:
+                held_invitation_reads.append(route)
+            else:
+                route.continue_()
+
+        coordinator.route('**' + current_board_path, hold_invitation_board)
+        try:
+            with coordinator.expect_request(lambda req: req.method == 'GET' and urlparse(req.url).path == current_board_path):
+                coordinator.context.set_offline(False)
+            expect(link_field).to_have_count(0)
+            expect(link_copy).to_have_count(0)
+            with coordinator.expect_response(should_read_invitation) as refreshed_invitation:
+                held_invitation_reads[0].continue_()
+            assert refreshed_invitation.value.status == 200
+            assert retired_invitation['id'] not in [row['id'] for row in refreshed_invitation.value.json()['items']]
+            expect(link_field).to_have_count(0)
+            expect(link_copy).to_have_count(0)
+        finally:
+            coordinator.unroute('**' + current_board_path, hold_invitation_board)
+        recipient_headers = {'Authorization': 'Bearer ' + fixture['recipient']['accessToken']}
+        refused = recipient.request.post(UI + MY_TASKS + '/accept', headers=recipient_headers, data={'code': retired_invitation['code']})
+        assert refused.status == 404, refused.status
+
         first = issue_and_accept(fixture['weddingId'], first_title)
         other = issue_and_accept(fixture['otherWeddingId'], other_title)
         first_card = region.get_by_role('article').filter(has_text=first_title)
