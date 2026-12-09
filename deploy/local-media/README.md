@@ -71,6 +71,69 @@ Invoke-RestMethod http://127.0.0.1:43010/api/health/ready
 сохраняется, а для поискового и социального предпросмотра используется маршрут анкеты.
 [Локальный образ](Web.Dockerfile) · [Конфигурация прокси](../nginx.conf)
 
+## Проверка беты из ZIP
+
+Передайте ZIP исходников вместе с полным SHA принятого коммита и
+контрольной суммой SHA-256. Ниже указан SHA репетиции. При следующей
+передаче подставьте SHA проверенного кандидата.
+
+```powershell
+$betaSha = '7999de4311b336b9dbb50f9f29d5bd026c24322d'
+git archive --format=zip --prefix=tili-tili/ --output=tili-tili-beta.zip $betaSha
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать ZIP.' }
+Get-FileHash -Algorithm SHA256 -LiteralPath .\tili-tili-beta.zip
+```
+
+Получатель сверяет SHA-256, распаковывает ZIP в пустую папку и переходит
+в каталог `tili-tili` внутри неё. Для каждого прогона используйте новое имя
+проекта и свободные порты. Суффикс в примере позволяет повторно проверить
+тот же ZIP с чистыми данными. У уже работающего проекта `start` может
+вернуть успех без пересборки. Выполняйте команды в одном сеансе PowerShell,
+чтобы запуск, журнал, перезапуск и остановка использовали тот же проект.
+
+```powershell
+$betaSha = '7999de4311b336b9dbb50f9f29d5bd026c24322d'
+$betaRun = [guid]::NewGuid().ToString('N').Substring(0, 8)
+$betaProject = "tili-local-media-beta-$($betaSha.Substring(0, 8))-$betaRun"
+$betaComposeArgs = @('--project', $betaProject, '--web-port', '43173', '--s3-port', '43174')
+node deploy/local-media/cli.mjs start @betaComposeArgs
+if ($LASTEXITCODE -ne 0) { throw 'Локальный проект не запустился.' }
+node deploy/preflight-release.mjs --base-url http://127.0.0.1:43173 --policy-version 2026-09-02
+if ($LASTEXITCODE -ne 0) { throw 'Проверка запуска не пройдена.' }
+```
+
+Откройте `http://127.0.0.1:43173/auth` в чистом профиле браузера.
+Введите синтетический номер и отметьте согласие и подтверждение возраста.
+Галочку согласия можно переключить клавишей Space. Запросите код и найдите
+его в журнале своего локального проекта. В анкете введите оба имени и
+создайте свадьбу.
+
+```powershell
+if (-not $betaComposeArgs) { throw 'Сначала выполните блок запуска в этом сеансе.' }
+node deploy/local-media/cli.mjs logs @betaComposeArgs
+```
+
+Перезапустите тот же проект и повторите проверку.
+
+```powershell
+if (-not $betaComposeArgs) { throw 'Сначала выполните блок запуска в этом сеансе.' }
+node deploy/local-media/cli.mjs restart @betaComposeArgs
+if ($LASTEXITCODE -ne 0) { throw 'Локальный проект не перезапустился.' }
+node deploy/preflight-release.mjs --base-url http://127.0.0.1:43173 --policy-version 2026-09-02
+if ($LASTEXITCODE -ne 0) { throw 'Проверка после перезапуска не пройдена.' }
+```
+
+Откройте созданную свадьбу в том же браузере. После проверки остановите
+проект. `stop` сохраняет его данные.
+
+```powershell
+if (-not $betaComposeArgs) { throw 'Сначала выполните блок запуска в этом сеансе.' }
+node deploy/local-media/cli.mjs stop @betaComposeArgs
+```
+
+Отметьте результаты в [отчёте WP16](../../tasks/wedding-platform-master-plan/WP16-RELEASE-REPORT.md).
+Редакция политики задаётся [локальным bootstrap](bootstrap.mjs).
+
 ## Почему перезапуск важен
 
 У локального S3 не заявлен проверенный абсолютный предел завершения POST.
