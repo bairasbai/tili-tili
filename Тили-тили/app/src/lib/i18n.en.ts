@@ -1806,6 +1806,7 @@ Object.assign(EN, {
   'Меню и кейтеринг': 'Menu & catering',
   'Опрос гостей · сводка для площадки': 'Guest poll · venue summary',
   'Что приготовить на горячее?': 'What should we serve for the main course?',
+  'Опрос меню уже изменён. Перечитайте его перед сохранением.': 'The menu poll has changed. Refresh it before saving.',
   'из': 'of',
   'ответили · опрос в приглашении': 'answered · poll inside the invite',
   'Название блюда': 'Dish name',

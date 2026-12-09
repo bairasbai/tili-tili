@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 379. */
+ * Схем: 380. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -6108,9 +6108,18 @@ export const CONTRACT_SCHEMAS = {
       "MenuPoll": {
           "type": "object",
           "required": [
+              "revision",
+              "question",
+              "sentAt",
+              "expectedPortions",
               "options"
           ],
           "properties": {
+              "revision": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "description": "Версия вопроса и упорядоченного списка блюд. Голоса, RSVP и напоминания на неё не влияют."
+              },
               "question": {
                   "type": "string"
               },
@@ -6126,24 +6135,95 @@ export const CONTRACT_SCHEMAS = {
               "expectedPortions": {
                   "type": "integer",
                   "readOnly": true,
-                  "description": "На сколько ПЕРСОН готовить. Считается по подтвердившим гостям:\nзапись с «+1» — двое. Кейтерингу нужны порции, а не строки\nсписка, и считать их на клиенте значит получить два разных\nответа на разных экранах.\n"
+                  "description": "Число персон с подтверждённым RSVP. Сопровождающий учитывается\nотдельной записью гостя, когда подтверждает участие.\n"
               },
               "options": {
                   "type": "array",
                   "items": {
                       "type": "object",
+                      "required": [
+                          "id",
+                          "name",
+                          "icon",
+                          "votes"
+                      ],
                       "properties": {
                           "id": {
-                              "type": "string"
+                              "type": "string",
+                              "format": "uuid"
                           },
                           "name": {
                               "type": "string"
                           },
                           "icon": {
-                              "type": "string"
+                              "type": [
+                                  "string",
+                                  "null"
+                              ]
                           },
                           "votes": {
                               "type": "integer"
+                          }
+                      }
+                  }
+              }
+          }
+      },
+      "MenuPollWrite": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "options"
+          ],
+          "properties": {
+              "revision": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "description": "Версия опроса из GET или последнего успешного PUT. Без неё можно только создать варианты в пустом опросе. Устаревшая версия отклоняется с 409 и кодом stale_menu_poll."
+              },
+              "question": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+              },
+              "sentAt": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "description": "Поле старых клиентов. Время напоминания устанавливает сервер."
+              },
+              "options": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 20,
+                  "description": "Полный перечень блюд. Существующие передаются со своими id, новые без id. Удаление блюда удаляет его голоса.",
+                  "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                          "name"
+                      ],
+                      "properties": {
+                          "id": {
+                              "type": "string",
+                              "format": "uuid"
+                          },
+                          "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 120
+                          },
+                          "icon": {
+                              "type": [
+                                  "string",
+                                  "null"
+                              ],
+                              "maxLength": 16
+                          },
+                          "votes": {
+                              "type": "integer",
+                              "description": "Поле старых клиентов. Голоса записываются через приглашение гостя."
                           }
                       }
                   }
@@ -18602,6 +18682,7 @@ export type ContractSchemaName =
   | "MediaUploadGrant"
   | "Member"
   | "MenuPoll"
+  | "MenuPollWrite"
   | "Message"
   | "ModerationVendor"
   | "ModerationVendorPage"
