@@ -144,18 +144,28 @@ describe('T1: «Добавить списком» — предпросмотр, 
     fireEvent.change(screen.getByLabelText('Загрузить список из файла'), { target: { files: [file] } })
   }
 
-  it('открывает CSV в предпросмотре, сохраняет кавычки и отправляет выбранные строки только после подтверждения', async () => {
-    const calls = serve(base({ '/weddings/w1/guests': [MARK], [IMPORT]: { created: created('Анна, Петрова'), skipped: [] } }))
+  it('открывает CSV в предпросмотре и сохраняет группу только после подтверждения', async () => {
+    const attendee = { ...created('Анна, Петрова')[0], group: 'Друзья; семья' }
+    let imported = false
+    const calls = serve(base({
+      '/weddings/w1/guests': () => imported ? [MARK, attendee] : [MARK],
+      [IMPORT]: () => { imported = true; return { created: [attendee], skipped: [] } },
+    }))
     const area = await openPanel(openGuests(), 'Марк')
-    const csv = '\uFEFF"Имя";"Телефон";"+1"\r\n"Анна, Петрова";"+79170001111";"+1"\r\nМарк'
+    const csv = '\uFEFF"Имя";"Телефон";"+1";"Группа"\r\n"Анна, Петрова";"+79170001111";"+1";"Друзья; семья"\r\nМарк'
     chooseGuestFile(csv)
     await screen.findByText('Анна, Петрова · +79170001111 · с +1')
-    expect(area.value).toBe('"Анна, Петрова";"+79170001111";"+1"\nМарк')
+    expect(screen.getByText('Группа · Друзья; семья')).toBeTruthy()
+    expect(area.value).toBe('"Анна, Петрова";"+79170001111";"+1";"Друзья; семья"\nМарк')
     expect(screen.getByText('уже в списке')).toBeTruthy()
     expect(posts(calls, IMPORT)).toEqual([])
     fireEvent.click(button('Добавить 1 гостя'))
     await waitFor(() => expect(posts(calls, IMPORT)).toHaveLength(1))
-    expect(posts(calls, IMPORT)[0]!.body).toEqual({ guests: [{ name: 'Анна, Петрова', phone: '+79170001111', plusOne: true }] })
+    expect(posts(calls, IMPORT)[0]!.body).toEqual({
+      guests: [{ name: 'Анна, Петрова', phone: '+79170001111', plusOne: true, group: 'Друзья; семья' }],
+    })
+    await waitFor(() => expect(area.value).toBe(''))
+    expect(await screen.findByText('Группа · Друзья; семья')).toBeTruthy()
   })
 
   it('сообщает состояние раскрытия импорта и возвращает фокус после закрытия', async () => {
