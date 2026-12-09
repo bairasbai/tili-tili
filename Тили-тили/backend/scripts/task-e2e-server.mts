@@ -218,7 +218,7 @@ async function eventRsvpFixture(lang: string) {
   }
   const link = await app.inject({ method: 'POST', url: `/weddings/${weddingId}/guests/${guestId}/invite-link`, headers })
   if (link.statusCode !== 200) throw new Error(`WP04 link returned ${link.statusCode}`)
-  return { guestId, guestName, events, code: link.json<{ url: string }>().url.split('/').pop()! }
+  return { weddingId, owner: owner.first, guestId, guestName, events, code: link.json<{ url: string }>().url.split('/').pop()! }
 }
 const wp04 = process.env.E2E_WP04 === 'yes' ? { ru: await eventRsvpFixture('RU'), en: await eventRsvpFixture('EN') } : undefined
 
