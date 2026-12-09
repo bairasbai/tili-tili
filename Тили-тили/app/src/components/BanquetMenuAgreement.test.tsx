@@ -120,7 +120,13 @@ it.each([
   fireEvent.focus(window)
   const updated = await screen.findByRole('textbox', { name: label }) as HTMLTextAreaElement
   expect(updated.value).toBe('Овощи')
-  fireEvent.change(updated, { target: { value: 'Второй черновик' } })
+
+  menu = { revision: 'first', options: [{ name: 'Рыба' }] }
+  fireEvent.focus(window)
+  expect((await screen.findByRole('textbox', { name: label }) as HTMLTextAreaElement).value).toBe('Рыба')
+  menu = { revision: 'second', options: [{ name: 'Овощи' }] }
+  fireEvent.focus(window)
+  fireEvent.change(await screen.findByRole('textbox', { name: label }), { target: { value: 'Второй черновик' } })
 
   denied = true
   fireEvent.focus(window)

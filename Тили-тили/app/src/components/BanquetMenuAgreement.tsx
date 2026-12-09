@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { ApiError } from '@/lib/api/client'
 import { changeBanquetAgreement, getBanquetAgreement, getBanquetPreview, getDealBanquetBookings,
@@ -96,8 +96,11 @@ function BanquetBookingMenu({ booking, weddingId, requestKeys, requireCurrentSel
   const q = useApi(async () => {
     const access = capture()
     const sequence = ++readSequence.current
-    const observe = <T,>(request: Promise<T>) => request.catch(error => {
+    const clearIfCurrentRead = (error: unknown) => {
       if (sequence === readSequence.current) clearOnRefusal(error, access)
+    }
+    const observe = <T,>(request: Promise<T>) => request.catch(error => {
+      clearIfCurrentRead(error)
       throw error
     })
     const [agreement, preview, menu] = await Promise.all([
@@ -108,11 +111,17 @@ function BanquetBookingMenu({ booking, weddingId, requestKeys, requireCurrentSel
     access.assertCurrent()
     if (agreement.role !== (weddingId ? 'couple' : 'vendor')) {
       const error = new ApiError('http', 403, 'forbidden', t('Доступ к меню изменился'))
-      clearOnRefusal(error, access)
+      clearIfCurrentRead(error)
       throw error
     }
     return { agreement, preview, menu }
   }, [capture, clearOnRefusal, dealId, eventId, isMain, weddingId])
+  const acceptedRevision = ready(q) && !q.refreshing ? q.data?.menu?.revision : undefined
+  useEffect(() => {
+    if (acceptedRevision === undefined) return
+    setDraft(current => current?.booking === key && current.revision !== acceptedRevision ? null : current)
+  }, [acceptedRevision, key, setDraft])
+
   const online = useLiveAccess(q.reload, true)
   const inFlight = useRef(false)
   const [busy, setBusy] = useState(false)
