@@ -63,7 +63,7 @@ it('keeps a dirty hall draft and waits for explicit review of a newer version', 
   const saved = { ...plan, published: true }
   const newer = { ...saved, name: 'Название второй сессии', preset: 'lines' as const, published: false, version: 2 }
   const preservesDraft = { ...newer, name: 'Моё название', version: 3 }
-  const presets = [
+  const presets: components['schemas']['VenueHallPlanWorkspace']['presets'] = [
     { id: 'round', tables: saved.tables },
     { id: 'lines', tables: newer.tables },
   ]
@@ -101,7 +101,7 @@ it('preserves a remote rename if only the table layout was edited locally', asyn
   setI18nLang('ru')
   const before = { ...plan, published: true }
   const after = { ...before, name: 'Имя второй сессии', version: 2 }
-  const presets = [
+  const presets: components['schemas']['VenueHallPlanWorkspace']['presets'] = [
     { id: 'round', tables: before.tables },
     { id: 'lines', tables: before.tables },
   ]
