@@ -924,20 +924,15 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
   app.post('/weddings/:weddingId/menu-poll/remind', async (request, reply) => {
     const weddingId = request.member!.weddingId
     return withManualReminder(request, reply, 'menu.remind', async client => {
-      const { rows } = await client.query<{ n: string }>(
-        `select count(*)::text as n from guests g
-          where g.wedding_id = $1 and g.rsvp = 'yes'
-            and not exists (select 1 from menu_votes v where v.guest_id = g.id)`,
-        [weddingId],
-      )
+      const { unselectedGuests: guestCount } = await readMenuPoll(client, weddingId)
       await client.query(
         `insert into menu_polls (wedding_id, sent_at) values ($1, statement_timestamp())
          on conflict (wedding_id) do update set sent_at = excluded.sent_at`,
         [weddingId],
       )
-      const n = Number(rows[0]!.n)
-      return broadcast(client, weddingId, 'menu-remind', n,
-        `Напоминание о меню: ${n} ${plural(n, 'гость', 'гостя', 'гостей')} ещё не ${plural(n, 'выбрал', 'выбрали', 'выбрали')} блюдо; ` +
+      return broadcast(client, weddingId, 'menu-remind', guestCount,
+        `Напоминание о меню: ${guestCount} ${plural(guestCount, 'гость', 'гостя', 'гостей')} ещё не ` +
+          `${plural(guestCount, 'выбрал', 'выбрали', 'выбрали')} блюдо; ` +
           'гостям доставки пока нет — напомните им сами',
         request.caller!.userId)
     })
