@@ -3478,6 +3478,7 @@ Object.assign(EN, {
   'Убрать': 'Remove',
   'Отметьте хотя бы двух доступных кандидатов': 'Select at least two available candidates',
   'Проверяем доступ…': 'Checking access…',
+  'План размещения изменился. Откройте запись заново.': 'The lodging plan changed. Reopen the record.',
   'Заменить исполнителя на': 'Replace the vendor with',
   'Выбранные кандидаты изменились — отметьте их снова на месте в команде': 'The selected candidates changed — select them again in the team slot',
   'Отметьте двух или трёх кандидатов на месте в команде': 'Select two or three candidates in the team slot',
