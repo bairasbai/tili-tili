@@ -69,6 +69,7 @@ export function ProgramSnapshot({ program, etag, reload, acknowledge, onRefused,
     } finally { inFlight.current = false; if (alive.current) setBusy(false) }
   }
   const acknowledgedAt = receipt?.acknowledgedAt ?? program.acknowledgedAt
+  const mayAcknowledge = !offlineSavedAt && program.requiresAcknowledgment
   const proofMissing = etag !== `"${program.sourceVersion}"` || !program.readToken || !program.expiresAt
   return <section aria-label={t('Разрешённая программа')} className="break-words">
     {offlineSavedAt && <p role="status" className="text-xs leading-relaxed border-b border-[var(--line)] pb-3 mb-3">{t('Офлайн-копия')} · {new Date(offlineSavedAt).toLocaleString(getI18nLang() === 'en' ? 'en-GB' : 'ru-RU')}. {t('Актуальность и доступ не проверены.')}</p>}
@@ -95,7 +96,10 @@ export function ProgramSnapshot({ program, etag, reload, acknowledge, onRefused,
           {block.dependsOn.length > 0 && <p className="text-xs mt-1">{t('После блоков:')} {block.dependsOn.map(id => program.blocks.find(b => b.id === id)?.name ?? t('Неизвестно')).join(', ')}</p>}
         </li>)}
       </ol>
-      {acknowledgedAt ? <p role="status" className="text-sm flex items-start gap-2 mt-4"><Check size={18} className="shrink-0" /><span>{t(offlineSavedAt ? 'Подтверждено в сохранённом снимке' : 'Версия подтверждена')} · {acknowledgedAt}</span></p> : !offlineSavedAt && program.requiresAcknowledgment && <div className="border-t border-[var(--line)] pt-4 mt-3">
+      {(acknowledgedAt || mayAcknowledge) && <p role="status" className={acknowledgedAt ? 'text-sm flex items-start gap-2 mt-4' : undefined}>
+        {acknowledgedAt && <><Check size={18} className="shrink-0" aria-hidden="true" /><span>{t(offlineSavedAt ? 'Подтверждено в сохранённом снимке' : 'Версия подтверждена')} · {acknowledgedAt}</span></>}
+      </p>}
+      {!acknowledgedAt && mayAcknowledge && <div className="border-t border-[var(--line)] pt-4 mt-3">
         {proofMissing && <p role="alert" className="text-sm">{t('Данные просмотра неполные — откройте программу заново')}</p>}
         <label className="flex items-start gap-3 text-sm"><input type="checkbox" checked={checked} disabled={busy || proofMissing} onChange={e => setChecked(e.target.checked)} className="h-5 w-5 shrink-0 mt-0.5" /><span>{t('Я ознакомился с этой версией программы')}</span></label>
         <button ref={confirmButton} onClick={e => void ack(e.currentTarget)} disabled={!checked || proofMissing} aria-disabled={busy || undefined}

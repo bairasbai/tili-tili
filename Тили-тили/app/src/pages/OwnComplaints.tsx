@@ -6,19 +6,19 @@ import { isAuthorized } from '@/lib/api/client'
 import { getOwnComplaints } from '@/lib/api/reviews'
 import { useApi } from '@/lib/api/useApi'
 import { getI18nLang, t } from '@/lib/i18n'
-import { usePrivateRead } from '@/lib/usePrivateRead'
-import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { usePrivateRead, usePrivateReadSession } from '@/lib/usePrivateRead'
+import { useLegacyActionScope } from '@/lib/useLegacyActionScope'
 
 const targets = { vendor: 'Анкета подрядчика', review: 'Отзыв', message: 'Сообщение', deal: 'Сделка' } as const
 const outcomes = { dismissed: 'Жалоба отклонена', measures_taken: 'Меры приняты', closed: 'Жалоба рассмотрена' } as const
 const button = 'press min-h-11 rounded-full card-s px-4 font-semibold'
 
 export default function OwnComplaints() {
-  const key = useLegacySessionKey('own-complaints')
-  return <div className="pb-24">
+  const { key, page, signIn } = usePrivateReadSession('own-complaints')
+  return <div className="pb-24" ref={page}>
     <TopBar back fallback="/support" title={t('Мои жалобы')} />
     <div className="px-5 mt-3">
-      {isAuthorized() ? <ComplaintHistory key={key} /> : <Link className={button + ' inline-flex items-center'} to="/auth">{t('Войти')}</Link>}
+      {isAuthorized() ? <ComplaintHistory key={key} /> : <Link ref={signIn} className={button + ' inline-flex items-center'} to="/auth">{t('Войти')}</Link>}
     </div>
   </div>
 }

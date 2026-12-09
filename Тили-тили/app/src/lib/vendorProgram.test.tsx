@@ -46,7 +46,7 @@ describe('vendor permitted program reader', () => {
   })
   it('sends only the displayed proof and captured If-Match and shows the actual receipt', async () => {
     const calls = serve(c => c.method === 'GET' ? { body: program(), etag: '"17"' } : { body: { sourceVersion: '17', acknowledgedAt: '2026-09-30T08:00:00Z' } })
-    viewReader(); await checkAndAck(); await screen.findByRole('status')
+    viewReader(); await checkAndAck(); await screen.findByText(/Версия подтверждена/)
     const ack = calls.find(c => c.path === ACK)!
     expect(ack.body).toEqual({ readToken: 'captured-token' })
     expect(ack.headers.get('If-Match')).toBe('"17"')
@@ -57,7 +57,7 @@ describe('vendor permitted program reader', () => {
     let posts = 0
     const calls = serve(c => c.method === 'GET' ? { body: program(), etag: '"17"' } : ++posts === 1 ? { down: true } : { body: { sourceVersion: '17', acknowledgedAt: 'receipt-time' } })
     viewReader(); await checkAndAck(); await screen.findByRole('alert')
-    fireEvent.click(button('Повторить подтверждение')); await screen.findByRole('status')
+    fireEvent.click(button('Повторить подтверждение')); await screen.findByText(/Версия подтверждена/)
     const writes = calls.filter(c => c.method === 'POST')
     expect(writes).toHaveLength(2)
     expect(writes.map(c => c.body)).toEqual([{ readToken: 'captured-token' }, { readToken: 'captured-token' }])
@@ -135,7 +135,7 @@ describe('vendor permitted program reader', () => {
     const calls = serve(c => c.method === 'GET' ? { body: program(), etag: '"17"' } : new Promise(r => { finish = r }))
     viewReader(); await checkAndAck(); fireEvent.click(button('Секунду…'))
     expect(calls.filter(c => c.method === 'POST')).toHaveLength(1)
-    finish({ body: { sourceVersion: '17', acknowledgedAt: 'receipt' } }); await screen.findByRole('status')
+    finish({ body: { sourceVersion: '17', acknowledgedAt: 'receipt' } }); await screen.findByText(/Версия подтверждена/)
   })
   it('English covers reader and explicit confirmation', async () => {
     setI18nLang('en'); serve(() => ({ body: program(), etag: '"17"' })); viewReader(); await screen.findByText('Captured ceremony')
