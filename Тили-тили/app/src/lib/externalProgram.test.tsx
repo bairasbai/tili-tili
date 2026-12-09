@@ -50,11 +50,15 @@ describe('external link actual API client and program UI', () => {
   })
   it('explicit checkbox posts displayed proof/If-Match through the link route, then actual receipt', async () => {
     const calls = serve(c => c.path === ACK ? { body: receipt } : { body: program(), etag: '"17"' })
-    view(); await ack(); await screen.findByRole('status')
+    view(); await screen.findByText('Permitted ceremony')
+    const announcement = screen.getByRole('status')
+    expect(announcement.textContent).toBe('')
+    await ack(); await screen.findByText(/Версия подтверждена/)
     const write = calls.find(c => c.method === 'POST')!
     expect(write.path).toBe(ACK); expect(write.body).toEqual({ readToken: 'external-proof' })
     expect(write.headers.get('If-Match')).toBe('"17"'); expect(write.headers.has('authorization')).toBe(false)
-    expect(screen.getByRole('status').textContent).toContain(receipt.acknowledgedAt)
+    expect(screen.getByRole('status')).toBe(announcement)
+    expect(announcement.textContent).toContain(receipt.acknowledgedAt)
     expect(screen.queryByRole('checkbox')).toBeNull()
   })
   it.each([false, true])('keeps focus during confirmation and respects movement to chat (%s)', async movedFocus => {
@@ -73,7 +77,7 @@ describe('external link actual API client and program UI', () => {
     const chat = await screen.findByPlaceholderText('Сообщение…')
     if (movedFocus) chat.focus()
     complete({ body: receipt })
-    await screen.findByRole('status')
+    await screen.findByText(/Версия подтверждена/)
     expect(document.activeElement).toBe(movedFocus ? chat : button('Открыть заново'))
     expect(calls.filter(c => c.path === ACK)).toHaveLength(1)
   })
@@ -118,8 +122,8 @@ describe('external link actual API client and program UI', () => {
   it.each(['network', '503'])('%s retry sends the identical captured proof without a new GET or fake receipt', async failure => {
     let writes = 0
     const calls = serve(c => c.path === ACK ? ++writes === 1 ? failure === 'network' ? { down: true } : { status: 503 } : { body: receipt } : { body: program(), etag: '"17"' })
-    view(); await ack(); await screen.findByRole('alert'); expect(screen.queryByRole('status')).toBeNull()
-    fireEvent.click(button('Повторить подтверждение')); await screen.findByRole('status')
+    view(); await ack(); await screen.findByRole('alert'); expect(screen.getByRole('status').textContent).toBe('')
+    fireEvent.click(button('Повторить подтверждение')); await screen.findByText(/Версия подтверждена/)
     const posted = calls.filter(c => c.path === ACK)
     expect(posted).toHaveLength(2); expect(posted.map(c => c.body)).toEqual([{ readToken: 'external-proof' }, { readToken: 'external-proof' }])
     expect(posted.map(c => c.headers.get('If-Match'))).toEqual(['"17"', '"17"'])
@@ -202,14 +206,15 @@ describe('external link actual API client and program UI', () => {
     view(); await ack(); await waitFor(() => expect(finish).toBeTypeOf('function'))
     fireEvent(window, new Event('offline')); fireEvent(window, new Event('online')); await screen.findByText('Permitted ceremony')
     await screen.findByRole('checkbox')
-    finish({ body: receipt }); await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    await act(async () => { finish({ body: receipt }) })
+    expect(screen.getByRole('status').textContent).toBe('')
     expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false)
   })
   it('pending confirmation stays single-flight', async () => {
     let finish!: (r: Reply) => void
     const calls = serve(c => c.path === ACK ? new Promise(r => { finish = r }) : { body: program(), etag: '"17"' })
     view(); await ack(); fireEvent.click(button('Секунду…')); expect(calls.filter(c => c.path === ACK)).toHaveLength(1)
-    finish({ body: receipt }); await screen.findByRole('status')
+    finish({ body: receipt }); await screen.findByText(/Версия подтверждена/)
   })
   it('already acknowledged and empty programs have no confirmation action', async () => {
     serve(() => ({ body: { ...program(), blocks: [], requiresAcknowledgment: false, readToken: null, expiresAt: null }, etag: '"17"' }))
