@@ -446,15 +446,35 @@ describe('П1–П3: главная — карточка «Уже заброни
 
   it('«Нет, ещё ищем» перечитывает мозаику и показывает вернувшуюся задачу', async () => {
     const calls = serve(weddingRoutes())
-    renderAt('/home', screens)
+    const slotsPath = '/weddings/w1/slots'
+    const unmarkPath = slotsPath + '/s-venue/prebooked'
+    let releaseSlots!: () => void
+    const delayedSlots = new Promise<void>(resolve => { releaseSlots = resolve })
+    const fetchFixture = fetch
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^\/api/, '').split('?')[0]
+      if (path === slotsPath && (init?.method ?? 'GET') === 'GET'
+        && calls.some(c => c.method === 'DELETE' && c.path === unmarkPath)) {
+        return delayedSlots.then(() => fetchFixture(input, init))
+      }
+      return fetchFixture(input, init)
+    })
+    const view = renderAt('/home', screens)
     await waitFor(() => expect(button('Нет, ещё ищем')).toBeTruthy(), { timeout: 4000 })
     expect(screen.queryByText('Забронировать площадку')).toBeNull()
-    const slotsBefore = calls.filter(c => c.method === 'GET' && c.path === '/weddings/w1/slots').length
     const tipsBefore = calls.filter(c => c.method === 'GET' && c.path === '/weddings/w1/tips').length
     fireEvent.click(button('Нет, ещё ищем'))
-    await waitFor(() => expect(screen.queryAllByTestId('prebooked-slot')).toHaveLength(0), { timeout: 4000 })
-    expect(calls.filter(c => c.method === 'DELETE' && c.path === '/weddings/w1/slots/s-venue/prebooked')).toHaveLength(1)
-    expect(calls.filter(c => c.method === 'GET' && c.path === '/weddings/w1/slots').length).toBeGreaterThan(slotsBefore)
+    try {
+      await waitFor(() => expect(screen.queryAllByTestId('prebooked-slot')).toHaveLength(0), { timeout: 4000 })
+      expect(text(view)).not.toMatch(/1\/4\s*команда/)
+    } finally {
+      releaseSlots()
+    }
+    await waitFor(() => expect(text(view)).toMatch(/1\/4\s*команда/), { timeout: 4000 })
+    expect(calls.filter(c => c.method === 'DELETE' && c.path === unmarkPath)).toHaveLength(1)
+    const unmark = calls.findIndex(c => c.method === 'DELETE' && c.path === unmarkPath)
+    expect(calls.slice(unmark + 1).some(c => c.method === 'GET' && c.path === slotsPath)).toBe(true)
+    expect(screen.queryAllByTestId('prebooked-slot')).toHaveLength(0)
     /* Подсказки Тиля считают отметку бронью (FR-017): снята — перечитываем, иначе совет виден только после перезахода (D-09). */
     await waitFor(() => expect(calls.filter(c => c.method === 'GET' && c.path === '/weddings/w1/tips').length).toBeGreaterThan(tipsBefore), { timeout: 4000 })
     expect(await screen.findByRole('button', { name: /Забронировать площадку/ })).toBeTruthy()
