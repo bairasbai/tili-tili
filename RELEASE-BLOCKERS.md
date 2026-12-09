@@ -4,6 +4,9 @@
 и [результатах проверок](tasks/wedding-platform-master-plan/delivery.md).
 Ниже решения владельца и проверки, которым нужно реальное окружение.
 
+Функции из последнего архива сверены с кодом в
+[отчёте WP16](tasks/wedding-platform-master-plan/WP16-RELEASE-REPORT.md#сверка-последнего-архива-с-main).
+
 | Условие | Что подтвердить | Источник |
 | --- | --- | --- |
 | Стенд и каналы | Поднять среду с PostgreSQL и Redis. Подтвердить доставку кода входа, напоминаний и Web Push, установку PWA и отзыв доступа на физических iOS и Android | [Выкладка](DEPLOY.md) · [SMS](Тили-тили/backend/src/auth/sms.ts) · [Web Push](Тили-тили/backend/src/routes/notifications.ts) |
