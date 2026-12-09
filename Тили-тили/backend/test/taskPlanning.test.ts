@@ -326,6 +326,35 @@ describe.skipIf(!DB)('017: планирование задач — API, прав
     expect((await post(w, { due: '2027-05-01', dueMode: 'relative' })).statusCode).toBe(422)
     expect((await post(w, { due: '2027-05-01', dueMode: 'fixed' })).statusCode).toBe(201)
   })
+
+  it('включение напоминания рассчитывает только отсутствующий относительный срок', async () => {
+    const w = await wedding()
+    const created = await post(w, { period: '1', assigneeId: w.id, due: null, dueMode: 'relative' })
+    expect(created.statusCode, created.body).toBe(201)
+    const task = created.json<components['schemas']['Task']>()
+    expect(task).toMatchObject({ due: null, dueMode: 'relative' })
+
+    const scheduled = await patch(w, task.id!, { reminderDaysBefore: 1 })
+    expect(scheduled.statusCode, scheduled.body).toBe(200)
+    expect(scheduled.json()).toMatchObject({ due: '2027-05-14', dueMode: 'relative', reminderDaysBefore: 1 })
+
+    const changed = await patch(w, task.id!, { due: '2027-05-01', dueMode: 'relative', reminderDaysBefore: null })
+    expect(changed.statusCode, changed.body).toBe(200)
+    const enabledAgain = await patch(w, task.id!, { reminderDaysBefore: 0 })
+    expect(enabledAgain.statusCode, enabledAgain.body).toBe(200)
+    expect(enabledAgain.json()).toMatchObject({ due: '2027-05-01', dueMode: 'relative', reminderDaysBefore: 0 })
+  })
+
+  it('включение напоминания не восстанавливает снятый фиксированный срок', async () => {
+    const w = await wedding()
+    const created = await post(w, { assigneeId: w.id, due: null, dueMode: 'fixed' })
+    expect(created.statusCode, created.body).toBe(201)
+    const id = created.json<components['schemas']['Task']>().id!
+    expect((await patch(w, id, { reminderDaysBefore: 1 })).statusCode).toBe(422)
+    expect((await listTasks(w)).find(task => task.id === id)).toMatchObject({
+      due: null, dueMode: 'fixed', reminderDaysBefore: null,
+    })
+  })
   it('обрабатывает снятие ответственного и смену режима срока', async () => {
     const w = await wedding()
     const created = await post(w, { assigneeId: w.id, due: '2027-05-01' })
