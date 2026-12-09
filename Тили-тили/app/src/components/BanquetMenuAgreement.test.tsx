@@ -70,7 +70,7 @@ it('keeps the additional banquet draft across a successful access recheck and di
   let release!: () => void
   let releaseLateRefusal!: () => void
   const pendingAccess = new Promise<void>(resolve => { release = resolve })
-  const pendingRefusal = new Promise<void>(resolve => { releaseLateRefusal = resolve })
+  let pendingRefusal = new Promise<void>(resolve => { releaseLateRefusal = resolve })
   const refusal = () => Response.json({ error: { code: 'forbidden', message: 'Бронь недоступна' } }, { status: 403 })
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input)
@@ -146,4 +146,15 @@ it('keeps the additional banquet draft across a successful access recheck and di
   mixedReadErrors = false
   fireEvent.focus(window)
   expect((await screen.findByRole('textbox', { name: label }) as HTMLTextAreaElement).value).toBe('Овощи')
+
+  pendingRefusal = new Promise<void>(resolve => { releaseLateRefusal = resolve })
+  mixedReadErrors = true
+  fireEvent.focus(window)
+  await screen.findByText('Сервер недоступен. Попробуйте позже')
+  mixedReadErrors = false
+  fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+  const afterRetry = await screen.findByRole('textbox', { name: label }) as HTMLTextAreaElement
+  fireEvent.change(afterRetry, { target: { value: 'Новый черновик после повтора' } })
+  await act(async () => releaseLateRefusal())
+  expect(afterRetry.value).toBe('Новый черновик после повтора')
 })

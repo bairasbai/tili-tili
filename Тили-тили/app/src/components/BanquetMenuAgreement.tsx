@@ -86,6 +86,7 @@ function BanquetBookingMenu({ booking, weddingId, requestKeys, draft, setDraft }
   const { dealId, event: { id: eventId }, isMain } = booking
   const key = bookingKey(booking)
   const capture = useLegacyActionScope(key, weddingId)
+  const readSequence = useRef(0)
   const clearOnRefusal = useCallback((error: unknown, access: LegacyAction) => {
     if (accessRefused(error) && access.isCurrent()) {
       setDraft(current => current?.booking === key ? null : current)
@@ -93,8 +94,9 @@ function BanquetBookingMenu({ booking, weddingId, requestKeys, draft, setDraft }
   }, [key, setDraft])
   const q = useApi(async () => {
     const access = capture()
+    const sequence = ++readSequence.current
     const observe = <T,>(request: Promise<T>) => request.catch(error => {
-      clearOnRefusal(error, access)
+      if (sequence === readSequence.current) clearOnRefusal(error, access)
       throw error
     })
     const [agreement, preview, menu] = await Promise.all([
