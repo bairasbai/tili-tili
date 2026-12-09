@@ -303,7 +303,7 @@ function Shell() {
           <Route path="/wedding/seating" element={<Seating />} />
           <Route path="/wedding/wishlist" element={<WishlistManage />} />
           <Route path="/wedding/logistics" element={<Logistics />} />
-          <Route path="/wedding/catering" element={<CateringEntry><Catering /></CateringEntry>} />
+          <Route path="/wedding/catering" element={<CateringEntry renderMenu={weddingId => <Catering targetWeddingId={weddingId} />} />} />
           <Route path="/wedding/planb" element={<PlanB />} />
           <Route path="/wedding/album" element={<Album />} />
           <Route path="/gifts" element={<GiftPick />} />

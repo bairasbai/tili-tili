@@ -491,14 +491,19 @@ function menuAccessRefused(error: unknown): boolean {
   return error instanceof ApiError && [401, 403, 404, 410].includes(error.status)
 }
 
-export function Catering() {
+export function Catering({ targetWeddingId }: { targetWeddingId?: string }) {
   const { weddingId } = useStore()
-  const session = useLegacySessionKey(weddingId ?? '')
-  return <CateringPoll key={session} weddingId={weddingId} session={session} />
+  const menuWeddingId = targetWeddingId ?? weddingId
+  const session = useLegacySessionKey(menuWeddingId ?? '')
+  return <CateringPoll key={session} weddingId={menuWeddingId} session={session} followsWeddingSelection={!targetWeddingId} />
 }
 
-function CateringPoll({ weddingId, session }: { weddingId: string | null; session: string }) {
-  const capture = useLegacyActionScope(session, weddingId)
+function CateringPoll({ weddingId, session, followsWeddingSelection }: {
+  weddingId: string | null
+  session: string
+  followsWeddingSelection: boolean
+}) {
+  const capture = useLegacyActionScope(session, followsWeddingSelection ? weddingId : undefined)
   const [adding, setAdding] = useState(false)
   const [optName, setOptName] = useState('')
   /* Итог напоминания — словами из ответа сервера (см. `remind`). */

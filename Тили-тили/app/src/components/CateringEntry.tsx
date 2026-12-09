@@ -1,5 +1,5 @@
-import { useEffect, type ReactNode } from 'react'
-import { Link, Navigate, useLocation } from 'react-router'
+import type { ReactNode } from 'react'
+import { Link, useLocation } from 'react-router'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
 import { ApiError, isAuthorized } from '@/lib/api/client'
@@ -8,10 +8,11 @@ import { noWedding, useApi } from '@/lib/api/useApi'
 import { listMyWeddings } from '@/lib/api/wedding'
 import { t } from '@/lib/i18n'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
-import { useStore } from '@/lib/store'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
-export function CateringEntry({ children }: { children: ReactNode }) {
+type RenderMenu = (weddingId?: string) => ReactNode
+
+export function CateringEntry({ renderMenu }: { renderMenu: RenderMenu }) {
   const { search } = useLocation()
   const target = cateringNoticeWedding(cateringPath + search)
   const session = useLegacySessionKey(target ?? '')
@@ -21,13 +22,12 @@ export function CateringEntry({ children }: { children: ReactNode }) {
       <Link className="btn btn-ghost mt-3" to="/wedding">{t('Выберите свадьбу')}</Link>
     </div>
   </CateringEntryStatus>
-  if (!new URLSearchParams(search).has('wedding')) return children
+  if (!new URLSearchParams(search).has('wedding')) return renderMenu()
   if (!target) return <CateringEntryStatus><p role="alert" className="px-5 py-6">{t('Свадьба не найдена')}</p></CateringEntryStatus>
-  return <CateringNoticeEntry key={session} target={target} session={session} />
+  return <CateringNoticeEntry key={session} target={target} session={session} renderMenu={renderMenu} />
 }
 
-function CateringNoticeEntry({ target, session }: { target: string; session: string }) {
-  const { weddingId, setWeddingId } = useStore()
+function CateringNoticeEntry({ target, session, renderMenu }: { target: string; session: string; renderMenu: RenderMenu }) {
   const capture = useLegacyActionScope(session)
   const access = useApi(async () => {
     if (!isAuthorized()) return noWedding<string>()
@@ -40,16 +40,10 @@ function CateringNoticeEntry({ target, session }: { target: string; session: str
     return target
   }, [capture, target])
   const online = useLiveAccess(access.reload, true)
-  const confirmed = online && ready(access) && !access.refreshing && access.data === target
-
-  useEffect(() => {
-    if (confirmed && weddingId !== target && navigator.onLine && capture().isCurrent()) setWeddingId(target)
-  }, [capture, confirmed, setWeddingId, target, weddingId])
-
-  if (confirmed && weddingId === target) return <Navigate replace to={cateringPath} />
+  if (online && ready(access) && !access.refreshing) return renderMenu(target)
   return <CateringEntryStatus>
     {online
-      ? <AsyncState q={{ ...access, loading: confirmed || access.loading || access.refreshing }} forbiddenText={access.forbiddenText} />
+      ? <AsyncState q={{ ...access, loading: access.loading || access.refreshing }} forbiddenText={access.forbiddenText} />
       : <p role="status" className="px-5 py-6">{t('Нет связи с сервером')}</p>}
   </CateringEntryStatus>
 }

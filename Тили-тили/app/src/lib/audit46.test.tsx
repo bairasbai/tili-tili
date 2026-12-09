@@ -210,6 +210,7 @@ describe('хвосты планов: массовые операции и счё
     fireEvent.click(screen.getByRole('button', { name: new RegExp(title) }))
     expect(await screen.findByText(dish, { exact: true })).toBeTruthy()
     expect(calls.some(call => call.path === '/weddings/w1/menu-poll')).toBe(false)
+    expect(localStorage.getItem('tt_wedding_id')).toBe(JSON.stringify('w1'))
   })
 
   it('ссылка на кейтеринг после отзыва доступа не открывает выбранную свадьбу', async () => {
