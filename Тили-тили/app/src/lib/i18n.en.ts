@@ -2385,6 +2385,7 @@ Object.assign(EN, {
   'занятых дней': 'busy days',
   'Новых изменений нет': 'No new changes',
   'Учтено': 'Got it',
+  'Обновление не найдено': 'Update not found',
   'отзыв': 'review',
   'отзыва': 'reviews',
   'без ответа': 'unanswered',

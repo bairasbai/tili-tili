@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { basename } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { parseArguments } from '../arguments.mjs'
 import { assertContainers, assertNetwork, assertPublishedPorts, assertVolume } from '../ownership.mjs'
 import { assertNonRootS3Signer, assertS3PhaseReady, readS3Credentials, s3ProcessEnvironment } from '../s3-credentials.mjs'
@@ -198,4 +199,22 @@ test('network cannot have foreign endpoints, driver configuration or ownership',
   assert.throws(() => assertNetwork(altered, project, [web()]), /LOCAL_FOREIGN_NETWORK/)
   const wrong = network(); wrong.labels['io.tili.project'] = 'foreign'
   assert.throws(() => assertNetwork(wrong, project, [web()]), /LOCAL_FOREIGN_NETWORK/)
+})
+
+test('local nginx rewrites every backend upstream and preserves its URI', () => {
+  const config = readFileSync(new URL('../../nginx.conf', import.meta.url), 'utf8')
+  const dockerfile = readFileSync(new URL('../Web.Dockerfile', import.meta.url), 'utf8')
+  const rewrite = /^RUN sed -i 's#([^#]+)#([^#]+)#' \/etc\/nginx\/conf\.d\/default\.conf\s*$/m.exec(dockerfile)
+  assert.ok(rewrite, 'local nginx must rewrite the backend upstream when building the image')
+  const [, source, destination] = rewrite
+  const local = config.split('\n').map(line => line.replace(source, destination)).join('\n')
+  const backendTargets = text => [...text.matchAll(/^\s*proxy_pass\s+(http:\/\/[^;]+);/gm)].map(match => match[1])
+  const upstream = 'http://api:3000'
+  const expected = backendTargets(config).map(uri => uri.startsWith(upstream)
+    ? 'http://127.0.0.1:3001' + uri.slice(upstream.length)
+    : uri)
+  assert.ok(expected.includes('http://127.0.0.1:3001'), 'URI-less public and named routes must stay URI-less')
+  assert.ok(expected.includes('http://127.0.0.1:3001/calendar-feed/'))
+  assert.ok(expected.includes('http://127.0.0.1:3001/'))
+  assert.deepEqual(backendTargets(local), expected)
 })
