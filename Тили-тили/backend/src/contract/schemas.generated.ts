@@ -6177,6 +6177,7 @@ export const CONTRACT_SCHEMAS = {
               "question",
               "sentAt",
               "expectedPortions",
+              "unselectedGuests",
               "options"
           ],
           "properties": {
@@ -6202,6 +6203,12 @@ export const CONTRACT_SCHEMAS = {
                   "readOnly": true,
                   "description": "Число персон с подтверждённым RSVP. Сопровождающий учитывается\nотдельной записью гостя, когда подтверждает участие.\n"
               },
+              "unselectedGuests": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "readOnly": true,
+                  "description": "Сколько подтвердивших участие гостей ещё не выбрали блюдо из текущего опроса."
+              },
               "options": {
                   "type": "array",
                   "items": {
@@ -6210,7 +6217,8 @@ export const CONTRACT_SCHEMAS = {
                           "id",
                           "name",
                           "icon",
-                          "votes"
+                          "votes",
+                          "confirmedVotes"
                       ],
                       "properties": {
                           "id": {
@@ -6227,7 +6235,14 @@ export const CONTRACT_SCHEMAS = {
                               ]
                           },
                           "votes": {
-                              "type": "integer"
+                              "type": "integer",
+                              "minimum": 0,
+                              "description": "Все сохранённые голоса за блюдо."
+                          },
+                          "confirmedVotes": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "description": "Голоса за блюдо от гостей с подтверждённым RSVP."
                           }
                       }
                   }
@@ -6289,6 +6304,10 @@ export const CONTRACT_SCHEMAS = {
                           "votes": {
                               "type": "integer",
                               "description": "Поле старых клиентов. Голоса записываются через приглашение гостя."
+                          },
+                          "confirmedVotes": {
+                              "type": "integer",
+                              "description": "Допустимо при повторной отправке полученного варианта. Сервер рассчитывает его по подтверждённым RSVP."
                           }
                       }
                   }
