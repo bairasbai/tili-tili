@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { AppError, notFound } from '../errors.js'
+import { AppError, conflict, notFound } from '../errors.js'
 import { UUID_ID, uuidv7 } from '../ids.js'
 import { REFRESH_TTL_SECONDS } from '../auth/tokens.js'
 import { knownTimeZone } from '../notify/quiet.js'
@@ -14,14 +14,25 @@ import { prepareLegacyCalendarScope } from '../resources/legacy-calendar-scope.j
 import { readOwnedSupportExport } from './support.js'
 import { exportOwnComplaints } from '../reviews/complaint-history.js'
 import { exportComplaintAppeals } from './complaintAppeals.js'
+import { revokePendingTeamInvites } from '../wedding/team-invites.js'
+
+async function accountWeddingIds(client: Queryable, userId: string): Promise<string[]> {
+  const { rows } = await client.query<{ id: string }>(`select w.id from weddings w where w.owner_id=$1
+    or exists(select 1 from wedding_members m where m.wedding_id=w.id and m.user_id=$1) order by w.id`, [userId])
+  return rows.map(w => w.id)
+}
 
 async function prepareAccountWithdrawal(client: Queryable, userId: string): Promise<void> {
-  const weddings = (await client.query<{ id: string }>(`select w.id from weddings w where w.owner_id=$1
-    or exists(select 1 from wedding_members m where m.wedding_id=w.id and m.user_id=$1) order by w.id`, [userId])).rows
   // No consent gate here: withdrawing consent and deleting an account must stay
   // possible. This mode pins the strongest account union and changes no data.
-  await prepareLegacyCalendarScope(client, { weddingIds: weddings.map(w => w.id), personIds: [userId],
+  const scope = await prepareLegacyCalendarScope(client, { weddingIds: await accountWeddingIds(client, userId), personIds: [userId],
     extraAccountIds: [userId], mode: 'erase' })
+  const locked = new Set(scope.weddingIds)
+  // Membership may have changed while the account lock was pending. Do not
+  // acquire another wedding lock after the account has been pinned.
+  if ((await accountWeddingIds(client, userId)).some(id => !locked.has(id))) {
+    throw conflict('calendar_scope_changed', 'Состав команды изменился — повторите действие')
+  }
 }
 
 interface ProfileRow {
@@ -155,8 +166,6 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
      * а зависшее состояние надо чинить руками в базе (ERR-0108). */
     await db().tx(async (client) => {
       await prepareAccountWithdrawal(client, userId)
-      await client.query(`select id from weddings where id in
-        (select wedding_id from wedding_members where user_id=$1) order by id for update`, [userId])
       await client.query("select set_config('tili.timeline_actor',$1,true)", [userId])
       // Keep wedding locks first, then pin the account before its consent rows.
       // Resource access holds the account before checking session/consent;
@@ -167,6 +176,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         userId,
       ])
       await client.query('update users set deleted_at = now() where id = $1 and deleted_at is null', [userId])
+      await revokePendingTeamInvites(client, userId)
       await client.query('update sessions set revoked_at = now() where user_id = $1 and revoked_at is null', [userId])
       await client.query('delete from account_recovery_challenges where user_id = $1', [userId])
       await client.query(
@@ -305,12 +315,6 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
      * проверка, дождавшись своей очереди, видит уже зафиксированную бронь. */
     await db().tx(async (client) => {
       await prepareAccountWithdrawal(client, userId)
-      await client.query(
-        `select id from weddings
-          where id in (select wedding_id from wedding_members where user_id = $1)
-          order by id for update`,
-        [userId],
-      )
       await client.query("select set_config('tili.timeline_actor',$1,true)", [userId])
       /* Своя строка `users` — следом за свадьбами, тем же порядком, что берёт
        * бронь (SA-05, хвост FL-9). Замка на свадьбах хватало только для
@@ -347,6 +351,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         )
       }
       await client.query('update users set deleted_at = now() where id = $1 and deleted_at is null', [userId])
+      await revokePendingTeamInvites(client, userId)
       await client.query('update sessions set revoked_at = now() where user_id = $1 and revoked_at is null', [userId])
       await client.query('delete from account_recovery_challenges where user_id = $1', [userId])
       await client.query(

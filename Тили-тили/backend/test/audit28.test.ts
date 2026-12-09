@@ -794,6 +794,183 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
 
   /* ── приглашения ──────────────────────────────────────────────────── */
 
+  async function listInvites(token: string, weddingId: string) {
+    const res = await app.inject({ method: 'GET', url: `/weddings/${weddingId}/invites`, headers: auth(token) })
+    expect(res.statusCode).toBe(200)
+    return res.json() as { code: string; used: boolean }[]
+  }
+
+  async function expectInviteGone(code: string, token: string) {
+    const preview = await app.inject({ method: 'GET', url: `/invites/${code}` })
+    expect(preview.statusCode).toBe(410)
+    expect(preview.json().error.code).toBe('gone')
+    const accept = await app.inject({ method: 'POST', url: `/invites/${code}/accept`, headers: auth(token) })
+    expect(accept.statusCode).toBe(410)
+    expect(accept.json().error.code).toBe('gone')
+  }
+
+  it('понижение участника пары отзывает его свободные приглашения даже после повышения', async () => {
+    const owner = await newUser()
+    const weddingId = await newWedding(owner.token)
+    const partner = await join(owner, weddingId, 'couple')
+    const existingMember = await newUser()
+    const used = await invite(partner, weddingId, 'helper')
+    const alreadyJoined = await app.inject({ method: 'POST', url: `/invites/${used}/accept`, headers: auth(existingMember.token) })
+    expect(alreadyJoined.statusCode).toBe(200)
+    const pending = [await invite(partner, weddingId, 'couple'), await invite(partner, weddingId, 'coordinator')]
+    const active = await invite(owner, weddingId, 'helper')
+    expect((await listInvites(owner.token, weddingId)).filter(link => !link.used).map(link => link.code).sort())
+      .toEqual([...pending, active].sort())
+
+    const setPartnerRole = (role: 'helper' | 'couple') => app.inject({
+      method: 'PATCH', url: `/weddings/${weddingId}/members/${partner.userId}`, headers: auth(owner.token), payload: { role },
+    })
+    expect((await setPartnerRole('helper')).statusCode).toBe(200)
+    expect(await memberRole(weddingId, partner.userId)).toBe('helper')
+    const remaining = await listInvites(owner.token, weddingId)
+    expect(remaining.filter(link => !link.used).map(link => link.code)).toEqual([active])
+    expect(remaining).toContainEqual(expect.objectContaining({ code: used, used: true }))
+    expect(await memberRole(weddingId, existingMember.userId)).toBe('helper')
+
+    const recipient = await newUser()
+    for (const code of pending) await expectInviteGone(code, recipient.token)
+    expect((await setPartnerRole('couple')).statusCode).toBe(200)
+    expect(await memberRole(weddingId, partner.userId)).toBe('couple')
+    expect((await listInvites(owner.token, weddingId)).filter(link => !link.used).map(link => link.code)).toEqual([active])
+    for (const code of pending) await expectInviteGone(code, recipient.token)
+
+    expect(await memberRole(weddingId, recipient.userId)).toBeNull()
+    expect((await app.inject({ method: 'GET', url: `/invites/${active}` })).statusCode).toBe(200)
+    const accepted = await app.inject({ method: 'POST', url: `/invites/${active}/accept`, headers: auth(recipient.token) })
+    expect(accepted.statusCode).toBe(200)
+    expect(await memberRole(weddingId, recipient.userId)).toBe('helper')
+  })
+
+  it('удаление участника пары отзывает его приглашения даже после возвращения в команду', async () => {
+    const owner = await newUser()
+    const weddingId = await newWedding(owner.token)
+    const partner = await join(owner, weddingId, 'couple')
+    const pending = await invite(partner, weddingId, 'helper')
+    const recipient = await newUser()
+
+    const removed = await app.inject({
+      method: 'DELETE', url: `/weddings/${weddingId}/members/${partner.userId}`, headers: auth(owner.token),
+    })
+    expect(removed.statusCode).toBe(204)
+    await expectInviteGone(pending, recipient.token)
+
+    const fresh = await invite(owner, weddingId, 'couple')
+    const rejoined = await app.inject({ method: 'POST', url: `/invites/${fresh}/accept`, headers: auth(partner.token) })
+    expect(rejoined.statusCode).toBe(200)
+    expect(rejoined.json().role).toBe('couple')
+    await expectInviteGone(pending, recipient.token)
+  })
+
+  it('понижение участника пары отзывает ссылку раньше ожидающего принятия', async () => {
+    const owner = await newUser()
+    const weddingId = await newWedding(owner.token)
+    const partner = await join(owner, weddingId, 'couple')
+    const code = await invite(partner, weddingId, 'helper')
+    const recipient = await newUser()
+    const db = app.db!
+    const requests: ReturnType<typeof app.inject>[] = []
+    const start = (request: ReturnType<typeof app.inject>) => {
+      requests.push(request)
+      void request.catch(() => undefined)
+    }
+    const waitForBlocked = (blocker: number, statement: string) => vi.waitFor(async () => {
+      const { rows } = await db.query<{ pid: number }>(
+        `select pid from pg_stat_activity
+          where datname = current_database() and usename = current_user and wait_event_type = 'Lock'
+            and query like $2 and $1 = any(pg_blocking_pids(pid))`,
+        [blocker, statement],
+      )
+      expect(rows, `${statement} должен ждать транзакцию ${blocker}`).toHaveLength(1)
+      return rows[0]!.pid
+    }, { timeout: 3000 })
+
+    try {
+      await db.tx(async client => {
+        const { rows: [locked] } = await client.query<{ pid: number }>(
+          'select pg_backend_pid() as pid from invites where code = $1 for update', [code],
+        )
+        expect(locked).toBeDefined()
+        start(app.inject({
+          method: 'PATCH', url: `/weddings/${weddingId}/members/${partner.userId}`,
+          headers: auth(owner.token), payload: { role: 'helper' },
+        }))
+        const demotion = await waitForBlocked(locked!.pid, 'update invites set revoked_at%')
+        start(app.inject({ method: 'POST', url: `/invites/${code}/accept`, headers: auth(recipient.token) }))
+        // Принятие дошло до блокировки свадьбы, пока понижение ещё держит её и ждёт ссылку.
+        await waitForBlocked(demotion, 'select legacy_calendar_bounds_prepare_scope%')
+      })
+      const [demoted, accepted] = await Promise.all(requests)
+      expect(demoted?.statusCode).toBe(200)
+      expect(accepted?.statusCode).toBe(410)
+      expect(accepted?.json().error.code).toBe('gone')
+    } finally {
+      // db.tx уже сняла блокировку при COMMIT или ROLLBACK. Дожидаемся обработчиков.
+      await Promise.allSettled(requests)
+    }
+
+    expect(await memberRole(weddingId, partner.userId)).toBe('helper')
+    expect(await memberRole(weddingId, recipient.userId)).toBeNull()
+    const { rows } = await db.query('select accepted_by, accepted_at, revoked_at from invites where code = $1', [code])
+    expect(rows).toEqual([{ accepted_by: null, accepted_at: null, revoked_at: expect.any(Date) }])
+  })
+
+  it.each(['/users/me', '/users/me/consent'])('DELETE %s отзывает приглашения даже после восстановления аккаунта', async (url) => {
+    const owner = await newUser()
+    const weddingId = await newWedding(owner.token)
+    const partner = await join(owner, weddingId, 'couple')
+    const pending = await invite(partner, weddingId, 'helper')
+    const recipient = await newUser()
+
+    expect((await app.inject({ method: 'DELETE', url, headers: auth(partner.token) })).statusCode).toBe(204)
+    await expectInviteGone(pending, recipient.token)
+
+    await pretendMinutePassed(partner.phone)
+    const restored = await signIn(partner.phone)
+    expect(restored.user.id).toBe(partner.userId)
+    await consent(restored.accessToken)
+    expect((await app.inject({ method: 'GET', url: `/weddings/${weddingId}/invites`, headers: auth(restored.accessToken) })).statusCode).toBe(200)
+    await expectInviteGone(pending, recipient.token)
+  })
+
+  it('старое приглашение без автора скрыто из списка и недействительно', async () => {
+    const owner = await newUser()
+    const weddingId = await newWedding(owner.token)
+    const code = await invite(owner, weddingId, 'helper')
+    await app.db!.query('update invites set created_by = null where code = $1', [code])
+
+    expect(await listInvites(owner.token, weddingId)).toEqual([])
+    const recipient = await newUser()
+    await expectInviteGone(code, recipient.token)
+  })
+
+  it.each(['user.deleted', 'consent.withdrawn', 'member.role_changed'])(
+    'историческое событие %s закрывает старую ссылку автора с действующей ролью',
+    async action => {
+      const owner = await newUser()
+      const weddingId = await newWedding(owner.token)
+      const code = await invite(owner, weddingId, 'helper')
+      const promotion = action === 'member.role_changed'
+      // Исторический отзыв уже завершился, но старая версия не обновила invites.
+      await app.db!.query(`insert into audit_log(actor_id, action, entity, entity_id, diff, at)
+        select $1, $2, $3, $4, $5, created_at + interval '1 microsecond' from invites where code = $6`,
+      [owner.userId, action, promotion ? 'wedding' : 'user', promotion ? weddingId : owner.userId,
+        promotion ? JSON.stringify({ role: 'couple' }) : null, code])
+
+      expect(await listInvites(owner.token, weddingId)).toEqual([])
+      const recipient = await newUser()
+      await expectInviteGone(code, recipient.token)
+      const fresh = await invite(owner, weddingId, 'helper')
+      expect((await app.inject({
+        method: 'POST', url: `/invites/${fresh}/accept`, headers: auth(recipient.token),
+      })).statusCode).toBe(200)
+    },
+  )
+
   it('D1-13: помощник принимает ПАРА-ссылку — роль повышается, код гасится; пара по ссылке помощника — 409, код жив', async () => {
     const couple = await newUser()
     const weddingId = await newWedding(couple.token)

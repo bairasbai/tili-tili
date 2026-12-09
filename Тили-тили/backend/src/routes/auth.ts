@@ -16,6 +16,7 @@ import { codeMessage } from '../auth/sms.js'
 import { DELETE_OLD_SMS_RESERVATIONS, reserveSmsCode } from '../auth/sms-budget.js'
 import { eraseUser } from '../jobs/index.js'
 import type { Queryable } from '../plugins/db.js'
+import { revokePendingTeamInvites } from '../wedding/team-invites.js'
 import {
   ACCESS_TTL_SECONDS,
   REFRESH_TTL_SECONDS,
@@ -243,6 +244,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
             [userId, checkedAt, RESTORE_WINDOW_DAYS],
           )
           if (!restored.rowCount) throw unauthorized('Аккаунт удалён')
+          await revokePendingTeamInvites(client, userId)
           await client.query(
             'update account_recovery_settings set binding_xid = pg_current_xact_id() where user_id = $1',
             [userId],
