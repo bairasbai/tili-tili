@@ -14,6 +14,27 @@ const plan: Plan = {
   tables: [{ x: 360, y: 100, shape: 'long', seats: 4, head: true, rotation: 0 }],
 }
 
+it.each(['pageshow', 'visibilitychange'])('checks an open layout after %s before showing its diagram or link', async event => {
+  setI18nLang('ru')
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  const get = vi.spyOn(api, 'get').mockResolvedValue([plan])
+  render(<MemoryRouter><PublishedVenueHalls vendorId="venue" weddingId="wedding" /></MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button', { name: 'Первый зал' }))
+  expect(await screen.findByRole('link', { name: 'Открыть в рассадке' })).toBeTruthy()
+  expect(screen.getByText(/Мест в зале/)).toBeTruthy()
+  let confirm!: (plans: Plan[]) => void
+  get.mockReturnValueOnce(new Promise(resolve => { confirm = resolve }))
+
+  if (event === 'pageshow') fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }))
+  else fireEvent(document, new Event('visibilitychange'))
+
+  expect(get).toHaveBeenCalledTimes(3)
+  expect(screen.queryByText(/Мест в зале/)).toBeNull()
+  expect(screen.queryByRole('link', { name: 'Открыть в рассадке' })).toBeNull()
+  await act(async () => { confirm([]) })
+  expect(screen.queryByRole('button', { name: 'Первый зал' })).toBeNull()
+})
+
 it('checks publication again before opening a scheme already in the list', async () => {
   setI18nLang('ru')
   let confirm!: (plans: Plan[]) => void

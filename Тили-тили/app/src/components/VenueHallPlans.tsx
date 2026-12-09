@@ -148,7 +148,7 @@ export function PublishedVenueHalls({ vendorId, weddingId }: { vendorId: string;
   const capture = useLegacyActionScope(vendorId)
   const q = useApi(() => api.get(url('/catalog/vendors/{vendorId}/hall-plans', { vendorId }), capture()),
     [vendorId, capture])
-  const online = useLiveAccess(q.reload)
+  const online = useLiveAccess(q.reload, true)
   const [open, setOpen] = useState<string | null>(null)
   const { reload } = q
   const plans = ready(q) ? q.data : null

@@ -33,19 +33,14 @@ export function SeatingHallImport({ weddingId, tableCount, busy, captureAction, 
     ? api.get(url('/catalog/vendors/{vendorId}/hall-plans', { vendorId: vendor }), captureAction())
     : Promise.resolve([]), [requested, vendor, hall, weddingId, captureAction])
   const { reload } = q
-  const online = useLiveAccess(reload)
+  const online = useLiveAccess(reload, true)
   const selection = ready(q) ? q.data?.find(item => item.id === hall) : undefined
   const plan = online && !q.refreshing ? selection : undefined
   const shouldRefresh = requested && online && (!!selection || q.failure?.isDown === true)
   useEffect(() => {
     if (!shouldRefresh) return
-    const whenVisible = () => { if (!document.hidden) reload() }
-    document.addEventListener('visibilitychange', whenVisible)
-    const interval = window.setInterval(whenVisible, 30_000)
-    return () => {
-      document.removeEventListener('visibilitychange', whenVisible)
-      window.clearInterval(interval)
-    }
+    const interval = window.setInterval(() => { if (!document.hidden) reload() }, 30_000)
+    return () => window.clearInterval(interval)
   }, [shouldRefresh, reload])
 
   if (!requested) return null
