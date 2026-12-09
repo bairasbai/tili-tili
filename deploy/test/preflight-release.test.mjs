@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -21,6 +22,16 @@ const healthy = {
   '/legal/privacy': appShell,
   '/legal/offer': appShell,
 }
+
+test('публичный мини-сайт получает защитные заголовки только от прокси', () => {
+  const config = readFileSync(new URL('../nginx.conf', import.meta.url), 'utf8')
+  const location = /^\s*location\s+\^~\s+\/w\/\s*\{([\s\S]*?)^\s*}/m.exec(config)?.[1]
+  assert.ok(location, 'В конфигурации отсутствует публичный маршрут /w/')
+  for (const [header, value] of [['X-Content-Type-Options', 'nosniff'], ['X-Frame-Options', 'DENY']]) {
+    assert.match(location, new RegExp(`^\\s*add_header ${header} ${value} always;`, 'm'))
+    assert.match(location, new RegExp(`^\\s*proxy_hide_header ${header};`, 'm'))
+  }
+})
 
 async function runAgainst(t, overrides = {}) {
   const responses = { ...healthy, ...overrides }
