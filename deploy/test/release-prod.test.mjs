@@ -69,6 +69,7 @@ function fixture({ model = composeModel(), failure, ready = true, onStep } = {})
 function assertApiConfig(command, profile = []) {
   assert.deepEqual(command.slice(0, -2), [...profile, ...oneOff, 'api', 'node', '--input-type=module', '-e'])
   assert.match(command.at(-2), /loadConfig\(\)/)
+  assert.match(command.at(-2), /select current_schema\(\) as schema/)
   assert.equal(command.at(-1), policy)
 }
 
@@ -94,13 +95,14 @@ test('применяет внешний профиль: сборка, мигра
 test('проверяет готовность localdb до миграции и передаёт профиль всем командам', async () => {
   const release = fixture({ model: composeModel(localDb) })
   assert.equal(await release.run([...target, '--localdb', '--apply']), 0)
-  const apiConfig = release.calls[3]
+  const apiConfig = release.calls[4]
   assertApiConfig(apiConfig, ['--profile', 'localdb'])
   assert.deepEqual(release.calls, [
     ['--profile', 'localdb', ...resolveExternal],
     ['--profile', 'localdb', '--profile', 'migration', ...build],
-    ['--profile', 'localdb', ...pull, 'db'], apiConfig,
+    ['--profile', 'localdb', ...pull, 'db'],
     ['--profile', 'localdb', ...startDb],
+    apiConfig,
     ['--profile', 'localdb', '--profile', 'migration', ...migrate],
     ['--profile', 'localdb', ...startWeb], ['check', origin + '/', policy],
   ])

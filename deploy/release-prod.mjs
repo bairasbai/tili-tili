@@ -10,9 +10,15 @@ const composeFile = fileURLToPath(new URL('./docker-compose.prod.yml', import.me
 const legalSource = new URL('../Тили-тили/app/src/lib/legal.ts', import.meta.url)
 const checkApiConfig = [
   'import { loadConfig } from "./dist/config.js"',
+  'import { createDb } from "./dist/plugins/db.js"',
   'try {',
   '  const config = loadConfig()',
-  '  if (config.env !== "production" || config.policyVersion !== process.argv[1]) process.exitCode = 2',
+  '  if (config.env !== "production" || config.policyVersion !== process.argv[1]) throw new Error()',
+  '  const db = createDb(config.databaseUrl, { error() {} })',
+  '  try {',
+  '    const result = await db.query("select current_schema() as schema")',
+  '    if (result.rows[0]?.schema !== "public") process.exitCode = 2',
+  '  } finally { await db.close() }',
   '} catch { process.exitCode = 2 }',
 ].join('\n')
 const apiSettings = ['DATABASE_URL', 'REDIS_URL', 'CORS_ORIGINS', 'JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET',
@@ -145,11 +151,12 @@ export async function runRelease(argv, { docker = compose, check = checkReleaseE
   const steps = [
     ['Сборка образов web, api и migrate', [...migration, 'build', 'web', 'api', 'migrate']],
     ['Подготовка образов сервисов', [...runtime, 'pull', '--policy', 'missing', 'redis', ...(values.localdb ? ['db'] : [])]],
-    ['Проверка конфигурации собранного API', [...runtime, 'run', '--rm', '--interactive=false', '-T', '--no-deps', '--pull', 'never',
-      'api', 'node', '--input-type=module', '-e', checkApiConfig, target.policyVersion]],
   ]
   if (values.localdb) steps.push(['Запуск и проверка PostgreSQL', [...runtime, 'up', '-d', '--wait', '--pull', 'never', 'db']])
   steps.push(
+    ['Проверка конфигурации собранного API и подключения к PostgreSQL в схеме public',
+      [...runtime, 'run', '--rm', '--interactive=false', '-T', '--no-deps', '--pull', 'never',
+        'api', 'node', '--input-type=module', '-e', checkApiConfig, target.policyVersion]],
     ['Миграции PostgreSQL', [...migration, 'run', '--rm', '--interactive=false', '-T', '--no-deps', '--pull', 'never', 'migrate']],
     ['Запуск и проверка web, api и redis', [...runtime, 'up', '-d', '--wait', '--wait-timeout', '240', '--no-build', '--pull', 'never',
       'web', 'api', 'redis']],
