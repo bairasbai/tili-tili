@@ -2249,10 +2249,9 @@ Object.assign(EN, {
 
 Object.assign(EN, {
   'Я согласен на обработку персональных данных': 'I consent to the processing of my personal data',
-  'Я согласен на обработку персональных данных и принимаю': 'I consent to the processing of my personal data and accept the',
-  'оферту': 'terms of service',
+  'и принимаю оферту и политику конфиденциальности.': 'and accept the terms of service and privacy policy.',
   'и': 'and',
-  'политику конфиденциальности': 'privacy policy',
+  'Политика конфиденциальности': 'Privacy policy',
   'Черновик.': 'Draft.',
   'С чего начать подготовку': 'Get started with wedding planning',
   'Открыть чек-лист подготовки': 'Open the planning checklist',
