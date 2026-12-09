@@ -8,7 +8,7 @@
  *  В2 «Поделиться» без Web Share подтверждает копирование словом «Скопировано».
  * Харнесс `serve` — из audit45/46/47.
  */
-import { render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
+import { act, render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
 import { useLayoutEffect, useRef } from 'react'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
@@ -354,29 +354,88 @@ describe('обход ролей: главная помощника', () => {
   })
 
   it('свежая роль не открывает старый бюджет, пока его ответ задержан', async () => {
-    const calls = serve(base())
+    serve(base())
     const respond = globalThis.fetch
-    let holdBudget = false
+    const listeners = vi.spyOn(window, 'addEventListener')
+    let checking = false
     let releaseBudget!: () => void
+    let newBudgetReads = 0
+    let deliveredRoles = 0
     const held = new Promise<void>(resolve => { releaseBudget = resolve })
-    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const route = new URL(String(input), 'http://local').pathname.replace(/^\/api/, '')
-      return holdBudget && route === '/weddings/w1/budget' ? held.then(() => respond(input, init)) : respond(input, init)
+      if (checking && route === '/weddings/w1/budget') {
+        newBudgetReads++
+        await held
+      }
+      const response = await respond(input, init)
+      if (checking && route === '/weddings') {
+        const consume = response.text.bind(response)
+        response.text = async () => {
+          const body = await consume()
+          deliveredRoles++
+          return body
+        }
+      }
+      return response
     }))
-    render(<MemoryRouter><StoreProvider><Budget /></StoreProvider></MemoryRouter>)
-    await screen.findByRole('button', { name: /График платежей/ })
-    const before = calls.filter(c => c.path === '/weddings').length
-    holdBudget = true
-    fireEvent.focus(window)
+    try {
+      render(<MemoryRouter><StoreProvider><Budget /></StoreProvider></MemoryRouter>)
+      const initialFocus = listeners.mock.calls.flatMap(([event, listener]) =>
+        event === 'focus' && typeof listener === 'function' ? [listener] : [])
+      expect(initialFocus.length).toBeGreaterThan(0)
+      await screen.findByRole('button', { name: /График платежей/ })
 
-    await waitFor(() => expect(calls.filter(c => c.path === '/weddings').length).toBeGreaterThan(before))
-    expect(screen.queryByRole('button', { name: /График платежей/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Добавить расход' })).toBeNull()
+      checking = true
+      // A focus can reach the initial handlers before passive effects replace their subscriptions.
+      act(() => { initialFocus.forEach(listener => listener.call(window, new Event('focus'))) })
+      await waitFor(() => {
+        expect(newBudgetReads).toBeGreaterThan(0)
+        expect(deliveredRoles).toBeGreaterThan(0)
+      })
+      expect(screen.queryByRole('button', { name: /График платежей/ })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Добавить расход' })).toBeNull()
 
-    holdBudget = false
-    releaseBudget()
-    await screen.findByRole('button', { name: 'Добавить расход' })
+      checking = false
+      await act(async () => releaseBudget())
+      await screen.findByRole('button', { name: 'Добавить расход' })
+    } finally {
+      releaseBudget()
+      listeners.mockRestore()
+    }
   })
+
+  it.each([{ status: 403, draft: true }, { status: 404, draft: false }])(
+    'скрывает действия бюджета при отказе нового чтения $status', async ({ status, draft }) => {
+      const route = '/weddings/w1/budget'
+      const allowed = base()[route]
+      let denied = false
+      serve(base({
+        [route]: () => denied ? withStatus(status, 'budget_denied', 'Бюджет недоступен') : allowed,
+      }))
+      render(<MemoryRouter><StoreProvider><Budget /></StoreProvider></MemoryRouter>)
+      const add = await screen.findByRole('button', { name: 'Добавить расход' })
+      const input = /Статья расхода/
+      if (draft) {
+        fireEvent.click(add)
+        fireEvent.change(screen.getByPlaceholderText(input), { target: { value: 'Несохранённый расход' } })
+      }
+      denied = true
+      fireEvent.focus(window)
+      await screen.findByText(status === 403 ? 'Бюджет ведёт пара — у вашей роли к нему доступа нет.' : 'Бюджет недоступен')
+      expect(screen.queryByRole('button', { name: /График платежей/ })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Добавить расход' })).toBeNull()
+      expect(screen.queryByPlaceholderText(input)).toBeNull()
+
+      denied = false
+      fireEvent.focus(window)
+      if (draft) {
+        expect((await screen.findByPlaceholderText<HTMLInputElement>(input)).value).toBe('Несохранённый расход')
+      } else {
+        expect(await screen.findByRole('button', { name: 'Добавить расход' })).toBeTruthy()
+      }
+    },
+  )
 
   it('возврат к слоту через историю читает бронь заново при прежней роли', async () => {
     const slot = { id: 's-photo', categoryId: 'photo', label: 'Фотограф', deal: DEAL, tileState: 'booked' }
