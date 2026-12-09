@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api, ApiError } from '@/lib/api/client'
 import type { components } from '@/lib/api/schema'
 import { setI18nLang } from '@/lib/i18n'
-import { PublishedVenueHalls } from './VenueHallPlans'
+import { PublishedVenueHalls, VenueHallEditor } from './VenueHallPlans'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
@@ -55,4 +55,70 @@ it('removes the hall preview without a retry when the venue is withdrawn', async
   expect(screen.queryByText(/Мест в зале/)).toBeNull()
   expect(screen.queryByRole('button', { name: 'Первый зал' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull()
+})
+
+
+it('keeps a dirty hall draft and waits for explicit review of a newer version', async () => {
+  setI18nLang('ru')
+  const saved = { ...plan, published: true }
+  const newer = { ...saved, name: 'Название второй сессии', preset: 'lines' as const, published: false, version: 2 }
+  const preservesDraft = { ...newer, name: 'Моё название', version: 3 }
+  const presets = [
+    { id: 'round', tables: saved.tables },
+    { id: 'lines', tables: newer.tables },
+  ]
+  vi.spyOn(api, 'get')
+    .mockResolvedValueOnce({ plans: [saved], presets })
+    .mockResolvedValueOnce({ plans: [newer], presets })
+    .mockResolvedValue({ plans: [preservesDraft], presets })
+  const put = vi.spyOn(api, 'put')
+    .mockRejectedValueOnce(new ApiError('http', 409, 'stale_hall_plan', 'Схема зала изменилась. Обновите список схем.'))
+    .mockResolvedValueOnce(preservesDraft)
+  render(<VenueHallEditor profileId="venue" published />)
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Первый зал · Опубликована' }))
+  const name = screen.getByRole<HTMLInputElement>('textbox', { name: 'Название зала' })
+  fireEvent.change(name, { target: { value: 'Моё название' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
+
+  expect(await screen.findByRole('button', { name: 'Название второй сессии · Черновик' })).toBeTruthy()
+  expect(name.value).toBe('Моё название')
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить изменения' }).disabled).toBe(true)
+  expect(put).toHaveBeenCalledTimes(1)
+  const adopt = screen.getByRole('button', { name: 'Перенести мои правки в новую версию' })
+  fireEvent.click(adopt)
+  expect(name.value).toBe('Моё название')
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Расстановка столов' }).value).toBe('lines')
+  expect(put).toHaveBeenCalledTimes(1)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить черновик' }))
+  await screen.findByText('Схема сохранена как черновик')
+  expect(put).toHaveBeenCalledTimes(2)
+  expect(put.mock.calls[1]?.[1]).toEqual({ name: 'Моё название', preset: 'lines', version: 2, published: false })
+})
+
+it('preserves a remote rename if only the table layout was edited locally', async () => {
+  setI18nLang('ru')
+  const before = { ...plan, published: true }
+  const after = { ...before, name: 'Имя второй сессии', version: 2 }
+  const presets = [
+    { id: 'round', tables: before.tables },
+    { id: 'lines', tables: before.tables },
+  ]
+  vi.spyOn(api, 'get')
+    .mockResolvedValueOnce({ plans: [before], presets })
+    .mockResolvedValue({ plans: [after], presets })
+  const put = vi.spyOn(api, 'put').mockResolvedValue({ ...after, preset: 'lines', version: 3 })
+  render(<VenueHallEditor profileId="venue" published />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Первый зал · Опубликована' }))
+  const preset = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Расстановка столов' })
+  fireEvent.change(preset, { target: { value: 'lines' } })
+  fireEvent(window, new Event('focus'))
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Перенести мои правки в новую версию' }))
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Название зала' }).value).toBe(after.name)
+  expect(preset.value).toBe('lines')
+  expect(put).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
+  expect(put.mock.calls[0]?.[1]).toEqual({ name: after.name, preset: 'lines', version: 2, published: true })
 })
