@@ -13137,7 +13137,7 @@ export interface paths {
         };
         /**
          * Отозвать согласие
-         * @description Равносильно удалению аккаунта и всех данных свадьбы.
+         * @description Отзывает согласие и помечает аккаунт на удаление. Общая свадьба может сохраниться у второго участника пары.
          */
         delete: {
             parameters: {
@@ -13154,6 +13154,15 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description `calendar_scope_changed` — состав свадеб изменился во время ожидания. Повторите запрос. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
             };
         };
@@ -13691,7 +13700,10 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description `active_deals` — есть активные сделки, требуют подтверждения второй стороны */
+                /**
+                 * @description `active_deals` — есть активные сделки, требуют подтверждения второй стороны.
+                 *     `calendar_scope_changed` — состав свадеб изменился во время ожидания. Повторите запрос.
+                 */
                 409: {
                     headers: {
                         [name: string]: unknown;

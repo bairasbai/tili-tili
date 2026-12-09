@@ -326,7 +326,9 @@ export async function eraseUser(client: Queryable, id: string, preserveOtpCodeId
       or exists(select 1 from legacy_day_groups g where g.day_id=b.id and g.wedding_id=w.id))
     where w.owner_id=$1 and not exists(select 1 from legacy_day_groups g
       where g.day_id=b.id and g.wedding_id is distinct from w.id) order by b.id,w.id`, [id])).rows
-  await client.query('update invites set created_by = null where created_by = $1', [id])
+  await client.query(`update invites set created_by = null,
+    revoked_at = case when accepted_at is null and expires_at > now() then coalesce(revoked_at, now()) else revoked_at end
+    where created_by = $1`, [id])
   await client.query('update invites set accepted_by = null where accepted_by = $1', [id])
   await client.query(
     'update weddings set cancel_requested_by = null, cancel_requested_at = null where cancel_requested_by = $1',
