@@ -16,6 +16,7 @@ import { codeMessage } from '../auth/sms.js'
 import { DELETE_OLD_SMS_RESERVATIONS, reserveSmsCode } from '../auth/sms-budget.js'
 import { eraseUser } from '../jobs/index.js'
 import type { Queryable } from '../plugins/db.js'
+import { revokePendingTeamInvites } from '../wedding/team-invites.js'
 import {
   ACCESS_TTL_SECONDS,
   REFRESH_TTL_SECONDS,
@@ -243,6 +244,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
             [userId, checkedAt, RESTORE_WINDOW_DAYS],
           )
           if (!restored.rowCount) throw unauthorized('Аккаунт удалён')
+          await revokePendingTeamInvites(client, userId)
           await client.query(
             'update account_recovery_settings set binding_xid = pg_current_xact_id() where user_id = $1',
             [userId],
@@ -251,6 +253,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
             `insert into audit_log (actor_id, action, entity, entity_id) values ($1, 'user.restored', 'user', $1)`,
             [userId],
           )
+          // Accounts marked for removal before push cleanup may still have old subscriptions.
+          await client.query('delete from push_subscriptions where user_id = $1', [userId])
         }
 
         await client.query('insert into notification_prefs (user_id) values ($1) on conflict do nothing', [userId])

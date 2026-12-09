@@ -13137,7 +13137,7 @@ export interface paths {
         };
         /**
          * Отозвать согласие
-         * @description Равносильно удалению аккаунта и всех данных свадьбы.
+         * @description Отзывает согласие и помечает аккаунт на удаление. Общая свадьба может сохраниться у второго участника пары.
          */
         delete: {
             parameters: {
@@ -13154,6 +13154,15 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description `calendar_scope_changed` — состав свадеб изменился во время ожидания. Повторите запрос. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
             };
         };
@@ -13691,7 +13700,10 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description `active_deals` — есть активные сделки, требуют подтверждения второй стороны */
+                /**
+                 * @description `active_deals` — есть активные сделки, требуют подтверждения второй стороны.
+                 *     `calendar_scope_changed` — состав свадеб изменился во время ожидания. Повторите запрос.
+                 */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -24724,7 +24736,7 @@ export interface components {
             dependencyOverrideReason?: string;
             /**
              * Format: date
-             * @description Пропуск сохраняет срок; null снимает срок. Явное значение без dueMode переключает в fixed.
+             * @description Пропуск сохраняет установленный срок; null снимает срок. Явное значение без dueMode переключает в fixed.
              */
             due?: string | null;
             /**
@@ -24737,7 +24749,7 @@ export interface components {
              * @description Живой участник этой свадьбы с ролью couple/helper/coordinator. Null снимает назначение; пропуск сохраняет.
              */
             assigneeId?: string | null;
-            /** @description Напомнить ответственному за N календарных дней до срока; 0 — в день срока, null — выключено. Для включения нужны срок и ответственный. Снятие срока или назначения выключает напоминание. */
+            /** @description Напомнить ответственному за N календарных дней до срока; 0 — в день срока, null — выключено. Для включения нужны срок и ответственный. При пустом относительном сроке сервер вычисляет его по периоду и дате свадьбы, если дата задачи не передана. Снятие срока или назначения выключает напоминание. */
             reminderDaysBefore?: number | null;
             /** @description Время по поясу ответственного (профиль → свадьба → Москва), по умолчанию 09:00. Тихие часы и настройки уведомлений имеют приоритет. */
             reminderTime?: string;

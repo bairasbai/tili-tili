@@ -86,7 +86,10 @@ async function deadline(client: Queryable, patch: TaskWrite, date: string | null
   if (explicit && due !== null && mode === 'relative' && date === null) {
     throw validationFailed({ due: 'для относительного срока сначала задайте дату свадьбы' })
   }
-  if (!explicit && patch.dueMode === 'relative') {
+  // Включение напоминания может рассчитать отсутствующий относительный срок.
+  // Сохранённая дата имеет приоритет, если редактор не меняет срок.
+  const reminderNeedsDeadline = patch.reminderDaysBefore != null && mode === 'relative' && due === null && date !== null
+  if (!explicit && (patch.dueMode === 'relative' || reminderNeedsDeadline)) {
     const { rows } = await client.query<{ due: string | null }>(
       `select ${taskDueSql('$1::date', '$2::text', '$3::boolean')}::text as due`,
       [date, previous.period, previous.source === 'system'])

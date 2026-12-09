@@ -10,7 +10,7 @@ import { createYooKassaSandboxProvider, YOOKASSA_SANDBOX } from '../src/service-
 import { seedUntrackedSlotDeal } from './helpers/dayFixture.js'
 import {
   MANUAL_PROVIDER, claimServicePayment, claimServicePaymentRetry, expireUnregisteredServicePayment,
-  openServiceOrder, servicePlanAccess, settleServiceOrder, type VerifiedPayment,
+  lockScope, openServiceOrder, servicePlanAccess, settleServiceOrder, type VerifiedPayment,
 } from '../src/service-plans/orders.js'
 
 const databaseUrl = process.env.TEST_DATABASE_URL
@@ -812,6 +812,44 @@ describe.skipIf(!databaseUrl)('T005 HTTP enforcement on PostgreSQL', () => {
     const cancelled = await app.inject({ method: 'PATCH', url: '/deals/' + dealId,
       headers: { ...owner.headers, 'idempotency-key': randomUUID() }, payload: { state: 'cancelled' } })
     expect(cancelled.statusCode, cancelled.body).toBe(200)
+  })
+
+  it.each([false, true])('rechecks the wedding plan after waiting for its lock (menu reminder replay=%s)', async replay => {
+    const owner = await user()
+    const created = await app.inject({ method: 'POST', url: '/weddings', headers: owner.headers,
+      payload: { partnerName: 'T005 reminder', city: { name: 'Уфа', region: 'Башкортостан' } } })
+    expect(created.statusCode, created.body).toBe(201)
+    const weddingId = created.json().id as string
+    weddings.push(weddingId)
+    const paid = await order('wedding', weddingId, owner.id)
+    await pay(paid, null)
+    const key = randomUUID()
+    const send = () => Promise.resolve(app.inject({ method: 'POST', url: `/weddings/${weddingId}/menu-poll/remind`,
+      headers: { ...owner.headers, 'idempotency-key': key } }))
+    if (replay) expect((await send()).statusCode).toBe(202)
+    let pending: ReturnType<typeof send> | undefined
+    try {
+      await app.db!.tx(async client => {
+        await lockScope(client, { code: 'wedding', targetId: weddingId })
+        const { rows: [holder] } = await client.query<{ pid: number }>('select pg_backend_pid() as pid')
+        pending = send()
+        void pending.catch(() => undefined)
+        const deadline = Date.now() + 5000
+        let waiting = false
+        while (!waiting && Date.now() < deadline) {
+          await client.query('select pg_stat_clear_snapshot()')
+          const blocked = await client.query('select pid from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))', [holder!.pid])
+          waiting = Boolean(blocked.rowCount)
+          if (!waiting) await new Promise(resolve => setTimeout(resolve, 10))
+        }
+        expect(waiting, 'reminder passed the request hook and waits for the service plan lock').toBe(true)
+        await client.query("update service_plan_orders set state='refunded', refunded_amount=amount where id=$1", [paid])
+      })
+      const result = await pending!
+      denied(result)
+      expect(result.headers['idempotent-replay']).toBeUndefined()
+      expect((await app.db!.query('select id from broadcasts where wedding_id=$1', [weddingId])).rowCount).toBe(replay ? 1 : 0)
+    } finally { await Promise.allSettled(pending ? [pending] : []) }
   })
 
   it('applies the active vendor period to writes and preserves existing access after expiry', async () => {

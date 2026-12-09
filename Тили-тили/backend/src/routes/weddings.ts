@@ -17,6 +17,7 @@ import { lockOrderPrincipal, type OrderActor } from '../orders/context.js'
 import { prepareLegacyCalendarScope } from '../resources/legacy-calendar-scope.js'
 import { cancelRequestPending } from './weddingLifecycle.js'
 import { weddingCode } from '../wedding/codes.js'
+import { revokePendingTeamInvites } from '../wedding/team-invites.js'
 import { ref } from '../contract/schemas.generated.js'
 import {
   TASK_TEMPLATE,
@@ -570,6 +571,7 @@ export async function weddingRoutes(app: FastifyInstance): Promise<void> {
       const left = await client.query(`delete from wedding_members
         where wedding_id=$1 and user_id=$2 and role::text=any($3::text[])`, [weddingId, actor.userId, departingRoles])
       if (!left.rowCount) throw conflict('calendar_scope_changed', 'Состав команды изменился — обновите участников и повторите действие')
+      await revokePendingTeamInvites(client, actor.userId, weddingId)
       await scope.assertCurrent()
       await assertSeatingToken(request)
     })
@@ -606,12 +608,18 @@ export async function weddingRoutes(app: FastifyInstance): Promise<void> {
           { ...request.caller!, policyVersion: app.appConfig.policyVersion })
         await client.query('select id from weddings where id = $1 for update', [weddingId])
         await setTimelineActor(client, request.caller!.userId)
+        const { rows: [before] } = await client.query<{ role: Role }>(
+          'select role from wedding_members where wedding_id = $1 and user_id = $2', [weddingId, userId],
+        )
         const result = await client.query(
           `update wedding_members m set role = $3
             where m.wedding_id = $1 and m.user_id = $2
               and ($3 = 'couple' or m.role <> 'couple' or exists (${OTHER_LIVE_COUPLE_SQL}))`,
           [weddingId, userId, role],
         )
+        if (result.rowCount && before?.role !== role && (before?.role === 'couple' || role === 'couple')) {
+          await revokePendingTeamInvites(client, userId, weddingId)
+        }
         await calendar.assertCurrent(); await assertSeatingToken(request)
         return result
       })
@@ -644,6 +652,7 @@ export async function weddingRoutes(app: FastifyInstance): Promise<void> {
               and (m.role <> 'couple' or exists (${OTHER_LIVE_COUPLE_SQL}))`,
           [weddingId, userId],
         )
+        if (result.rowCount) await revokePendingTeamInvites(client, userId, weddingId)
         await calendar.assertCurrent(); await assertSeatingToken(request)
         return result
       })
