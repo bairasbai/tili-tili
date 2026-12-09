@@ -250,7 +250,7 @@ describe('T10: «Разослать точки сбора» и «Напомни�
 
   it('меню: «Напомнить» — те же два числа из 202', async () => {
     serve(base({
-      '/weddings/w1/menu-poll': { question: 'Что на горячее?', options: [{ id: 'o1', name: 'Мясо', votes: 0 }], expectedPortions: 1 },
+      '/weddings/w1/menu-poll': { question: 'Что на горячее?', options: [{ id: 'o1', name: 'Мясо', votes: 0, confirmedVotes: 0 }], expectedPortions: 1, unselectedGuests: 1 },
       '/weddings/w1/guests': [{ id: 'g1', name: 'Ольга', status: 'yes', plusOne: false }],
       '/weddings/w1/menu-poll/remind': { __status: 202, body: { broadcastId: 'y', recipients: 4, notified: 1, debounced: false }, headers: {} },
     }))
