@@ -2205,9 +2205,14 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
               <ul className="space-y-1">
                 {preview.map(r => (
                   <li key={r.index} className="flex items-center gap-2 text-[12px]">
-                    <span className={cn('flex-1 min-w-0 truncate', (r.error || r.dup) && 'text-[var(--soft)]')}>
-                      {r.error ? r.raw : [r.name, r.phone, r.plusOne ? t('с +1') : null, r.group].filter(Boolean).join(' · ')}
-                    </span>
+                    <div className={cn('flex-1 min-w-0', (r.error || r.dup) && 'text-[var(--soft)]')}>
+                      <span className="block truncate">
+                        {r.error ? r.raw : [r.name, r.phone, r.plusOne ? t('с +1') : null].filter(Boolean).join(' · ')}
+                      </span>
+                      {!r.error && r.group && <span className="block break-words text-[10px] text-[var(--soft)]">
+                        {t('Группа')} · {r.group}
+                      </span>}
+                    </div>
                     {r.error === 'name' && <span className="text-[10px] font-bold text-[var(--rose-ink)] shrink-0">{t('нет имени')}</span>}
                     {r.error === 'phone' && <span className="text-[10px] font-bold text-[var(--rose-ink)] shrink-0">{t('телефон не распознан')}</span>}
                     {r.error === 'format' && <span className="text-[10px] font-bold text-[var(--rose-ink)] shrink-0">{t('проверьте кавычки')}</span>}

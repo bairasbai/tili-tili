@@ -154,7 +154,8 @@ describe('T1: «Добавить списком» — предпросмотр, 
     const area = await openPanel(openGuests(), 'Марк')
     const csv = '\uFEFF"Имя";"Телефон";"+1";"Группа"\r\n"Анна, Петрова";"+79170001111";"+1";"Друзья; семья"\r\nМарк'
     chooseGuestFile(csv)
-    await screen.findByText('Анна, Петрова · +79170001111 · с +1 · Друзья; семья')
+    await screen.findByText('Анна, Петрова · +79170001111 · с +1')
+    expect(screen.getByText('Группа · Друзья; семья')).toBeTruthy()
     expect(area.value).toBe('"Анна, Петрова";"+79170001111";"+1";"Друзья; семья"\nМарк')
     expect(screen.getByText('уже в списке')).toBeTruthy()
     expect(posts(calls, IMPORT)).toEqual([])
@@ -163,6 +164,7 @@ describe('T1: «Добавить списком» — предпросмотр, 
     expect(posts(calls, IMPORT)[0]!.body).toEqual({
       guests: [{ name: 'Анна, Петрова', phone: '+79170001111', plusOne: true, group: 'Друзья; семья' }],
     })
+    await waitFor(() => expect(area.value).toBe(''))
     expect(await screen.findByText('Группа · Друзья; семья')).toBeTruthy()
   })
 
