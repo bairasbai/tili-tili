@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { ApiError } from '@/lib/api/client'
 import { changeBanquetAgreement, getBanquetAgreement, getBanquetPreview, getDealBanquetBookings,
@@ -29,8 +29,13 @@ function BanquetPortionCounts({ summary }: { summary: BanquetSummary }) {
 type Owner = { weddingId: string; dealId?: never } | { dealId: string; weddingId?: never }
 type RetryKeys = { current: Map<string, string> }
 type MenuOptions = Awaited<ReturnType<typeof getEventBanquetMenu>>
+type DishesDraft = { booking: string; revision: MenuOptions['revision']; text: string }
 const bookingKey = (booking: BanquetBooking) => booking.dealId + '/' + booking.event.id
 const press = 'press card-s min-h-11 px-3 py-2 text-xs font-semibold disabled:opacity-50'
+
+function accessRefused(error: ApiError | null | undefined) {
+  return error !== null && error !== undefined && [401, 403, 404, 410].includes(error.status)
+}
 
 export function BanquetMenuAgreement(props: Owner & { requestKeys: RetryKeys }) {
   const key = useLegacySessionKey(props.weddingId ?? props.dealId!)
@@ -43,8 +48,12 @@ function BanquetBookings({ weddingId, dealId, requestKeys }: Owner & { requestKe
     : getDealBanquetBookings(dealId!, capture()), [capture, dealId, weddingId])
   const online = useLiveAccess(q.reload, true)
   const [selection, select] = useState('')
+  const [draft, setDraft] = useState<DishesDraft | null>(null)
   const label = useId()
   const bookings = q.data?.bookings
+  if (draft && (accessRefused(q.failure) || (bookings && !q.refreshing && !bookings.some(booking => bookingKey(booking) === draft.booking)))) {
+    setDraft(null)
+  }
   if (!online) return <p role="status" className="text-xs text-[var(--soft)]">{t('Нет связи с сервером')}</p>
   if (q.refreshing) return <p role="status" className="text-xs text-[var(--soft)]">{t('Проверяем доступ…')}</p>
   if (!ready(q) || !bookings) return <AsyncState q={q} />
@@ -55,22 +64,28 @@ function BanquetBookings({ weddingId, dealId, requestKeys }: Owner & { requestKe
     {!active ? <p className="text-xs text-[var(--soft)]">{t('Для согласования меню нужна действующая бронь площадки.')}</p> : <>
       {bookings.length > 1 && <label className="block text-xs space-y-1">
         <span>{t('Банкет и площадка')}</span>
-        <select className="card-s block w-full min-h-11 p-2" value={bookingKey(active)} onChange={e => select(e.target.value)}>
+        <select className="card-s block w-full min-h-11 p-2" value={bookingKey(active)} onChange={e => {
+          setDraft(null)
+          select(e.target.value)
+        }}>
           {bookings.map(booking => <option key={bookingKey(booking)} value={bookingKey(booking)}>
             {booking.event.name} · {booking.recipient.name}
           </option>)}
         </select>
       </label>}
-      <BanquetBookingMenu key={bookingKey(active)} booking={active} weddingId={weddingId} requestKeys={requestKeys} />
+      <BanquetBookingMenu key={bookingKey(active)} booking={active} weddingId={weddingId} requestKeys={requestKeys}
+        draft={draft} setDraft={setDraft} />
     </>}
   </section>
 }
 
-function BanquetBookingMenu({ booking, weddingId, requestKeys }: {
+function BanquetBookingMenu({ booking, weddingId, requestKeys, draft, setDraft }: {
   booking: BanquetBooking; weddingId?: string; requestKeys: RetryKeys
+  draft: DishesDraft | null; setDraft: (value: DishesDraft | null) => void
 }) {
   const { dealId, event: { id: eventId }, isMain } = booking
-  const capture = useLegacyActionScope(bookingKey(booking), weddingId)
+  const key = bookingKey(booking)
+  const capture = useLegacyActionScope(key, weddingId)
   const q = useApi(async () => {
     const access = capture()
     const [agreement, preview, menu] = await Promise.all([
@@ -83,6 +98,9 @@ function BanquetBookingMenu({ booking, weddingId, requestKeys }: {
     return { agreement, preview, menu }
   }, [capture, dealId, eventId, isMain, weddingId])
   const online = useLiveAccess(q.reload, true)
+  useEffect(() => {
+    if (accessRefused(q.failure)) setDraft(null)
+  }, [q.failure, setDraft])
   const inFlight = useRef(false)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
@@ -126,6 +144,7 @@ function BanquetBookingMenu({ booking, weddingId, requestKeys }: {
   </div>
   if (!ready(q) || !q.data) return <AsyncState q={q} />
   const { agreement, preview, menu } = q.data
+  const draftText = draft?.booking === key && draft.revision === menu?.revision ? draft.text : undefined
   const { approved, pending, confirmed, sendWindow } = agreement
   const writable = sendWindow === 'regular' || sendWindow === 'late'
 
@@ -134,7 +153,8 @@ function BanquetBookingMenu({ booking, weddingId, requestKeys }: {
       agreement.event.date && formatWeddingDate(agreement.event.date), agreement.event.timeZone].filter(Boolean).join(' · ')}</p>
     {failure && <p role="alert">{failure}</p>}
     {preview && <>
-      {weddingId && menu && <AdditionalDishes key={menu.revision ?? 'new'} menu={menu}
+      {weddingId && menu && <AdditionalDishes menu={menu} draft={draftText}
+        onChange={text => setDraft({ booking: key, revision: menu.revision, text })}
         save={options => void update(access => saveEventBanquetMenu(weddingId, eventId, { expectedRevision: menu.revision, options }, access))} />}
       <h4 className="font-semibold">{t('Актуальная сводка')}</h4>
       <BanquetPortionCounts summary={preview.summary} />
@@ -175,16 +195,18 @@ function SentBanquetVersion({ version, title, children }: {
   </section>
 }
 
-function AdditionalDishes({ menu, save }: { menu: MenuOptions; save: (options: string[]) => void }) {
+function AdditionalDishes({ menu, draft, onChange, save }: {
+  menu: MenuOptions; draft?: string; onChange: (text: string) => void; save: (options: string[]) => void
+}) {
   const baseline = menu.options.map(option => option.name)
-  const [text, setText] = useState(() => baseline.join('\n'))
+  const text = draft ?? baseline.join('\n')
   const names = text.split('\n').map(name => name.trim()).filter(Boolean)
   const valid = names.length <= 20 && new Set(names).size === names.length && names.every(name => [...name].length <= 100)
   const changed = JSON.stringify(names) !== JSON.stringify(baseline)
   return <div className="space-y-2">
     <label className="block space-y-1">
       <span className="block text-xs">{t('Блюда дополнительного банкета, по одному на строку')}</span>
-      <textarea value={text} rows={3} maxLength={2020} onChange={event => setText(event.target.value)}
+      <textarea value={text} rows={3} maxLength={2020} onChange={event => onChange(event.target.value)}
         className="card-s w-full p-2" aria-invalid={!valid} />
     </label>
     {!valid && <p role="alert">{t('Допустимо до 20 разных блюд, до 100 символов в названии.')}</p>}

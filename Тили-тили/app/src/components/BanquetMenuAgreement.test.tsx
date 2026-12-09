@@ -53,3 +53,66 @@ it.each(['visibilitychange', 'pageshow'])('hides the venue summary until access 
   expect((await screen.findByRole('alert')).textContent).toContain('Бронь больше недоступна')
   expect(screen.queryByText('Рыба')).toBeNull()
 })
+
+it('keeps the additional banquet draft across a successful access recheck and discards a stale revision', async () => {
+  saveTokens({ accessToken: `header.${btoa(JSON.stringify({ sub: 'couple', sid: 'test', exp: 2000000000 }))}.signature`, refreshToken: 'test' })
+  localStorage.setItem('tt_wedding_id', JSON.stringify('wedding'))
+  const event = { id: 'banquet', name: 'Дополнительный банкет', date: '2027-06-16', timeZone: 'Europe/Moscow' }
+  const recipient = { id: 'venue', name: 'Площадка' }
+  const booking = { dealId: 'booking', event, recipient, isMain: false }
+  const otherEvent = { ...event, id: 'other', name: 'Второй банкет' }
+  const otherBooking = { ...booking, event: otherEvent }
+  let menu = { revision: 'first', options: [{ name: 'Рыба' }] }
+  let holdAccess = false
+  let denied = false
+  let release!: () => void
+  const pendingAccess = new Promise<void>(resolve => { release = resolve })
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input)
+    if (path.endsWith('/banquet-menu-bookings')) {
+      if (holdAccess) await pendingAccess
+      if (denied) return Response.json({ error: { code: 'forbidden', message: 'Бронь недоступна' } }, { status: 403 })
+      return Response.json({ bookings: [booking, otherBooking] })
+    }
+    if (path.endsWith('/agreement')) return Response.json({
+      role: 'couple', event: path.includes('/other/') ? otherEvent : event,
+      recipient, sendWindow: 'regular', approved: null, confirmed: null, pending: null,
+    })
+    if (path.endsWith('/preview')) return Response.json({
+      revision: 'preview', summary: { dishes: [], confirmedGuests: 0, unselectedGuests: 0, guestsWithDietaryNotes: 0 },
+    })
+    if (path.endsWith('/banquet-menu')) return Response.json(path.includes('/other/')
+      ? { revision: menu.revision, options: [{ name: 'Десерт' }] } : menu)
+    throw new Error(`Unexpected test route: ${path}`)
+  }))
+
+  render(<MemoryRouter><BanquetMenuAgreement weddingId="wedding" requestKeys={{ current: new Map() }} /></MemoryRouter>)
+  const label = 'Блюда дополнительного банкета, по одному на строку'
+  fireEvent.change(await screen.findByRole('textbox', { name: label }), { target: { value: 'Черновик' } })
+  holdAccess = true
+  fireEvent.focus(window)
+  expect(screen.queryByRole('textbox', { name: label })).toBeNull()
+  release()
+  expect((await screen.findByRole('textbox', { name: label }) as HTMLTextAreaElement).value).toBe('Черновик')
+
+  menu = { revision: 'second', options: [{ name: 'Овощи' }] }
+  fireEvent.focus(window)
+  const updated = await screen.findByRole('textbox', { name: label }) as HTMLTextAreaElement
+  expect(updated.value).toBe('Овощи')
+  fireEvent.change(updated, { target: { value: 'Второй черновик' } })
+
+  denied = true
+  fireEvent.focus(window)
+  await screen.findByRole('alert')
+  expect(screen.queryByRole('textbox', { name: label })).toBeNull()
+  denied = false
+  fireEvent.focus(window)
+  const restored = await screen.findByRole('textbox', { name: label }) as HTMLTextAreaElement
+  expect(restored.value).toBe('Овощи')
+  fireEvent.change(restored, { target: { value: 'Черновик первого банкета' } })
+  const picker = screen.getByRole('combobox', { name: 'Банкет и площадка' })
+  fireEvent.change(picker, { target: { value: 'booking/other' } })
+  expect((await screen.findByRole('textbox', { name: label }) as HTMLTextAreaElement).value).toBe('Десерт')
+  fireEvent.change(picker, { target: { value: 'booking/banquet' } })
+  expect((await screen.findByRole('textbox', { name: label }) as HTMLTextAreaElement).value).toBe('Овощи')
+})
