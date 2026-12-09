@@ -179,4 +179,40 @@ describe('интерфейс поддержки', () => {
     expect(writes).toHaveLength(1)
     expect(JSON.parse(String(writes[0]?.[1]?.body))).toEqual({ subject, message })
   })
+
+
+  it('повторяет только чтение свадеб после отдельной ошибки и возвращает прежнюю привязку', async () => {
+    let readWeddings = 0
+    const wedding = { id: weddingId, role: 'couple', title: 'Активная свадьба' }
+    const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return reply({ id }, 201)
+      if (!input.endsWith('/weddings')) return reply({ items: [], nextCursor: null })
+      if (++readWeddings === 2) return error(503, 'unavailable', 'Временный сбой списка свадеб')
+      return reply([wedding])
+    })
+    vi.stubGlobal('fetch', fetcher)
+    render(<MemoryRouter initialEntries={['/support']}><Routes>
+      <Route path="/support" element={<SupportCases />} />
+      <Route path="/support/cases/:caseId" element={<div>Обращение отправлено</div>} />
+    </Routes></MemoryRouter>)
+    const select = await screen.findByLabelText<HTMLSelectElement>('Свадьба по обращению')
+    fireEvent.change(screen.getByLabelText('Тема обращения'), { target: { value: subject } })
+    fireEvent.change(screen.getByLabelText('Опишите вопрос'), { target: { value: message } })
+    fireEvent.change(select, { target: { value: weddingId } })
+    fireEvent(window, new Event('focus'))
+
+    const retry = await screen.findByRole('button', { name: 'Повторить' })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Отправить обращение' }).disabled).toBe(true)
+    const readsBeforeRetry = fetcher.mock.calls.filter(([path, args]) => path.endsWith('/support/cases') && args?.method !== 'POST')
+    fireEvent.click(retry)
+    expect(await screen.findByRole('option', { name: wedding.title })).toBeTruthy()
+    expect(screen.getByLabelText<HTMLSelectElement>('Свадьба по обращению').value).toBe(weddingId)
+    expect(readWeddings).toBe(3)
+    expect(fetcher.mock.calls.filter(([path, args]) => path.endsWith('/support/cases') && args?.method !== 'POST')).toHaveLength(readsBeforeRetry.length)
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить обращение' }))
+    expect(await screen.findByText('Обращение отправлено')).toBeTruthy()
+    const writes = fetcher.mock.calls.filter(([, args]) => args?.method === 'POST')
+    expect(writes).toHaveLength(1)
+    expect(JSON.parse(String(writes[0]?.[1]?.body))).toEqual({ subject, message, weddingId })
+  })
 })

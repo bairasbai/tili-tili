@@ -96,6 +96,9 @@ function OwnerCases() {
     ? weddings.data?.filter(wedding => wedding.role === 'couple') ?? []
     : []
   const invalidWedding = Boolean(weddingId) && !choices.some(wedding => wedding.id === weddingId)
+  const weddingReadFailed = weddings.error !== null || weddings.forbidden
+  const weddingPlaceholder = checkingWeddings ? 'Проверяем доступ…'
+    : weddingReadFailed ? 'Не удалось проверить свадьбу' : 'Выбранная свадьба недоступна'
   const draft = { subject: subject.trim(), message: message.trim(), ...(weddingId ? { weddingId } : {}) }
   const canSubmit = editable && !invalidWedding && Boolean(draft.subject && draft.message)
 
@@ -114,14 +117,15 @@ function OwnerCases() {
         <textarea className={inputClass} rows={4} maxLength={4000} required disabled={!editable} value={message} onChange={event => setMessage(event.target.value)} />
       </label>
       {(weddingId || choices.length > 0) && <label className="block font-semibold">{t('Свадьба по обращению')}
-        <select className={inputClass} disabled={!editable} value={weddingId} onChange={event => setWeddingId(event.target.value)}>
-          {invalidWedding && <option value={weddingId} disabled>
-            {t(checkingWeddings ? 'Проверяем доступ…' : 'Выбранная свадьба недоступна')}
+        <select className={inputClass} disabled={!editable} value={invalidWedding ? 'unavailable' : weddingId} onChange={event => setWeddingId(event.target.value)}>
+          {invalidWedding && <option value="unavailable" disabled>
+            {t(weddingPlaceholder)}
           </option>}
           <option value="">{t('Общий вопрос')}</option>
           {choices.map(wedding => <option key={wedding.id} value={wedding.id}>{wedding.title}</option>)}
         </select>
       </label>}
+      {invalidWedding && weddingReadFailed && <AsyncState q={weddings} forbiddenText={weddings.forbiddenText} />}
       {invalidWedding && !checkingWeddings && <p role="status" className="text-[var(--soft)]">
         {t('Выберите доступную свадьбу или отправьте общий вопрос.')}
       </p>}
