@@ -12238,11 +12238,11 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": components["schemas"]["MenuPoll"];
+                    "application/json": components["schemas"]["MenuPollWrite"];
                 };
             };
             responses: {
-                /** @description OK */
+                /** @description Сохранённый опрос с идентификаторами новых блюд и текущей версией */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -12251,7 +12251,11 @@ export interface paths {
                         "application/json": components["schemas"]["MenuPoll"];
                     };
                 };
+                400: components["responses"]["BadRequest"];
                 403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+                422: components["responses"]["Validation"];
             };
         };
         post?: never;
@@ -23975,12 +23979,16 @@ export interface components {
         };
         /** @enum {string} */
         WeddingPurchaseStatus: "needed" | "ordered" | "received" | "delivered" | "done" | "cancelled" | "returned";
-        /** @description Сроки и ручные отметки залога. Денежные поля выражены в копейках. */
+        /** @description Сроки, место возврата и ручные отметки залога. Денежные поля выражены в копейках. Без времени и адреса в запросе прежние значения сохраняются. */
         RentalDetails: {
             /** Format: date */
             pickupOn: string;
             /** Format: date */
             returnOn: string;
+            /** @description Местное время по адресу возврата в формате HH:mm. При записи null очищает сохранённое время. */
+            returnTime?: string | null;
+            /** @description Адрес возврата ручной аренды. При записи null очищает сохранённый адрес. */
+            returnAddress?: string | null;
             depositAmount: number;
             paidAmount: number;
             refundedAmount: number;
@@ -25500,25 +25508,42 @@ export interface components {
                 portions: number;
             }[];
         };
-        MenuPoll: {
+        MenuPollWrite: {
+            /** @description Версия опроса из GET или последнего успешного PUT. Без неё можно только создать варианты в пустом опросе. Устаревшая версия отклоняется с 409 и кодом stale_menu_poll. */
+            revision?: string;
             question?: string;
+            /** @description Поле старых клиентов. Время напоминания устанавливает сервер. */
+            sentAt?: string | null;
+            /** @description Полный перечень блюд. Существующие передаются со своими id, новые без id. Удаление блюда удаляет его голоса. */
+            options: {
+                /** Format: uuid */
+                id?: string;
+                name: string;
+                icon?: string | null;
+                /** @description Поле старых клиентов. Голоса записываются через приглашение гостя. */
+                votes?: number;
+            }[];
+        };
+        MenuPoll: {
+            /** @description Версия вопроса и упорядоченного списка блюд. Голоса, RSVP и напоминания на неё не влияют. */
+            revision: string;
+            question: string;
             /**
              * Format: date-time
              * @description Когда команда записала напоминание о меню. До первого напоминания значение null.
              */
-            readonly sentAt?: string | null;
+            readonly sentAt: string | null;
             /**
-             * @description На сколько ПЕРСОН готовить. Считается по подтвердившим гостям:
-             *     запись с «+1» — двое. Кейтерингу нужны порции, а не строки
-             *     списка, и считать их на клиенте значит получить два разных
-             *     ответа на разных экранах.
+             * @description Число персон с подтверждённым RSVP. Сопровождающий учитывается
+             *     отдельной записью гостя, когда подтверждает участие.
              */
-            readonly expectedPortions?: number;
+            readonly expectedPortions: number;
             options: {
-                id?: string;
-                name?: string;
-                icon?: string;
-                votes?: number;
+                /** Format: uuid */
+                id: string;
+                name: string;
+                icon: string | null;
+                votes: number;
             }[];
         };
         UserProfile: {

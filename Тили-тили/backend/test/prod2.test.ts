@@ -567,7 +567,7 @@ describe.skipIf(!live)('прод: мягкая бронь, отзывы и св�
 
   it('правка блюд не стирает дату рассылки опроса', async () => {
     const couple = await newWedding('2027-07-07')
-    await app.inject({
+    const poll = await app.inject({
       method: 'PUT',
       url: `/weddings/${couple.weddingId}/menu-poll`,
       headers: auth(couple.token),
@@ -583,10 +583,11 @@ describe.skipIf(!live)('прод: мягкая бронь, отзывы и св�
       method: 'PUT',
       url: `/weddings/${couple.weddingId}/menu-poll`,
       headers: auth(couple.token),
-      payload: { options: [{ name: 'Рыба' }, { name: 'Мясо' }, { name: 'Веган' }] },
+      payload: { revision: poll.json().revision, options: [...poll.json().options, { name: 'Веган' }] },
     })
     /* Пустая дата читается как «ещё не рассылали» — и пара отправляет
      * напоминание второй раз, каждый раз после правки меню. */
-    expect(edited.json().sentAt).not.toBeNull()
+    expect(edited.statusCode).toBe(200)
+    expect(edited.json().sentAt).toEqual(expect.any(String))
   })
 })

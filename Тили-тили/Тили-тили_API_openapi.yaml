@@ -9158,11 +9158,15 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/MenuPoll'
+              $ref: '#/components/schemas/MenuPollWrite'
       responses:
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Validation'}
         '200':
-          description: OK
+          description: Сохранённый опрос с идентификаторами новых блюд и текущей версией
           content:
             application/json:
               schema:
@@ -20630,11 +20634,23 @@ components:
       properties:
         pickupOn: { type: string, format: date }
         returnOn: { type: string, format: date }
+        returnTime:
+          type: string
+          nullable: true
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+          description: Местное время по адресу возврата в формате HH:mm. При записи null очищает сохранённое время.
+        returnAddress:
+          type: string
+          nullable: true
+          maxLength: 240
+          description: Адрес возврата ручной аренды. При записи null очищает сохранённый адрес.
         depositAmount: { type: integer, minimum: 0, maximum: 9007199254740991 }
         paidAmount: { type: integer, minimum: 0, maximum: 9007199254740991 }
         refundedAmount: { type: integer, minimum: 0, maximum: 9007199254740991 }
         disputedAmount: { type: integer, minimum: 0, maximum: 9007199254740991 }
-      description: Сроки и ручные отметки залога. Денежные поля выражены в копейках.
+      description: >-
+        Сроки, место возврата и ручные отметки залога. Денежные поля выражены в копейках.
+        Без времени и адреса в запросе прежние значения сохраняются.
     RentalDepositSummary:
       type: object
       required: [upcoming, paid, refunded, held, disputed]
@@ -23262,11 +23278,44 @@ components:
               id: {type: string, format: uuid}
               name: {type: string}
               portions: {type: integer, minimum: 0}
+    MenuPollWrite:
+      type: object
+      additionalProperties: false
+      required: [options]
+      properties:
+        revision:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Версия опроса из GET или последнего успешного PUT. Без неё можно только создать варианты в пустом опросе. Устаревшая версия отклоняется с 409 и кодом stale_menu_poll.
+        question: {type: string, minLength: 1, maxLength: 200}
+        sentAt:
+          type: string
+          nullable: true
+          description: Поле старых клиентов. Время напоминания устанавливает сервер.
+        options:
+          type: array
+          minItems: 1
+          maxItems: 20
+          description: Полный перечень блюд. Существующие передаются со своими id, новые без id. Удаление блюда удаляет его голоса.
+          items:
+            type: object
+            additionalProperties: false
+            required: [name]
+            properties:
+              id: {type: string, format: uuid}
+              name: {type: string, minLength: 1, maxLength: 120}
+              icon: {type: string, maxLength: 16, nullable: true}
+              votes:
+                type: integer
+                description: Поле старых клиентов. Голоса записываются через приглашение гостя.
     MenuPoll:
       type: object
-      required:
-        - options
+      required: [revision, question, sentAt, expectedPortions, options]
       properties:
+        revision:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Версия вопроса и упорядоченного списка блюд. Голоса, RSVP и напоминания на неё не влияют.
         question:
           type: string
         sentAt:
@@ -23279,21 +23328,22 @@ components:
           type: integer
           readOnly: true
           description: |
-            На сколько ПЕРСОН готовить. Считается по подтвердившим гостям:
-            запись с «+1» — двое. Кейтерингу нужны порции, а не строки
-            списка, и считать их на клиенте значит получить два разных
-            ответа на разных экранах.
+            Число персон с подтверждённым RSVP. Сопровождающий учитывается
+            отдельной записью гостя, когда подтверждает участие.
         options:
           type: array
           items:
             type: object
+            required: [id, name, icon, votes]
             properties:
               id:
                 type: string
+                format: uuid
               name:
                 type: string
               icon:
                 type: string
+                nullable: true
               votes:
                 type: integer
     UserProfile:
