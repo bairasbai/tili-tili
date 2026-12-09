@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation } from 'react-router'
 import { StoreProvider } from './store'
 import { projectFile } from '@/test/projectFiles'
 
@@ -57,6 +57,7 @@ vi.mock('@/lib/api/client', async (orig) => ({
 }))
 
 const { Auth } = await import('@/pages/Account')
+const { ConsentGate } = await import('@/pages/Consent')
 const { Offer, Privacy } = await import('@/pages/Legal')
 const { LEGAL_TEXT_VERSION } = await import('./legal')
 const { ApiError } = await import('./api/client')
@@ -68,6 +69,10 @@ const wrap = (node: React.ReactNode) =>
    Ищутся по имени — `getByRole('checkbox')` без имени с двумя элементами падает. */
 const consentBox = () => screen.getByRole('checkbox', { name: /обработку персональных данных/ })
 const adultBox = () => screen.getByRole('checkbox', { name: 'Мне есть 18 лет' })
+
+function RouteMarker() {
+  return <output aria-label="Маршрут">{useLocation().pathname}</output>
+}
 
 /** Экран входа с загруженной редакцией: до неё галочка недоступна. */
 const authReady = async () => {
@@ -88,6 +93,39 @@ beforeEach(() => {
   transport.consentBody = null
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+describe('ссылки на документы открываются отдельно от галочки', () => {
+  it.each([
+    { name: 'вход', renderForm: () => <Auth /> },
+    { name: 'повторное согласие', renderForm: () => <ConsentGate onDone={() => {}} /> },
+  ])('$name', async ({ renderForm }) => {
+    let releasePolicy!: (value: { policyVersion: string }) => void
+    serverPolicy.replies.push(new Promise(resolve => { releasePolicy = resolve }))
+    wrap(<>{renderForm()}<RouteMarker /></>)
+
+    const box = consentBox()
+    const offer = screen.getByRole('link', { name: 'Оферта' })
+    const privacy = screen.getByRole('link', { name: 'Политика конфиденциальности' })
+    expect(box.hasAttribute('disabled')).toBe(true)
+    expect(box.contains(offer) || box.contains(privacy)).toBe(false)
+    expect(offer.getAttribute('href')).toBe('/legal/offer')
+    expect(privacy.getAttribute('href')).toBe('/legal/privacy')
+
+    fireEvent.click(offer)
+    expect(screen.getByLabelText('Маршрут').textContent).toBe('/legal/offer')
+    fireEvent.click(privacy)
+    expect(screen.getByLabelText('Маршрут').textContent).toBe('/legal/privacy')
+    expect(box.getAttribute('aria-checked')).toBe('false')
+
+    await act(async () => { releasePolicy({ policyVersion: LEGAL_TEXT_VERSION }) })
+    await waitFor(() => expect(box.hasAttribute('disabled')).toBe(false))
+    fireEvent.click(box)
+    expect(box.getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByLabelText('Маршрут').textContent).toBe('/legal/privacy')
+    expect(transport.calls).not.toContain('/auth/otp')
+    expect(transport.calls).not.toContain('/users/me/consent')
+  })
+})
 
 describe('согласие на обработку данных', () => {
   it('галочка не стоит заранее', async () => {
