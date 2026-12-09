@@ -4,6 +4,7 @@ import { StoreProvider, useStore } from '@/lib/store'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { TabBar, VendorTabBar, OfflineBanner } from '@/components/chrome'
 import { AppUpdate } from '@/components/AppUpdate'
+import { CateringEntry } from '@/components/CateringEntry'
 import { getI18nLang, t } from '@/lib/i18n'
 import { safeGet } from '@/lib/usePersist'
 import { CONSENT_OUTDATED_KEY, consentOutdated, isAuthorized, onConsentOutdated, onSessionChanged, onSessionExpired } from '@/lib/api/client'
@@ -302,7 +303,8 @@ function Shell() {
           <Route path="/wedding/seating" element={<Seating />} />
           <Route path="/wedding/wishlist" element={<WishlistManage />} />
           <Route path="/wedding/logistics" element={<Logistics />} />
-          <Route path="/wedding/catering" element={<Catering />} />
+          <Route path="/wedding/catering" element={<CateringEntry renderMenu={(weddingId, verifiedSession) =>
+            <Catering targetWeddingId={weddingId} verifiedSession={verifiedSession} />} />} />
           <Route path="/wedding/planb" element={<PlanB />} />
           <Route path="/wedding/album" element={<Album />} />
           <Route path="/gifts" element={<GiftPick />} />

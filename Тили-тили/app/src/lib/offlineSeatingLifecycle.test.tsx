@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useLayoutEffect } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Seating } from '@/pages/Tools'
 import { api, reportConsentOutdated, saveTokens, url } from './api/client'
 import { forgetOfflineSeating } from './offlineAccess'
-import { readSeating } from './useSeating'
+import { reconcileOfflineSeating } from './offlineSeating'
+import { readSeating, useSeating } from './useSeating'
 
 const { currentWedding } = vi.hoisted(() => ({ currentWedding: { id: 'w1' } }))
 vi.mock('@/lib/store', () => ({ useStore: () => ({ weddingId: currentWedding.id }) }))
@@ -112,6 +114,116 @@ describe('seating actual person-shaped DTO and offline lifecycle', () => {
     expect(screen.queryByRole('button', { name: 'Добавить стол' })).toBeNull()
     release(); await screen.findByRole('button', { name: 'Добавить стол' })
     fireEvent.click(screen.getByText('Known table')); expect(control.writes).toHaveLength(0)
+  })
+  it.each(['focus', 'visibilitychange', 'pageshow'])('waits for current seating access after %s and removes a revoked snapshot', async event => {
+    const control = serve(); open(); await screen.findByText('Family Bob')
+    await waitFor(() => expect(localStorage.getItem(KEY)).not.toBeNull())
+    let release!: () => void
+    control.hold(new Promise<void>(resolve => { release = resolve }))
+    control.role('vendor')
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+
+    if (event === 'visibilitychange') fireEvent(document, new Event(event))
+    else if (event === 'pageshow') fireEvent(window, new PageTransitionEvent(event, { persisted: true }))
+    else fireEvent.focus(window)
+
+    expect(screen.queryByText('Family Alice')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Добавить стол' })).toBeNull()
+    expect(vi.mocked(fetch).mock.calls.filter(([path]) => String(path).endsWith('/members'))).toHaveLength(2)
+    await act(async () => { release() })
+    expect(await screen.findByText('Доступ к рассадке не подтверждён')).toBeTruthy()
+    expect(screen.queryByText('Family Alice')).toBeNull()
+    expect(localStorage.getItem(KEY)).toBeNull()
+    expect(control.writes).toHaveLength(0)
+  })
+  it('recovers from a known access refusal only after a new successful seating read', async () => {
+    const control = serve(); open(); await screen.findByText('Family Bob')
+    control.reject(404)
+    await expect(api.get(url('/weddings/{weddingId}/tables', { weddingId: 'w1' }))).rejects.toMatchObject({ status: 404 })
+    expect(await screen.findByText('Seating access refused')).toBeTruthy()
+
+    let release!: () => void
+    control.hold(new Promise<void>(resolve => { release = resolve }))
+    control.reject(0)
+    fireEvent.focus(window)
+    expect(screen.queryByText('Family Alice')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Добавить стол' })).toBeNull()
+    await act(async () => { release() })
+    expect(await screen.findByText('Family Alice')).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Добавить стол' })).toBeTruthy()
+    expect(localStorage.getItem(KEY)).not.toBeNull()
+    expect(control.writes).toHaveLength(0)
+  })
+  it('accepts a fresh allowed role and saves the replacement copy after focus returns', async () => {
+    const control = serve(); open(); await screen.findByText('Family Bob')
+    const role = () => JSON.parse(localStorage.getItem(KEY) ?? 'null')?.role
+    expect(role()).toBe('couple')
+    control.role('coordinator')
+
+    fireEvent.focus(window)
+
+    await waitFor(() => expect(role()).toBe('coordinator'))
+    expect(await screen.findByRole('button', { name: 'Добавить стол' })).toBeTruthy()
+    expect(control.writes).toHaveLength(0)
+  })
+  it('hides the network fallback in the initial commit of a new access check', async () => {
+    const control = serve()
+    const commits: boolean[] = []
+    function SeatingSnapshot() {
+      const { copy, live, q } = useSeating('w1')
+      useLayoutEffect(() => { commits.push(!!copy) })
+      return <p>{live ? 'Live seating' : q.error ?? 'Reading seating'}</p>
+    }
+    render(<SeatingSnapshot />)
+    await screen.findByText('Live seating')
+    control.down()
+    fireEvent.focus(window)
+    await screen.findByText('Сервер недоступен. Попробуйте позже')
+    expect(commits.at(-1)).toBe(true)
+    let release!: () => void
+    control.hold(new Promise<void>(resolve => { release = resolve }))
+    commits.length = 0
+
+    control.online()
+
+    expect(commits.length).toBeGreaterThan(0)
+    expect(commits).not.toContain(true)
+    await act(async () => { release() })
+    expect(await screen.findByText('Live seating')).toBeTruthy()
+  })
+  it('reloads fresh access if the wedding list invalidates a changed role during reconnection', async () => {
+    const control = serve(); open(); await screen.findByText('Family Bob')
+    control.offline()
+    await screen.findByText(/Актуальность и доступ не проверены/)
+    let finishFirstRead!: () => void
+    control.hold(new Promise<void>(resolve => { finishFirstRead = resolve }))
+    control.role('coordinator')
+    control.online()
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([path]) => String(path).endsWith('/members'))).toHaveLength(2))
+
+    control.hold(null)
+    act(() => { reconcileOfflineSeating([{ id: 'w1', role: 'coordinator' }], { userId: 'u1', sessionId: 's1' }) })
+    await act(async () => { finishFirstRead() })
+
+    expect(await screen.findByText('Family Alice')).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Добавить стол' })).toBeTruthy()
+    expect(JSON.parse(localStorage.getItem(KEY) ?? 'null')?.role).toBe('coordinator')
+  })
+  it('a superseded successful read cannot reopen the editor after a newer refusal', async () => {
+    const control = serve(); open(); await screen.findByText('Family Bob')
+    let releaseOld!: () => void
+    control.hold(new Promise<void>(resolve => { releaseOld = resolve }))
+    fireEvent.focus(window)
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([path]) => String(path).endsWith('/members'))).toHaveLength(2))
+
+    control.hold(null)
+    control.reject(404)
+    fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }))
+    expect(await screen.findByText('Seating access refused')).toBeTruthy()
+    await act(async () => { releaseOld() })
+    expect(screen.queryByText('Family Alice')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Добавить стол' })).toBeNull()
+    expect(localStorage.getItem(KEY)).toBeNull()
   })
   it('another session cannot restore or keep the previous session copy', async () => {
     const control = serve(); open(); await screen.findByText('Family Bob'); control.offline()

@@ -17,12 +17,14 @@ export interface OfflineSeating {
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const text = (v: unknown): v is string => typeof v === 'string'
 const time = (v: unknown): v is string => text(v) && instant(v) !== null
+const seatingRoles = new Set(['couple', 'helper', 'coordinator'])
+const SEATING_ROLE_CHANGED = 'tt-seating-role-changed'
 
 /** Explicit projection: a cached seating plan is neither an atomic revision nor current authorization. */
 export function parseSeating(v: unknown): OfflineSeating | null {
   if (!object(v) || v.schema !== 1 || !object(v.scope) || !text(v.scope.userId) || !v.scope.userId
     || !text(v.scope.sessionId) || !v.scope.sessionId || !text(v.weddingId) || !v.weddingId
-    || !['couple', 'helper', 'coordinator'].includes(String(v.role)) || !time(v.savedAt)
+    || !seatingRoles.has(String(v.role)) || !time(v.savedAt)
     || !time(v.guestsReadAt) || !time(v.tablesReadAt) || !Array.isArray(v.guests) || !Array.isArray(v.tables)) return null
   if (!v.guests.every(g => object(g) && text(g.id) && g.id && text(g.name)
     && ['yes', 'no', 'pending'].includes(String(g.status)) && (g.tableId === null || (text(g.tableId) && !!g.tableId)))
@@ -54,12 +56,28 @@ export function recallSeating(weddingId: string | null, scope: OfflineScope | nu
   } catch { return null }
 }
 
-/** A successful current membership list can revoke an old copy while Seating is unmounted. */
+export function onSeatingRoleChanged(weddingId: string, recheck: () => void): () => void {
+  const receive = (event: Event) => {
+    if ((event as CustomEvent<string>).detail === weddingId) recheck()
+  }
+  window.addEventListener(SEATING_ROLE_CHANGED, receive)
+  return () => window.removeEventListener(SEATING_ROLE_CHANGED, receive)
+}
+
+/** A current membership list can revoke an old copy before the seating read settles. */
 export function reconcileOfflineSeating(list: readonly { id?: string; role?: string }[], scope: OfflineScope | null): void {
   const raw = safeGet(OFFLINE_SEATING_KEY)
   if (!raw) return
   try {
     const copy = parseSeating(JSON.parse(raw))
-    if (!copy || !sameOfflineScope(copy.scope, scope) || list.find(w => w.id === copy.weddingId)?.role !== copy.role) forgetOfflineSeating()
+    if (!copy || !sameOfflineScope(copy.scope, scope)) {
+      forgetOfflineSeating()
+      return
+    }
+    const role = list.find(w => w.id === copy.weddingId)?.role
+    if (role === copy.role) return
+    forgetOfflineSeating(copy.weddingId)
+    // Only a confirmed, still permitted role starts another read.
+    if (role && seatingRoles.has(role)) window.dispatchEvent(new CustomEvent(SEATING_ROLE_CHANGED, { detail: copy.weddingId }))
   } catch { forgetOfflineSeating() }
 }

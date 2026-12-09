@@ -1,5 +1,7 @@
-import { useState, type FormEvent } from 'react'
-import { AsyncState } from '@/components/AsyncState'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { flushSync } from 'react-dom'
+import { AsyncState, ready } from '@/components/AsyncState'
+import { ApiError } from '@/lib/api/client'
 import {
   deleteLodgingPlacement, deleteLodgingRoom, getLodging, putLodgingPlacement, putLodgingRoom,
   type LodgingPlacementWrite, type LodgingRoomWrite, type LodgingSource,
@@ -7,6 +9,8 @@ import {
 import { explainError, useApi } from '@/lib/api/useApi'
 import { t } from '@/lib/i18n'
 import { lodgingSourceLabel } from '@/lib/lodging'
+import { useLiveAccess } from '@/lib/offlineProgramHooks'
+import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
 
 const input = 'block w-full min-h-10 mt-1 rounded-xl bg-[var(--bg)] px-3 text-[13px]'
 const label = 'block text-[12px] font-medium'
@@ -16,40 +20,128 @@ type Editor =
   | { kind: 'room'; id: string; draft: LodgingRoomWrite }
   | { kind: 'placement'; id: string; draft: LodgingPlacementWrite }
 
-export function LodgingPanel({ weddingId, hotelIds, onRoomsChanged }: { weddingId: string; hotelIds: string; onRoomsChanged: () => void }) {
-  const q = useApi(() => getLodging(weddingId), [weddingId, hotelIds])
+type LodgingPanelProps = { weddingId: string; hotelIds: string; onRoomsChanged: () => void }
+type Plan = Awaited<ReturnType<typeof getLodging>>
+
+function isAccessDenial(cause: unknown) {
+  return cause instanceof ApiError && [401, 403, 404].includes(cause.status)
+}
+
+function isCurrentDraft(editor: Editor, plan: Plan) {
+  if (editor.kind === 'room') {
+    const version = plan.rooms.find(room => room.id === editor.id)?.version ?? 0
+    return version === editor.draft.version && plan.hotels.some(hotel => hotel.id === editor.draft.hotelId)
+  }
+  const version = plan.placements.find(placement => placement.id === editor.id)?.version ?? 0
+  return version === editor.draft.version && plan.rooms.some(room => room.id === editor.draft.roomId)
+}
+
+export function LodgingPanel(props: LodgingPanelProps) {
+  const scope = useLegacySessionKey(props.weddingId)
+  return <ScopedLodgingPanel key={scope} scope={scope} {...props} />
+}
+
+function ScopedLodgingPanel({ weddingId, hotelIds, onRoomsChanged, scope }: LodgingPanelProps & { scope: string }) {
+  const capture = useLegacyActionScope(scope, weddingId)
+  const q = useApi(async () => navigator.onLine ? getLodging(weddingId, capture()) : null, [weddingId, hotelIds, capture])
+  const { reload } = q
+  const heading = useRef<HTMLHeadingElement>(null)
+  const section = useRef<HTMLElement>(null)
+  const form = useRef<HTMLFormElement>(null)
+  const accessPending = useRef(true)
+  const inHistory = useRef(false)
+  const inFlight = useRef(false)
+  const [suspended, setSuspended] = useState(() => document.visibilityState === 'hidden')
   const [editor, setEditor] = useState<Editor | null>(null)
   const [confirm, setConfirm] = useState<string | null>(null)
   const [writing, setWriting] = useState(false)
-  const busy = writing || q.refreshing || !!q.error || q.forbidden
   const [error, setError] = useState<string | null>(null)
 
+  const invalidate = useCallback(() => {
+    accessPending.current = true
+    if (section.current?.contains(document.activeElement)) heading.current?.focus({ preventScroll: true })
+  }, [])
+  const recheck = useCallback(() => {
+    if (!navigator.onLine || inHistory.current || document.visibilityState === 'hidden') return
+    invalidate()
+    setConfirm(null)
+    reload()
+    setSuspended(false)
+  }, [invalidate, reload])
+  const online = useLiveAccess(recheck, true)
+  const data = online && !suspended && ready(q) && !q.refreshing ? q.data : null
+  const staleDraft = Boolean(editor && data && !isCurrentDraft(editor, data))
+  const busy = writing || !data
+
+  useLayoutEffect(() => { accessPending.current = !data }, [data])
+  useEffect(() => {
+    const suspend = () => {
+      invalidate()
+      // Hide personal data before this document can be frozen in browser history.
+      flushSync(() => { setSuspended(true); setConfirm(null) })
+    }
+    const visibility = () => { if (document.visibilityState === 'hidden') suspend() }
+    const hide = () => { inHistory.current = true; suspend() }
+    const show = (event: PageTransitionEvent) => {
+      if (!event.persisted || !inHistory.current) return
+      inHistory.current = false
+      recheck()
+    }
+    document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('offline', suspend)
+    window.addEventListener('pagehide', hide)
+    window.addEventListener('pageshow', show)
+    return () => {
+      document.removeEventListener('visibilitychange', visibility)
+      window.removeEventListener('offline', suspend)
+      window.removeEventListener('pagehide', hide)
+      window.removeEventListener('pageshow', show)
+    }
+  }, [invalidate, recheck])
+
+  if (isAccessDenial(q.failure) && (editor || confirm || error)) {
+    setEditor(null)
+    setConfirm(null)
+    setError(null)
+  }
+
+  const cannotAct = () => busy || inFlight.current || accessPending.current || !navigator.onLine
+
   const start = (next: Editor) => {
+    if (cannotAct()) return
     setError(null)
     setConfirm(null)
     setEditor(next)
-    requestAnimationFrame(() => document.getElementById('lodging-edit')?.focus())
+    requestAnimationFrame(() => form.current?.focus())
   }
 
-  const write = async (perform: () => Promise<unknown>, roomChanged: boolean) => {
-    if (busy) return
+  const write = async (perform: (owner: LegacyAction) => Promise<unknown>, roomChanged: boolean) => {
+    if (cannotAct()) return
+    const owner = capture()
+    if (!owner.isCurrent()) return
+    inFlight.current = true
     setWriting(true)
     setError(null)
     try {
-      await perform()
+      await perform(owner)
+      if (!owner.isCurrent()) return
       setEditor(null)
       setConfirm(null)
-      q.reload()
+      recheck()
       if (roomChanged) onRoomsChanged()
     } catch (cause) {
+      if (!owner.isCurrent()) return
       setError(explainError(cause))
+      if (isAccessDenial(cause) || (cause instanceof ApiError && (cause.code === 'lodging_stale' || cause.isDown))) {
+        // The same statuses can reject a particular write while the plan remains readable.
+        recheck()
+      }
     } finally {
-      setWriting(false)
+      inFlight.current = false
+      if (owner.isCurrent()) setWriting(false)
     }
   }
 
-  const data = q.data
-  if (!data) return <AsyncState q={q} />
   const room = editor?.kind === 'room' ? editor : null
   const placement = editor?.kind === 'placement' ? editor : null
   const updateRoom = (fields: Partial<LodgingRoomWrite>) => {
@@ -60,27 +152,34 @@ export function LodgingPanel({ weddingId, hotelIds, onRoomsChanged }: { weddingI
   }
   const save = (event: FormEvent) => {
     event.preventDefault()
-    if (room) void write(() => putLodgingRoom(weddingId, room.id, room.draft), true)
-    if (placement) void write(() => putLodgingPlacement(weddingId, placement.id, placement.draft), false)
+    if (staleDraft) return
+    if (room) void write(owner => putLodgingRoom(weddingId, room.id, room.draft, owner), true)
+    if (placement) void write(owner => putLodgingPlacement(weddingId, placement.id, placement.draft, owner), false)
   }
-  const requestDelete = (id: string, perform: () => Promise<unknown>, roomChanged: boolean) => {
+  const requestDelete = (id: string, perform: (owner: LegacyAction) => Promise<unknown>, roomChanged: boolean) => {
+    if (cannotAct()) return
     if (confirm === id) void write(perform, roomChanged)
     else setConfirm(id)
   }
 
   return (
-    <section className="card p-4 space-y-4" aria-label={t('План размещения')}>
-      <AsyncState q={q} />
+    <section ref={section} className="card p-4 space-y-4" aria-label={t('План размещения')}>
+      <h2 ref={heading} tabIndex={-1} className="sr-only">{t('План размещения')}</h2>
+      {!online ? <p role="status" className="text-[12px]">{t('Нет связи с сервером')}</p>
+        : (suspended || q.refreshing) ? <p role="status" className="text-[12px]">{t('Проверяем доступ…')}</p>
+          : <AsyncState q={q} forbiddenText={q.forbiddenText} />}
+      {data && <>
       <p className="text-[11px] text-[var(--soft)]">{t('План размещения не подтверждает оплату гостиницы.')}</p>
       {!data.hotels.length && <p className="text-[12px]">{t('Сначала добавьте отельный блок.')}</p>}
       {error && <div className="space-y-1">
         <p role="alert" className="text-[12px] text-[var(--rose-deep)]">{error}</p>
-        <button className={action} disabled={busy} onClick={() => { q.reload(); setEditor(null); setError(null); setConfirm(null) }}>
+        <button className={action} disabled={busy} onClick={() => { setError(null); recheck() }}>
           {t('Обновить план размещения')}
         </button>
       </div>}
-      {editor && <form id="lodging-edit" tabIndex={-1} className="space-y-3 border border-[var(--line)] rounded-xl p-3" onSubmit={save}>
-        <fieldset className="space-y-3 min-w-0" disabled={busy}>
+      {editor && <form ref={form} tabIndex={-1} className="space-y-3 border border-[var(--line)] rounded-xl p-3" onSubmit={save}>
+        {staleDraft && <p role="alert" className="text-[12px]">{t('План размещения изменился. Откройте запись заново.')}</p>}
+        <fieldset className="space-y-3 min-w-0" disabled={busy || staleDraft}>
           <legend className="text-[13px] font-semibold">{room ? t('Номер в отеле') : t('Размещение гостя')}</legend>
           {room && <>
             <label className={label}>{t('Номер или название комнаты')}
@@ -134,11 +233,11 @@ export function LodgingPanel({ weddingId, hotelIds, onRoomsChanged }: { weddingI
               </select>
             </label>
           </>}
-          <div className="flex flex-wrap gap-2">
-            <button type="submit" className={action}>{room ? t('Сохранить номер') : t('Сохранить размещение')}</button>
-            <button type="button" className={action} onClick={() => { setEditor(null); setError(null) }}>{t('Отмена')}</button>
-          </div>
         </fieldset>
+        <div className="flex flex-wrap gap-2">
+          <button type="submit" disabled={busy || staleDraft} className={action}>{room ? t('Сохранить номер') : t('Сохранить размещение')}</button>
+          <button type="button" disabled={busy} className={action} onClick={() => { setEditor(null); setError(null) }}>{t('Отмена')}</button>
+        </div>
       </form>}
       {data.hotels.map(h => (
         <div key={h.id} className="space-y-2">
@@ -160,7 +259,7 @@ export function LodgingPanel({ weddingId, hotelIds, onRoomsChanged }: { weddingI
                   kind: 'room', id: r.id, draft: { hotelId: r.hotelId, label: r.label, capacity: r.capacity, version: r.version },
                 })}>{t('Изменить номер')}</button>
                 <button className={action} disabled={busy} onClick={() =>
-                  requestDelete(r.id, () => deleteLodgingRoom(weddingId, r.id, r.version), true)}>
+                  requestDelete(r.id, owner => deleteLodgingRoom(weddingId, r.id, r.version, owner), true)}>
                   {confirm === r.id ? t('Подтвердить удаление') : t('Удалить номер')}
                 </button>
               </div>
@@ -176,7 +275,7 @@ export function LodgingPanel({ weddingId, hotelIds, onRoomsChanged }: { weddingI
                       responsibleId: p.responsibleId, source: p.source,
                     } })}>{t('Изменить размещение')}</button>
                     <button className={action} disabled={busy} onClick={() =>
-                      requestDelete(p.id, () => deleteLodgingPlacement(weddingId, p.id, p.version), false)}>
+                      requestDelete(p.id, owner => deleteLodgingPlacement(weddingId, p.id, p.version, owner), false)}>
                       {confirm === p.id ? t('Подтвердить удаление') : t('Убрать размещение')}
                     </button>
                   </div>
@@ -186,6 +285,7 @@ export function LodgingPanel({ weddingId, hotelIds, onRoomsChanged }: { weddingI
           ))}
         </div>
       ))}
+      </>}
     </section>
   )
 }

@@ -190,6 +190,60 @@ describe('хвосты планов: массовые операции и счё
     expect(calls.filter(c => c.method === 'POST' && /\/notifications\/n\d\/read$/.test(c.path))).toHaveLength(0)
   })
 
+  it('уведомление открывает меню своей свадьбы, даже когда выбрана другая свадьба', async () => {
+    const id = '019b0000-0000-7000-8000-000000000001'
+    const current = { ...WEDDING, role: 'coordinator' }
+    const target = { ...current, id, role: 'couple' }
+    const title = 'Сводка свадьбы А'
+    const dish = 'Блюдо свадьбы А'
+    const calls = serve(base({
+      '/weddings': [current, target],
+      '/vendor/profile': DOWN,
+      '/notifications': [{ id: 'n1', kind: 'system', title, link: `/wedding/catering?wedding=${id}`, read: true }],
+      '/notifications/n1/read': {},
+      [`/weddings/${id}`]: target,
+      [`/weddings/${id}/menu-poll`]: { options: [{ id: 'o1', name: dish }], expectedPortions: 1, unselectedGuests: 1 },
+      [`/weddings/${id}/guests`]: [],
+      [`/weddings/${id}/tables`]: [],
+      [`/weddings/${id}/banquet-menu-summary`]: {
+        confirmedGuests: 1, guestsWithDietaryNotes: 0, unselectedGuests: 0,
+        dishes: [{ id: 'o1', name: 'Порция свадьбы А', portions: 1 }],
+      },
+      [`/weddings/${id}/banquet-menu-bookings`]: { bookings: [] },
+    }))
+    await open('/notifications', title)
+    await waitFor(() => expect(calls.some(call => call.path === '/vendor/profile')).toBe(true))
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(title) }))
+    expect(await screen.findByText(dish, { exact: true })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Сводка для ресторана' }))
+    expect(await screen.findByText('Порция свадьбы А')).toBeTruthy()
+    expect(screen.getByText('Для согласования меню нужна действующая бронь площадки.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Скачать PDF для ресторана' })).toBeTruthy()
+    expect(calls.some(call => call.path === '/weddings/w1/menu-poll')).toBe(false)
+    expect(localStorage.getItem('tt_wedding_id')).toBe(JSON.stringify('w1'))
+  })
+
+  it('ссылка на кейтеринг после отзыва доступа не открывает выбранную свадьбу', async () => {
+    const id = '019b0000-0000-7000-8000-000000000001'
+    const calls = serve(base())
+    await open(`/wedding/catering?wedding=${id}`, 'Свадьба не найдена')
+    expect(localStorage.getItem('tt_wedding_id')).toBe(JSON.stringify('w1'))
+    expect(calls.filter(call => call.path.endsWith('/menu-poll'))).toEqual([])
+  })
+
+  it('старое уведомление предлагает выбрать свадьбу и не открывает активное меню', async () => {
+    const title = 'Старая сводка'
+    const calls = serve(base({
+      '/notifications': [{ id: 'n1', kind: 'system', title, link: '/catering', read: true }],
+      '/notifications/n1/read': {},
+    }))
+    await open('/notifications', title)
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(title) }))
+    expect(await screen.findByText('В этом уведомлении не указана свадьба.')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Выберите свадьбу' }).getAttribute('href')).toBe('/wedding')
+    expect(calls.filter(call => call.path.endsWith('/menu-poll'))).toEqual([])
+  })
+
   it('А1: «Одобрить все» в альбоме — один PATCH /weddings/w1/album', async () => {
     const calls = serve(base({
       '/weddings/w1/album': (c: Call) => (c.method === 'PATCH' ? { updated: 2 } : [
@@ -358,7 +412,7 @@ describe('хвосты планов: офлайн день X (План §3.1)', 
   it('М1: уведомления фоновых задач ведут на свои экраны', () => {
     expect(notificationRoute('/after')).toBe('/after')
     expect(notificationRoute('/album')).toBe('/wedding/album')
-    expect(notificationRoute('/catering')).toBe('/wedding/catering')
+    expect(notificationRoute('/catering')).toBe('/wedding/catering?notice=legacy')
     expect(notificationRoute('/home')).toBe('/home')
     expect(notificationRoute('/after', { vendor: true })).toBeNull()
   })
