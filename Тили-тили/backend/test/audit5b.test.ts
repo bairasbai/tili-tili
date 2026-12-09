@@ -265,7 +265,7 @@ describe.skipIf(!live)('перепроверка этапа 5, второй пр
       method: 'PUT',
       url: `/weddings/${w.weddingId}/menu-poll`,
       headers: auth(w.token),
-      payload: { options: [{ id: fish!.id, name: 'Рыба на гриле' }, { id: meat!.id, name: 'Мясо' }] },
+      payload: { revision: poll.json().revision, options: [{ id: fish!.id, name: 'Рыба на гриле' }, { id: meat!.id, name: 'Мясо' }] },
     })
     expect(edited.statusCode).toBe(200)
 
