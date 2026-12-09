@@ -5,7 +5,7 @@ import { consentState } from '../auth/consent.js'
 import { lockOrderPrincipal } from '../orders/context.js'
 import { assertSeatingToken } from '../wedding/access.js'
 import { guestByToken } from '../guests/access.js'
-import { captureNotification, placeCapturedNotification, type CapturedNotification, type NewNotification } from './notify.js'
+import { captureNotification, lockNotificationQuota, placeCapturedNotification, type CapturedNotification, type NewNotification } from './notify.js'
 import { prepareFanoutScope, type FanoutLocator } from './fanout-scope.js'
 import { prepareDayWriter } from '../deals/day-scope-write.js'
 
@@ -116,14 +116,7 @@ export async function runEnrolledFanout<T>(client: Queryable, input: EnrolledInp
     if (flushed) return
     sealed = true
     await checkAuthority()
-    // PostgreSQL's actual signed int keys, DISTINCT including hash collisions.
-    const keys = (await client.query<{ key: number }>(
-      'select distinct hashtext(u) as key from unnest($1::text[]) u order by key',
-      [captures.filter(c => c.notice.pushRequested).map(c => c.notice.item.userId)])).rows
-    for (const { key } of keys) {
-      if (!Number.isInteger(key) || key < -2147483648 || key > 2147483647) throw new Error('Invalid PostgreSQL quota key')
-      await client.query('select pg_advisory_xact_lock($1::int,$2::int)', [4_210_005, key])
-    }
+    await lockNotificationQuota(client, captures.map(c => c.notice))
     await checkAuthority()
     for (const { notice, broadcastId } of captures) {
       const id = await placeCapturedNotification(client, notice, true)

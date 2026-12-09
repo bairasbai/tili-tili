@@ -1,6 +1,6 @@
 import { taskRoutes } from './tasks.js'
 import { familyHasLodging, guestLodging, hotelInventoryFull, isHotelInventoryFull, lodgingRoutes } from './lodging.js'
-import type { FastifyInstance, FastifyReply } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { AppError, conflict, gone, notFound, unauthorized, validationFailed } from '../errors.js'
 import { isCheckViolation, type Queryable } from '../plugins/db.js'
 import { UUID_ID, uuidv7, isUuid } from '../ids.js'
@@ -8,9 +8,10 @@ import { buildPage, encodeCursor, parsePageQuery } from '../pagination.js'
 import { withIdempotency } from '../deals/idempotency.js'
 import { guestByToken, lockGuestInvitation, lockGuestInvitationForPartyWrite, readGuestToken, type GuestCaller } from '../guests/access.js'
 import { albumCardScope, albumPhotoDto } from '../media/service.js'
-import { assertServicePlanAccess } from '../service-plans/access.js'
+import { assertServicePlanAccess, requiresWeddingPlan } from '../service-plans/access.js'
+import { lockScope as lockServicePlanScope } from '../service-plans/orders.js'
 import { messagePage, notifyOthers, toMessage } from './chats.js'
-import { notifyWedding } from '../notify/notify.js'
+import { lockWeddingNotificationAudience, notifyWedding } from '../notify/notify.js'
 import { noteVendorUpdate } from '../vendor/updates.js'
 import { plural } from '../text/plural.js'
 import { assertRealDate, isRealDate } from '../wedding/dates.js'
@@ -735,49 +736,31 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
    * она ушла. Одно число здесь было бы обещанием, которого сервер не держит.
    */
   async function broadcast(
+    client: Queryable,
     weddingId: string,
     action: string,
     recipients: number,
     message: string,
     actorId: string | null = null,
   ) {
-    // Журнал рассылок нужен для дебаунса и разбора жалоб, а не навсегда:
-    // таблица растёт от каждого нажатия и сама себя не чистит.
-    // Текущую активацию План Б использует для сводки и защиты от повторной рассылки.
-    await db().query("delete from broadcasts where planb_current is not true and created_at < now() - interval '90 days'")
-
-    /* Счёт предыдущей рассылки и вставка новой — в одной транзакции за замком
-     * пары «свадьба + действие» (F-RL3-06, класс ERR-0271 / R-271). Два нажатия
-     * «Разослать» подряд — обычное дело в день X, и оба видели пустой журнал:
-     * гости получали две одинаковые рассылки, а дебаунс в 30 секунд был бумажным.
-     * Уведомление команды — после фиксации, чтобы не держать замок на время разбора
-     * получателей и не обещать строку, которой может не быть. */
-    const claimed = await db().tx(async (client) => {
-      await client.query('select pg_advisory_xact_lock($1::int, hashtext($2))', [
-        BROADCAST_LOCK,
-        `${weddingId}:${action}`,
-      ])
-      const { rows } = await client.query<{ id: string }>(
-        `select id from broadcasts
-          where wedding_id = $1 and action = $2 and created_at > now() - ($3 || ' seconds')::interval
-          order by created_at desc limit 1`,
-        [weddingId, action, String(DEBOUNCE_SECONDS)],
-      )
-      if (rows[0]) return { id: rows[0].id, fresh: false }
-      const fresh = uuidv7()
-      await client.query('insert into broadcasts (id, wedding_id, action, recipients) values ($1,$2,$3,$4)', [
-        fresh,
-        weddingId,
-        action,
-        recipients,
-      ])
-      return { id: fresh, fresh: true }
-    })
-    if (!claimed.fresh) return { broadcastId: claimed.id, recipients, notified: 0, debounced: true }
-    const id = claimed.id
+    await client.query('select pg_advisory_xact_lock($1::int, hashtext($2))', [
+      BROADCAST_LOCK, `${weddingId}:${action}`,
+    ])
+    const { rows: [recent] } = await client.query<{ id: string }>(
+      `select id from broadcasts
+        where wedding_id = $1 and action = $2 and created_at > statement_timestamp() - ($3 || ' seconds')::interval
+        order by created_at desc limit 1`,
+      [weddingId, action, String(DEBOUNCE_SECONDS)],
+    )
+    if (recent) return { broadcastId: recent.id, recipients, notified: 0, debounced: true }
+    const id = uuidv7()
+    await client.query(
+      'insert into broadcasts (id,wedding_id,action,recipients,created_at) values ($1,$2,$3,$4,statement_timestamp())',
+      [id, weddingId, action, recipients],
+    )
     /* Команда узнаёт сразу: это её работа — встретить гостей на точке
      * сбора и добрать голоса за меню. Автор нажатия себе не пишет. */
-    const notified = await notifyWedding(db(), weddingId, actorId, {
+    const notified = await notifyWedding(client, weddingId, actorId, {
       kind: 'guest',
       title: 'Рассылка гостям',
       body: message,
@@ -786,10 +769,33 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
     return { broadcastId: id, recipients, notified, debounced: false }
   }
 
+  function withManualReminder(request: FastifyRequest, reply: FastifyReply, route: string,
+    write: (client: Queryable) => ReturnType<typeof broadcast>) {
+    const weddingId = request.member!.weddingId
+    const actorId = request.caller!.userId
+    async function authorize(client: Queryable, pinAudience = false) {
+      const pin = pinAudience ? () => lockWeddingNotificationAudience(client, weddingId, actorId) : undefined
+      await lockSeatingAccess(client, request, pin)
+      if (app.appConfig.servicePlanAccessEnforced && requiresWeddingPlan(request.method, request.routeOptions.url ?? '')) {
+        await lockServicePlanScope(client, { code: 'wedding', targetId: weddingId })
+        await assertServicePlanAccess(client, 'wedding', weddingId)
+        await assertSeatingToken(request)
+      }
+    }
+    return withIdempotency(db(), request, reply, route, async tx => {
+      // Обслуживание истории не держит блокировки чужих свадеб в транзакции напоминания.
+      await db().query("delete from broadcasts where planb_current is not true and created_at < now() - interval '90 days'")
+      return tx(async client => {
+        await authorize(client, true)
+        return { status: 202, body: await write(client) }
+      }, { afterReceipt: () => assertSeatingToken(request) })
+    }, true, authorize)
+  }
+
   app.post('/weddings/:weddingId/logistics/notify-pickup', async (request, reply) => {
     const weddingId = request.member!.weddingId
-    return withIdempotency(db(), request, reply, 'logistics.notify', async () => {
-      const { rows } = await db().query<{ n: string }>(
+    return withManualReminder(request, reply, 'logistics.notify', async client => {
+      const { rows } = await client.query<{ n: string }>(
         `select count(distinct b.guest_id)::text as n from bus_bookings b
            join guests g on g.id = b.guest_id
           where g.wedding_id = $1`,
@@ -799,17 +805,10 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
       /* Текст — правда (R-172/R-174): канала до гостей нет, «разосланы»
        * было обещанием, которого сервер не держит. Число — со склонением,
        * «1 гостей» читалось как поломка данных (ERR-0145). */
-      return {
-        status: 202,
-        body: await broadcast(
-          weddingId,
-          'notify-pickup',
-          n,
-          `Команда уведомлена о точках сбора: в автобусах ${n} ${plural(n, 'гость', 'гостя', 'гостей')}; ` +
-            'гостям доставки пока нет — передайте точки сбора сами',
-          request.caller!.userId,
-        ),
-      }
+      return broadcast(client, weddingId, 'notify-pickup', n,
+        `Команда уведомлена о точках сбора: в автобусах ${n} ${plural(n, 'гость', 'гостя', 'гостей')}; ` +
+          'гостям доставки пока нет — передайте точки сбора сами',
+        request.caller!.userId)
     })
   })
 
@@ -924,36 +923,24 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/weddings/:weddingId/menu-poll/remind', async (request, reply) => {
     const weddingId = request.member!.weddingId
-    return withIdempotency(db(), request, reply, 'menu.remind', async () => {
-      const n = await db().tx(async (client) => {
-        // Первое напоминание тоже может создать опрос. Берём блокировки в порядке PUT.
-        await lockSeatingAccess(client, request)
-        const { rows } = await client.query<{ n: string }>(
-          `select count(*)::text as n from guests g
-            where g.wedding_id = $1 and g.rsvp = 'yes'
-              and not exists (select 1 from menu_votes v where v.guest_id = g.id)`,
-          [weddingId],
-        )
-        await client.query(
-          `insert into menu_polls (wedding_id, sent_at) values ($1, now())
-           on conflict (wedding_id) do update set sent_at = now()`,
-          [weddingId],
-        )
-        await assertSeatingToken(request)
-        return Number(rows[0]!.n)
-      })
-      return {
-        status: 202,
-        body: await broadcast(
-          weddingId,
-          'menu-remind',
-          n,
-          `Напоминание о меню: ${n} ${plural(n, 'гость', 'гостя', 'гостей')} ещё не ${plural(n, 'выбрал', 'выбрали', 'выбрали')} блюдо; ` +
-            'гостям доставки пока нет — напомните им сами',
-          request.caller!.userId,
-        ),
-      }
-    }, true, async client => { await lockSeatingAccess(client, request) })
+    return withManualReminder(request, reply, 'menu.remind', async client => {
+      const { rows } = await client.query<{ n: string }>(
+        `select count(*)::text as n from guests g
+          where g.wedding_id = $1 and g.rsvp = 'yes'
+            and not exists (select 1 from menu_votes v where v.guest_id = g.id)`,
+        [weddingId],
+      )
+      await client.query(
+        `insert into menu_polls (wedding_id, sent_at) values ($1, statement_timestamp())
+         on conflict (wedding_id) do update set sent_at = excluded.sent_at`,
+        [weddingId],
+      )
+      const n = Number(rows[0]!.n)
+      return broadcast(client, weddingId, 'menu-remind', n,
+        `Напоминание о меню: ${n} ${plural(n, 'гость', 'гостя', 'гостей')} ещё не ${plural(n, 'выбрал', 'выбрали', 'выбрали')} блюдо; ` +
+          'гостям доставки пока нет — напомните им сами',
+        request.caller!.userId)
+    })
   })
 
   /* ── гостевые пути ────────────────────────────────────────────────── */

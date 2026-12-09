@@ -604,6 +604,74 @@ describe.skipIf(!DB)('WP10/A13: actual PostgreSQL Plan B initialization and curr
     expect(legacy.json()).toMatchObject({ scenario: 'rain', activatedAt: expect.any(String), delivery: null })
   })
 
+  it.each([
+    ['menu-poll/remind', 'menu.remind', 'menu-remind'],
+    ['logistics/notify-pickup', 'logistics.notify', 'notify-pickup'],
+  ])('commits %s together with its audit, team notification and receipt', async (path, scope, action) => {
+    const f = await fixture('coordinator')
+    const key = randomUUID()
+    const send = (idempotencyKey = key) => app.inject({
+      method: 'POST', url: `/weddings/${f.weddingId}/${path}`,
+      headers: { ...auth(f.requester.token), 'idempotency-key': idempotencyKey },
+    })
+    const broadcastRows = () => rawDb.query('select id from broadcasts where wedding_id=$1 and action=$2', [f.weddingId, action])
+    const noticeRows = (userId: string) => rawDb.query(
+      "select id from notifications where user_id=$1 and kind='guest' and title='Рассылка гостям'", [userId],
+    )
+    let inserted = false
+    const restore = instrument({
+      after(sql, values, result) {
+        if (sql.includes('insert into notifications') && values?.[1] === f.owner.userId) {
+          inserted = result.rowCount === 1
+          throw new Error('Synthetic failure after recording the reminder notification')
+        }
+      },
+    })
+    try {
+      expect((await send()).statusCode).toBe(500)
+      expect(inserted).toBe(true)
+    } finally { restore() }
+    expect((await broadcastRows()).rowCount).toBe(0)
+    expect((await noticeRows(f.owner.userId)).rowCount).toBe(0)
+    expect((await rawDb.query('select sent_at from menu_polls where wedding_id=$1 and sent_at is not null', [f.weddingId])).rowCount).toBe(0)
+    expect((await rawDb.query('select key from idempotency_keys where key=$1', [`${f.requester.userId}:${scope}:${key}`])).rowCount).toBe(0)
+
+    const sent = await send()
+    expect(sent.statusCode, sent.body).toBe(202)
+    expect(sent.json()).toMatchObject({ notified: 1, debounced: false })
+    const replay = await send()
+    expect(replay.headers['idempotent-replay']).toBe('true')
+    expect(replay.json()).toEqual(sent.json())
+    const repeated = await send(randomUUID())
+    expect(repeated.statusCode, repeated.body).toBe(202)
+    expect(repeated.json()).toMatchObject({ broadcastId: sent.json().broadcastId, notified: 0, debounced: true })
+    expect((await noticeRows(f.owner.userId)).rowCount).toBe(1)
+    expect((await noticeRows(f.requester.userId)).rowCount).toBe(0)
+
+    const denied = await whileWeddingWaits(f, client => client.query(
+      'delete from wedding_members where wedding_id=$1 and user_id=$2', [f.weddingId, f.requester.userId],
+    ), `${scope} replay after membership change`, () => Promise.resolve(send()))
+    expect(denied.statusCode, denied.body).toBe(404)
+    expect(denied.headers['idempotent-replay']).toBeUndefined()
+    expect((await send(randomUUID())).statusCode).toBe(404)
+    expect((await broadcastRows()).rowCount).toBe(1)
+    expect((await noticeRows(f.owner.userId)).rowCount).toBe(1)
+  })
+
+  it.each(['menu-poll/remind', 'logistics/notify-pickup'])('leaves no manual reminder when archival finishes first for %s', async path => {
+    const f = await fixture('coordinator')
+    const denied = await whileWeddingWaits(f, client => client.query(
+      'update weddings set archived_at=now() where id=$1', [f.weddingId],
+    ), `${path} wedding archived`, () => Promise.resolve(app.inject({
+      method: 'POST', url: `/weddings/${f.weddingId}/${path}`,
+      headers: { ...auth(f.requester.token), 'idempotency-key': randomUUID() },
+    })))
+    expect(denied.statusCode, denied.body).toBe(404)
+    expect((await rawDb.query('select id from broadcasts where wedding_id=$1', [f.weddingId])).rowCount).toBe(0)
+    expect((await rawDb.query('select sent_at from menu_polls where wedding_id=$1 and sent_at is not null', [f.weddingId])).rowCount).toBe(0)
+    expect((await rawDb.query('select id from notifications where user_id=$1', [f.owner.userId])).rowCount).toBe(0)
+  })
+
   it('checks current command role again before returning a saved activation receipt', async () => {
     const f = await fixture('coordinator')
     const key = randomUUID()

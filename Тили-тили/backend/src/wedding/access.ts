@@ -248,8 +248,9 @@ export function requireRole(request: FastifyRequest, ...roles: Role[]): void {
 }
 
 /** Guest and seating writes pin current access before taking guest/party/table locks. */
-export async function lockSeatingAccess(client: Queryable, request: FastifyRequest): Promise<Role> {
-  return lockGuestTeamAccess(client, request, true)
+export async function lockSeatingAccess(client: Queryable, request: FastifyRequest,
+  beforePrincipal?: () => Promise<void>): Promise<Role> {
+  return lockGuestTeamAccess(client, request, true, false, beforePrincipal)
 }
 
 /** Reads share the access lock, but cancellation does not erase team history. */
@@ -262,13 +263,16 @@ export async function lockPlanBReadAccess(client: Queryable, request: FastifyReq
   return lockGuestTeamAccess(client, request, false, true)
 }
 
-async function lockGuestTeamAccess(client: Queryable, request: FastifyRequest, write: boolean, exclusiveWedding = false): Promise<Role> {
+async function lockGuestTeamAccess(client: Queryable, request: FastifyRequest, write: boolean, exclusiveWedding = false,
+  beforePrincipal?: () => Promise<void>): Promise<Role> {
   const weddingId = request.member!.weddingId
   const caller = request.caller!
   const wedding = await client.query<{ archived_at: Date | null; cancelled_at: Date | null }>(
     `select archived_at,cancelled_at from weddings where id=$1 for ${write || exclusiveWedding ? 'update' : 'share'}`, [weddingId],
   )
   if (!wedding.rows[0] || wedding.rows[0].archived_at || (write && wedding.rows[0].cancelled_at)) throw notFound('Свадьба не найдена')
+  // A multi-recipient action can pin its ordered audience before the individual account.
+  await beforePrincipal?.()
   const user = await client.query<{ deleted_at: Date | null }>('select deleted_at from users where id=$1 for share', [caller.userId])
   if (!user.rows[0] || user.rows[0].deleted_at) throw unauthorized('Аккаунт удалён')
   const session = await client.query('select id from sessions where id=$1 and user_id=$2 and revoked_at is null for share', [caller.sessionId, caller.userId])
