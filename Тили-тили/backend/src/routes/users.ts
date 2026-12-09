@@ -7,6 +7,7 @@ import { clientIp } from './auth.js'
 import type { Queryable } from '../plugins/db.js'
 import { lockAccountSession, lockProfileMutation } from '../auth/profile-access.js'
 import { assertSeatingToken } from '../wedding/access.js'
+import { readWeddingAccountExport } from '../wedding/account-export.js'
 import { financialAmendmentExport } from '../payments/amendments.js'
 import { eventMoveExport } from '../orders/event-moves.js'
 import { lockOrderPrincipal } from '../orders/context.js'
@@ -486,167 +487,11 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
      * лежат в базе со всем содержимым, и «всё, что принадлежит пользователю»
      * без них было бы неправдой.
      */
-    const { rows: weddingRows } = await db().query<{ id: string; role: string; budget_total: string | null }>(
-      `select w.id, w.title, w.date::text as date, w.tz, w.style, w.venue, w.format, w.planner,
-              w.guests_planned, w.budget_total::text as budget_total, w.currency,
-              w.archived_at, w.cancelled_at,
-              m.role, m.joined_at, c.name as city, c.region
-         from wedding_members m
-         join weddings w on w.id = m.wedding_id
-         left join cities c on c.id = w.city_id
-        where m.user_id = $1 and m.role in ('couple', 'helper', 'coordinator')
-        order by m.joined_at`,
-      [userId],
-    )
-    /* Деньги — только по свадьбам, где человек в роли «пара». Помощник и
-     * координатор не видят сумм НИГДЕ (§6, матрица доступа закрывает им
-     * бюджет, сделки и вишлист) — выгрузка не должна становиться обходом:
-     * до 2026-09-11 помощник получал цены всех сделок, платежи и статьи
-     * бюджета одним GET (тот же класс, что ERR-0026/ERR-0175). */
-    const weddings = weddingRows.map(({ budget_total, ...rest }) =>
-      rest.role === 'couple' ? { ...rest, budget_total } : rest,
-    )
-    const coupleIds = weddings.filter((w) => w.role === 'couple').map((w) => w.id)
-    const otherIds = weddings.filter((w) => w.role !== 'couple').map((w) => w.id)
-
-    // Дальше — по свадьбам, где человек состоит. Пустой список свадеб
-    // означает пустые выборки, а не выгрузку всей базы.
-    const byWeddings = async <T extends Record<string, unknown>>(ids: string[], sql: string): Promise<T[]> => {
-      if (ids.length === 0) return []
-      const { rows } = await db().query<T>(sql, [ids])
-      return rows
-    }
-    const allIds = [...coupleIds, ...otherIds]
-
-    /* Проверяем роль в том же чтении, которое выдаёт личные поля гостя.
-     * За время выгрузки роль из weddingRows уже могла измениться. */
-    const { rows: guestRows } = await db().query(
-      `select g.wedding_id, g.party_id, g.party_position, g.is_placeholder, g.name, g.rsvp,
-              g.plus_one, g.group_name, g.diet, g.transfer, g.created_at, m.role,
-              case when m.role='couple' then g.phone end as phone,
-              case when m.role='couple' then g.comment end as comment,
-              case when m.role='couple' then g.diet_note end as diet_note,
-              case when m.role='couple' then g.child_needs end as child_needs,
-              case when m.role='couple' then g.accessibility_needs end as accessibility_needs
-         from guests g join wedding_members m on m.wedding_id=g.wedding_id and m.user_id=$2
-        where g.wedding_id=any($1) and m.role in ('couple','helper','coordinator')
-        order by m.role <> 'couple', g.created_at`,
-      [allIds, userId],
-    )
-    const guests = guestRows.map(({ role, phone, comment, diet_note, child_needs, accessibility_needs, ...guest }) =>
-      role === 'couple' ? { ...guest, phone, comment, diet_note, child_needs, accessibility_needs } : guest,
-    )
-    const shortlist = await byWeddings(
-      coupleIds,
-      `select s.wedding_id, sl.slot_id, sl.position, sl.created_at,
-              case when sl.vendor_id is null then null else v.name end as vendor_name
-         from slot_shortlist sl
-         join slots s on s.id = sl.slot_id
-         left join vendors v on v.id = sl.vendor_id
-        where s.wedding_id = any($1) order by sl.created_at`,
-    )
-    const offerRequests = await byWeddings(
-      coupleIds,
-      `select s.wedding_id, r.id, r.slot_id, r.status, r.close_reason, r.wedding_date::text as wedding_date,
-              r.guests, r.city, r.wishes, r.budget_hint::text as budget_hint, r.currency, r.created_at, r.closed_at, r.program_event_context,
-              case when r.vendor_id is null then null else v.name end as vendor_name
-         from offer_requests r
-         join slots s on s.id = r.slot_id
-         left join vendors v on v.id = r.vendor_id
-        where s.wedding_id = any($1) order by r.created_at`,
-    )
-    const offerRequestIds = offerRequests.map((r) => r.id as string)
-    const offers = offerRequestIds.length === 0 ? [] : (await db().query(
-      `select o.request_id, o.kind, o.title, o.price::text as price, o.currency, o.includes, o.message,
-              o.valid_until::text as valid_until, o.comparison_terms, o.superseded_at, o.accepted_at, o.created_at,
-              pricing.components as price_components
-         from offers o left join offer_price_breakdowns pricing on pricing.offer_id=o.id
-        where o.request_id = any($1::uuid[]) order by o.created_at`,
-      [offerRequestIds],
-    )).rows
-    const deals = [
-      ...(await byWeddings(
-        coupleIds,
-        `select d.wedding_id, s.label as slot, d.state, d.price::text as price, d.currency,
-                coalesce(v.name, d.external_name) as performer, d.created_at, d.booked_at, d.done_at,
-                d.offer_comparison_terms_snapshot, pricing.base_amount::text as quoted_base_amount,
-                pricing.components as offer_price_components_snapshot
-           from deals d
-           join slots s on s.id = d.slot_id
-           left join vendors v on v.id = d.vendor_id
-           left join offer_price_breakdowns pricing on pricing.deal_id=d.id
-          where d.wedding_id = any($1) order by d.created_at`,
-      )),
-      ...(await byWeddings(
-        otherIds,
-        `select d.wedding_id, s.label as slot, d.state,
-                coalesce(v.name, d.external_name) as performer, d.created_at, d.booked_at, d.done_at
-           from deals d
-           join slots s on s.id = d.slot_id
-           left join vendors v on v.id = d.vendor_id
-          where d.wedding_id = any($1) order by d.created_at`,
-      )),
-    ]
-    const payments = await byWeddings(
-      coupleIds,
-      `select p.id, p.deal_id, p.kind, p.amount::text as amount, p.currency, p.status, p.installment_id,
-              p.payment_method, p.visibility, p.amount_known, p.paid_on::text as paid_on, p.created_at
-         from payments p join deals d on d.id = p.deal_id
-        where d.wedding_id = any($1) order by p.paid_on, p.created_at`,
-    )
-    /* График платежей (018-A) — такие же деньги пары, как оплаты: только по свадьбам,
-     * где человек «пара». Без него выгрузка по 152-ФЗ теряла названия, суммы, сроки и
-     * причины отмены этапов (ревью 018, P-02). */
-    const paymentInstallments = await byWeddings(
-      coupleIds,
-      `select d.wedding_id, i.id, i.deal_id, i.title, i.amount::text as amount, i.currency, i.due::text as due,
-              i.cancelled_at, i.cancel_reason, i.created_at
-         from payment_installments i join deals d on d.id = i.deal_id
-        where d.wedding_id = any($1) order by i.created_at, i.id`,
-    )
-    const budget = await byWeddings(
-      coupleIds,
-      `select wedding_id, title, category_id, amount::text as amount, currency, created_at, linked_deal_id, deal_link_version
-         from budget_items where wedding_id = any($1) order by created_at`,
-    )
-    /* Резерв, лимиты категорий и подтверждения оплат (018-B) — деньги пары, как бюджет:
-     * только по свадьбам, где человек «пара». Подтверждения — без содержимого и без
-     * автора (чужой идентификатор): файлы скачиваются в приложении по одному, а выгрузка
-     * не превращается в десятки мегабайт base64 (ревью 018, BB-06). */
-    const budgetSettings = await byWeddings(
-      coupleIds,
-      `select wedding_id, reserve_bps, version, updated_at
-         from wedding_budget_settings where wedding_id = any($1) order by wedding_id`,
-    )
-    const budgetLimits = await byWeddings(
-      coupleIds,
-      `select wedding_id, category_id, amount::text as amount, currency, is_custom, version, updated_at
-         from budget_category_limits where wedding_id = any($1) order by wedding_id, category_id`,
-    )
-    const paymentReceipts = await byWeddings(
-      coupleIds,
-      `select wedding_id, id, payment_id, filename, mime_type, size_bytes, created_at
-         from payment_receipts where wedding_id = any($1) order by created_at, id`,
-    )
-    // Вишлист закрыт для помощника и координатора матрицей (ONLY_COUPLE) — и в выгрузке его нет (ревью 015).
-    const gifts = await byWeddings(
-      coupleIds,
-      `select wedding_id, name, descr, price::text as price, currency, is_group,
-              funded::text as funded, created_at
-         from gifts where wedding_id = any($1) order by created_at`,
-    )
-    const { rows: taskRows } = await db().query<Record<string, unknown> & { excluded_reason: string | null }>(
-      `select t.wedding_id, t.title, t.period, t.due::text as due, t.done_at, t.source, t.excluded_reason
-         from tasks t join wedding_members m on m.wedding_id=t.wedding_id and m.user_id=$2
-        where t.wedding_id=any($1::uuid[]) and (t.excluded_reason is null or m.role='couple') order by t.sort`,
-      [allIds, userId],
-    )
-    const tasks = taskRows.map(({ excluded_reason, ...task }) =>
-      excluded_reason === null ? task : { ...task, excluded_reason })
-    // Приглашения в команду, которые выдал он сам. Кто принял — чужой идентификатор, его нет.
-    const { rows: invites } = await db().query(
-      `select code, wedding_id, role, label, created_at, expires_at, accepted_at, revoked_at
-         from invites where created_by = $1 order by created_at`,
+    // Здесь нужны только кандидаты. Текущие роли читаются под блокировкой
+    // после личных разделов, непосредственно перед выгрузкой данных свадьбы.
+    const { rows: weddingCandidates } = await db().query<{ id: string }>(
+      `select m.wedding_id as id from wedding_members m
+        where m.user_id = $1 and m.role in ('couple', 'helper', 'coordinator')`,
       [userId],
     )
     // Записи журнала сделок, где действовал он: смены статуса и суммы его рукой.
@@ -759,28 +604,36 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     const managedMedia = await app.managedMedia!.export(request)
     const actor = { ...request.caller!, policyVersion: app.appConfig.policyVersion }
     const assertCurrent = () => assertSeatingToken(request)
-    const amendments = await financialAmendmentExport(db(), actor, assertCurrent)
-    const eventMoves = await eventMoveExport(db(), actor, assertCurrent)
-    const { guestThanks, receivedGifts, familyContributions, purchases, weddingItems, prePartyPlans, supportCases, complaints, complaintAppeals, reviews, contractActions } = await db().tx(async client => {
-      const { rows: weddings } = await client.query<{ id: string }>(`select w.id from weddings w
-        join wedding_members m on m.wedding_id=w.id where m.user_id=$1 and m.role='couple'
-        order by w.id for share of w`, [userId])
+    const { weddingData, amendments, eventMoves, guestThanks, receivedGifts, familyContributions, purchases, weddingItems, prePartyPlans,
+      supportCases, complaints, complaintAppeals, reviews, contractActions } = await db().tx(async client => {
+      // Account and membership locks follow all wedding locks, including vendor orders.
+      const { rows: lockedWeddings } = await client.query<{ id: string }>(
+        `select id from weddings where id in (
+             select unnest($1::uuid[])
+             union select d.wedding_id from deals d join vendors v on v.id=d.vendor_id where v.user_id=$2
+           ) order by id for share`,
+        [weddingCandidates.map(wedding => wedding.id), userId],
+      )
       await lockOrderPrincipal(client, actor)
+      const weddingIds = lockedWeddings.map(wedding => wedding.id)
+      const { data: weddingData, coupleIds } = await readWeddingAccountExport(client, userId, weddingIds)
+      const amendments = await financialAmendmentExport(client, userId, coupleIds)
+      const eventMoves = await eventMoveExport(client, userId, coupleIds, weddingIds)
       const { rows } = await client.query(`select b.id,b.wedding_id as "weddingId",b.body as text,
         b.recipient_count as "recipientCount",b.sent_at as "sentAt"
         from guest_thanks_batches b join wedding_members m on m.wedding_id=b.wedding_id
         where b.wedding_id=any($2::uuid[]) and b.actor_id=$1 and m.user_id=$1 and m.role='couple'
-        order by b.sent_at,b.id for share of m`, [userId, weddings.map(wedding => wedding.id)])
+        order by b.sent_at,b.id for share of m`, [userId, coupleIds])
       const { rows: familyContributions } = await client.query(`select f.wedding_id,f.id,f.version,f.label,f.side,
         f.promised_amount::text,f.received_amount::text,'RUB' as currency,f.archived,f.recorded_at
         from budget_family_contribution_versions f join wedding_members m on m.wedding_id=f.wedding_id
         where f.wedding_id=any($2::uuid[]) and m.user_id=$1 and m.role='couple'
-        order by f.wedding_id,f.id,f.version for share of m`, [userId, weddings.map(wedding => wedding.id)])
+        order by f.wedding_id,f.id,f.version for share of m`, [userId, coupleIds])
       const { rows: receivedGifts } = await client.query(`select g.wedding_id,g.id,g.version,g.giver_name,g.gift_name,
         g.cash_amount::text,'RUB' as currency,g.thanked,g.archived,g.recorded_at
         from received_wedding_gift_versions g join wedding_members m on m.wedding_id=g.wedding_id
         where g.wedding_id=any($2::uuid[]) and g.recorded_by=$1 and m.user_id=$1 and m.role='couple'
-        order by g.wedding_id,g.id,g.version for share of m`, [userId, weddings.map(wedding => wedding.id)])
+        order by g.wedding_id,g.id,g.version for share of m`, [userId, coupleIds])
       const { rows: purchases } = await client.query(`select p.wedding_id,p.id,p.version,p.title,p.quantity::text,p.unit,p.category_id,
         p.estimated_amount::text,p.agreed_amount::text,p.seller,p.seller_url,p.due_on::text,p.event_id,p.linked_deal_id,
         p.status,p.status_changed,p.recorded_at,p.rental_pickup_on::text,p.rental_return_on::text,
@@ -789,19 +642,19 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         from wedding_purchase_versions p
         join wedding_members m on m.wedding_id=p.wedding_id
         where p.wedding_id=any($2::uuid[]) and m.user_id=$1 and m.role='couple'
-        order by p.wedding_id,p.id,p.version for share of m`, [userId, weddings.map(wedding => wedding.id)])
+        order by p.wedding_id,p.id,p.version for share of m`, [userId, coupleIds])
       const { rows: weddingItems } = await client.query(`select i.wedding_id,i.id,i.version,i.title,i.kit,i.purchase_id,
         i.archived,i.recorded_at,case when i.holder_user_id=$1 then true else false end as held_by_requester,
         case when i.deliverer_user_id=$1 then true else false end as delivered_by_requester
         from wedding_item_versions i join wedding_members m on m.wedding_id=i.wedding_id
         where i.wedding_id=any($2::uuid[]) and m.user_id=$1 and m.role='couple'
-        order by i.wedding_id,i.id,i.version for share of m`, [userId, weddings.map(wedding => wedding.id)])
+        order by i.wedding_id,i.id,i.version for share of m`, [userId, coupleIds])
       const { rows: prePartyPlans } = await client.query(`
         select p.wedding_id as "weddingId", jsonb_build_object('kind',p.kind,'date',p.party_on::text,
           'venue',p.venue,'budgetAmount',p.budget_amount,'participants',p.participants) as plan
         from wedding_pre_party_plans p join wedding_members m using(wedding_id,user_id)
         where p.user_id=$1 and p.wedding_id=any($2::uuid[]) and m.role='couple'
-        order by p.wedding_id for share of m`, [userId, weddings.map(wedding => wedding.id)])
+        order by p.wedding_id for share of m`, [userId, coupleIds])
       const supportCases = await readOwnedSupportExport(client, userId)
       const complaints = await exportOwnComplaints(client, userId)
       const complaintAppeals = await exportComplaintAppeals(client, userId)
@@ -825,8 +678,10 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
               where v.id=d.vendor_id and v.user_id=$1)))
         order by receipt.recorded_at,doc.id,receipt.action`, [userId])
       await assertCurrent()
-      return { guestThanks: rows, receivedGifts, familyContributions, purchases, weddingItems, prePartyPlans, supportCases, complaints, complaintAppeals, reviews, contractActions }
+      return { weddingData, amendments, eventMoves, guestThanks: rows, receivedGifts, familyContributions, purchases, weddingItems, prePartyPlans, supportCases, complaints, complaintAppeals, reviews, contractActions }
     })
+    const { weddings, guests, shortlist, offerRequests, offers, deals, payments, paymentInstallments,
+      budget, budgetSettings, budgetLimits, paymentReceipts, gifts, tasks, invites } = weddingData
     return {
       exportedAt: new Date().toISOString(),
       managedMedia,

@@ -364,7 +364,7 @@ describe.skipIf(!live)('020: family invitations and separate people', () => {
     let changed = false
     const query = vi.spyOn(db, 'query').mockImplementation(async (sql, values) => {
       const result = await original(sql, values)
-      if (!changed && values?.[0] === member.id && sql.includes('w.guests_planned, w.budget_total')) {
+      if (!changed && values?.[0] === member.id && sql.includes("where m.user_id = $1 and m.role in ('couple', 'helper', 'coordinator')")) {
         changed = true
         await original("update wedding_members set role='helper' where wedding_id=$1 and user_id=$2", [f.weddingId, member.id])
         await original("update guests set child_needs='Новая личная заметка после отзыва' where id=$1", [f.primaryId])
@@ -379,6 +379,67 @@ describe.skipIf(!live)('020: family invitations and separate people', () => {
       expect(guest).toBeDefined()
       expect(guest).not.toHaveProperty('child_needs')
       expect(exported.body).not.toContain('Новая личная заметка после отзыва')
+    } finally {
+      query.mockRestore()
+    }
+  })
+
+  it.each(['helper', 'coordinator', 'removed'] as const)('scopes the account export when the couple member becomes %s', async role => {
+    const changedWedding = await family(undefined, 'Гость свадьбы со сменой роли', false)
+    const archivedWedding = await newWedding()
+    const member = await newUser()
+    const db = app.db!
+    const affectedId = changedWedding.weddingId
+    const keptId = archivedWedding.weddingId
+    for (const id of [affectedId, keptId]) {
+      await db.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'couple')", [id, member.id])
+    }
+    const createBudgetItem = async (wedding: { weddingId: string; token: string }, title: string) => {
+      const response = await app.inject({ method: 'POST', url: `/weddings/${wedding.weddingId}/budget/items`,
+        headers: auth(wedding.token), payload: { title, categoryId: 'b5', amount: { amount: 123400, currency: 'RUB' } } })
+      expect(response.statusCode, response.body).toBe(201)
+    }
+    await createBudgetItem(changedWedding, 'Статья изменившейся свадьбы')
+    await createBudgetItem(archivedWedding, 'Статья сохранённой свадьбы')
+    const invitation = await app.inject({ method: 'POST', url: `/weddings/${affectedId}/invites`,
+      headers: auth(member.token), payload: { role: 'couple', label: 'Приглашение автора' } })
+    expect(invitation.statusCode, invitation.body).toBe(201)
+    await db.query('update weddings set archived_at=now() where id=$1', [keptId])
+
+    const read = db.query.bind(db)
+    let changed = false
+    const query = vi.spyOn(db, 'query').mockImplementation(async (sql, values) => {
+      const snapshot = await read(sql, values)
+      if (!changed && values?.[0] === member.id && sql.includes("where m.user_id = $1 and m.role in ('couple', 'helper', 'coordinator')")) {
+        changed = true
+        const result = await app.inject({ method: role === 'removed' ? 'DELETE' : 'PATCH',
+          url: `/weddings/${affectedId}/members/${member.id}`, headers: auth(changedWedding.token),
+          ...(role === 'removed' ? {} : { payload: { role } }) })
+        expect(result.statusCode, result.body).toBe(role === 'removed' ? 204 : 200)
+      }
+      return snapshot
+    })
+    try {
+      const response = await app.inject({ method: 'GET', url: '/users/me/export', headers: auth(member.token) })
+      expect(response.statusCode, response.body).toBe(200)
+      expect(changed).toBe(true)
+      const result = response.json()
+      const affected = result.weddings.find((w: { id: string }) => w.id === affectedId)
+      const guest = result.guests.find((g: { wedding_id: string }) => g.wedding_id === affectedId)
+      if (role === 'removed') {
+        expect.soft(affected).toBeUndefined()
+        expect.soft(guest).toBeUndefined()
+      } else {
+        expect.soft(affected).toMatchObject({ role })
+        expect.soft(affected).not.toHaveProperty('budget_total')
+        expect.soft(guest).toMatchObject({ name: 'Гость свадьбы со сменой роли' })
+        expect.soft(guest).not.toHaveProperty('phone')
+      }
+      expect(result.weddings).toContainEqual(expect.objectContaining({ id: keptId, role: 'couple', budget_total: '100000000' }))
+      expect.soft(result.budget).toEqual([expect.objectContaining({ wedding_id: keptId, title: 'Статья сохранённой свадьбы' })])
+      const invite = result.invites.find((row: { wedding_id: string }) => row.wedding_id === affectedId)
+      expect(invite).toMatchObject({ role: 'couple', label: 'Приглашение автора' })
+      expect.soft(invite).not.toHaveProperty('code')
     } finally {
       query.mockRestore()
     }
