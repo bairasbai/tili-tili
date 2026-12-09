@@ -12,6 +12,8 @@ import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { cn, goBack } from '@/lib/utils'
 
 type DayMessage = NonNullable<NonNullable<Awaited<ReturnType<typeof getGuestDayMessages>>>['items']>[number]
+type ChatRead = ({ items: DayMessage[] } | { locked: string }) & { sequence: number }
+type WriteBlock = { after: number; kind: 'locked' | 'denied'; message: string }
 
 const bySentAt = (a: DayMessage, b: DayMessage) =>
   (a.sentAt ?? '').localeCompare(b.sentAt ?? '') || (a.id ?? '').localeCompare(b.id ?? '')
@@ -66,8 +68,7 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  const [closedAfterWrite, setClosedAfterWrite] = useState<string | null>(null)
-  const [deniedAfterWrite, setDeniedAfterWrite] = useState(false)
+  const [writeBlock, setWriteBlock] = useState<WriteBlock | null>(null)
   const [posted, setPosted] = useState<DayMessage[]>([])
   const sendingRef = useRef(false)
   const alive = useRef(false)
@@ -77,19 +78,36 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
     return () => { alive.current = false }
   }, [])
 
-  const q = useApi(async () => navigator.onLine ? getGuestDayMessages(token) : null, [token])
+  const readSequence = useRef(0)
+  const q = useApi<ChatRead | null>(async () => {
+    if (!navigator.onLine || document.visibilityState === 'hidden') return null
+    const sequence = ++readSequence.current
+    try {
+      const result = await getGuestDayMessages(token)
+      return { items: result?.items ?? [], sequence }
+    } catch (error) {
+      if (sequence === readSequence.current && current()) keepFocus()
+      if (error instanceof ApiError && error.status === 423) return { locked: t(error.message), sequence }
+      throw error
+    }
+  }, [current, keepFocus, token])
   const { reload } = q
   const [suspended, setSuspended] = useState(() => document.visibilityState === 'hidden')
   const [checking, setChecking] = useState(false)
   const recheckPending = useRef(false)
-  const recheck = useCallback(() => {
-    if (!navigator.onLine || document.visibilityState === 'hidden' || recheckPending.current) return
+  const recheckAccess = useCallback((replacePending = false) => {
+    if (!navigator.onLine || document.visibilityState === 'hidden') {
+      if (replacePending) reload()
+      return
+    }
+    if (recheckPending.current && !replacePending) return
     recheckPending.current = true
     keepFocus()
     setSuspended(false)
     setChecking(true)
     reload()
   }, [keepFocus, reload])
+  const recheck = useCallback(() => recheckAccess(), [recheckAccess])
   const online = useLiveAccess(recheck, true)
 
   useEffect(() => {
@@ -117,11 +135,11 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
   }, [q.loading, q.refreshing, q.data, q.error, q.failure])
 
   useEffect(() => {
-    if (q.data) {
-      setDeniedAfterWrite(false)
-      setClosedAfterWrite(null)
+    if (q.data && !q.refreshing) {
+      const { sequence } = q.data
+      setWriteBlock(block => block && sequence > block.after ? null : block)
     }
-  }, [q.data])
+  }, [q.data, q.refreshing])
 
   useEffect(() => {
     if (!accessRefused(q.failure) || !current()) return
@@ -139,12 +157,16 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
     return () => window.clearInterval(poll)
   }, [online, reload, suspended])
 
-  const locked = closedAfterWrite ?? (q.failure?.status === 423 ? t(q.failure.message) : null)
+  const tail = q.data && 'items' in q.data ? q.data.items : null
+  // A read started before the server refused the write cannot reopen the composer.
+  const activeBlock = writeBlock && (!q.data || q.refreshing || q.data.sequence <= writeBlock.after) ? writeBlock : null
+  const locked = activeBlock?.kind === 'locked' ? activeBlock.message
+    : q.data && 'locked' in q.data ? q.data.locked : null
   const expired = linkExpired(q.failure)
-  const visible = online && !suspended && !checking && !q.loading && !deniedAfterWrite && q.data !== null
+  const visible = online && !suspended && !checking && !q.loading && activeBlock?.kind !== 'denied' && tail !== null
   const writable = visible && !locked
   const messages = visible
-    ? Array.from(new Map([...posted, ...(q.data?.items ?? [])].map(item => [item.id, item])).values()).sort(bySentAt)
+    ? Array.from(new Map([...posted, ...tail].map(item => [item.id, item])).values()).sort(bySentAt)
     : []
   const scrollRef = useRef<HTMLDivElement>(null)
   const lastId = messages.at(-1)?.id
@@ -155,7 +177,8 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
 
   async function send() {
     const body = text.trim()
-    if (!body || !writable || q.refreshing || !navigator.onLine || !current() || sendingRef.current) return
+    if (!body || !writable || q.refreshing || recheckPending.current || !navigator.onLine
+      || document.visibilityState === 'hidden' || !current() || sendingRef.current) return
     sendingRef.current = true
     setSending(true)
     setErr(null)
@@ -171,14 +194,13 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
         refuseGuestDay(token, error)
       } else if (accessRefused(error)) {
         keepFocus()
-        setDeniedAfterWrite(true)
+        setWriteBlock({ kind: 'denied', after: readSequence.current, message: explainError(error) })
         setText('')
         setPosted([])
-        setErr(explainError(error))
-        recheck()
+        recheckAccess(true)
       } else if (error instanceof ApiError && error.status === 423) {
         keepFocus()
-        setClosedAfterWrite(t(error.message))
+        setWriteBlock({ kind: 'locked', after: readSequence.current, message: t(error.message) })
       } else setErr(explainError(error))
     } finally {
       sendingRef.current = false
@@ -214,7 +236,9 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
         })}
       </div>
 
-      {online && !suspended && !checking && err && <p role="alert" className="px-5 pb-2 text-[12px] text-[var(--rose-ink)]">{err}</p>}
+      {online && !suspended && !checking && (activeBlock?.kind === 'denied' || err) && (
+        <p role="alert" className="px-5 pb-2 text-[12px] text-[var(--rose-ink)]">{activeBlock?.kind === 'denied' ? activeBlock.message : err}</p>
+      )}
       {online && !suspended && !checking && locked && (
         <p className="glass-tab border-t-0 border-b-0 px-5 pt-3 pb-[max(16px,env(safe-area-inset-bottom))] text-center text-[11.5px] text-[var(--soft)] leading-relaxed">{locked}</p>
       )}
@@ -223,7 +247,9 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
           <input value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') void send() }}
             readOnly={sending}
             placeholder={t('Сообщение…')} className="flex-1 bg-[var(--card)] rounded-full px-5 h-[48px] text-[13.5px] outline-none placeholder:text-[var(--soft2)]" style={{ boxShadow: 'var(--shadow)' }} />
-          <button disabled={sending || q.refreshing || !text.trim()} onClick={() => void send()} className="press w-[48px] h-[48px] rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0 disabled:opacity-40" aria-label={t('Отправить')}><Send size={17} /></button>
+          <button disabled={sending || !text.trim()} aria-disabled={q.refreshing || undefined} onClick={() => void send()}
+            className="press w-[48px] h-[48px] rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0 disabled:opacity-40 aria-disabled:opacity-40"
+            aria-label={t('Отправить')}><Send size={17} /></button>
         </div>
       )}
     </>

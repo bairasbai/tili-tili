@@ -76,6 +76,7 @@ function serve(routes: Routes): Call[] {
       })
     }
     if (reply instanceof Response) return Promise.resolve(reply)
+    if (reply instanceof Promise) return reply
     if (isStatus(reply)) return Promise.resolve(json(reply.body, reply.__status, reply.headers))
     const version: Record<string, string> = /\/timeline(?:\/autogen)?$/.test(path) ? { etag: '"1"' } : {}
     return Promise.resolve(json(reply, 200, version))
@@ -362,6 +363,7 @@ describe('T2: чат дня глазами гостя — лента, имена
     fireEvent.change(field, { target: { value: 'Моя реплика' } })
     fireEvent.click(screen.getByLabelText('Отправить'))
     await screen.findByText('Моя реплика')
+    field.focus()
     revoked = true
     await act(async () => { vi.advanceTimersByTime(30_000) })
 
@@ -369,6 +371,7 @@ describe('T2: чат дня глазами гостя — лента, имена
     expect(screen.queryByText('Моя реплика')).toBeNull()
     expect(screen.queryByText('Мы на месте')).toBeNull()
     expect(screen.queryByPlaceholderText('Сообщение…')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Чат дня свадьбы' }))
     expect(posts(calls, MSGS)).toHaveLength(1)
   })
 
@@ -378,6 +381,23 @@ describe('T2: чат дня глазами гостя — лента, имена
     await waitFor(() => expect(text(r)).toContain('накануне свадьбы в 09:00'), { timeout: 4000 })
     expect(screen.queryByPlaceholderText('Сообщение…'), 'поле ввода открыто при закрытом окне').toBeNull()
     expect(text(r)).not.toContain('Сервер недоступен')
+  })
+
+  it('сохраняет сообщение о закрытом окне, пока фоновый опрос ждёт ответа', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let reads = 0
+    const closed = 'Чат дня откроется накануне свадьбы'
+    const calls = serve(guestRoutes({ [MSGS]: () => ++reads === 1
+      ? withStatus(423, 'chat_closed_for_guests', closed)
+      : PENDING }))
+    openChat()
+    await screen.findByText(closed)
+
+    await act(async () => { vi.advanceTimersByTime(30_000) })
+    expect(gets(calls, MSGS)).toHaveLength(2)
+    expect(screen.getByText(closed)).toBeTruthy()
+    expect(screen.queryByText('Проверяем доступ…')).toBeNull()
+    expect(screen.queryByPlaceholderText('Сообщение…')).toBeNull()
   })
 
   it('423 на отправку — текст сервера, поле закрывается', async () => {
@@ -391,6 +411,33 @@ describe('T2: чат дня глазами гостя — лента, имена
     await waitFor(() => expect(text(r)).toContain('Чат дня закрыт — свадьба прошла'), { timeout: 4000 })
     expect(screen.queryByPlaceholderText('Сообщение…')).toBeNull()
     expect(text(r)).toContain('Мы на месте')
+  })
+
+  it.each([403, 423])('не открывает отправку из чтения, начатого до отказа POST %s', async (status) => {
+    let finishRead!: (reply: Response) => void, finishWrite!: (reply: Response) => void
+    const pendingRead = new Promise<Response>(done => { finishRead = done })
+    const pendingWrite = new Promise<Response>(done => { finishWrite = done })
+    const pendingNewRead = new Promise<Response>(() => {})
+    let reads = 0
+    const calls = serve(guestRoutes({ [MSGS]: (call: Call) => {
+      if (call.method === 'POST') return pendingWrite
+      reads += 1
+      if (reads === 2) return pendingRead
+      if (reads > 2) return pendingNewRead
+      return { items: ITEMS }
+    } }))
+    openChat()
+    fireEvent.change(await screen.findByPlaceholderText('Сообщение…'), { target: { value: 'Черновик' } })
+    fireEvent.click(screen.getByLabelText('Отправить'))
+    await waitFor(() => expect(posts(calls, MSGS)).toHaveLength(1))
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(reads).toBe(2))
+
+    await act(async () => finishWrite(Response.json({ error: { code: 'closed', message: 'Отправка недоступна' } }, { status })))
+    await act(async () => finishRead(Response.json({ items: ITEMS })))
+    expect(screen.queryByPlaceholderText('Сообщение…')).toBeNull()
+    if (status === 403) expect(reads).toBe(3)
+    expect(posts(calls, MSGS)).toHaveLength(1)
   })
 
   it('410 — «Ссылка недействительна», без поля ввода', async () => {
