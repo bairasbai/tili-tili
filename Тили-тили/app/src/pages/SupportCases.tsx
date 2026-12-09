@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
@@ -8,8 +8,8 @@ import { commandSupportCase, createSupportCase, getStaffSupportCase, getStaffSup
 import { explainError, useApi, type AsyncData } from '@/lib/api/useApi'
 import { listMyWeddings } from '@/lib/api/wedding'
 import { getI18nLang, t } from '@/lib/i18n'
-import { usePrivateRead } from '@/lib/usePrivateRead'
-import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
+import { usePrivateRead, usePrivateReadSession } from '@/lib/usePrivateRead'
+import { useLegacyActionScope, type LegacyAction } from '@/lib/useLegacyActionScope'
 
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]'
 const primary = `press min-h-11 rounded-full grad px-4 font-semibold text-[var(--on-grad)] disabled:opacity-50 ${focus}`
@@ -23,7 +23,7 @@ const number = (id: string) => '#' + id.slice(-8)
 const dateLabel = (date: string) => new Intl.DateTimeFormat(getI18nLang() === 'en' ? 'en-GB' : 'ru-RU',
   { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(date))
 
-function useCaseWrite(capture: () => LegacyAction, refresh: () => void) {
+function useCaseWrite(capture: () => LegacyAction, refresh: () => void, keepFocus: () => void) {
   const receipt = useRef<{ intent: string; key: string } | null>(null)
   const pending = useRef(false)
   const [busy, setBusy] = useState(false)
@@ -37,6 +37,7 @@ function useCaseWrite(capture: () => LegacyAction, refresh: () => void) {
     if (receipt.current?.intent !== digest) receipt.current = { intent: digest, key: newIdempotencyKey() }
     const idempotencyKey = receipt.current.key
     pending.current = true
+    keepFocus()
     setBusy(true)
     setError(null)
     try {
@@ -71,11 +72,25 @@ function ReadStatus({ q, online, checking }: { q: AsyncData<unknown>; online: bo
   return <AsyncState q={q} forbiddenText={q.forbiddenText} />
 }
 
+function SupportSignIn({ title, fallback, focusRef }: {
+  title: string; fallback: string; focusRef: (link: HTMLAnchorElement | null) => void
+}) {
+  return <div className="pb-24">
+    <TopBar back title={t(title)} fallback={fallback} />
+    <div className="px-5 mt-3">
+      <Link ref={focusRef} to="/auth" className={secondary + ' inline-flex items-center'}>{t('Войти')}</Link>
+    </div>
+  </div>
+}
+
 export function SupportCases() {
-  const key = useLegacySessionKey('own-support-list')
-  return isAuthorized() ? <OwnerCases key={key} /> : <Link className="press card-s block px-4 py-3 font-semibold" to="/auth">
-    {t('Войти, чтобы написать в поддержку')}
-  </Link>
+  const { key, page, signIn } = usePrivateReadSession('own-support-list')
+  return <div ref={page}>
+    {isAuthorized() ? <OwnerCases key={key} /> :
+      <Link ref={signIn} className="press card-s block px-4 py-3 font-semibold" to="/auth">
+        {t('Войти, чтобы написать в поддержку')}
+      </Link>}
+  </div>
 }
 
 function OwnerCases() {
@@ -85,11 +100,8 @@ function OwnerCases() {
   const [weddingId, setWeddingId] = useState('')
   const q = useApi(() => getSupportCases(cursor, capture()), [cursor, capture])
   const weddings = useApi(() => listMyWeddings(capture()), [capture])
-  const { region, online, checking, data } = usePrivateRead(q, weddings.reload)
-  const write = useCaseWrite(capture, () => {
-    q.reload()
-    weddings.reload()
-  })
+  const { region, online, checking, data, keepFocus, refresh } = usePrivateRead(q, weddings.reload)
+  const write = useCaseWrite(capture, refresh, keepFocus)
   const editable = data !== null && !write.busy
   const checkingWeddings = weddings.loading || weddings.refreshing
   const choices = data && !checkingWeddings && ready(weddings)
@@ -151,16 +163,20 @@ function OwnerCases() {
 
 export function StaffSupport() {
   const { caseId } = useParams<{ caseId: string }>()
-  const key = useLegacySessionKey(caseId ?? 'staff-support-list')
-  return caseId ? <CaseDetail key={key} caseId={caseId} staff /> : <StaffQueue key={key} />
+  const { key, page, signIn } = usePrivateReadSession(caseId ?? 'staff-support-list')
+  const screen = caseId ? <CaseDetail key={key} caseId={caseId} staff /> : <StaffQueue key={key} />
+  return <div ref={page}>
+    {isAuthorized() ? screen : <SupportSignIn fallback={caseId ? staffUrl : '/admin'}
+      title={caseId ? 'Обращение в поддержку' : 'Очередь поддержки'} focusRef={signIn} />}
+  </div>
 }
 
 function StaffQueue() {
   const nav = useNavigate(), capture = useLegacyActionScope('staff-support-list')
   const [cursor, setCursor] = useState<string | null>(null)
   const q = useApi(() => getStaffSupportQueue(cursor, capture()), [cursor, capture])
-  const { region, online, checking, data } = usePrivateRead(q)
-  const write = useCaseWrite(capture, q.reload)
+  const { region, online, checking, data, keepFocus, refresh } = usePrivateRead(q)
+  const write = useCaseWrite(capture, refresh, keepFocus)
   return <div className="pb-24">
     <TopBar back title={t('Очередь поддержки')} fallback="/admin" />
     <div ref={region} role="region" aria-label={t('Очередь поддержки')} tabIndex={-1}
@@ -190,8 +206,11 @@ function StaffQueue() {
 
 export function SupportCaseScreen() {
   const { caseId = '' } = useParams<{ caseId: string }>()
-  const key = useLegacySessionKey(caseId)
-  return <CaseDetail key={key} caseId={caseId} staff={false} />
+  const { key, page, signIn } = usePrivateReadSession(caseId)
+  return <div ref={page}>
+    {isAuthorized() ? <CaseDetail key={key} caseId={caseId} staff={false} />
+      : <SupportSignIn title="Обращение в поддержку" fallback="/support" focusRef={signIn} />}
+  </div>
 }
 
 function CaseHistory({ item }: { item: SupportDetail }) {
@@ -212,13 +231,8 @@ function CaseDetail({ caseId, staff }: { caseId: string; staff: boolean }) {
   const nav = useNavigate(), capture = useLegacyActionScope(JSON.stringify([staff, caseId]))
   const [answer, setAnswer] = useState('')
   const q = useApi(() => (staff ? getStaffSupportCase : getSupportCase)(caseId, capture()), [staff, caseId, capture])
-  const { region, online, checking, data: item } = usePrivateRead(q)
-  const { reload } = q
-  const refresh = useCallback(() => {
-    if (region.current?.contains(document.activeElement)) region.current.focus({ preventScroll: true })
-    reload()
-  }, [region, reload])
-  const write = useCaseWrite(capture, refresh)
+  const { region, online, checking, data: item, keepFocus, refresh } = usePrivateRead(q)
+  const write = useCaseWrite(capture, refresh, keepFocus)
   function command(input: SupportCommand) {
     void write.run(input, options => commandSupportCase(caseId, input, options), () => {
       setAnswer('')

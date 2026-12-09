@@ -90,6 +90,47 @@ describe('интерфейс поддержки', () => {
     expect(screen.queryByText(message)).toBeNull()
   })
 
+  it('после отзыва сеанса сотрудника убирает историю и переводит фокус на вход', async () => {
+    const denied = () => error(401, 'unauthorized', 'Сеанс завершён')
+    const fetcher = vi.fn().mockResolvedValueOnce(reply(detail)).mockImplementation(async () => denied())
+    vi.stubGlobal('fetch', fetcher)
+    render(<MemoryRouter initialEntries={['/admin/support/' + id]}><Routes>
+      <Route path="/admin/support/:caseId" element={<StaffSupport />} />
+    </Routes></MemoryRouter>)
+
+    const label = 'Ответ пользователю'
+    const field = await screen.findByLabelText<HTMLTextAreaElement>(label)
+    fireEvent.change(field, { target: { value: 'Черновик сотрудника' } })
+    field.focus()
+    fireEvent(window, new Event('focus'))
+
+    const signIn = await screen.findByText('Войти', { exact: true })
+    expect(document.activeElement).toBe(signIn)
+    expect(fetcher.mock.calls[2]?.[0]).toMatch(/\/auth\/refresh$/)
+    expect(screen.queryByText(message)).toBeNull()
+    expect(screen.queryByLabelText(label)).toBeNull()
+  })
+
+  it('удерживает фокус в очереди, когда взять обращение не удалось', async () => {
+    const pending = { id, createdAt, assignedToMe: false, status: 'open' }
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(reply({ items: [pending], nextCursor: null }))
+      .mockResolvedValueOnce(error(409, 'conflict', 'Обращение уже взято'))
+      .mockResolvedValueOnce(reply({ items: [], nextCursor: null }))
+    vi.stubGlobal('fetch', fetcher)
+    render(<MemoryRouter initialEntries={['/admin/support']}><Routes>
+      <Route path="/admin/support" element={<StaffSupport />} />
+    </Routes></MemoryRouter>)
+
+    const claim = await screen.findByRole('button', { name: /Взять обращение/ })
+    claim.focus()
+    fireEvent.click(claim)
+
+    expect(await screen.findByText('В очереди пока нет обращений')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Взять обращение/ })).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Очередь поддержки' }))
+  })
+
 
   it('скрывает назначенное обращение перед сохранением истории и ждёт свежую очередь', async () => {
     let finish!: (value: Response) => void
