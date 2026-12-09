@@ -104,6 +104,22 @@ it('checks publication every 30 seconds while a scheme is visible', async () => 
   expect(post).not.toHaveBeenCalled()
 })
 
+it('hides the preview and the import action until a restored page verifies publication', async () => {
+  const { get, post } = renderImport(0)
+  expect(await screen.findByRole('button', { name: 'Перенести столы' })).toBeTruthy()
+  let finish!: (plans: typeof plan[]) => void
+  get.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+
+  fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }))
+
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(screen.queryByText('Зал «Свет»')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Перенести столы' })).toBeNull()
+  await act(async () => { finish([plan]) })
+  expect(await screen.findByRole('button', { name: 'Перенести столы' })).toBeTruthy()
+  expect(post).not.toHaveBeenCalled()
+})
+
 it('hides the scheme offline and verifies it after reconnecting', async () => {
   const { get, post } = renderImport(0)
   expect(await screen.findByText('Зал «Свет»')).toBeTruthy()
