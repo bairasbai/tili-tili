@@ -381,7 +381,7 @@ export function Logistics() {
         )}
         {weddingId && <button onClick={() => setShowShuttleRequests(value => !value)} aria-expanded={showShuttleRequests}
           className="press w-full card-s py-3 text-[12px] font-semibold">{t('Запросы на перенос рейса')}</button>}
-        {weddingId && showShuttleRequests && <ShuttleRequestList key={weddingId} weddingId={weddingId} onChanged={busesQ.reload} />}
+        {weddingId && <ShuttleRequestList weddingId={weddingId} open={showShuttleRequests} onChanged={busesQ.reload} />}
         {/* Кнопка названа по тому, что делает сервер: уведомляет команду.
             Гостям с этого экрана не уходит ничего (см. `notify`). */}
         <button disabled={busy || !buses.length} onClick={notify} className="press w-full h-[46px] rounded-full bg-[var(--ink)] text-[var(--bg)] text-[12.5px] font-semibold flex items-center justify-center gap-2 disabled:opacity-50">
