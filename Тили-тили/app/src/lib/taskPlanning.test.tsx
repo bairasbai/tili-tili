@@ -233,6 +233,58 @@ describe('017: планирование задач через интерфейс
     expect(writes[0]).toEqual({ path: '/weddings/w1/tasks/t1', body: { due: '2027-04-01', dueMode: 'relative' } })
     expect(tasks[0]).toMatchObject({ assignee: null, reminderDaysBefore: null, due: '2027-04-01' })
   })
+  it.each([
+    ['Ответственный', 'u2', { assigneeId: 'u2' }],
+    ['Поведение при переносе свадьбы', 'fixed', { dueMode: 'fixed' }],
+  ] as const)('сохранение «%s» из старого редактора сохраняет новый срок', async (field, value, patch) => {
+    open(); await screen.findByRole('button', { name: /^Выбрать площадку/ }); clickTask('Выбрать площадку')
+    fireEvent.click(screen.getByRole('button', { name: 'Ответственный и срок' }))
+    const editor = screen.getByRole('group', { name: 'Планирование задачи' })
+    const oldDate = within(editor).getByLabelText<HTMLInputElement>('Дата выполнения').value
+    expect(oldDate).not.toBe('2027-04-01')
+    tasks[0]!.due = '2027-04-01'
+    tasks[0]!.dueMode = 'fixed'
+
+    fireEvent.change(within(editor).getByLabelText(field), { target: { value } })
+    fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить планирование' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]!.body).toEqual(patch)
+    expect(tasks[0]).toMatchObject({ due: '2027-04-01', dueMode: 'fixed' })
+  })
+  it('включение напоминания из старого редактора сохраняет новый срок', async () => {
+    open(); await screen.findByRole('button', { name: /^Выбрать площадку/ }); clickTask('Выбрать площадку')
+    fireEvent.click(screen.getByRole('button', { name: 'Ответственный и срок' }))
+    const editor = screen.getByRole('group', { name: 'Планирование задачи' })
+    tasks[0]!.due = '2027-04-01'
+    tasks[0]!.dueMode = 'fixed'
+
+    fireEvent.click(within(editor).getByLabelText('Напомнить ответственному'))
+    fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить планирование' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]!.body).toEqual({ reminderDaysBefore: 1 })
+    expect(tasks[0]).toMatchObject({ due: '2027-04-01', dueMode: 'fixed' })
+  })
+  it('закрывает нетронутый редактор без запроса', async () => {
+    open(); await screen.findByRole('button', { name: /^Выбрать площадку/ }); clickTask('Выбрать площадку')
+    fireEvent.click(screen.getByRole('button', { name: 'Ответственный и срок' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить планирование' }))
+    expect(screen.queryByRole('group', { name: 'Планирование задачи' })).toBeNull()
+    expect(writes).toEqual([])
+  })
+  it.each([
+    [null, { dueMode: 'relative' }],
+    ['2027-04-01', { due: '2027-04-01', dueMode: 'relative' }],
+  ] as const)('переключает срок %s в относительный режим', async (due, patch) => {
+    tasks[0]!.due = due
+    tasks[0]!.dueMode = 'fixed'
+    open(); await screen.findByRole('button', { name: /^Выбрать площадку/ }); clickTask('Выбрать площадку')
+    fireEvent.click(screen.getByRole('button', { name: 'Ответственный и срок' }))
+    const editor = screen.getByRole('group', { name: 'Планирование задачи' })
+    fireEvent.change(within(editor).getByLabelText('Поведение при переносе свадьбы'), { target: { value: 'relative' } })
+    fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить планирование' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]!.body).toEqual(patch)
+  })
   it('обновление открытого редактора снимает прежнее назначение и не возвращает старое напоминание', async () => {
     const task: Task = { ...tasks[0]!, assignee: { userId: 'u2', name: 'Боря' }, reminderDaysBefore: 0, reminderTime: '08:30' }
     const onSave = vi.fn(async () => true)
@@ -363,9 +415,7 @@ describe('017-B: reminder controls and notification navigation', () => {
 
     expect(screen.getByLabelText<HTMLInputElement>('Время напоминания').value).toBe('10:00')
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить планирование' }))
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith({
-      due: task.due, dueMode: task.dueMode, reminderDaysBefore: 1,
-    }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ reminderDaysBefore: 1 }))
   })
   it('a deep link opens the target task even in a different period', async () => {
     render(<MemoryRouter initialEntries={['/wedding/checklist?task=t2']}><StoreProvider><Checklist /></StoreProvider></MemoryRouter>)

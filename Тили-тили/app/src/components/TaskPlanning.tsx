@@ -103,17 +103,19 @@ export function TaskPlanningEditor({ task, onSave, onCancel, ...props }: EditorP
     if (saving.current || props.disabled || (value.reminderDaysBefore != null && !value.reminderTime)) return
     saving.current = true
     try {
+      const deadlineEdited = edits.due !== undefined || edits.dueMode !== undefined
+      const sendDue = edits.due !== undefined || edits.dueMode === 'relative'
       const patch: components['schemas']['TaskPatch'] = {
         ...(props.membersReady && edits.assigneeId !== undefined ? { assigneeId: value.assigneeId || null } : {}),
-        dueMode: value.dueMode,
-        ...((value.reminderDaysBefore ?? null) !== (task.reminderDaysBefore ?? null)
+        ...(deadlineEdited ? { dueMode: value.dueMode } : {}),
+        // При пустой относительной дате сервер сам рассчитывает срок по периоду.
+        ...(sendDue && (value.due || value.dueMode === 'fixed') ? { due: value.due || null } : {}),
+        ...(edits.reminderDaysBefore !== undefined && value.reminderDaysBefore !== (task.reminderDaysBefore ?? null)
           ? { reminderDaysBefore: value.reminderDaysBefore ?? null } : {}),
-        ...(value.reminderDaysBefore != null && value.reminderTime !== (task.reminderTime ?? '09:00')
+        ...(edits.reminderTime !== undefined && value.reminderDaysBefore != null && value.reminderTime !== (task.reminderTime ?? '09:00')
           ? { reminderTime: value.reminderTime } : {}),
-        // Пустая relative означает «вернуть срок из периода», не explicit null.
-        ...(value.due ? { due: value.due } : value.dueMode === 'fixed' ? { due: null } : {}),
       }
-      if (await onSave(patch)) onCancel()
+      if (Object.keys(patch).length === 0 || await onSave(patch)) onCancel()
     } finally { saving.current = false }
   }
   return <div role="group" aria-label={t('Планирование задачи')} className="mt-2">
