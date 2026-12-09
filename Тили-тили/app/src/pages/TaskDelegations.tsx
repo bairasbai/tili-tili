@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { flushSync } from 'react-dom'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
@@ -24,11 +25,11 @@ const field = `min-h-11 w-full rounded-xl border border-[var(--line)] bg-transpa
 const inviteCode = /^[A-Za-z0-9_-]{32}$/
 const employeeCodeFormat = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 
-function useTaskDelegationAction(capture: () => LegacyAction, reload: () => void) {
+function useTaskDelegationAction(capture: () => LegacyAction, reload: () => void, recheckOnResume?: () => void) {
   const pending = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const online = useLiveAccess(reload)
+  const online = useLiveAccess(recheckOnResume ?? reload, recheckOnResume !== undefined)
 
   async function run<T>(action: (origin: LegacyAction) => Promise<T>, onSuccess?: (result: T) => void) {
     if (!navigator.onLine || pending.current) return
@@ -64,7 +65,6 @@ function WeddingBoard({ scope, weddingId, onSelectWedding }: { scope: string; we
   const capture = useLegacyActionScope(scope, weddingId)
   const memberships = useApi(() => listMyWeddings(capture()), [capture])
   const q = useApi(() => weddingId ? getWeddingTaskDelegations(weddingId, capture()) : noWedding(), [weddingId, capture])
-  const { busy, error, run } = useTaskDelegationAction(capture, q.reload)
   const [selected, setSelected] = useState('')
   const [employeeCode, setEmployeeCode] = useState('')
   const [confirmRemoval, setConfirmRemoval] = useState<{ employeeId: string; delegationId: string } | null>(null)
@@ -72,6 +72,45 @@ function WeddingBoard({ scope, weddingId, onSelectWedding }: { scope: string; we
   const createButton = useRef<HTMLButtonElement>(null)
   const invitationField = useRef<HTMLInputElement>(null)
   const invitationPanel = useRef<HTMLDivElement>(null)
+  const pageInHistory = useRef(false)
+  const canCopy = useRef(false)
+  const [invitationSuspended, setInvitationSuspended] = useState(() => document.visibilityState === 'hidden')
+  const { reload } = q
+  const stopCopying = useCallback(() => {
+    canCopy.current = false
+    if (invitationPanel.current?.contains(document.activeElement)) createButton.current?.focus()
+  }, [])
+  const recheckInvitation = useCallback(() => {
+    if (pageInHistory.current || document.visibilityState === 'hidden') return
+    stopCopying()
+    reload()
+    setInvitationSuspended(false)
+  }, [reload, stopCopying])
+  const { online, busy, error, run } = useTaskDelegationAction(capture, reload, recheckInvitation)
+  useEffect(() => {
+    const suspend = () => {
+      stopCopying()
+      // Remove the private link before the browser captures this page for history.
+      flushSync(() => setInvitationSuspended(true))
+    }
+    const hidePage = () => { pageInHistory.current = true; suspend() }
+    const showPage = (event: PageTransitionEvent) => {
+      if (!event.persisted || !pageInHistory.current) return
+      pageInHistory.current = false
+      if (navigator.onLine) recheckInvitation()
+    }
+    const visibility = () => { if (document.visibilityState === 'hidden') suspend() }
+    window.addEventListener('pagehide', hidePage)
+    window.addEventListener('pageshow', showPage)
+    window.addEventListener('offline', suspend)
+    document.addEventListener('visibilitychange', visibility)
+    return () => {
+      window.removeEventListener('pagehide', hidePage)
+      window.removeEventListener('pageshow', showPage)
+      window.removeEventListener('offline', suspend)
+      document.removeEventListener('visibilitychange', visibility)
+    }
+  }, [recheckInvitation, stopCopying])
   const removalTrigger = useRef<HTMLButtonElement>(null)
   const removalConfirmation = useRef<HTMLDivElement>(null)
   const cancelRemoval = useRef<HTMLButtonElement>(null)
@@ -87,8 +126,11 @@ function WeddingBoard({ scope, weddingId, onSelectWedding }: { scope: string; we
   const targetReady = target === undefined || employeeCodeFormat.test(target)
   const employees = new Map(data?.items.flatMap(item => item.employeeId ? [[item.employeeId, item] as const] : []))
   const reassign = available.filter(task => task.needsReassignment)
-  const link = invitation ? new URL(appRoot() + 'delegated-tasks#' + invitation.code, window.location.origin).href : ''
+  const pendingInvitation = online && !invitationSuspended && !disabled && invitation
+    && data?.items.some(item => item.id === invitation.id && !item.accepted) ? invitation : null
+  const link = pendingInvitation ? new URL(appRoot() + 'delegated-tasks#' + pendingInvitation.code, window.location.origin).href : ''
   useLayoutEffect(() => {
+    canCopy.current = Boolean(link)
     if (link && document.activeElement === createButton.current) invitationField.current?.focus()
   }, [link])
   useLayoutEffect(() => {
@@ -142,7 +184,9 @@ function WeddingBoard({ scope, weddingId, onSelectWedding }: { scope: string; we
             <p className="text-sm">{t(data.requiresEmployeeCode
               ? 'Ссылку может принять только указанный сотрудник в течение семи дней.'
               : 'Отправьте ссылку только выбранному помощнику. Принять её можно один раз в течение семи дней.')}</p>
-            <button type="button" className={button} onClick={() => copyText(link)}>{t('Скопировать ссылку')}</button>
+            <button type="button" className={button} onClick={() => {
+              if (canCopy.current && capture().isCurrent()) copyText(link)
+            }}>{t('Скопировать ссылку')}</button>
           </div>}
         </>}
         {!data.readOnly && reassign.length > 0 && <section className="card space-y-2 p-4">

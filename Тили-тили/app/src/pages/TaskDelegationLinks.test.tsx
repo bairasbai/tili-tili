@@ -2,9 +2,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { BrowserRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
-import { DelegatedTasks } from './TaskDelegations'
+import { DelegatedTasks, WeddingTaskDelegations } from './TaskDelegations'
 import { StaffDuties } from './VendorStaff'
-import { getDelegatedTasks } from '@/lib/api/taskDelegations'
+import { getDelegatedTasks, getWeddingTaskDelegations, issueTaskDelegation } from '@/lib/api/taskDelegations'
+import { copyText } from '@/lib/utils'
 import { getOwnStaffDuties } from '@/lib/api/vendorStaff'
 
 vi.mock('@/lib/api/client', async importOriginal => ({
@@ -14,10 +15,25 @@ vi.mock('@/lib/api/client', async importOriginal => ({
 vi.mock('@/lib/api/taskDelegations', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/api/taskDelegations')>(),
   getDelegatedTasks: vi.fn(async () => []),
+  getWeddingTaskDelegations: vi.fn(),
+  issueTaskDelegation: vi.fn(),
 }))
 vi.mock('@/lib/api/vendorStaff', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/api/vendorStaff')>(),
   getOwnStaffDuties: vi.fn(),
+}))
+
+vi.mock('@/lib/store', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/store')>(),
+  useStore: () => ({ weddingId: 'coordinator-wedding', setWeddingId: vi.fn() }),
+}))
+vi.mock('@/lib/api/wedding', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/api/wedding')>(),
+  listMyWeddings: vi.fn(async () => []),
+}))
+vi.mock('@/lib/utils', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/utils')>(),
+  copyText: vi.fn(),
 }))
 
 afterEach(() => {
@@ -25,6 +41,10 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.mocked(getDelegatedTasks).mockReset().mockResolvedValue([])
   vi.mocked(getOwnStaffDuties).mockReset()
+  vi.mocked(getWeddingTaskDelegations).mockReset()
+  vi.mocked(issueTaskDelegation).mockReset()
+  vi.mocked(copyText).mockReset()
+  localStorage.removeItem('tt_wedding_id')
   window.history.replaceState(null, '', '/')
 })
 
@@ -62,6 +82,65 @@ it('checks revoked staff assignments when connectivity returns before showing an
   expect(screen.queryByText('Приватное назначение')).toBeNull()
   await act(async () => finish({ items: [], nextAfter: null }))
   expect(await screen.findByText('Действующих рабочих назначений пока нет')).toBeTruthy()
+})
+
+type CoordinatorBoard = Awaited<ReturnType<typeof getWeddingTaskDelegations>>
+const task = { id: 'task', title: 'Доставка букета' }
+const invitation = { id: 'invite', code: 'A'.repeat(32), expiresAt: '2027-06-14T12:00:00Z' }
+const empty: CoordinatorBoard = { readOnly: false, requiresEmployeeCode: true, tasks: [task], items: [] }
+const active: CoordinatorBoard = { ...empty, items: [{
+  id: invitation.id, taskId: task.id, taskTitle: task.title, recipientName: null,
+  expiresAt: invitation.expiresAt, accepted: false,
+}] }
+
+async function openCoordinator() {
+  localStorage.setItem('tt_wedding_id', JSON.stringify('coordinator-wedding'))
+  window.history.replaceState(null, '', '/wedding/task-delegations')
+  vi.mocked(issueTaskDelegation).mockResolvedValue(invitation)
+  render(<BrowserRouter><WeddingTaskDelegations /></BrowserRouter>)
+  fireEvent.change(await screen.findByLabelText('Задача для помощника'), { target: { value: task.id } })
+  fireEvent.change(screen.getByLabelText('Код сотрудника'), { target: { value: '10000000-0000-4000-8000-000000000001' } })
+  const issue = screen.getByRole('button', { name: 'Создать ссылку сотруднику' })
+  issue.focus()
+  fireEvent.click(issue)
+  await waitFor(() => expect(getWeddingTaskDelegations).toHaveBeenCalledTimes(2))
+  expect(await screen.findByLabelText<HTMLInputElement>('Ссылка для помощника')).toHaveProperty('value', expect.stringContaining(invitation.code))
+  return screen.getByRole('button', { name: 'Скопировать ссылку' })
+}
+
+it('не копирует ссылку поручения из старого кадра и убирает её после отзыва', async () => {
+  let finish!: (board: CoordinatorBoard) => void
+  const pending = new Promise<CoordinatorBoard>(resolve => { finish = resolve })
+  vi.mocked(getWeddingTaskDelegations).mockResolvedValueOnce(empty).mockResolvedValueOnce(active).mockReturnValueOnce(pending)
+  const copy = await openCoordinator()
+  act(() => {
+    window.dispatchEvent(new Event('focus'))
+    copy.click()
+  })
+  expect(copyText).not.toHaveBeenCalled()
+  expect(screen.queryByLabelText('Ссылка для помощника')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Скопировать ссылку' })).toBeNull()
+  await act(async () => finish(empty))
+  expect(await screen.findByText('Поручений пока нет')).toBeTruthy()
+  expect(screen.queryByLabelText('Ссылка для помощника')).toBeNull()
+})
+
+it('скрывает ссылку перед сохранением страницы и возвращает только подтверждённую ссылку', async () => {
+  let finish!: (board: CoordinatorBoard) => void
+  const pending = new Promise<CoordinatorBoard>(resolve => { finish = resolve })
+  vi.mocked(getWeddingTaskDelegations).mockResolvedValueOnce(empty).mockResolvedValueOnce(active).mockReturnValueOnce(pending)
+  await openCoordinator()
+  fireEvent(window, new Event('pagehide'))
+  expect(screen.queryByLabelText('Ссылка для помощника')).toBeNull()
+  const restored = new Event('pageshow')
+  Object.defineProperty(restored, 'persisted', { value: true })
+  fireEvent(window, restored)
+  await waitFor(() => expect(getWeddingTaskDelegations).toHaveBeenCalledTimes(3))
+  expect(screen.queryByLabelText('Ссылка для помощника')).toBeNull()
+  await act(async () => finish(active))
+  expect(await screen.findByLabelText<HTMLInputElement>('Ссылка для помощника')).toHaveProperty('value', expect.stringContaining(invitation.code))
+  fireEvent(window, new Event('offline'))
+  expect(screen.queryByRole('button', { name: 'Скопировать ссылку' })).toBeNull()
 })
 
 it('loads the invitation code after a fragment-only navigation with the same location key', async () => {
