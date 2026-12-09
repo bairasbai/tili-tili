@@ -66,10 +66,16 @@ function PageButtons({ cursor, next, go }: { cursor: string | null; next: string
   </div>
 }
 
-function ReadStatus({ q, online, checking }: { q: AsyncData<unknown>; online: boolean; checking: boolean }) {
+function ReadState({ q, keepFocus }: { q: AsyncData<unknown>; keepFocus: () => void }) {
+  return <AsyncState q={{ ...q, reload: () => { keepFocus(); q.reload() } }} forbiddenText={q.forbiddenText} />
+}
+
+function ReadStatus({ q, online, checking, keepFocus }: {
+  q: AsyncData<unknown>; online: boolean; checking: boolean; keepFocus: () => void
+}) {
   if (!online) return <p role="status" className="text-sm text-[var(--soft)]">{t('Подключитесь к интернету, чтобы открыть обращения')}</p>
   if (checking) return <p role="status" className="text-sm text-[var(--soft)]">{t('Проверяем доступ…')}</p>
-  return <AsyncState q={q} forbiddenText={q.forbiddenText} />
+  return <ReadState q={q} keepFocus={keepFocus} />
 }
 
 function SupportSignIn({ title, fallback, focusRef }: {
@@ -116,7 +122,7 @@ function OwnerCases() {
 
   return <div ref={region} role="region" tabIndex={-1} aria-label={t('Мои обращения')} className={`space-y-3 text-sm ${focus}`}>
     <h2 className="font-semibold">{t('Мои обращения')}</h2>
-    <ReadStatus q={q} online={online} checking={checking} />
+    <ReadStatus q={q} online={online} checking={checking} keepFocus={keepFocus} />
     {data && <form className="card-s space-y-3 p-4" onSubmit={event => {
       event.preventDefault()
       if (canSubmit) void write.run(draft,
@@ -129,7 +135,11 @@ function OwnerCases() {
         <textarea className={inputClass} rows={4} maxLength={4000} required disabled={!editable} value={message} onChange={event => setMessage(event.target.value)} />
       </label>
       {(weddingId || choices.length > 0) && <label className="block font-semibold">{t('Свадьба по обращению')}
-        <select className={inputClass} disabled={!editable} value={invalidWedding ? 'unavailable' : weddingId} onChange={event => setWeddingId(event.target.value)}>
+        <select className={inputClass} disabled={!editable} value={invalidWedding ? 'unavailable' : weddingId} onChange={event => {
+          const value = event.target.value
+          if (!value && choices.length === 0) keepFocus()
+          setWeddingId(value)
+        }}>
           {invalidWedding && <option value="unavailable" disabled>
             {t(weddingPlaceholder)}
           </option>}
@@ -144,7 +154,7 @@ function OwnerCases() {
         {write.busy ? t('Отправляем…') : t('Отправить обращение')}
       </button>
     </form>}
-    {data && weddingReadFailed && <AsyncState q={weddings} forbiddenText={weddings.forbiddenText} />}
+    {data && weddingReadFailed && <ReadState q={weddings} keepFocus={keepFocus} />}
     {data && write.error && <p role="alert" className="text-[var(--rose-ink)]">{write.error}</p>}
     {data && <>
       {data.items.length === 0 && !cursor && <p className="text-[var(--soft)]">{t('Обращений пока нет')}</p>}
@@ -181,7 +191,7 @@ function StaffQueue() {
     <TopBar back title={t('Очередь поддержки')} fallback="/admin" />
     <div ref={region} role="region" aria-label={t('Очередь поддержки')} tabIndex={-1}
       className={`px-5 mt-3 space-y-3 text-sm ${focus}`}>
-      <ReadStatus q={q} online={online} checking={checking} />
+      <ReadStatus q={q} online={online} checking={checking} keepFocus={keepFocus} />
       {data && write.error && <p role="alert" className="text-[var(--rose-ink)]">{write.error}</p>}
       {data && <>
         {data.items.length === 0 && !cursor && <p className="text-[var(--soft)]">{t('В очереди пока нет обращений')}</p>}
@@ -245,7 +255,7 @@ function CaseDetail({ caseId, staff }: { caseId: string; staff: boolean }) {
     <TopBar back title={t('Обращение в поддержку')} fallback={staff ? staffUrl : '/support'} />
     <div ref={region} role="region" aria-label={t('Обращение в поддержку')} tabIndex={-1}
       className={`px-5 mt-3 space-y-3 text-sm ${focus}`}>
-      <ReadStatus q={q} online={online} checking={checking} />
+      <ReadStatus q={q} online={online} checking={checking} keepFocus={keepFocus} />
       <div className="space-y-3 empty:hidden">
         {item && <CaseHistory item={item} />}
         {staff && item?.status === 'in_progress' && item.weddingId &&

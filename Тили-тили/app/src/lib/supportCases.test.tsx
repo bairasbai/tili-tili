@@ -131,6 +131,24 @@ describe('интерфейс поддержки', () => {
     expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Очередь поддержки' }))
   })
 
+  it('удерживает фокус в очереди при повторном чтении после ошибки связи', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(error(503, 'unavailable', 'Временный сбой очереди'))
+      .mockResolvedValueOnce(reply({ items: [], nextCursor: null }))
+    vi.stubGlobal('fetch', fetcher)
+    render(<MemoryRouter initialEntries={['/admin/support']}><Routes>
+      <Route path="/admin/support" element={<StaffSupport />} />
+    </Routes></MemoryRouter>)
+
+    const retry = await screen.findByRole('button', { name: 'Повторить' })
+    retry.focus()
+    fireEvent.click(retry)
+
+    expect(await screen.findByText('В очереди пока нет обращений')).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Очередь поддержки' }))
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
 
   it('скрывает назначенное обращение перед сохранением истории и ждёт свежую очередь', async () => {
     let finish!: (value: Response) => void
@@ -213,7 +231,10 @@ describe('интерфейс поддержки', () => {
     expect(submit.disabled).toBe(true)
     expect((screen.getByLabelText('Тема обращения') as HTMLInputElement).value).toBe(subject)
     expect((screen.getByLabelText('Опишите вопрос') as HTMLTextAreaElement).value).toBe(message)
-    fireEvent.change(screen.getByLabelText('Свадьба по обращению'), { target: { value: '' } })
+    const unavailableWedding = screen.getByLabelText('Свадьба по обращению')
+    unavailableWedding.focus()
+    fireEvent.change(unavailableWedding, { target: { value: '' } })
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Мои обращения' }))
     fireEvent.click(submit)
     expect(await screen.findByText('Новое обращение')).toBeTruthy()
     const writes = fetcher.mock.calls.filter(([, args]) => args?.method === 'POST')
@@ -246,8 +267,10 @@ describe('интерфейс поддержки', () => {
     expect(retry.closest('form')).toBeNull()
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Отправить обращение' }).disabled).toBe(true)
     const readsBeforeRetry = fetcher.mock.calls.filter(([path, args]) => path.endsWith('/support/cases') && args?.method !== 'POST')
+    retry.focus()
     fireEvent.click(retry)
     expect(await screen.findByRole('option', { name: wedding.title })).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Мои обращения' }))
     expect(screen.getByLabelText<HTMLSelectElement>('Свадьба по обращению').value).toBe(weddingId)
     expect(readWeddings).toBe(3)
     expect(fetcher.mock.calls.filter(([path, args]) => path.endsWith('/support/cases') && args?.method !== 'POST')).toHaveLength(readsBeforeRetry.length)
