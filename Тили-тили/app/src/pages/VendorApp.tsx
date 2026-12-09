@@ -4,6 +4,7 @@ import { Check, ChevronRight, MessageCircle, CalendarDays, Plus, Star } from 'lu
 import { Tile, TopBar } from '@/components/chrome'
 import { AsyncState, CabinetDenied, num, ready } from '@/components/AsyncState'
 import { CityPicker } from '@/components/CityPicker'
+import { VendorUpdatesCard } from '@/components/VendorUpdatesCard'
 import { VendorResources } from '@/components/VendorResources'
 import { VendorCalendarFeed } from '@/components/VendorCalendarFeed'
 import { VendorProfileShare } from '@/components/VendorProfileShare'
@@ -15,7 +16,6 @@ import { explainError, useApi } from '@/lib/api/useApi'
 import { ARTIST_CATEGORY_ID, artistGenreLabel, artistGenres, type ArtistGenre } from '@/lib/artistProfile'
 import { VenueHallEditor } from '@/components/VenueHallPlans'
 import {
-  ackVendorUpdate,
   addVendorExternalCalendar,
   confirmVendorFreeDates,
   downloadVendorCalendar,
@@ -24,7 +24,6 @@ import {
   getVendorLeads,
   getVendorProfile,
   getVendorReviews,
-  getVendorUpdates,
   getVerificationStatus,
   importVendorCalendar,
   publishVendorProfile,
@@ -42,7 +41,7 @@ import { useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { cn, currentMonth, plural } from '@/lib/utils'
 import { getI18nLang, t } from '@/lib/i18n'
 import { fmt, parseWholeRubles, rub } from '@/lib/money'
-import { formatWeddingDate, monthGrid, monthTitle, shortWeddingDate } from '@/lib/weddingDate'
+import { formatWeddingDate, monthGrid, monthTitle } from '@/lib/weddingDate'
 
 /*
  * Кабинет подрядчика: дашборд.
@@ -68,7 +67,6 @@ function VendorDashboardContent() {
   const online = useLiveAccess(profile.reload, true)
   const leads = useApi(() => getVendorLeads(), [])
   const reviews = useApi(() => getVendorReviews(), [])
-  const updates = useApi(() => getVendorUpdates(), [])
   const calendar = useApi(async () => online ? {
     month, days: await getVendorCalendar(month), checkedAt: new Date().toISOString(),
   } : null, [month, online])
@@ -79,7 +77,6 @@ function VendorDashboardContent() {
   const p = profile.data
   const leadList = leads.data ?? []
   const reviewList = reviews.data ?? []
-  const updateList = (updates.data ?? []).filter(u => !u.ackAt)
   const calendarSnapshot = online && calendar.data?.month === month ? calendar.data : null
   const unread = (chats.data ?? []).reduce((sum, c) => sum + (c.unread ?? 0), 0)
 
@@ -90,19 +87,6 @@ function VendorDashboardContent() {
      ERR-0012). Null — прочерк, а не ноль (R-178). */
   const rating = p?.rating ?? null
   const newLeads = leadList.filter(l => l.status === 'new').length
-
-  /* «Учтено»: кнопка гаснет на время запроса, отказ — словами под списком.
-     До ревью 015 отказ летел в консоль, карточка оставалась, а второй тап
-     слал второй запрос (FA4). */
-  const [acking, setAcking] = useState<string | null>(null)
-  const [ackErr, setAckErr] = useState<string | null>(null)
-  const ack = (id: string) => void (async () => {
-    if (!id || acking) return
-    setAcking(id)
-    setAckErr(null)
-    try { await ackVendorUpdate(id); updates.reload() }
-    catch (e) { setAckErr(explainError(e)) } finally { setAcking(null) }
-  })()
 
   /* Пока анкета не пришла, кабинет не рисуем: иначе на секунду показываются
      нули и «анкета не опубликована» — то есть неправда о чужом состоянии. */
@@ -155,31 +139,7 @@ function VendorDashboardContent() {
           <ChevronRight size={16} className="shrink-0" />
         </button>
 
-        {/* Обновления от пар: настоящие правки по забронированным свадьбам.
-            Раньше здесь стояли три строки про «Алину & Тимура» — у любого
-            подрядчика одни и те же. */}
-        <div className="card p-4 mt-3.5">
-          <div className="flex items-center gap-2.5">
-            <b className="text-[13px]">{t('Обновления от пар')}</b>
-            {updateList.length > 0 && <span className="ml-auto text-[9px] font-bold px-2 py-1 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)]">{updateList.length}</span>}
-          </div>
-          <AsyncState q={updates} />
-          {!updateList.length && ready(updates) && (
-            <p className="text-[11px] text-[var(--soft)] mt-2.5">{t('Новых изменений нет')}</p>
-          )}
-          <div className="mt-3 space-y-2">
-            {updateList.map(u => (
-              <div key={u.id} className="flex items-start gap-3 bg-[var(--bg)] rounded-xl px-3 py-2.5">
-                <div className="min-w-0 flex-1">
-                  <p className="text-[9.5px] font-bold text-[var(--soft2)] uppercase tracking-wide">{u.wedding}{u.weddingDate ? ` · ${shortWeddingDate(u.weddingDate)}` : ''}</p>
-                  <p className="text-[11.5px] mt-0.5">{u.text}</p>
-                </div>
-                <button onClick={() => ack(u.id ?? '')} disabled={acking !== null} className="press text-[9.5px] font-bold text-[var(--sage-deep)] shrink-0 pt-0.5 disabled:opacity-50">{acking === u.id ? t('Секунду…') : t('Учтено')}</button>
-              </div>
-            ))}
-          </div>
-          {ackErr && <p role="alert" className="text-[11px] text-[var(--rose-ink)] leading-relaxed mt-2">{ackErr}</p>}
-        </div>
+        <VendorUpdatesCard />
 
         {/* Чаты с парами (фича 007): переписка по заявкам и общие чаты
             забронированных свадеб. Строка состояния — только по ответу
