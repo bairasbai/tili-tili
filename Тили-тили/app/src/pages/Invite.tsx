@@ -13,6 +13,7 @@ import {
   joinShuttle, postGuestDayMessage, saveGuestToken, sendFamilyRsvp, sendRsvp, voteMenu, type RsvpPrivateNotes,
 } from '@/lib/api/guest'
 import { getGuestEventRsvp, requestGuestEventChange, saveGuestEventAnswers, type EventRsvpPerson, type EventRsvpRequest, type GuestRsvpEvent } from '@/lib/api/eventRsvp'
+import { GuestBanquetMenu } from '@/components/GuestBanquetMenu'
 import { dressPalettes } from '@/lib/dressPalettes'
 import { ArrivalDetails } from '@/components/ArrivalDetails'
 import { GuestTelegram } from '@/components/GuestTelegram'
@@ -1009,7 +1010,7 @@ function AdditionalEventsList({ token, onAnswersSaved, T, shadow }: {
   token: string; onAnswersSaved: () => void; T: Theme; shadow: string
 }) {
   const q = useApi(() => getGuestEventRsvp(token), [token])
-  const online = useProgramOnline(q.reload)
+  const online = useLiveAccess(q.reload, true)
   if (q.loading) return <p role="status" className="text-[11.5px] text-center" style={{ color: T.soft }}>{t('Загружаем…')}</p>
   /* Не `GuestBlockError` целиком: та несёт собственный `px-6` для места
      верхнего уровня, а здесь карточка уже стоит внутри таких же отступов
@@ -1162,6 +1163,8 @@ function GuestEventRsvpCardInner({ token, ev, online, refreshing, onChanged, onA
           ))}
         </div>
       )}
+      {ev.hasBanquetMenu && <GuestBanquetMenu key={token + '/' + ev.event.id} token={token} eventId={ev.event.id}
+        participation={JSON.stringify(people.map(person => [person.guestId, person.version]))} checking={!online || refreshing || sending} />}
     </section>
   )
 }

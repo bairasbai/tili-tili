@@ -11,6 +11,7 @@ vi.mock('@/lib/api/weddingData', () => ({
   getBanquetMenuSummary: stubs.menu,
 }))
 vi.mock('@/lib/api/weddingWrite', () => ({ getTables: async () => [] }))
+vi.mock('@/lib/api/banquetMenus', () => ({ getWeddingBanquetBookings: async () => ({ bookings: [] }) }))
 vi.mock('@/lib/offlineProgramHooks', () => ({ useLiveAccess: () => true }))
 vi.mock('@/lib/localPdf', () => ({ downloadTextPdf: stubs.download }))
 

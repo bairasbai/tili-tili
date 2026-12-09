@@ -111,6 +111,7 @@ export interface GuestRsvpEvent {
   event: EventSummary
   deadline: RsvpWindow
   people: PersonAnswer[]
+  hasBanquetMenu: boolean
 }
 export interface CoupleRoster {
   deadline: RsvpWindow
@@ -209,11 +210,26 @@ async function invitedFamilyMembers(client: Queryable, weddingId: string, eventI
   return rows
 }
 
+export async function lockGuestEventMenu(
+  client: Queryable, scope: GuestScope & { eventId: string }, write: boolean,
+) {
+  await lockAndRecheckGuestParty(client, scope, write)
+  const event = await lockAdditionalEvent(client, scope.weddingId, scope.eventId, false)
+  const invited = await invitedFamilyMembers(client, scope.weddingId, scope.eventId, scope.partyId, write)
+  if (invited.length === 0) throw notFound('Мероприятие не найдено')
+  const participation = await participationByGuest(client, scope.weddingId, scope.eventId, invited.map(person => person.id))
+  const people = invited.map(({ id, name }) => ({
+    guestId: id, name, attending: participation.get(id)?.status === 'attending',
+  }))
+  return { people, closed: rsvpWindow(event.rsvp_deadline, event.time_zone, new Date()).state === 'closed' }
+}
+
 /** `GET /rsvp/{guestToken}/events` — только доп. мероприятия с приглашённой персоной семьи, только эти персоны. */
 export async function guestRsvpEvents(client: Queryable, scope: GuestScope): Promise<GuestRsvpEvent[]> {
   await lockAndRecheckGuestParty(client, scope, false)
-  const events = await client.query<{ id: string; name: string; kind: string; date: string | null; time_zone: string | null; location: string | null; rsvp_deadline: string | null; arrival: VenueArrival | null }>(
-    `select distinct e.id,e.name,e.kind,e.date::text,e.time_zone,e.location,e.rsvp_deadline::text,e.arrival
+  const events = await client.query<{ id: string; name: string; kind: string; date: string | null; time_zone: string | null; location: string | null; rsvp_deadline: string | null; arrival: VenueArrival | null; has_banquet_menu: boolean }>(
+    `select distinct e.id,e.name,e.kind,e.date::text,e.time_zone,e.location,e.rsvp_deadline::text,e.arrival,
+            exists(select 1 from event_banquet_options o where o.wedding_id=e.wedding_id and o.event_id=e.id) as has_banquet_menu
        from wedding_events e join guest_event_invitations i on i.wedding_id=e.wedding_id and i.event_id=e.id
        join guests g on g.wedding_id=i.wedding_id and g.id=i.guest_id
       where e.wedding_id=$1 and not e.is_main and g.party_id=$2
@@ -232,6 +248,7 @@ export async function guestRsvpEvents(client: Queryable, scope: GuestScope): Pro
       event: { id: e.id, name: e.name, kind: e.kind, date: e.date, timeZone: e.time_zone, location: e.location, isMain: false, rsvpDeadline: e.rsvp_deadline, ...(e.arrival ? { arrival: e.arrival } : {}) },
       deadline: rsvpWindow(e.rsvp_deadline, e.time_zone, at),
       people: people.map((p) => projectPerson(p, participation.get(p.id), requests.get(p.id) ?? null)),
+      hasBanquetMenu: e.has_banquet_menu,
     })
   }
   return result
