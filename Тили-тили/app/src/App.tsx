@@ -129,7 +129,7 @@ const WishlistManage = lazy(() => load.wishlist().then(m => ({ default: m.Wishli
 const GiftPick = lazy(() => load.wishlist().then(m => ({ default: m.GiftPick })))
 
 const Logistics = lazy(() => load.logistics().then(m => ({ default: m.Logistics })))
-const Catering = lazy(() => load.logistics().then(m => ({ default: m.Catering })))
+const Catering = lazy(() => import('@/pages/Catering'))
 
 /* Панель платформы — один чанк на весь раздел: сотрудников единицы, и качать
    его паре, которая туда никогда не зайдёт, незачем. */
