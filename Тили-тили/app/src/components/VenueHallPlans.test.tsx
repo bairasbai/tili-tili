@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api, ApiError } from '@/lib/api/client'
@@ -132,9 +132,13 @@ it('keeps writes locked after a conflict until a newer response arrives', async 
   setI18nLang('ru')
   const saved = { ...plan, published: true }
   const presets: components['schemas']['VenueHallPlanWorkspace']['presets'] = [{ id: 'round', tables: saved.tables }]
+  let finishAutomaticRead!: () => void
+  const automaticRead = new Promise<components['schemas']['VenueHallPlanWorkspace']>(resolve => {
+    finishAutomaticRead = () => resolve({ plans: [saved], presets })
+  })
   const get = vi.spyOn(api, 'get')
     .mockResolvedValueOnce({ plans: [saved], presets })
-    .mockResolvedValueOnce({ plans: [saved], presets })
+    .mockReturnValueOnce(automaticRead)
     .mockResolvedValueOnce({ plans: [{ ...saved, version: 2 }], presets })
   const put = vi.spyOn(api, 'put').mockRejectedValue(new ApiError('http', 409, 'stale_hall_plan', 'Схема зала изменилась. Обновите список схем.'))
 
@@ -143,9 +147,16 @@ it('keeps writes locked after a conflict until a newer response arrives', async 
   const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить изменения' })
   fireEvent.click(save)
 
-  const retry = await screen.findByRole('button', { name: 'Проверить актуальную схему' })
-  expect(get).toHaveBeenCalledTimes(2)
+  const retry = await screen.findByRole<HTMLButtonElement>('button', { name: 'Проверить актуальную схему' })
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2))
+  expect(retry.disabled).toBe(true)
   expect(save.disabled).toBe(true)
+  fireEvent.click(retry)
+  expect(get).toHaveBeenCalledTimes(2)
+  await act(async () => { finishAutomaticRead() })
+  expect(retry.disabled).toBe(false)
+  expect(save.disabled).toBe(true)
+  expect(screen.queryByRole('button', { name: 'Перенести мои правки в новую версию' })).toBeNull()
   fireEvent.click(retry)
   expect(await screen.findByRole('button', { name: 'Перенести мои правки в новую версию' })).toBeTruthy()
   expect(get).toHaveBeenCalledTimes(3)
