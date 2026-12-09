@@ -12,6 +12,10 @@ import { guestDayGeneration, guestDayIsCurrent, subscribeGuestDayChanges } from 
 import { t } from '@/lib/i18n'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 
+function isAlbumAccessDenied(error: unknown) {
+  return error instanceof ApiError && [401, 403, 404, 410].includes(error.status)
+}
+
 export default function GuestAlbum() {
   const generation = useSyncExternalStore(subscribeGuestDayChanges, guestDayGeneration)
   const { hash } = useLocation()
@@ -33,9 +37,37 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
   }, [token, generation])
   const load = useCallback((photoId: string, signal: AbortSignal) =>
     getGuestAlbumImage(token, photoId, { assertCurrent, signal }), [token, assertCurrent])
-  const album = useApi(() => card === undefined
-    ? getGuestAlbum(token, { assertCurrent })
-    : getGuestAlbum(token, { assertCurrent }, card), [token, assertCurrent, card])
+  const [file, setFile] = useState<{ value: File; key: string } | null>(null)
+  const [consent, setConsent] = useState(false)
+  const [progress, setProgress] = useState<MediaProgress | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [done, setDone] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const operation = useRef<AbortController | null>(null)
+  const sentUpload = useRef<string | null>(null)
+  const latestRead = useRef(0)
+  const revokeUpload = useCallback(() => {
+    operation.current?.abort()
+    operation.current = null
+    sentUpload.current = null
+    setProgress(null)
+    setFile(null)
+    setConsent(false)
+    setError(null)
+    setDone(false)
+    if (input.current) input.current.value = ''
+  }, [])
+  const album = useApi(async () => {
+    const read = ++latestRead.current
+    try {
+      const result = await getGuestAlbum(token, { assertCurrent }, card)
+      if (read === latestRead.current && !result.uploadEnabled) revokeUpload()
+      return result
+    } catch (cause) {
+      if (read === latestRead.current && isAlbumAccessDenied(cause)) revokeUpload()
+      throw cause
+    }
+  }, [token, assertCurrent, card, revokeUpload])
   const { reload } = album
   const [suspended, setSuspended] = useState(() => document.visibilityState === 'hidden')
   const pageInHistory = useRef(false)
@@ -78,14 +110,6 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
     }
   }, [recheck])
   const canUpload = fresh && album.data?.uploadEnabled === true
-  const [file, setFile] = useState<{ value: File; key: string } | null>(null)
-  const [consent, setConsent] = useState(false)
-  const [progress, setProgress] = useState<MediaProgress | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [done, setDone] = useState(false)
-  const input = useRef<HTMLInputElement>(null)
-  const operation = useRef<AbortController | null>(null)
-  const sentUpload = useRef<string | null>(null)
   useEffect(() => () => operation.current?.abort(), [])
 
   async function submit() {
@@ -98,6 +122,7 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
       const result = await uploadGuestAlbumPhoto(token, file.value, file.key, sentUpload.current, {
         assertCurrent, signal: controller.signal, onProgress: setProgress, onSent: id => { sentUpload.current = id },
       })
+      if (controller.signal.aborted) return
       if (result.state !== 'ready') throw new ApiError('http', 409, result.errorCode ?? 'media_processing_expired', t('Проверка не завершена'))
       setDone(true)
       setConsent(false)
@@ -110,21 +135,23 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
         try { assertCurrent(); setError(explainError(cause)) } catch { /* invitation changed */ }
       }
     } finally {
-      if (operation.current === controller) operation.current = null
-      if (!controller.signal.aborted) setProgress(null)
+      if (operation.current === controller) {
+        operation.current = null
+        setProgress(null)
+      }
     }
   }
 
   const photos = fresh ? album.data?.photos ?? [] : []
-  const deniedCard = card !== undefined && !!album.failure && [401, 403, 404, 410].includes(album.failure.status)
+  const deniedCard = card !== undefined && isAlbumAccessDenied(album.failure)
   return <>
     {!online ? <p role="status" className="text-[13px]">{t('Фото доступны при подключении к интернету')}</p>
       : checking ? <p role="status" className="text-[13px]">{t('Проверяем доступ…')}</p>
         : deniedCard ? <p role="status">{t('Откройте личное приглашение в этом браузере и отсканируйте код ещё раз.')}</p>
           : <AsyncState q={album} />}
     {fresh && card !== undefined && <Link to="/invite" className="press inline-flex min-h-11 items-center underline">{t('К приглашению')}</Link>}
-    {ready(album) && (album.data?.uploadEnabled ? (
-      <form hidden={!fresh} className="card p-4 space-y-3" onSubmit={event => { event.preventDefault(); void submit() }}>
+    {(file || canUpload) && (
+      <form hidden={!canUpload} className="card p-4 space-y-3" onSubmit={event => { event.preventDefault(); void submit() }}>
         <label className="block text-[13px] font-semibold">
           {t('Выбрать фото для альбома')}
           <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" disabled={!canUpload || !!progress} className="block mt-2 w-full text-[12px]" onChange={event => {
@@ -146,7 +173,8 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
         {error && <p role="alert" className="text-[13px] text-[var(--rose-ink)]">{error}</p>}
         {done && <p role="status" className="text-[13px]">{t('Фото отправлено паре на модерацию')}</p>}
       </form>
-    ) : fresh && <p className="text-[13px]">{t('Загрузка фото пока не подключена')}</p>)}
+    )}
+    {fresh && !canUpload && <p className="text-[13px]">{t('Загрузка фото пока не подключена')}</p>}
     {fresh && photos.length === 0 && <p className="text-[13px]">{t('Кадров пока нет')}</p>}
     {photos.length > 0 && <div className="grid grid-cols-3 gap-2.5">
       {photos.map(photo => <div key={photo.id} className="aspect-square overflow-hidden rounded-[16px]">

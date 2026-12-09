@@ -505,6 +505,56 @@ describe('гостевой альбом', () => {
     expect(await screen.findByText('Приглашение отозвано')).toBeTruthy()
   })
 
+  it('не передаёт файл после явного отказа, если разрешение на загрузку задержалось', async () => {
+    localStorage.clear()
+    localStorage.setItem('tt_guest_token', 'synthetic-album')
+    const path = '/join/synthetic-album/album'
+    const storage = 'https://objects.example.test/album'
+    let revoked = false
+    let release!: (grant: unknown) => void
+    const delayed = new Promise<unknown>(resolve => { release = resolve })
+    const calls = serve({
+      [path]: () => revoked ? withStatus(401, 'invalid_guest_token', 'Приглашение отозвано') : { uploadEnabled: true, photos: [] },
+      [path + '/uploads']: delayed,
+      [storage]: {},
+      [path + '/uploads/synthetic-id/complete']: withStatus(401, 'invalid_guest_token', 'Приглашение отозвано'),
+    })
+    await open('/invite/album', 'Фотоальбом гостей')
+    const send = await screen.findByRole('button', { name: 'Отправить фото' })
+    fireEvent.change(screen.getByLabelText(/Выбрать фото для альбома/), {
+      target: { files: [new File(['photo'], 'sample.png', { type: 'image/png' })] },
+    })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Согласен на публикацию/ }))
+    fireEvent.click(send)
+    await waitFor(() => expect(calls.filter(call => call.path === path + '/uploads')).toHaveLength(1))
+    revoked = true
+    fireEvent(window, new Event('focus'))
+    await screen.findByText('Приглашение отозвано')
+    await act(async () => release({
+      uploadId: 'synthetic-id', method: 'POST', uploadUrl: storage, fields: { key: 'synthetic-only' },
+      expiresAt: '2028-01-01T00:00:00Z',
+    }))
+    expect(calls.filter(call => call.path === storage || call.path.endsWith('/complete'))).toHaveLength(0)
+  })
+
+  it('после временного сбоя возвращает то же поле с выбранным файлом', async () => {
+    localStorage.clear()
+    localStorage.setItem('tt_guest_token', 'synthetic-album')
+    const path = '/join/synthetic-album/album'
+    let reads = 0
+    serve({ [path]: () => ++reads === 2 ? withStatus(503, 'temporary', 'Сервер временно недоступен') : { uploadEnabled: true, photos: [] } })
+    await open('/invite/album', 'Фотоальбом гостей')
+    const field = await screen.findByLabelText(/Выбрать фото для альбома/) as HTMLInputElement
+    const photo = new File(['photo'], 'sample.png', { type: 'image/png' })
+    fireEvent.change(field, { target: { files: [photo] } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Согласен на публикацию/ }))
+    fireEvent(window, new Event('focus'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Повторить' }))
+    expect(await screen.findByRole('button', { name: 'Отправить фото' })).toBeTruthy()
+    expect(screen.getByLabelText(/Выбрать фото для альбома/)).toBe(field)
+    expect(field.files?.[0]).toBe(photo)
+  })
+
   it('скрывает фото офлайн и перечитывает доступ после возвращения связи', async () => {
     localStorage.clear()
     localStorage.setItem('tt_guest_token', 'synthetic-album')
