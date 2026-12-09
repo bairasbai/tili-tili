@@ -1,14 +1,14 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { AsyncState, ready } from '@/components/AsyncState'
+import { AsyncState } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
 import { ApiError, isAuthorized } from '@/lib/api/client'
 import { commandAppeal, getAffectedDecisions, getOwnAppeal, getStaffAppeal, getStaffAppeals, submitAppeal,
   type AppealCommand, type ComplaintAppeal, type OriginalDecision } from '@/lib/api/complaintAppeals'
-import { explainError, useApi } from '@/lib/api/useApi'
+import { explainError, useApi, type AsyncData } from '@/lib/api/useApi'
 import { getI18nLang, t } from '@/lib/i18n'
-import { useLiveAccess } from '@/lib/offlineProgramHooks'
-import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
+import { usePrivateRead, usePrivateReadSession } from '@/lib/usePrivateRead'
+import { useLegacyActionScope, type LegacyAction } from '@/lib/useLegacyActionScope'
 
 const affectedPath = '/support/moderation'
 const staffPath = '/admin/appeals'
@@ -23,19 +23,29 @@ const number = (id: string) => '#' + id.slice(-8)
 const date = (iso: string) => new Intl.DateTimeFormat(getI18nLang() === 'en' ? 'en-GB' : 'ru-RU',
   { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso))
 
-function Page({ title, fallback, children }: { title: string; fallback: string; children: ReactNode }) {
-  return <div className="pb-24">
+function Page({ title, fallback, children, page, region }: {
+  title: string; fallback: string; children: ReactNode; page?: RefObject<HTMLDivElement | null>
+  region?: RefObject<HTMLDivElement | null>
+}) {
+  return <div className="pb-24" ref={page}>
     <TopBar back title={t(title)} fallback={fallback} />
-    <div className="px-5 mt-3 space-y-3 text-sm">{children}</div>
+    <div ref={region} role={region ? 'region' : undefined} aria-label={region ? t(title) : undefined}
+      tabIndex={region ? -1 : undefined} className="px-5 mt-3 space-y-3 text-sm">{children}</div>
   </div>
 }
 
-function SignIn() {
-  return <Link to="/auth" className={secondary + ' inline-flex items-center'}>{t('Войти')}</Link>
+function SignIn({ focusRef }: { focusRef: (link: HTMLAnchorElement | null) => void }) {
+  return <Link ref={focusRef} to="/auth" className={secondary + ' inline-flex items-center'}>{t('Войти')}</Link>
 }
 
 function Offline() {
   return <p role="status" className="text-[var(--soft)]">{t('Подключитесь к интернету, чтобы открыть апелляции')}</p>
+}
+
+function ReadStatus({ q, online, checking }: { q: AsyncData<unknown>; online: boolean; checking: boolean }) {
+  if (!online) return <Offline />
+  if (checking) return <p role="status" className="text-[var(--soft)]">{t('Проверяем доступ…')}</p>
+  return <AsyncState q={q} forbiddenText={q.forbiddenText} />
 }
 
 function PageButtons({ cursor, next, go }: { cursor: string | null; next: string | null; go: (value: string | null) => void }) {
@@ -46,7 +56,7 @@ function PageButtons({ cursor, next, go }: { cursor: string | null; next: string
   </div>
 }
 
-function useAppealWrite(capture: () => LegacyAction, reload: () => void) {
+function useAppealWrite(capture: () => LegacyAction, refresh: () => void, keepFocus: () => void) {
   const pending = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -56,6 +66,7 @@ function useAppealWrite(capture: () => LegacyAction, reload: () => void) {
     const scope = capture()
     if (!scope.isCurrent()) return
     pending.current = true
+    keepFocus()
     setBusy(true)
     setError(null)
     try {
@@ -65,7 +76,7 @@ function useAppealWrite(capture: () => LegacyAction, reload: () => void) {
     } catch (reason) {
       if (!scope.isCurrent()) return
       setError(explainError(reason))
-      if (reason instanceof ApiError && [401, 403, 404, 409].includes(reason.status)) reload()
+      if (reason instanceof ApiError && [401, 403, 404, 409].includes(reason.status)) refresh()
     } finally {
       pending.current = false
       if (scope.isCurrent()) setBusy(false)
@@ -103,19 +114,21 @@ function History({ item }: { item: ComplaintAppeal }) {
 
 export function OwnerAppeal() {
   const { complaintId = '' } = useParams()
-  const key = useLegacySessionKey(complaintId)
-  return isAuthorized() ? <OwnerDetail key={key} complaintId={complaintId} />
-    : <Page title="Апелляция" fallback="/support"><SignIn /></Page>
+  const { key, page, signIn } = usePrivateReadSession(complaintId)
+  return <div ref={page}>
+    {isAuthorized() ? <OwnerDetail key={key} complaintId={complaintId} />
+      : <Page title="Апелляция" fallback="/support"><SignIn focusRef={signIn} /></Page>}
+  </div>
 }
 
 function OwnerDetail({ complaintId }: { complaintId: string }) {
   const capture = useLegacyActionScope(complaintId)
   const [draft, setDraft] = useState('')
   const q = useApi(() => getOwnAppeal(complaintId, capture()), [complaintId, capture])
-  const online = useLiveAccess(q.reload), write = useAppealWrite(capture, q.reload)
-  const data = online && ready(q) && !q.refreshing ? q.data : null
-  return <Page title="Апелляция" fallback={data?.role === 'affected' ? affectedPath : '/support/complaints'}>
-    {!online ? <Offline /> : <AsyncState q={q} forbiddenText={q.forbiddenText} />}
+  const { region, online, checking, data, keepFocus, refresh } = usePrivateRead(q)
+  const write = useAppealWrite(capture, refresh, keepFocus)
+  return <Page title="Апелляция" fallback={data?.role === 'affected' ? affectedPath : '/support/complaints'} region={region}>
+    <ReadStatus q={q} online={online} checking={checking} />
     {data && <Original item={data.original} />}
     {data?.appeal && <History item={data.appeal} />}
     {data && !data.appeal && <form className="card-s p-4 space-y-3" onSubmit={event => {
@@ -123,7 +136,7 @@ function OwnerDetail({ complaintId }: { complaintId: string }) {
       const message = draft.trim()
       if (message && !write.busy) void write.run(scope => submitAppeal(complaintId, message, scope), () => {
         setDraft('')
-        q.reload()
+        refresh()
       })
     }}>
       <label className="block font-semibold">{t('Почему решение стоит пересмотреть')}
@@ -134,14 +147,14 @@ function OwnerDetail({ complaintId }: { complaintId: string }) {
         {write.busy ? t('Отправляем…') : t('Подать апелляцию')}
       </button>
     </form>}
-    {write.error && <p role="alert" className="text-[var(--rose-ink)]">{write.error}</p>}
+    {data && write.error && <p role="alert" className="text-[var(--rose-ink)]">{write.error}</p>}
   </Page>
 }
 
 export function AffectedDecisions() {
-  const key = useLegacySessionKey('affected-decisions')
-  return <Page title="Решения модерации" fallback="/support">
-    {isAuthorized() ? <AffectedList key={key} /> : <SignIn />}
+  const { key, page, signIn } = usePrivateReadSession('affected-decisions')
+  return <Page title="Решения модерации" fallback="/support" page={page}>
+    {isAuthorized() ? <AffectedList key={key} /> : <SignIn focusRef={signIn} />}
   </Page>
 }
 
@@ -149,14 +162,13 @@ function AffectedList() {
   const capture = useLegacyActionScope('affected-decisions')
   const [cursor, setCursor] = useState<string | null>(null)
   const q = useApi(() => getAffectedDecisions(cursor, capture()), [cursor, capture])
-  const online = useLiveAccess(q.reload)
-  if (!online) return <Offline />
-  return <>
-    <AsyncState q={q} forbiddenText={q.forbiddenText} />
-    {ready(q) && !q.refreshing && q.data && <>
-      {!q.data.items.length && !cursor && <p className="text-[var(--soft)]">{t('Решений модерации пока нет')}</p>}
+  const { region, online, checking, data } = usePrivateRead(q)
+  return <div ref={region} role="region" aria-label={t('Решения модерации')} tabIndex={-1}>
+    <ReadStatus q={q} online={online} checking={checking} />
+    {data && <>
+      {!data.items.length && !cursor && <p className="text-[var(--soft)]">{t('Решений модерации пока нет')}</p>}
       <ul className="space-y-2">
-        {q.data.items.map(({ original, outcome }) => <li key={original.complaintId}>
+        {data.items.map(({ original, outcome }) => <li key={original.complaintId}>
           <Link className="press card-s block p-4" to={`/support/complaints/${original.complaintId}/appeal`}>
             <strong>{t(actions[original.action])}</strong>
             <p>{t(kinds[original.targetKind])} · {t(categories[original.category])}</p>
@@ -166,29 +178,33 @@ function AffectedList() {
           </Link>
         </li>)}
       </ul>
-      <PageButtons cursor={cursor} next={q.data.nextCursor} go={setCursor} />
+      <PageButtons cursor={cursor} next={data.nextCursor} go={setCursor} />
     </>}
-  </>
+  </div>
 }
 
 export function StaffAppeals() {
   const { appealId } = useParams()
-  const key = useLegacySessionKey(appealId ?? 'staff-appeals')
-  if (!isAuthorized()) return <Page title="Очередь апелляций" fallback="/admin"><SignIn /></Page>
-  return appealId ? <StaffDetail key={key} appealId={appealId} /> : <StaffQueue key={key} />
+  const { key, page, signIn } = usePrivateReadSession(appealId ?? 'staff-appeals')
+  return <div ref={page}>
+    {isAuthorized()
+      ? appealId ? <StaffDetail key={key} appealId={appealId} /> : <StaffQueue key={key} />
+      : <Page title="Очередь апелляций" fallback="/admin"><SignIn focusRef={signIn} /></Page>}
+  </div>
 }
 
 function StaffQueue() {
   const nav = useNavigate(), capture = useLegacyActionScope('staff-appeals')
   const [cursor, setCursor] = useState<string | null>(null)
   const q = useApi(() => getStaffAppeals(cursor, capture()), [cursor, capture])
-  const online = useLiveAccess(q.reload), write = useAppealWrite(capture, q.reload)
-  return <Page title="Очередь апелляций" fallback="/admin">
-    {!online ? <Offline /> : <AsyncState q={q} forbiddenText={q.forbiddenText} />}
-    {online && ready(q) && !q.refreshing && q.data && <>
-      {!q.data.items.length && !cursor && <p className="text-[var(--soft)]">{t('В очереди пока нет апелляций')}</p>}
+  const { region, online, checking, data, keepFocus, refresh } = usePrivateRead(q)
+  const write = useAppealWrite(capture, refresh, keepFocus)
+  return <Page title="Очередь апелляций" fallback="/admin" region={region}>
+    <ReadStatus q={q} online={online} checking={checking} />
+    {data && <>
+      {!data.items.length && !cursor && <p className="text-[var(--soft)]">{t('В очереди пока нет апелляций')}</p>}
       <ul className="space-y-2">
-        {q.data.items.map(item => <li key={item.id} className="card-s p-3 flex flex-wrap items-center justify-between gap-3">
+        {data.items.map(item => <li key={item.id} className="card-s p-3 flex flex-wrap items-center justify-between gap-3">
           <div>
             <strong>{number(item.id)} · {t(kinds[item.targetKind])}</strong>
             <p className="text-xs text-[var(--soft)]">{date(item.submittedAt)} · {t(item.role === 'reporter' ? 'Автор жалобы' : 'Адресат решения')}</p>
@@ -203,9 +219,9 @@ function StaffQueue() {
             </button>}
         </li>)}
       </ul>
-      <PageButtons cursor={cursor} next={q.data.nextCursor} go={setCursor} />
+      <PageButtons cursor={cursor} next={data.nextCursor} go={setCursor} />
     </>}
-    {write.error && <p role="alert" className="text-[var(--rose-ink)]">{write.error}</p>}
+    {data && write.error && <p role="alert" className="text-[var(--rose-ink)]">{write.error}</p>}
   </Page>
 }
 
@@ -214,8 +230,8 @@ function StaffDetail({ appealId }: { appealId: string }) {
   const [reason, setReason] = useState('')
   const [choice, setChoice] = useState<OriginalDecision['action'] | 'upheld' | ''>('')
   const q = useApi(() => getStaffAppeal(appealId, capture()), [appealId, capture])
-  const online = useLiveAccess(q.reload), write = useAppealWrite(capture, q.reload)
-  const data = online && ready(q) && !q.refreshing ? q.data : null
+  const { region, online, checking, data, keepFocus, refresh } = usePrivateRead(q)
+  const write = useAppealWrite(capture, refresh, keepFocus)
   const choiceAllowed = choice === 'upheld' || (choice !== '' && data?.allowedActions.includes(choice))
 
   function command(input: AppealCommand) {
@@ -223,12 +239,12 @@ function StaffDetail({ appealId }: { appealId: string }) {
       setReason('')
       setChoice('')
       if (input.action === 'release') nav(staffPath, { replace: true })
-      else q.reload()
+      else refresh()
     })
   }
 
-  return <Page title="Апелляция" fallback={staffPath}>
-    {!online ? <Offline /> : <AsyncState q={q} forbiddenText={q.forbiddenText} />}
+  return <Page title="Апелляция" fallback={staffPath} region={region}>
+    <ReadStatus q={q} online={online} checking={checking} />
     {data && <>
       <Original item={data.original} />
       {data.complaintText && <section className="card-s p-4">
@@ -265,6 +281,6 @@ function StaffDetail({ appealId }: { appealId: string }) {
         </div>
       </form>}
     </>}
-    {write.error && <p role="alert" className="text-[var(--rose-ink)]">{write.error}</p>}
+    {data && write.error && <p role="alert" className="text-[var(--rose-ink)]">{write.error}</p>}
   </Page>
 }
