@@ -4,7 +4,10 @@ import { lazy, Suspense } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { saveTokens } from '@/lib/api/client'
+import Catering from '@/pages/Catering'
 import { CateringEntry } from './CateringEntry'
+
+vi.mock('@/lib/store', () => ({ useStore: () => ({ weddingId: 'other-wedding' }) }))
 
 afterEach(() => {
   cleanup()
@@ -22,25 +25,29 @@ it.each([true, false])('проверяет новый аккаунт при за
   const helper = sessionTokens('helper')
   saveTokens(couple)
   const scopes: string[] = []
+  const menuReads: string[] = []
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-    if (!String(input).endsWith('/weddings')) throw Error(`Unexpected test route ${String(input)}`)
+    const path = String(input)
     const bearer = new Headers(init?.headers).get('Authorization')
     const role = bearer === `Bearer ${couple.accessToken}` ? 'couple' : 'helper'
-    scopes.push(role)
-    return Promise.resolve(Response.json([{ id: wedding, role }]))
+    if (path.endsWith('/weddings')) {
+      scopes.push(role)
+      return Promise.resolve(Response.json([{ id: wedding, role }]))
+    }
+    menuReads.push(role)
+    return Promise.resolve(Response.json({ error: { code: 'unexpected', message: 'Меню ещё недоступно' } }, { status: 403 }))
   }))
-  const ApprovedMenu = vi.fn(() => <p>Меню из уведомления</p>)
-  let releaseMenu!: (module: { default: typeof ApprovedMenu }) => void
-  const module = new Promise<{ default: typeof ApprovedMenu }>(resolve => { releaseMenu = resolve })
+  let releaseMenu!: (module: { default: typeof Catering }) => void
+  const module = new Promise<{ default: typeof Catering }>(resolve => { releaseMenu = resolve })
   const requestedMenu = vi.fn(() => module)
   const LazyMenu = lazy(requestedMenu)
   const route = () => <MemoryRouter initialEntries={[`/wedding/catering?wedding=${wedding}`]}>
     <Suspense fallback={<p>Загрузка страницы</p>}>
-      <CateringEntry renderMenu={() => <LazyMenu />} />
+      <CateringEntry renderMenu={(weddingId, verifiedSession) => <LazyMenu targetWeddingId={weddingId} verifiedSession={verifiedSession} />} />
     </Suspense>
   </MemoryRouter>
 
-  const rendered = render(route())
+  render(route())
   await waitFor(() => expect(requestedMenu).toHaveBeenCalledOnce())
   const oldValue = localStorage.getItem('tt_auth')
   const newValue = JSON.stringify(helper)
@@ -50,10 +57,9 @@ it.each([true, false])('проверяет новый аккаунт при за
     Object.defineProperty(storageChanged, 'storageArea', { value: localStorage })
     fireEvent(window, storageChanged)
   }
-  rendered.rerender(route())
-  await act(async () => releaseMenu({ default: ApprovedMenu }))
+  await act(async () => releaseMenu({ default: Catering }))
 
-  expect(ApprovedMenu).not.toHaveBeenCalled()
+  expect(menuReads).toEqual([])
   expect(await screen.findByText('Свадьба не найдена')).toBeTruthy()
   expect(scopes).toEqual(['couple', 'helper'])
 })

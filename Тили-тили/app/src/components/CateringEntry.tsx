@@ -10,7 +10,8 @@ import { t } from '@/lib/i18n'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
 
-type RenderMenu = (weddingId?: string) => ReactNode
+export type CateringSession = { action: LegacyAction; renewScope: () => void }
+type RenderMenu = (weddingId?: string, verifiedSession?: CateringSession) => ReactNode
 
 export function CateringEntry({ renderMenu }: { renderMenu: RenderMenu }) {
   const { search } = useLocation()
@@ -52,18 +53,18 @@ function CateringNoticeEntry({ target, session, renderMenu, renewScope }: {
   const current = online && ready(access) && !access.refreshing && !sessionChanged
   const denied = [401, 403, 404, 410].includes(access.failure?.status ?? 0)
   const discardMenu = denied || sessionChanged
-  const [keepMenu, setKeepMenu] = useState(false)
-  if (current && !keepMenu) setKeepMenu(true)
-  if (discardMenu && keepMenu) setKeepMenu(false)
+  const [grant, setGrant] = useState<LegacyAction | null>(null)
+  if (current && access.data !== grant) setGrant(access.data)
+  if (discardMenu && grant) setGrant(null)
   useEffect(() => {
     if (sessionChanged) renewScope()
   }, [renewScope, sessionChanged])
 
   return <>
     {/* Keep the session observer mounted while the menu code loads. */}
-    {keepMenu && !discardMenu && <div hidden={!current} inert={!current}>
+    {grant && !discardMenu && <div hidden={!current} inert={!current}>
       <Suspense fallback={<CateringEntryStatus><AsyncState q={{ ...access, loading: true }} /></CateringEntryStatus>}>
-        {renderMenu(target)}
+        {renderMenu(target, { action: grant, renewScope })}
       </Suspense>
     </div>}
     {!current && <CateringEntryStatus>
