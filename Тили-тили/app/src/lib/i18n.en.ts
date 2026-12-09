@@ -48,6 +48,7 @@ export const EN: Record<string, string> = {
   'Схема изменилась. Сверьте актуальную версию перед сохранением.': 'The layout changed. Review the latest version before saving.',
   'Актуальная схема зала': 'Latest hall layout',
   'Перенести мои правки в новую версию': 'Carry my edits into the latest version',
+  'Проверить актуальную схему': 'Check the latest layout',
   'Правки перенесены в актуальный черновик': 'Your edits are in the updated draft',
   'Площадка может сохранить до 20 схем залов': 'A venue can save up to 20 layouts',
   'Площадка недоступна': 'Venue unavailable',

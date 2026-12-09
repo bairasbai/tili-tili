@@ -62,11 +62,13 @@ function HallEditor({ scope, published }: { scope: string; published: boolean })
   const [error, setError] = useState<unknown>(null)
   const [saving, setSaving] = useState(false)
   const inFlight = useRef(false)
+  const nameField = useRef<HTMLInputElement>(null)
   const active = online && ready(q) && !q.refreshing && !saving
   const saved = q.data?.plans.find(plan => plan.id === draft?.id)
   const changedOnServer = draft && baseline && saved && saved.version > draft.version
   const missing = draft && draft.version > 0 && !saved
-  const canSave = active && !changedOnServer && !missing
+  const needsRefresh = error instanceof ApiError && error.code === 'stale_hall_plan'
+  const canSave = active && !changedOnServer && !missing && !needsRefresh
   const tables = saved?.preset === draft?.preset
     ? saved?.tables
     : q.data?.presets.find(preset => preset.id === draft?.preset)?.tables
@@ -87,6 +89,7 @@ function HallEditor({ scope, published }: { scope: string; published: boolean })
     })
     setError(null)
     setStatus(key('Правки перенесены в актуальный черновик'))
+    nameField.current?.focus()
   }
 
   async function save(plan: Draft, visible: boolean) {
@@ -132,7 +135,7 @@ function HallEditor({ scope, published }: { scope: string; published: boolean })
       </div>
       {draft && <form className="space-y-3" onSubmit={event => { event.preventDefault(); void save(draft, draft.published) }}>
         <label className="block text-sm">{t('Название зала')}
-          <input className={field} value={draft.name} maxLength={80} required disabled={!active}
+          <input ref={nameField} className={field} value={draft.name} maxLength={80} required disabled={!active}
             onChange={event => setDraft({ ...draft, name: event.target.value })} />
         </label>
         <label className="block text-sm">{t('Расстановка столов')}
@@ -153,6 +156,8 @@ function HallEditor({ scope, published }: { scope: string; published: boolean })
             onClick={() => adoptVersion(saved, baseline, draft)}>{t('Перенести мои правки в новую версию')}</button>
         </div>}
         {missing && <p role="alert" className="text-sm">{t('Схема зала недоступна')}</p>}
+        {needsRefresh && !changedOnServer && !missing && <button type="button" className={button}
+          disabled={!active} onClick={q.reload}>{t('Проверить актуальную схему')}</button>}
         <div className="flex flex-wrap gap-2">
           <button className={button} disabled={!canSave || !draft.name.trim() || (draft.published && !published)}>
             {t(draft.published ? 'Сохранить изменения' : 'Сохранить черновик')}
