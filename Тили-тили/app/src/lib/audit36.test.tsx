@@ -24,7 +24,9 @@ import { render, cleanup, waitFor, fireEvent, screen, act } from '@testing-libra
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { StoreProvider } from './store'
-import Invite, { GuestDayChat } from '@/pages/Invite'
+import Invite from '@/pages/Invite'
+import GuestDayChat from '@/pages/GuestDayChat'
+import { saveGuestToken } from './api/guest'
 import { Timeline } from '@/pages/Wedding'
 import { setI18nLang } from './i18n'
 import { Chat } from '@/pages/Us'
@@ -272,7 +274,7 @@ describe('T1: раздел «День свадьбы» на /invite — с ка�
 
 describe('T2: чат дня глазами гостя — лента, имена, отправка, опрос, 423/410, «Назад»', () => {
   beforeEach(guest)
-  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers() })
+  afterEach(() => { cleanup(); saveGuestToken(null); vi.unstubAllGlobals(); vi.useRealTimers() })
 
   const msg = (n: number, body: string, over: Record<string, unknown> = {}) =>
     ({ id: `m${n}`, chatId: 'ch1', senderId: null, text: body, attachmentUrl: null, sentAt: `2027-06-14T10:00:0${n}.000Z`, system: false, guestName: null, ...over })
@@ -328,6 +330,46 @@ describe('T2: чат дня глазами гостя — лента, имена
     await waitFor(() => expect(gets(calls, MSGS).length).toBe(2), { timeout: 4000 })
     expect(text(r), 'опрос стёр ленту').toContain('Мы на месте')
     expect(text(r)).not.toContain('Загружаем…')
+  })
+
+  it('скрывает чат без сети и возвращает черновик только после свежего чтения', async () => {
+    const calls = serve(guestRoutes({ [MSGS]: { items: ITEMS } }))
+    openChat()
+    const field = await screen.findByPlaceholderText<HTMLInputElement>('Сообщение…')
+    fireEvent.change(field, { target: { value: 'Черновик гостя' } })
+    fireEvent(window, new Event('offline'))
+
+    expect(screen.queryByText('Мы на месте')).toBeNull()
+    expect(screen.queryByPlaceholderText('Сообщение…')).toBeNull()
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(posts(calls, MSGS)).toHaveLength(0)
+
+    fireEvent(window, new Event('online'))
+    expect((await screen.findByPlaceholderText<HTMLInputElement>('Сообщение…')).value).toBe('Черновик гостя')
+    expect(gets(calls, MSGS)).toHaveLength(2)
+    expect(posts(calls, MSGS)).toHaveLength(0)
+  })
+
+  it('после отказа доступа скрывает и свежую ленту, и локально подтверждённое сообщение', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let revoked = false
+    const calls = serve(guestRoutes({ [MSGS]: (call: Call) => {
+      if (call.method === 'POST') return msg(9, 'Моя реплика', { mine: true })
+      return revoked ? withStatus(410, 'gone', 'Ссылка отозвана') : { items: ITEMS }
+    } }))
+    openChat()
+    const field = await screen.findByPlaceholderText('Сообщение…')
+    fireEvent.change(field, { target: { value: 'Моя реплика' } })
+    fireEvent.click(screen.getByLabelText('Отправить'))
+    await screen.findByText('Моя реплика')
+    revoked = true
+    await act(async () => { vi.advanceTimersByTime(30_000) })
+
+    expect(await screen.findByText('Ссылка недействительна')).toBeTruthy()
+    expect(screen.queryByText('Моя реплика')).toBeNull()
+    expect(screen.queryByText('Мы на месте')).toBeNull()
+    expect(screen.queryByPlaceholderText('Сообщение…')).toBeNull()
+    expect(posts(calls, MSGS)).toHaveLength(1)
   })
 
   it('423 на чтение — текст сервера, поля ввода нет', async () => {
