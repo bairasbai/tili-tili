@@ -415,6 +415,43 @@ describe.skipIf(!live)('фича 014: хвосты до прода', () => {
     expect(dump.chatReads?.map((r) => r.chat_id), 'в выгрузке нет отметок «прочитано»').toContain(day!.id)
   })
 
+  it.each(['/users/me', '/users/me/consent'])('B1: DELETE %s скрывает имя автора и сохраняет заметку', async url => {
+    const w = await newWedding('Пара')
+    const coordinator = await joinAs(w, 'coordinator', 'Синтетический автор')
+    const notes = `/weddings/${w.weddingId}/notes`
+    async function create(token: string, text: string) {
+      const response = await app.inject({ method: 'POST', url: notes, headers: auth(token), payload: { text } })
+      expect(response.statusCode).toBe(201)
+      return response.json<Note>()
+    }
+    async function list() {
+      const response = await app.inject({ method: 'GET', url: notes, headers: auth(w.token) })
+      expect(response.statusCode).toBe(200)
+      return response.json<Note[]>()
+    }
+    const control = await create(w.token, 'Заметка пары')
+    const shared = await create(coordinator.token, 'Общая идея координатора')
+    expect(shared.authorName).toBe('Синтетический автор')
+    expect(await list()).toEqual(expect.arrayContaining([shared, control]))
+
+    const withdrawal = await app.inject({ method: 'DELETE', url, headers: auth(coordinator.token) })
+    expect(withdrawal.statusCode).toBe(204)
+    expect(await list()).toEqual(expect.arrayContaining([{ ...shared, authorName: null }, control]))
+
+    await app.db!.query("update otp_codes set created_at = created_at - interval '2 minutes' where phone = $1", [coordinator.phone])
+    const restored = await login(coordinator.phone)
+    expect(restored.user.id).toBe(coordinator.userId)
+    if (restored.consentRequired) {
+      const accepted = await app.inject({ method: 'POST', url: '/users/me/consent', headers: auth(restored.accessToken),
+        payload: { policyVersion: '2026-09-02' } })
+      expect(accepted.statusCode).toBe(201)
+    }
+    const profile = await app.inject({ method: 'PATCH', url: '/users/me', headers: auth(restored.accessToken),
+      payload: { name: 'Текущее имя координатора' } })
+    expect(profile.statusCode).toBe(200)
+    expect(await list()).toEqual(expect.arrayContaining([{ ...shared, authorName: 'Текущее имя координатора' }, control]))
+  })
+
   /* ── A9: значок категории ─────────────────────────────────────────── */
   it('A9: icon: null стирает значок категории, пропуск поля оставляет прежний', async () => {
     const CAT = 'registrar'
