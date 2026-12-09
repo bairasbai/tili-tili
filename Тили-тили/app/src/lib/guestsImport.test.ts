@@ -51,6 +51,13 @@ describe('CSV для существующего импорта', () => {
     ])
   })
 
+  it('сохраняет прежний разделитель, если слова из допустимых заголовков встречаются в заметках', () => {
+    const file = 'Имя,Телефон,+1,Заметки; имя; сторона; источник\nАнна,+79170001111,+1,заметка'
+    const rows = parseCsv(file)
+    expect(rows).toMatchObject([{ name: 'Анна', phone: '+79170001111', plusOne: true }])
+    expect(rows[0]?.group).toBeUndefined()
+  })
+
   it('помнит разделитель CSV без заголовка после частичной отправки', () => {
     const draft = prepareGuestCsv('Анна,,\nИрина,123;\nИгорь,Имя')!
     const [, ...remaining] = parseGuestList(draft.text, draft.format)

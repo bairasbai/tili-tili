@@ -154,10 +154,17 @@ function csvHeader(line: string, delimiter: CsvDelimiter): CsvColumns | null {
 export function prepareGuestCsv(text: string): { text: string; format: CsvLayout } | null {
   const lines = guestLines(text)
   const first = lines[0] ?? ''
-  for (const delimiter of CSV_DELIMITERS) {
+  const declared = CSV_DELIMITERS.flatMap(delimiter => {
     const columns = csvHeader(first, delimiter)
-    if (columns) return { text: lines.slice(1).join('\n'), format: { delimiter, columns } }
+    return columns ? [{ delimiter, columns }] : []
+  })
+  // An unused heading can contain another separator. Keep a previously
+  // recognized layout ahead of new name/group-only matches.
+  const established = declared.find(({ columns }) => columns.group === undefined || columns.phone >= 0 || columns.plusOne >= 0)
+  if (established || declared.length === 1) {
+    return { text: lines.slice(1).join('\n'), format: established ?? declared[0]! }
   }
+  if (declared.length > 1) return null
   const candidates = CSV_DELIMITERS.map(delimiter => ({
     delimiter,
     rows: lines.filter(line => (readFields(line, delimiter)?.length ?? 0) > 1).length,
