@@ -1,21 +1,24 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { AsyncState, ready } from '@/components/AsyncState'
-import { explainError, useApi } from '@/lib/api/useApi'
-import { ackVendorUpdate, getVendorUpdates } from '@/lib/api/vendor'
+import { useApi } from '@/lib/api/useApi'
+import { getVendorUpdates } from '@/lib/api/vendor'
 import { t } from '@/lib/i18n'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { shortWeddingDate } from '@/lib/weddingDate'
 
-export function VendorUpdatesCard() {
-  const updates = useApi(() => navigator.onLine ? getVendorUpdates() : Promise.resolve(null), [])
+export type VendorUpdateAcknowledgment = { pendingId: string | null; revision: number; error: string | null }
+
+export function VendorUpdatesCard({ ack, onAcknowledge }: {
+  ack: VendorUpdateAcknowledgment
+  onAcknowledge: (id: string) => Promise<void>
+}) {
+  const updates = useApi(() => navigator.onLine ? getVendorUpdates() : Promise.resolve(null), [ack.revision])
   const accessPending = useRef(true)
-  const ackPending = useRef(false)
+  const pageInHistory = useRef(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const [suspended, setSuspended] = useState(false)
-  const [acking, setAcking] = useState<string | null>(null)
-  const [ackError, setAckError] = useState<string | null>(null)
   const { data, reload } = updates
 
   const invalidate = useCallback(() => {
@@ -23,6 +26,7 @@ export function VendorUpdatesCard() {
     if (list.current?.contains(document.activeElement)) heading.current?.focus({ preventScroll: true })
   }, [])
   const recheck = useCallback(() => {
+    if (pageInHistory.current || document.visibilityState === 'hidden') return
     invalidate()
     reload()
     setSuspended(false)
@@ -39,30 +43,31 @@ export function VendorUpdatesCard() {
       flushSync(() => setSuspended(true))
     }
     const visibility = () => { if (document.visibilityState === 'hidden') suspend() }
-    window.addEventListener('pagehide', suspend)
+    const hidePage = () => {
+      pageInHistory.current = true
+      suspend()
+    }
+    const showPage = (event: PageTransitionEvent) => {
+      if (!event.persisted || !pageInHistory.current) return
+      pageInHistory.current = false
+      if (navigator.onLine) recheck()
+    }
+    window.addEventListener('pagehide', hidePage)
+    window.addEventListener('pageshow', showPage)
     window.addEventListener('offline', suspend)
     document.addEventListener('visibilitychange', visibility)
     return () => {
-      window.removeEventListener('pagehide', suspend)
+      window.removeEventListener('pagehide', hidePage)
+      window.removeEventListener('pageshow', showPage)
       window.removeEventListener('offline', suspend)
       document.removeEventListener('visibilitychange', visibility)
     }
-  }, [invalidate])
+  }, [invalidate, recheck])
 
-  async function ack(id: string) {
-    if (!id || accessPending.current || ackPending.current) return
-    ackPending.current = true
-    setAcking(id)
-    setAckError(null)
-    try {
-      await ackVendorUpdate(id)
-    } catch (error) {
-      setAckError(explainError(error))
-    } finally {
-      recheck()
-      ackPending.current = false
-      setAcking(null)
-    }
+  function acknowledge(id: string) {
+    if (!id || accessPending.current || ack.pendingId !== null) return
+    invalidate()
+    void onAcknowledge(id)
   }
 
   return (
@@ -86,14 +91,14 @@ export function VendorUpdatesCard() {
               </p>
               <p className="text-[11.5px] mt-0.5">{update.text}</p>
             </div>
-            <button type="button" onClick={() => void ack(update.id ?? '')} disabled={acking !== null}
+            <button type="button" onClick={() => acknowledge(update.id ?? '')} disabled={ack.pendingId !== null}
               className="press text-[9.5px] font-bold text-[var(--sage-deep)] shrink-0 pt-0.5 disabled:opacity-50">
-              {acking === update.id ? t('Секунду…') : t('Учтено')}
+              {ack.pendingId === update.id ? t('Секунду…') : t('Учтено')}
             </button>
           </div>
         ))}
       </div>
-      {online && ackError && <p role="alert" className="text-[11px] text-[var(--rose-ink)] leading-relaxed mt-2">{ackError}</p>}
+      {online && !suspended && ack.error && <p role="alert" className="text-[11px] text-[var(--rose-ink)] leading-relaxed mt-2">{ack.error}</p>}
     </div>
   )
 }

@@ -4,7 +4,7 @@ import { Check, ChevronRight, MessageCircle, CalendarDays, Plus, Star } from 'lu
 import { Tile, TopBar } from '@/components/chrome'
 import { AsyncState, CabinetDenied, num, ready } from '@/components/AsyncState'
 import { CityPicker } from '@/components/CityPicker'
-import { VendorUpdatesCard } from '@/components/VendorUpdatesCard'
+import { VendorUpdatesCard, type VendorUpdateAcknowledgment } from '@/components/VendorUpdatesCard'
 import { VendorResources } from '@/components/VendorResources'
 import { VendorCalendarFeed } from '@/components/VendorCalendarFeed'
 import { VendorProfileShare } from '@/components/VendorProfileShare'
@@ -16,6 +16,7 @@ import { explainError, useApi } from '@/lib/api/useApi'
 import { ARTIST_CATEGORY_ID, artistGenreLabel, artistGenres, type ArtistGenre } from '@/lib/artistProfile'
 import { VenueHallEditor } from '@/components/VenueHallPlans'
 import {
+  ackVendorUpdate,
   addVendorExternalCalendar,
   confirmVendorFreeDates,
   downloadVendorCalendar,
@@ -87,6 +88,25 @@ function VendorDashboardContent() {
      ERR-0012). Null — прочерк, а не ноль (R-178). */
   const rating = p?.rating ?? null
   const newLeads = leadList.filter(l => l.status === 'new').length
+  const updateInFlight = useRef(false)
+  const [updateAck, setUpdateAck] = useState<VendorUpdateAcknowledgment>({
+    pendingId: null, revision: 0, error: null,
+  })
+
+  async function acknowledgeUpdate(id: string) {
+    if (updateInFlight.current) return
+    updateInFlight.current = true
+    setUpdateAck(current => ({ ...current, pendingId: id, error: null }))
+    let error: string | null = null
+    try {
+      await ackVendorUpdate(id)
+    } catch (failure) {
+      error = explainError(failure)
+    } finally {
+      updateInFlight.current = false
+      setUpdateAck(current => ({ pendingId: null, revision: current.revision + 1, error }))
+    }
+  }
 
   /* Пока анкета не пришла, кабинет не рисуем: иначе на секунду показываются
      нули и «анкета не опубликована» — то есть неправда о чужом состоянии. */
@@ -139,7 +159,7 @@ function VendorDashboardContent() {
           <ChevronRight size={16} className="shrink-0" />
         </button>
 
-        <VendorUpdatesCard />
+        <VendorUpdatesCard ack={updateAck} onAcknowledge={acknowledgeUpdate} />
 
         {/* Чаты с парами (фича 007): переписка по заявкам и общие чаты
             забронированных свадеб. Строка состояния — только по ответу

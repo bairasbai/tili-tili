@@ -466,6 +466,51 @@ describe('T3: дашборд — карточка «Чаты с парами» �
     await screen.findByText(activeUpdate.text)
   })
 
+  it('завершение ACK и восстановление сети не открывают скрытые в истории обновления', async () => {
+    const pending = gate()
+    let reads = 0
+    const ackPath = '/vendor/updates/canceled/ack'
+    const calls = serve(cabinet({
+      '/vendor/updates': () => ++reads === 1 ? [cancelledUpdate, activeUpdate] : [activeUpdate],
+      [ackPath]: pending.reply,
+    }))
+    openDash()
+    await screen.findByText(cancelledUpdate.text)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Учтено' })[0]!)
+    fireEvent(window, new Event('pagehide'))
+    fireEvent(window, new Event('online'))
+    await act(async () => pending.release({}))
+    await waitFor(() => expect(gets(calls, '/vendor/updates').length).toBeGreaterThan(1))
+    expect(screen.queryByText(activeUpdate.text)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Учтено' })).toBeNull()
+    const show = new Event('pageshow')
+    Object.defineProperty(show, 'persisted', { value: true })
+    fireEvent(window, show)
+    await screen.findByText(activeUpdate.text)
+    expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
+  })
+
+  it('ошибка анкеты не снимает блокировку ожидающего ACK после повторной загрузки', async () => {
+    const pending = gate()
+    let profileReads = 0
+    const ackPath = '/vendor/updates/canceled/ack'
+    const calls = serve(cabinet({
+      '/vendor/profile': () => ++profileReads === 2 ? withStatus(503, 'db_unavailable', 'Сбой анкеты') : PROFILE,
+      '/vendor/updates': [cancelledUpdate, activeUpdate], [ackPath]: pending.reply,
+    }))
+    openDash()
+    await screen.findByText(cancelledUpdate.text)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Учтено' })[0]!)
+    fireEvent(window, new Event('focus'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Повторить' }))
+    await screen.findByText(cancelledUpdate.text)
+    const button = screen.getByRole('button', { name: 'Секунду…' }) as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    fireEvent.click(button)
+    expect(posts(calls, ackPath)).toHaveLength(1)
+    await act(async () => pending.release({}))
+  })
+
   it('строка «Настройки» → /vendor-app/settings', async () => {
     serve(cabinet())
     const r = openDash()
