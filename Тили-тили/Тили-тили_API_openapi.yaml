@@ -9689,12 +9689,18 @@ paths:
       tags:
         - auth
       summary: Отозвать согласие
-      description: Равносильно удалению аккаунта и всех данных свадьбы.
+      description: Отзывает согласие и помечает аккаунт на удаление. Общая свадьба может сохраниться у второго участника пары.
       security:
         - bearerAuth: []
       responses:
         '204':
           description: OK
+        '409':
+          description: '`calendar_scope_changed` — состав свадеб изменился во время ожидания. Повторите запрос.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /users/me/task-delegations:
     get:
       tags: [tasks]
@@ -10020,7 +10026,9 @@ paths:
         '204':
           description: OK
         '409':
-          description: '`active_deals` — есть активные сделки, требуют подтверждения второй стороны'
+          description: |
+            `active_deals` — есть активные сделки, требуют подтверждения второй стороны.
+            `calendar_scope_changed` — состав свадеб изменился во время ожидания. Повторите запрос.
           content:
             application/json:
               schema:

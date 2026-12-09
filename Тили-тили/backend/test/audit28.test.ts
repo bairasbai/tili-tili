@@ -899,7 +899,7 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
           method: 'PATCH', url: `/weddings/${weddingId}/members/${partner.userId}`,
           headers: auth(owner.token), payload: { role: 'helper' },
         }))
-        const demotion = await waitForBlocked(locked!.pid, 'update invites set revoked_at%')
+        const demotion = await waitForBlocked(locked!.pid, 'update invites set revoked_at = now()%where created_by = $1%wedding_id = $2)%')
         start(app.inject({ method: 'POST', url: `/invites/${code}/accept`, headers: auth(recipient.token) }))
         // Принятие дошло до блокировки свадьбы, пока понижение ещё держит её и ждёт ссылку.
         await waitForBlocked(demotion, 'select legacy_calendar_bounds_prepare_scope%')
