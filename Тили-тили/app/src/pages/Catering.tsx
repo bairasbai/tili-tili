@@ -16,6 +16,7 @@ import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/
 import { pct, plural } from '@/lib/utils'
 
 type MenuPoll = components['schemas']['MenuPoll']
+type MenuAccess = 'unverified' | 'allowed' | 'denied'
 
 function menuAccessRefused(error: unknown): boolean {
   return error instanceof ApiError && [401, 403, 404, 410].includes(error.status)
@@ -53,10 +54,10 @@ function CateringPoll({ weddingId, session }: { weddingId: string | null; sessio
   const { reload: reloadPoll } = q
   const { reload: reloadGuests } = gq
   const reload = useCallback(() => { reloadPoll(); reloadGuests() }, [reloadPoll, reloadGuests])
-  const [mustRecheckAccess, setMustRecheckAccess] = useState(Boolean(weddingId))
+  const [access, setAccess] = useState<MenuAccess>(weddingId ? 'unverified' : 'allowed')
   const [accessRevision, setAccessRevision] = useState(0)
-  const requireAccessCheck = useCallback(() => {
-    setMustRecheckAccess(true)
+  const requireAccessCheck = useCallback((denied = false) => {
+    setAccess(current => denied || current === 'denied' ? 'denied' : 'unverified')
     setAccessRevision(revision => revision + 1)
   }, [])
   const recheckAccess = useCallback(() => {
@@ -69,9 +70,9 @@ function CateringPoll({ weddingId, session }: { weddingId: string | null; sessio
   const [receipt, setReceipt] = useState<{ saved: MenuPoll; shown: MenuPoll | null } | null>(null)
   const refusal = [q, gq].find(result => menuAccessRefused(result.failure))
   const accessConfirmed = ready(q) && !q.refreshing && ready(gq) && !gq.refreshing
-  if (refusal && !mustRecheckAccess) requireAccessCheck()
-  if (online && mustRecheckAccess && accessConfirmed) setMustRecheckAccess(false)
-  const hidePoll = !online || Boolean(refusal) || (mustRecheckAccess && !accessConfirmed)
+  if (refusal && access !== 'denied') requireAccessCheck(true)
+  if (online && access !== 'allowed' && accessConfirmed) setAccess('allowed')
+  const hidePoll = !online || Boolean(refusal) || (access !== 'allowed' && !accessConfirmed)
   const allowReceipt = !hidePoll && (!q.failure || q.failure.status === 0 || q.failure.status >= 500)
   const receiptSuperseded = receipt && (!allowReceipt || (poll !== null && receipt.shown !== poll))
   if (receiptSuperseded) setReceipt(null)
@@ -91,7 +92,7 @@ function CateringPoll({ weddingId, session }: { weddingId: string | null; sessio
       if (!action.isCurrent()) return
       setErr(explainError(e))
       if (menuAccessRefused(e) || (e instanceof ApiError && e.code === 'stale_menu_poll')) {
-        if (menuAccessRefused(e)) requireAccessCheck()
+        if (menuAccessRefused(e)) requireAccessCheck(true)
         setReceipt(null)
         reload()
       }
@@ -132,28 +133,21 @@ function CateringPoll({ weddingId, session }: { weddingId: string | null; sessio
     setReminded({ text, accessRevision })
   })
 
-  const title = <TopBar back title={t('Меню и кейтеринг')} sub={t('Опрос гостей · сводка для площадки')} />
-  if (hidePoll) {
-    const accessCheck = refusal ?? (!ready(q) || q.refreshing ? q : gq)
-    return (
-      <div className="pb-28">
-        {title}
-        {!online ? (
-          <p role="status" className="text-[12px] text-[var(--soft)] py-6 text-center">{t('Подключитесь к сети, чтобы открыть опрос меню.')}</p>
-        ) : (
-          <>
-            <AsyncState q={{ ...accessCheck, reload, loading: accessCheck.loading || accessCheck.refreshing }} forbiddenText={accessCheck.forbiddenText} />
-            {err && <p role="alert" className="px-5 mt-3 text-[12px] text-[var(--rose-ink)]">{err}</p>}
-          </>
-        )}
-      </div>
+  const accessCheck = refusal ?? (!ready(q) || q.refreshing ? q : gq)
+  const writeError = err && <p role="alert" className="px-5 mt-3 text-[12px] text-[var(--rose-ink)]">{err}</p>
+  const pollContent = hidePoll ? (
+    !online ? (
+      <p role="status" className="text-[12px] text-[var(--soft)] py-6 text-center">{t('Подключитесь к сети, чтобы открыть опрос меню.')}</p>
+    ) : (
+      <>
+        <AsyncState q={{ ...accessCheck, reload, loading: accessCheck.loading || accessCheck.refreshing }} forbiddenText={accessCheck.forbiddenText} />
+        {writeError}
+      </>
     )
-  }
-  return (
-    <div className="pb-28">
-      {title}
+  ) : (
+    <>
       <AsyncState q={q} />
-      {err && <p role="alert" className="px-5 mt-3 text-[12px] text-[var(--rose-ink)]">{err}</p>}
+      {writeError}
 
       <div className="px-5 mt-3 card p-4">
         <div className="flex items-center gap-3">
@@ -221,8 +215,16 @@ function CateringPoll({ weddingId, session }: { weddingId: string | null; sessio
             <p className="text-[10.5px] text-[var(--soft2)] mt-3 leading-relaxed">{t('Порции по ответам подтвердивших гостей доступны паре в сводке для ресторана.')}</p>
           </div>
         )}
-        {weddingId && <BanquetSummaryCard weddingId={weddingId} />}
-        <AiTip text={t('Опрос встроен в приглашения: гость отвечает на RSVP и сразу выбирает горячее — один тап, без регистрации.')} />
+      </div>
+    </>
+  )
+  return (
+    <div className="pb-28">
+      <TopBar back title={t('Меню и кейтеринг')} sub={t('Опрос гостей · сводка для площадки')} />
+      {pollContent}
+      <div className="px-5 mt-3 space-y-2.5">
+        {weddingId && <BanquetSummaryCard weddingId={weddingId} accessDenied={access === 'denied' || Boolean(refusal)} />}
+        {!hidePoll && <AiTip text={t('Опрос встроен в приглашения: гость отвечает на RSVP и сразу выбирает горячее — один тап, без регистрации.')} />}
       </div>
     </div>
   )

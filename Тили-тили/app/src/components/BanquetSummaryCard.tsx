@@ -13,15 +13,16 @@ import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { seatingAssignmentsAgree } from '@/lib/seatingAssignments'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
-export function BanquetSummaryCard({ weddingId }: { weddingId: string }) {
+export function BanquetSummaryCard({ weddingId, accessDenied = false }: { weddingId: string; accessDenied?: boolean }) {
   const session = useLegacySessionKey(weddingId)
-  return <SummaryDisclosure key={session} weddingId={weddingId} />
+  return <SummaryDisclosure key={session} weddingId={weddingId} accessDenied={accessDenied} />
 }
 
-function SummaryDisclosure({ weddingId }: { weddingId: string }) {
+function SummaryDisclosure({ weddingId, accessDenied }: { weddingId: string; accessDenied: boolean }) {
   const menuRequestKeys = useRef(new Map<string, string>())
   const [open, setOpen] = useState(false)
   const id = useId()
+  if (accessDenied) return null
   return <section className="card p-4" aria-labelledby={`${id}-heading`}>
     <h2 id={`${id}-heading`}>
       <button type="button" aria-expanded={open} aria-controls={`${id}-report`} onClick={() => setOpen(value => !value)}
@@ -57,7 +58,7 @@ async function readBanquet(weddingId: string, assertCurrent: () => void) {
 function BanquetReport({ weddingId }: { weddingId: string }) {
   const capture = useLegacyActionScope(weddingId, weddingId)
   const q = useApi(() => readBanquet(weddingId, capture().assertCurrent), [weddingId, capture])
-  const online = useLiveAccess(q.reload)
+  const online = useLiveAccess(q.reload, true)
   const [changed, setChanged] = useState(false)
   if (!online) return <p role="status" className="text-[12px] text-[var(--soft)] py-3">
     {t('Подключитесь к сети, чтобы увидеть сводку для ресторана.')}
@@ -102,7 +103,7 @@ function BanquetReport({ weddingId }: { weddingId: string }) {
 function BanquetPortions({ weddingId }: { weddingId: string }) {
   const capture = useLegacyActionScope(weddingId, weddingId)
   const q = useApi(() => getBanquetMenuSummary(weddingId, capture()), [weddingId, capture])
-  const online = useLiveAccess(q.reload)
+  const online = useLiveAccess(q.reload, true)
   if (!online || q.forbidden) return null
   return <section className="mb-3 space-y-2 text-sm">
     <h3 className="font-semibold">{t('Порции по блюдам')}</h3>

@@ -78,7 +78,8 @@ function serve(routes: Routes): Call[] {
       })
     }
     const version: Record<string, string> = /\/timeline(?:\/autogen)?$/.test(path) ? { etag: '"1"' } : {}
-    if (isLater(reply)) return reply.__later.then(body => json(body, 200, version))
+    if (isLater(reply)) return reply.__later.then(later => isStatus(later)
+      ? json(later.body, later.__status, later.headers) : json(later, 200, version))
     if (isStatus(reply)) return Promise.resolve(json(reply.body, reply.__status, reply.headers))
     return Promise.resolve(json(reply, 200, version))
   }))
@@ -840,6 +841,86 @@ describe('R3-02 (хвост): первая загрузка списка сор�
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
     await screen.findByText('Добавить вариант блюда')
     expect(puts(calls, MENU).length).toBe(0)
+  })
+
+  it('сбой опроса после фокуса сохраняет открытую сводку и ключ повтора отправки площадке', async () => {
+    const event = { id: 'event', name: 'Банкет', date: '2027-06-16', timeZone: 'Europe/Moscow' }
+    const recipient = { id: 'venue', name: 'Площадка' }
+    const summary = { dishes: [{ id: 'fish', name: 'Рыба на банкет', portions: 1 }],
+      confirmedGuests: 1, unselectedGuests: 0, guestsWithDietaryNotes: 0 }
+    const agreementUrl = '/deals/booking/order/events/event/banquet-menu/agreement'
+    const agreement = { role: 'couple', event, recipient, sendWindow: 'regular',
+      approved: { id: 'approved', needsApproval: false }, pending: null, confirmed: null }
+    const unavailable = { __status: 503, body: { error: { code: 'unavailable', message: 'Сбой' } }, headers: {} }
+    let pollFailed = false
+    const calls = serve(base({
+      [MENU]: () => pollFailed ? unavailable : POLL,
+      '/weddings/w1/guests': [],
+      '/weddings/w1/tables': [],
+      '/weddings/w1/banquet-menu-summary': summary,
+      '/weddings/w1/banquet-menu-bookings': { bookings: [{ dealId: 'booking', event, recipient, isMain: true }] },
+      '/deals/booking/order/events/event/banquet-menu/preview': { revision: 'latest', summary },
+      [agreementUrl]: (call: Call) => call.method === 'POST' ? unavailable : agreement,
+    }))
+
+    renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
+    await screen.findByText('Мясо', { exact: true })
+    const disclosure = 'Сводка для ресторана'
+    const send = 'Отправить площадке'
+    fireEvent.click(screen.getByRole('button', { name: disclosure }))
+    fireEvent.click(await screen.findByRole('button', { name: send }))
+    await screen.findByRole('alert')
+    await screen.findByRole('button', { name: send })
+
+    pollFailed = true
+    fireEvent(window, new Event('focus'))
+    expect(screen.getByRole('button', { name: disclosure }).getAttribute('aria-expanded')).toBe('true')
+    expect(screen.queryByRole('button', { name: send })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: send }))
+    await waitFor(() => expect(posts(calls, agreementUrl)).toHaveLength(2))
+    const keys = posts(calls, agreementUrl).map(call => call.headers['idempotency-key'])
+    expect(keys[0]).toBeTruthy()
+    expect(keys[1]).toBe(keys[0])
+    expect(screen.queryByText('Мясо', { exact: true })).toBeNull()
+  })
+
+  it('скрывает сводку, если запоздавший ответ гостей подтвердил отзыв доступа', async () => {
+    const revokedGuests = gate()
+    const restoredGuests = gate()
+    const summary = { dishes: [{ id: 'fish', name: 'Рыба на банкет', portions: 1 }],
+      confirmedGuests: 1, unselectedGuests: 0, guestsWithDietaryNotes: 0 }
+    let phase: 'initial' | 'revoked' | 'restored' = 'initial'
+    const refused = { __status: 404, body: { error: { code: 'not_found', message: 'Свадьба не найдена' } }, headers: {} }
+    serve(base({
+      [MENU]: POLL,
+      '/weddings/w1/guests': () => phase === 'revoked' ? revokedGuests.reply : phase === 'restored' ? restoredGuests.reply : [],
+      '/weddings/w1/tables': [],
+      '/weddings/w1/banquet-menu-summary': summary,
+      '/weddings/w1/banquet-menu-bookings': { bookings: [] },
+    }))
+
+    renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
+    await screen.findByText('Мясо', { exact: true })
+    const disclosure = 'Сводка для ресторана'
+    fireEvent.click(screen.getByRole('button', { name: disclosure }))
+    await screen.findByText('Рыба на банкет')
+
+    phase = 'revoked'
+    fireEvent(window, new Event('focus'))
+    expect(screen.queryByText('Рыба на банкет')).toBeNull()
+    expect(await screen.findByText('Рыба на банкет')).toBeTruthy()
+    await act(async () => revokedGuests.release(refused))
+    await screen.findByText('Свадьба не найдена')
+    expect(screen.queryByText('Рыба на банкет')).toBeNull()
+    expect(screen.queryByRole('button', { name: disclosure })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Скачать PDF для ресторана' })).toBeNull()
+
+    phase = 'restored'
+    fireEvent(window, new Event('focus'))
+    expect(screen.queryByRole('button', { name: disclosure })).toBeNull()
+    await act(async () => restoredGuests.release([]))
+    expect((await screen.findByRole('button', { name: disclosure })).getAttribute('aria-expanded')).toBe('true')
+    expect(await screen.findByText('Рыба на банкет')).toBeTruthy()
   })
 })
 
