@@ -45,7 +45,11 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
   const input = useRef<HTMLInputElement>(null)
   const operation = useRef<AbortController | null>(null)
   const sentUpload = useRef<string | null>(null)
-  const latestRead = useRef(0)
+  const readSequence = useRef(0)
+  const latestAllowedRead = useRef(0)
+  const accessPending = useRef(true)
+  const revokedInvitation = useRef(false)
+  const [revokedMessage, setRevokedMessage] = useState<string | null>(null)
   const revokeUpload = useCallback(() => {
     operation.current?.abort()
     operation.current = null
@@ -58,29 +62,36 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
     if (input.current) input.current.value = ''
   }, [])
   const album = useApi(async () => {
-    const read = ++latestRead.current
+    const read = ++readSequence.current
     try {
       const result = await getGuestAlbum(token, { assertCurrent }, card)
-      if (read === latestRead.current && !result.uploadEnabled) revokeUpload()
+      if (result.uploadEnabled) latestAllowedRead.current = Math.max(latestAllowedRead.current, read)
+      else if (read >= latestAllowedRead.current) revokeUpload()
       return result
     } catch (cause) {
-      if (read === latestRead.current && isAlbumAccessDenied(cause)) revokeUpload()
+      if (cause instanceof ApiError && cause.code === 'invalid_guest_token') {
+        revokedInvitation.current = true
+        accessPending.current = true
+        revokeUpload()
+        setRevokedMessage(explainError(cause))
+      } else if (isAlbumAccessDenied(cause) && read >= latestAllowedRead.current) {
+        revokeUpload()
+      }
       throw cause
     }
   }, [token, assertCurrent, card, revokeUpload])
   const { reload } = album
   const [suspended, setSuspended] = useState(() => document.visibilityState === 'hidden')
   const pageInHistory = useRef(false)
-  const accessPending = useRef(true)
   const recheck = useCallback(() => {
-    if (pageInHistory.current || document.visibilityState === 'hidden') return
+    if (revokedInvitation.current || pageInHistory.current || document.visibilityState === 'hidden') return
     accessPending.current = true
     reload()
     setSuspended(false)
   }, [reload])
   const online = useLiveAccess(recheck, true)
   const checking = suspended || album.refreshing
-  const fresh = online && !checking && ready(album) && album.data !== null
+  const fresh = online && !revokedMessage && !checking && ready(album) && album.data !== null
   useLayoutEffect(() => { accessPending.current = !fresh }, [fresh])
   useEffect(() => {
     const suspend = () => {
@@ -143,12 +154,13 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
   }
 
   const photos = fresh ? album.data?.photos ?? [] : []
-  const deniedCard = card !== undefined && isAlbumAccessDenied(album.failure)
+  const deniedCard = card !== undefined && (revokedMessage !== null || isAlbumAccessDenied(album.failure))
   return <>
     {!online ? <p role="status" className="text-[13px]">{t('Фото доступны при подключении к интернету')}</p>
-      : checking ? <p role="status" className="text-[13px]">{t('Проверяем доступ…')}</p>
-        : deniedCard ? <p role="status">{t('Откройте личное приглашение в этом браузере и отсканируйте код ещё раз.')}</p>
-          : <AsyncState q={album} />}
+      : deniedCard ? <p role="status">{t('Откройте личное приглашение в этом браузере и отсканируйте код ещё раз.')}</p>
+        : revokedMessage ? <p role="alert" className="text-[13px]">{revokedMessage}</p>
+          : checking ? <p role="status" className="text-[13px]">{t('Проверяем доступ…')}</p>
+            : <AsyncState q={album} />}
     {fresh && card !== undefined && <Link to="/invite" className="press inline-flex min-h-11 items-center underline">{t('К приглашению')}</Link>}
     {(file || canUpload) && (
       <form hidden={!canUpload} className="card p-4 space-y-3" onSubmit={event => { event.preventDefault(); void submit() }}>
