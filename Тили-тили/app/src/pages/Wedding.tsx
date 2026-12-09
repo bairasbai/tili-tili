@@ -767,21 +767,25 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
    */
   const membership = useApi(() => weddingId ? listMyWeddings() : Promise.resolve([]), [weddingId])
   const wasCouple = ready(membership) && membership.data?.some(w => w.id === weddingId && w.role === 'couple') === true
+  const requestedAccessRevision = useRef(0)
+  const [accessRevision, setAccessRevision] = useState(0)
   const budgetQ = useApi(async () => {
     if (!weddingId) return noWedding()
-    return wasCouple ? { value: await getBudget(weddingId) } : null
+    const revision = requestedAccessRevision.current
+    return wasCouple ? { value: await getBudget(weddingId), revision } : null
   }, [weddingId, wasCouple])
-  const [budgetBeforeResume, setBudgetBeforeResume] = useState<{ data: typeof budgetQ.data } | null>(null)
   const reloadMembership = membership.reload
   const reloadBudget = budgetQ.reload
   const verifyBudget = useCallback(() => {
-    setBudgetBeforeResume({ data: budgetQ.data })
+    requestedAccessRevision.current += 1
+    setAccessRevision(requestedAccessRevision.current)
     reloadMembership()
     reloadBudget()
-  }, [budgetQ.data, reloadMembership, reloadBudget])
+  }, [reloadMembership, reloadBudget])
   const online = useLiveAccess(verifyBudget, true)
   const isCouple = online && ready(membership) && !membership.refreshing ? wasCouple : null
-  const waitingForBudget = budgetQ.loading || (budgetQ.refreshing && (budgetQ.data === null || budgetBeforeResume?.data === budgetQ.data))
+  // A budget response proves access only for the resume that requested it.
+  const waitingForBudget = budgetQ.loading || (ready(budgetQ) && budgetQ.data?.revision !== accessRevision)
   const accessPending = !!weddingId && (isCouple !== true || waitingForBudget)
   const q = { ...budgetQ, data: accessPending ? null : budgetQ.data?.value ?? null }
   const beginBudgetAction = useLegacyActionScope(JSON.stringify([weddingId, accessPending]), weddingId)
@@ -847,7 +851,7 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
   const write = async (id: string, fn: () => Promise<unknown>) => {
     /* Без свадьбы записывать некуда. Молчаливый выход отсюда читается как
        поломка: кнопка нажимается и ничего не происходит. */
-    if (busyId || isCouple !== true || accessPending) return
+    if (busyId || isCouple !== true || accessPending || requestedAccessRevision.current !== accessRevision) return
     setErrAt(id)
     if (!weddingId) { setErr(t('Сначала создайте свадьбу — бюджет живёт в ней')); return }
     setBusyId(id)
