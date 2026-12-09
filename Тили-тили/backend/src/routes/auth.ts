@@ -251,6 +251,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
             `insert into audit_log (actor_id, action, entity, entity_id) values ($1, 'user.restored', 'user', $1)`,
             [userId],
           )
+          // Accounts marked for removal before push cleanup may still have old subscriptions.
+          await client.query('delete from push_subscriptions where user_id = $1', [userId])
         }
 
         await client.query('insert into notification_prefs (user_id) values ($1) on conflict do nothing', [userId])
