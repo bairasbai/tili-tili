@@ -12,6 +12,7 @@ import { finishMainDayChange, observeMainDayChange, prepareMainDayChange } from 
 import { expectedTimelineVersion, lockTimeline, lockTimelineForRequest, sendTimelineVersion, setTimelineActor } from '../timeline/version.js'
 import { assertSeatingToken, lockGuestReadAccess, lockSeatingAccess } from '../wedding/access.js'
 import { applyOrganizerCorrection, decideRequest, loadCoupleRoster } from '../wedding/rsvp-events.js'
+import { loadCoupleEventMenu, saveEventMenu } from '../wedding/banquet-menu.js'
 
 interface EventRow {
   id: string; name: string; kind: string; date: string | null; time_zone: string | null; location: string | null; is_main: boolean
@@ -32,6 +33,7 @@ const properties = {
 }
 // T012: срок ответа задаётся только правкой существующего мероприятия — не при создании.
 const patchProperties = { ...properties, rsvpDeadline: { type: 'string', format: 'date', nullable: true } }
+const weddingEventParams = { type: 'object', required: ['weddingId', 'eventId'], properties: { weddingId: UUID_ID, eventId: UUID_ID } }
 function validate(p: EventPatch): void {
   if (p.name !== undefined && !p.name.trim()) throw validationFailed({ name: 'нужно название мероприятия' })
   if (p.date) assertWeddingDate(p.date)
@@ -222,9 +224,38 @@ export async function eventRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(204).send()
   })
 
+  app.get('/weddings/:weddingId/events/:eventId/banquet-menu', { schema: { params: weddingEventParams } }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const { eventId } = request.params as { eventId: string }
+    return db().tx(async client => {
+      await lockGuestReadAccess(client, request)
+      const menu = await loadCoupleEventMenu(client, { weddingId: request.member!.weddingId, eventId })
+      await assertSeatingToken(request)
+      return menu
+    })
+  })
+
+  app.put('/weddings/:weddingId/events/:eventId/banquet-menu', { schema: {
+    params: weddingEventParams,
+    body: { type: 'object', required: ['expectedRevision', 'options'], additionalProperties: false, properties: {
+      expectedRevision: { ...UUID_ID, nullable: true },
+      options: { type: 'array', maxItems: 20, items: { type: 'string', minLength: 1, maxLength: 100 } },
+    } },
+  } }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const { eventId } = request.params as { eventId: string }
+    const { expectedRevision, options } = request.body as { expectedRevision: string | null; options: string[] }
+    return db().tx(async client => {
+      await lockSeatingAccess(client, request)
+      const menu = await saveEventMenu(client, { weddingId: request.member!.weddingId, eventId }, expectedRevision, options)
+      await assertSeatingToken(request)
+      return menu
+    })
+  })
+
   /* ── T012: срок, ростер и просьбы дополнительного мероприятия (пара/команда) ── */
   app.get('/weddings/:weddingId/events/:eventId/rsvp', { schema: {
-    params: { type: 'object', required: ['weddingId', 'eventId'], properties: { weddingId: UUID_ID, eventId: UUID_ID } },
+    params: weddingEventParams,
   } }, async (request) => {
     const eventId = (request.params as { eventId: string }).eventId
     return db().tx(async client => {

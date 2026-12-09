@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Тили-тили API
-  version: 0.145.0
+  version: 0.146.0
   description: >
     Контракт бэкенда для PWA «Тили-тили» (tili-tili.ru) — свадебный планировщик.
 
@@ -4160,6 +4160,73 @@ paths:
                       $ref: '#/components/schemas/GuestRsvpEvent'
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /rsvp/{guestToken}/events/{eventId}/banquet-menu:
+    get:
+      tags: [catering]
+      summary: Варианты блюд и выбор персон приглашённой семьи на дополнительный банкет
+      parameters:
+        - $ref: '#/components/parameters/GuestToken'
+        - { name: eventId, in: path, required: true, schema: { type: string, format: uuid } }
+      security: []
+      responses:
+        '200':
+          description: Меню и ответы приглашённых персон этой семьи
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/AdditionalBanquetMenu'
+                  - type: object
+                    required: [closed, people]
+                    properties:
+                      closed: { type: boolean }
+                      people:
+                        type: array
+                        items:
+                          type: object
+                          required: [guestId, name, attending, choice]
+                          properties:
+                            guestId: { type: string, format: uuid }
+                            name: { type: string }
+                            attending: { type: boolean }
+                            choice: { $ref: '#/components/schemas/AdditionalBanquetChoice' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /rsvp/{guestToken}/events/{eventId}/banquet-menu/choice:
+    put:
+      tags: [catering]
+      summary: Выбрать или снять блюдо для одной персоны семьи
+      description: >-
+        Повтор того же выбора возвращает текущую ревизию. Ответ 409 содержит
+        `guest_not_attending`, если персона не подтвердила участие, `version_conflict`,
+        если меню или выбор изменились, либо `rsvp_deadline_passed`, если срок ответа истёк.
+      parameters:
+        - $ref: '#/components/parameters/GuestToken'
+        - { name: eventId, in: path, required: true, schema: { type: string, format: uuid } }
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [guestId, optionId, menuRevision, expectedRevision]
+              properties:
+                guestId: { type: string, format: uuid }
+                optionId: { type: string, format: uuid, nullable: true }
+                menuRevision: { type: string, format: uuid }
+                expectedRevision: { type: string, format: uuid, nullable: true }
+      responses:
+        '200':
+          description: Выбор и его текущая ревизия
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdditionalBanquetChoice' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
   /rsvp/{guestToken}/events/{eventId}/answers:
     put:
       tags:
@@ -9108,6 +9175,23 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '409':
           $ref: '#/components/responses/Conflict'
+  /weddings/{weddingId}/banquet-menu-bookings:
+    get:
+      tags: [catering]
+      summary: Банкетные мероприятия с действующей бронью площадки для пары
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WeddingId'
+      responses:
+        '200':
+          description: Банкеты и действующие получатели
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VenueBanquetMenuBookings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /weddings/{weddingId}/banquet-menu-summary:
     get:
       tags:
@@ -11209,6 +11293,61 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /weddings/{weddingId}/events/{eventId}/banquet-menu:
+    parameters:
+      - $ref: '#/components/parameters/WeddingId'
+      - { name: eventId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [catering]
+      summary: Меню дополнительного банкета и порции для пары
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Варианты и сводка по подтвердившим участие в этом банкете
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/AdditionalBanquetMenu'
+                  - type: object
+                    required: [summary]
+                    properties:
+                      summary: { $ref: '#/components/schemas/BanquetMenuSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [catering]
+      summary: Сохранить для пары упорядоченный список блюд дополнительного банкета
+      description: Для блюда с прежним названием сохраняются идентификатор и выбор гостей.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedRevision, options]
+              properties:
+                expectedRevision: { type: string, format: uuid, nullable: true }
+                options:
+                  type: array
+                  maxItems: 20
+                  items: { type: string, minLength: 1, maxLength: 100 }
+      responses:
+        '200':
+          description: Меню с текущей ревизией
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdditionalBanquetMenu' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
   /weddings/{weddingId}/events/{eventId}/rsvp:
     parameters:
       - $ref: '#/components/parameters/WeddingId'
@@ -15624,6 +15763,116 @@ paths:
               schema: {$ref: '#/components/schemas/VendorOrderNextAction'}
         '404':
           description: Заказ недоступен текущему подрядчику.
+  /deals/{dealId}/order/banquet-menu-bookings:
+    get:
+      tags: [catering]
+      summary: Банкетные мероприятия действующей брони площадки
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: dealId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Банкеты текущего заказа
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VenueBanquetMenuBookings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /deals/{dealId}/order/events/{eventId}/banquet-menu/preview:
+    get:
+      tags: [catering]
+      summary: Предпросмотр меню действующей брони площадки для пары
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: dealId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: eventId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Текущие мероприятие, получатель, порции и ревизия предпросмотра
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [event, recipient, summary, revision]
+                properties:
+                  event:
+                    type: object
+                    required: [id, name, date, timeZone]
+                    properties:
+                      id: { type: string, format: uuid }
+                      name: { type: string }
+                      date: { type: string, format: date, nullable: true }
+                      timeZone: { type: string, nullable: true }
+                  recipient:
+                    type: object
+                    required: [id, name]
+                    properties:
+                      id: { type: string, format: uuid }
+                      name: { type: string }
+                  summary: { $ref: '#/components/schemas/BanquetMenuSummary' }
+                  revision: { type: string, pattern: '^[a-f0-9]{64}$' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /deals/{dealId}/order/events/{eventId}/banquet-menu/agreement:
+    parameters:
+      - { name: dealId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: eventId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [catering]
+      summary: Состояние согласования меню действующей брони
+      description: Пара видит утверждённый черновик. Площадка видит только отправленную и подтверждённую сводки своей действующей брони.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Актуальные версии меню для текущей роли
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VenueBanquetMenuAgreement' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [catering]
+      summary: Утвердить, отправить, отозвать или подтвердить версию меню
+      description: >-
+        Пара утверждает увиденную ревизию, отправляет и отзывает версии. Площадка
+        подтверждает полученную версию. При повторе проверяются текущие права и
+        возвращается актуальное состояние. При конфликте согласования ответ 409 может
+        содержать `banquet_menu_changed`, если версия или расписание изменились,
+        `banquet_unscheduled`, если отсутствует дата или действительный часовой пояс,
+        `banquet_menu_closed`, если банкет завершился,
+        `banquet_menu_late_confirmation`, если позднюю отправку явно не подтвердили,
+        либо `idempotency_key_reused`, если тот же ключ относится к другому действию.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VenueBanquetMenuAction' }
+      responses:
+        '200':
+          description: Актуальные версии меню для текущей роли
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VenueBanquetMenuAgreement' }
+        '400':
+          description: Заголовок Idempotency-Key отсутствует либо некорректен
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
   /deals/{dealId}/order/delivery:
     parameters:
       - name: dealId
@@ -23262,6 +23511,107 @@ components:
           type: integer
           minimum: 0
           description: Число входящих, которые отметили прочитанными.
+    VenueBanquetMenuBookings:
+      type: object
+      required: [bookings]
+      properties:
+        bookings:
+          type: array
+          items:
+            type: object
+            required: [dealId, event, recipient, isMain]
+            properties:
+              dealId: { type: string, format: uuid }
+              event: { $ref: '#/components/schemas/VenueBanquetMenuEvent' }
+              recipient: { $ref: '#/components/schemas/VenueBanquetMenuRecipient' }
+              isMain: { type: boolean }
+    VenueBanquetMenuEvent:
+      type: object
+      required: [id, name, date, timeZone]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        date: { type: string, format: date, nullable: true }
+        timeZone: { type: string, nullable: true }
+    VenueBanquetMenuRecipient:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+    VenueBanquetMenuVersion:
+      type: object
+      nullable: true
+      required: [id, event, recipient, summary, approvedAt, sentAt, confirmedAt, late, needsApproval]
+      properties:
+        id: { type: string, format: uuid }
+        event: { $ref: '#/components/schemas/VenueBanquetMenuEvent' }
+        recipient: { $ref: '#/components/schemas/VenueBanquetMenuRecipient' }
+        summary: { $ref: '#/components/schemas/BanquetMenuSummary' }
+        approvedAt: { type: string, format: date-time }
+        sentAt: { type: string, format: date-time, nullable: true }
+        confirmedAt: { type: string, format: date-time, nullable: true }
+        late: { type: boolean }
+        needsApproval: { type: boolean }
+    VenueBanquetMenuAgreement:
+      type: object
+      required: [role, event, recipient, sendWindow, approved, pending, confirmed]
+      properties:
+        role: { type: string, enum: [couple, vendor] }
+        event: { $ref: '#/components/schemas/VenueBanquetMenuEvent' }
+        recipient: { $ref: '#/components/schemas/VenueBanquetMenuRecipient' }
+        sendWindow: { type: string, enum: [regular, late, closed, unscheduled] }
+        approved: { $ref: '#/components/schemas/VenueBanquetMenuVersion' }
+        pending: { $ref: '#/components/schemas/VenueBanquetMenuVersion' }
+        confirmed: { $ref: '#/components/schemas/VenueBanquetMenuVersion' }
+    VenueBanquetMenuAction:
+      type: object
+      required: [action]
+      additionalProperties: false
+      properties:
+        action: { type: string, enum: [approve, send, revoke, confirm] }
+        previewRevision: { type: string, pattern: '^[a-f0-9]{64}$' }
+        versionId: { type: string, format: uuid }
+        acceptLate: { type: boolean }
+      oneOf:
+        - required: [previewRevision]
+          properties:
+            action: { enum: [approve] }
+          not:
+            anyOf:
+              - required: [versionId]
+              - required: [acceptLate]
+        - required: [versionId, acceptLate]
+          properties:
+            action: { enum: [send] }
+          not: { required: [previewRevision] }
+        - required: [versionId]
+          properties:
+            action: { enum: [revoke, confirm] }
+          not:
+            anyOf:
+              - required: [previewRevision]
+              - required: [acceptLate]
+    AdditionalBanquetMenu:
+      type: object
+      required: [revision, options]
+      properties:
+        revision: { type: string, format: uuid, nullable: true }
+        options:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string, minLength: 1, maxLength: 100 }
+    AdditionalBanquetChoice:
+      type: object
+      required: [optionId, revision]
+      properties:
+        optionId: { type: string, format: uuid, nullable: true }
+        revision: { type: string, format: uuid, nullable: true }
     BanquetMenuSummary:
       type: object
       required: [confirmedGuests, guestsWithDietaryNotes, unselectedGuests, dishes]
@@ -23849,6 +24199,9 @@ components:
         - deadline
         - people
       properties:
+        hasBanquetMenu:
+          type: boolean
+          description: Для этого мероприятия сохранены варианты блюд.
         event:
           $ref: '#/components/schemas/WeddingEvent'
         deadline:

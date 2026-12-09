@@ -285,6 +285,7 @@ function coupleFixture(options: {
   people?: EventRsvpCouplePerson[]
   requests?: EventRsvpRequest[]
   roster?: (call: Call) => Promise<Response> | Response
+  decision?: (call: Call) => Promise<Response> | Response | undefined
 } = {}) {
   const event = { id: 'e1', name: 'Second day', kind: 'second_day', date: '2026-12-30', timeZone: 'Europe/Moscow', location: 'Дача', isMain: false, rsvpDeadline: null as string | null, ...options.event }
   const deadline: EventRsvpDeadline = options.deadline ?? { date: event.rsvpDeadline, timeZone: event.rsvpDeadline ? event.timeZone : null, state: event.rsvpDeadline ? 'open' : 'none', closesAt: event.rsvpDeadline ? `${event.rsvpDeadline}T21:00:00.000Z` : null }
@@ -327,6 +328,8 @@ function coupleFixture(options: {
       return json(person)
     }
     if (/\/rsvp-requests\/[^/]+\/decision$/.test(path) && call.method === 'POST') {
+      const result = options.decision?.(call)
+      if (result) return result
       const requestId = path.split('/').slice(-2, -1)[0]
       const req = state.requests.find(r => r.id === requestId)
       if (!req) return refusal(404, 'not_found')
@@ -417,6 +420,127 @@ describe('пара: экран ответов мероприятия (T012)', ()
     const post = state.calls.find(c => c.path === '/weddings/w1/events/e1/rsvp-requests/req1/decision')!
     expect(post.body).toEqual({ decision: 'reject', expectedVersion: '1', note: 'Уже посчитали без вас' })
     await screen.findByText(/Просьба отклонена/)
+  })
+
+  it('после 503 ждёт свежую просьбу, сохраняет пояснение и даёт повторить решение', async () => {
+    let firstDecision = true
+    let reads = 0
+    let releaseRead: (value: Response) => void = () => {}
+    const pendingRead = new Promise<Response>(resolve => { releaseRead = resolve })
+    const state = coupleFixture({
+      requests: [{ id: 'req1', guestId: 'g1', requestedStatus: 'attending', state: 'pending', comment: null, decisionNote: null, createdAt: '2026-10-01T00:00:00.000Z', decidedAt: null, version: '1' }],
+      decision: () => {
+        if (!firstDecision) return
+        firstDecision = false
+        return refusal(503)
+      },
+      roster: (): Response | Promise<Response> => {
+        if (++reads === 2) return pendingRead
+        return json({ deadline: state.deadline, people: state.people, requests: state.requests })
+      },
+    })
+    const decisions = () => state.calls.filter(call => call.path.endsWith('/decision'))
+    render(screenAt())
+    const accept = (await screen.findByRole('button', { name: 'Принять' })) as HTMLButtonElement
+    const note = screen.getByLabelText('Пояснение (необязательно)') as HTMLTextAreaElement
+    fireEvent.change(note, { target: { value: 'Обновим число порций' } })
+    accept.focus()
+    fireEvent.click(accept)
+
+    await waitFor(() => expect(reads).toBe(2))
+    try {
+      expect(screen.getByRole('alert').textContent).toBe('Сервер недоступен. Попробуйте позже')
+      expect(document.activeElement).toBe(accept)
+      expect(accept.getAttribute('aria-disabled')).toBe('true')
+      expect(note.value).toBe('Обновим число порций')
+      fireEvent.click(accept)
+      expect(decisions()).toHaveLength(1)
+    } finally {
+      state.requests[0]!.version = '2'
+      releaseRead(json({ deadline: state.deadline, people: state.people, requests: state.requests }))
+    }
+    await waitFor(() => expect(accept.getAttribute('aria-disabled')).toBe('false'))
+    fireEvent.click(accept)
+    const result = await screen.findByText('Просьба принята — Обновим число порций')
+    expect(decisions().map(call => call.body)).toEqual([
+      { decision: 'accept', expectedVersion: '1', note: 'Обновим число порций' },
+      { decision: 'accept', expectedVersion: '2', note: 'Обновим число порций' },
+    ])
+    expect(document.activeElement).toBe(result)
+  })
+
+  it('сохраняет пояснение, если проверка после отказа тоже недоступна', async () => {
+    let reads = 0
+    const state = coupleFixture({
+      requests: [{ id: 'req1', guestId: 'g1', requestedStatus: 'attending', state: 'pending', comment: null, decisionNote: null, createdAt: '2026-10-01T00:00:00.000Z', decidedAt: null, version: '1' }],
+      decision: () => refusal(503),
+      roster: (): Response => {
+        if (++reads === 2) return refusal(503)
+        return json({ deadline: state.deadline, people: state.people, requests: state.requests })
+      },
+    })
+    render(screenAt())
+    const accept = await screen.findByRole('button', { name: 'Принять' })
+    fireEvent.change(screen.getByLabelText('Пояснение (необязательно)'), { target: { value: 'Обновим число порций' } })
+    accept.focus()
+    fireEvent.click(accept)
+    const refresh = screen.getByRole('button', { name: 'Обновить мероприятия' })
+    await waitFor(() => expect(document.activeElement).toBe(refresh))
+    expect(screen.queryByText('Марина')).toBeNull()
+    fireEvent.click(refresh)
+    const note = await screen.findByLabelText('Пояснение (необязательно)') as HTMLTextAreaElement
+    expect(note.value).toBe('Обновим число порций')
+    expect(state.calls.filter(call => call.path.endsWith('/decision'))).toHaveLength(1)
+  })
+
+  it('не отправляет второе решение после исчезновения и восстановления строки во время записи', async () => {
+    let reads = 0
+    let finishDecision: (value: Response) => void = () => {}
+    const decision = new Promise<Response>(resolve => { finishDecision = resolve })
+    const state = coupleFixture({
+      requests: [{ id: 'req1', guestId: 'g1', requestedStatus: 'attending', state: 'pending', comment: null, decisionNote: null, createdAt: '2026-10-01T00:00:00.000Z', decidedAt: null, version: '1' }],
+      decision: () => decision,
+      roster: (): Response => {
+        if (++reads === 2) return refusal(503)
+        return json({ deadline: state.deadline, people: state.people, requests: state.requests })
+      },
+    })
+    render(screenAt())
+    fireEvent.click(await screen.findByRole('button', { name: 'Принять' }))
+    const refresh = screen.getByRole('button', { name: 'Обновить мероприятия' })
+    fireEvent.click(refresh)
+    await screen.findByRole('alert')
+    fireEvent.click(refresh)
+    try {
+      const returnedAccept = await screen.findByRole('button', { name: 'Принять' })
+      expect(returnedAccept.getAttribute('aria-disabled')).toBe('true')
+      fireEvent.click(returnedAccept)
+      expect(state.calls.filter(call => call.path.endsWith('/decision'))).toHaveLength(1)
+    } finally {
+      finishDecision(refusal(503))
+    }
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Принять' }).getAttribute('aria-disabled')).toBe('false'))
+  })
+
+  it.each(['accepted', 'role revoked'] as const)('после потерянного ответа не повторяет запись при %s', async outcome => {
+    const state = coupleFixture({
+      requests: [{ id: 'req1', guestId: 'g1', requestedStatus: 'attending', state: 'pending', comment: null, decisionNote: null, createdAt: '2026-10-01T00:00:00.000Z', decidedAt: null, version: '1' }],
+      decision: (): Response => {
+        if (outcome === 'accepted') Object.assign(state.requests[0]!, { state: 'accepted', version: '2' })
+        else state.role = 'coordinator'
+        return refusal(503)
+      },
+    })
+    render(screenAt())
+    const accept = await screen.findByRole('button', { name: 'Принять' })
+    accept.focus()
+    fireEvent.click(accept)
+    const nextFocus = outcome === 'accepted'
+      ? await screen.findByText('Просьба принята')
+      : screen.getByRole('button', { name: 'Обновить мероприятия' })
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Принять' })).toBeNull())
+    expect(document.activeElement).toBe(nextFocus)
+    expect(state.calls.filter(call => call.path.endsWith('/decision'))).toHaveLength(1)
   })
 
   for (const role of ['helper', 'coordinator']) it(`${role} читает срок/ответы/просьбы, но не правит и не решает`, async () => {

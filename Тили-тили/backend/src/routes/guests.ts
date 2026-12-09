@@ -13,6 +13,7 @@ import { assertSeatingToken, lockGuestReadAccess, lockSeatingAccess, requireRole
 import { lockOrderWedding } from '../orders/context.js'
 import { syncMainParticipationFromLegacy } from '../wedding/participation.js'
 import { answerGuestRsvp, createLateRequest, guestRsvpEvents } from '../wedding/rsvp-events.js'
+import { loadGuestEventMenu, saveGuestEventChoice } from '../wedding/banquet-menu.js'
 import { readKeyHeader } from '../deals/idempotency.js'
 import { publishedInvitation } from './invitationDesign.js'
 import { familyHasLodging } from './lodging.js'
@@ -1491,18 +1492,43 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
   )
 
   /* ── T012: дополнительные мероприятия по токену семьи ────────────────── */
-  app.get('/rsvp/:guestToken/events', async (request) => {
+  app.get('/rsvp/:guestToken/events', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
     const { guestToken } = request.params as { guestToken: string }
     const initial = await guestByToken(db(), guestToken)
     const events = await db().tx((client) => guestRsvpEvents(client, { weddingId: initial.weddingId, partyId: initial.partyId, token: guestToken }))
     return { events }
   })
 
+  const guestEventParams = { type: 'object', required: ['guestToken', 'eventId'], properties: { guestToken: { type: 'string' }, eventId: UUID_ID } }
+  app.get('/rsvp/:guestToken/events/:eventId/banquet-menu', { schema: { params: guestEventParams } }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const { guestToken, eventId } = request.params as { guestToken: string; eventId: string }
+    const { weddingId, partyId } = await guestByToken(db(), guestToken)
+    return db().tx(client => loadGuestEventMenu(client, { weddingId, partyId, token: guestToken, eventId }))
+  })
+
+  app.put('/rsvp/:guestToken/events/:eventId/banquet-menu/choice', { schema: {
+    params: guestEventParams,
+    body: { type: 'object', required: ['guestId', 'optionId', 'menuRevision', 'expectedRevision'], additionalProperties: false, properties: {
+      guestId: UUID_ID,
+      optionId: { ...UUID_ID, nullable: true },
+      menuRevision: UUID_ID,
+      expectedRevision: { ...UUID_ID, nullable: true },
+    } },
+  } }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const { guestToken, eventId } = request.params as { guestToken: string; eventId: string }
+    const input = request.body as { guestId: string; optionId: string | null; menuRevision: string; expectedRevision: string | null }
+    const { weddingId, partyId } = await guestByToken(db(), guestToken)
+    return db().tx(client => saveGuestEventChoice(client, { weddingId, partyId, token: guestToken, eventId }, input))
+  })
+
   app.put(
     '/rsvp/:guestToken/events/:eventId/answers',
     {
       schema: {
-        params: { type: 'object', required: ['guestToken', 'eventId'], properties: { guestToken: { type: 'string' }, eventId: UUID_ID } },
+        params: guestEventParams,
         body: {
           type: 'object',
           required: ['answers'],

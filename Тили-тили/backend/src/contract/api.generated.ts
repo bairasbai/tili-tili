@@ -5499,6 +5499,163 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/rsvp/{guestToken}/events/{eventId}/banquet-menu": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Варианты блюд и выбор персон приглашённой семьи на дополнительный банкет */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /**
+                     * @description Персональный токен гостя из его ссылки-приглашения. Решение владельца
+                     *     2026-09-02: гость опознаётся ОДНИМ токеном во всех гостевых путях.
+                     *     Общий код свадьбы не годится — по нему нельзя ни подставить имя в
+                     *     приглашение (план §8.6), ни дать гостю снять СВОЙ резерв подарка.
+                     *     Анонимность подарков при этом сохраняется: система знает гостя, а API
+                     *     пары этот токен не отдаёт никогда (§9).
+                     *
+                     *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
+                     *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
+                     *     `GET /join/{guestToken}/day-chat/messages` и
+                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
+                     *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
+                     *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
+                     *     `POST /rsvp/{guestToken}/events/{eventId}/requests` (T012),
+                     *     `GET /gifts/{guestToken}`, `POST` и `DELETE /gifts/{guestToken}/{giftId}/reserve`,
+                     *     `POST /gifts/{guestToken}/{giftId}/fund`, `POST /gifts/{guestToken}/funds/{fundId}`,
+                     *     `GET` и `POST /join/{guestToken}/shuttle`, `GET` и `POST /join/{guestToken}/hotels`,
+                     *     `GET` и `POST /join/{guestToken}/menu-vote`, `GET /join/{guestToken}/team`,
+                     *     `GET` и `POST /weddings/{weddingId}/album?guestToken=…`,
+                     *     `POST /weddings/{weddingId}/guest-reviews?guestToken=…`. По коду ответа
+                     *     не видно, существовал ли токен. Токен чужой свадьбы в `?guestToken=` — 404.
+                     */
+                    guestToken: components["parameters"]["GuestToken"];
+                    eventId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Меню и ответы приглашённых персон этой семьи */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AdditionalBanquetMenu"] & {
+                            closed: boolean;
+                            people: {
+                                /** Format: uuid */
+                                guestId: string;
+                                name: string;
+                                attending: boolean;
+                                choice: components["schemas"]["AdditionalBanquetChoice"];
+                            }[];
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/rsvp/{guestToken}/events/{eventId}/banquet-menu/choice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Выбрать или снять блюдо для одной персоны семьи
+         * @description Повтор того же выбора возвращает текущую ревизию. Ответ 409 содержит `guest_not_attending`, если персона не подтвердила участие, `version_conflict`, если меню или выбор изменились, либо `rsvp_deadline_passed`, если срок ответа истёк.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /**
+                     * @description Персональный токен гостя из его ссылки-приглашения. Решение владельца
+                     *     2026-09-02: гость опознаётся ОДНИМ токеном во всех гостевых путях.
+                     *     Общий код свадьбы не годится — по нему нельзя ни подставить имя в
+                     *     приглашение (план §8.6), ни дать гостю снять СВОЙ резерв подарка.
+                     *     Анонимность подарков при этом сохраняется: система знает гостя, а API
+                     *     пары этот токен не отдаёт никогда (§9).
+                     *
+                     *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
+                     *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
+                     *     `GET /join/{guestToken}/day-chat/messages` и
+                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
+                     *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
+                     *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
+                     *     `POST /rsvp/{guestToken}/events/{eventId}/requests` (T012),
+                     *     `GET /gifts/{guestToken}`, `POST` и `DELETE /gifts/{guestToken}/{giftId}/reserve`,
+                     *     `POST /gifts/{guestToken}/{giftId}/fund`, `POST /gifts/{guestToken}/funds/{fundId}`,
+                     *     `GET` и `POST /join/{guestToken}/shuttle`, `GET` и `POST /join/{guestToken}/hotels`,
+                     *     `GET` и `POST /join/{guestToken}/menu-vote`, `GET /join/{guestToken}/team`,
+                     *     `GET` и `POST /weddings/{weddingId}/album?guestToken=…`,
+                     *     `POST /weddings/{weddingId}/guest-reviews?guestToken=…`. По коду ответа
+                     *     не видно, существовал ли токен. Токен чужой свадьбы в `?guestToken=` — 404.
+                     */
+                    guestToken: components["parameters"]["GuestToken"];
+                    eventId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        guestId: string;
+                        /** Format: uuid */
+                        optionId: string | null;
+                        /** Format: uuid */
+                        menuRevision: string;
+                        /** Format: uuid */
+                        expectedRevision: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Выбор и его текущая ревизия */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AdditionalBanquetChoice"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+                422: components["responses"]["Validation"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/rsvp/{guestToken}/events/{eventId}/answers": {
         parameters: {
             query?: never;
@@ -12152,6 +12309,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/weddings/{weddingId}/banquet-menu-bookings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Банкетные мероприятия с действующей бронью площадки для пары */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Банкеты и действующие получатели */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VenueBanquetMenuBookings"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/weddings/{weddingId}/banquet-menu-summary": {
         parameters: {
             query?: never;
@@ -15351,6 +15549,92 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/weddings/{weddingId}/events/{eventId}/banquet-menu": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                weddingId: components["parameters"]["WeddingId"];
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        /** Меню дополнительного банкета и порции для пары */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                    eventId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Варианты и сводка по подтвердившим участие в этом банкете */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AdditionalBanquetMenu"] & {
+                            summary: components["schemas"]["BanquetMenuSummary"];
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        /**
+         * Сохранить для пары упорядоченный список блюд дополнительного банкета
+         * @description Для блюда с прежним названием сохраняются идентификатор и выбор гостей.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                    eventId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        expectedRevision: string | null;
+                        options: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Меню с текущей ревизией */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AdditionalBanquetMenu"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+                422: components["responses"]["Validation"];
             };
         };
         post?: never;
@@ -21390,6 +21674,199 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/deals/{dealId}/order/banquet-menu-bookings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Банкетные мероприятия действующей брони площадки */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dealId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Банкеты текущего заказа */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VenueBanquetMenuBookings"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/order/events/{eventId}/banquet-menu/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Предпросмотр меню действующей брони площадки для пары */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dealId: string;
+                    eventId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Текущие мероприятие, получатель, порции и ревизия предпросмотра */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            event: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                /** Format: date */
+                                date: string | null;
+                                timeZone: string | null;
+                            };
+                            recipient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                            };
+                            summary: components["schemas"]["BanquetMenuSummary"];
+                            revision: string;
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/order/events/{eventId}/banquet-menu/agreement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Состояние согласования меню действующей брони
+         * @description Пара видит утверждённый черновик. Площадка видит только отправленную и подтверждённую сводки своей действующей брони.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dealId: string;
+                    eventId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Актуальные версии меню для текущей роли */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VenueBanquetMenuAgreement"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        /**
+         * Утвердить, отправить, отозвать или подтвердить версию меню
+         * @description Пара утверждает увиденную ревизию, отправляет и отзывает версии. Площадка подтверждает полученную версию. При повторе проверяются текущие права и возвращается актуальное состояние. При конфликте согласования ответ 409 может содержать `banquet_menu_changed`, если версия или расписание изменились, `banquet_unscheduled`, если отсутствует дата или действительный часовой пояс, `banquet_menu_closed`, если банкет завершился, `banquet_menu_late_confirmation`, если позднюю отправку явно не подтвердили, либо `idempotency_key_reused`, если тот же ключ относится к другому действию.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "Idempotency-Key": string;
+                };
+                path: {
+                    dealId: string;
+                    eventId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["VenueBanquetMenuAction"];
+                };
+            };
+            responses: {
+                /** @description Актуальные версии меню для текущей роли */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VenueBanquetMenuAgreement"];
+                    };
+                };
+                /** @description Заголовок Idempotency-Key отсутствует либо некорректен */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+                422: components["responses"]["Validation"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/deals/{dealId}/order/delivery": {
         parameters: {
             query?: never;
@@ -25497,6 +25974,86 @@ export interface components {
             /** @description Число входящих, которые отметили прочитанными. */
             read: number;
         } | null;
+        VenueBanquetMenuBookings: {
+            bookings: {
+                /** Format: uuid */
+                dealId: string;
+                event: components["schemas"]["VenueBanquetMenuEvent"];
+                recipient: components["schemas"]["VenueBanquetMenuRecipient"];
+                isMain: boolean;
+            }[];
+        };
+        VenueBanquetMenuEvent: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date */
+            date: string | null;
+            timeZone: string | null;
+        };
+        VenueBanquetMenuRecipient: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        VenueBanquetMenuVersion: {
+            /** Format: uuid */
+            id: string;
+            event: components["schemas"]["VenueBanquetMenuEvent"];
+            recipient: components["schemas"]["VenueBanquetMenuRecipient"];
+            summary: components["schemas"]["BanquetMenuSummary"];
+            /** Format: date-time */
+            approvedAt: string;
+            /** Format: date-time */
+            sentAt: string | null;
+            /** Format: date-time */
+            confirmedAt: string | null;
+            late: boolean;
+            needsApproval: boolean;
+        } | null;
+        VenueBanquetMenuAgreement: {
+            /** @enum {string} */
+            role: "couple" | "vendor";
+            event: components["schemas"]["VenueBanquetMenuEvent"];
+            recipient: components["schemas"]["VenueBanquetMenuRecipient"];
+            /** @enum {string} */
+            sendWindow: "regular" | "late" | "closed" | "unscheduled";
+            approved: components["schemas"]["VenueBanquetMenuVersion"];
+            pending: components["schemas"]["VenueBanquetMenuVersion"];
+            confirmed: components["schemas"]["VenueBanquetMenuVersion"];
+        };
+        VenueBanquetMenuAction: {
+            /** @enum {string} */
+            action: "approve" | "send" | "revoke" | "confirm";
+            previewRevision?: string;
+            /** Format: uuid */
+            versionId?: string;
+            acceptLate?: boolean;
+        } & ({
+            /** @enum {unknown} */
+            action?: "approve";
+        } | {
+            /** @enum {unknown} */
+            action?: "send";
+        } | {
+            /** @enum {unknown} */
+            action?: "revoke" | "confirm";
+        });
+        AdditionalBanquetMenu: {
+            /** Format: uuid */
+            revision: string | null;
+            options: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            }[];
+        };
+        AdditionalBanquetChoice: {
+            /** Format: uuid */
+            optionId: string | null;
+            /** Format: uuid */
+            revision: string | null;
+        };
         BanquetMenuSummary: {
             confirmedGuests: number;
             guestsWithDietaryNotes: number;
@@ -25801,6 +26358,8 @@ export interface components {
         };
         /** @description Одно дополнительное мероприятие семьи со сроком и ответами её персон (T012). */
         GuestRsvpEvent: {
+            /** @description Для этого мероприятия сохранены варианты блюд. */
+            hasBanquetMenu?: boolean;
             event: components["schemas"]["WeddingEvent"];
             deadline: components["schemas"]["EventRsvpDeadline"];
             people: components["schemas"]["EventRsvpPerson"][];
