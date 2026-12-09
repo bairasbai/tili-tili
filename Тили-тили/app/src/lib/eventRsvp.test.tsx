@@ -466,7 +466,7 @@ describe('пара: экран ответов мероприятия (T012)', ()
       { decision: 'accept', expectedVersion: '1', note: 'Обновим число порций' },
       { decision: 'accept', expectedVersion: '2', note: 'Обновим число порций' },
     ])
-    expect(document.activeElement).toBe(result)
+    await waitFor(() => expect(document.activeElement).toBe(result))
   })
 
   it('сохраняет пояснение, если проверка после отказа тоже недоступна', async () => {
