@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { randomInt } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import type { FastifyInstance } from 'fastify'
@@ -290,6 +290,7 @@ describe.skipIf(!live)('блок 1: телефон гостя и удалени�
   beforeAll(async () => {
     app = await buildApp({
       env: 'test',
+      smsProvider: null,
       databaseUrl: DB ?? null,
       redisUrl: null,
       corsOrigins: [],
@@ -424,6 +425,9 @@ describe.skipIf(!live)('блок 1: телефон гостя и удалени�
     })
     expect(booked.statusCode).toBe(200)
 
+    const subscription = randomUUID()
+    await app.db!.query('insert into push_subscriptions (id,user_id,endpoint,keys) select $1,id,$3,$4 from users where phone=$2',
+      [subscription, owner.phone, `https://push.example.test/${subscription}`, '{"p256dh":"synthetic","auth":"synthetic"}'])
     const coupleTry = await app.inject({ method: 'DELETE', url: '/users/me', headers: auth(couple.token) })
     expect(coupleTry.statusCode).toBe(409)
     expect(coupleTry.json().error.code).toBe('active_deals')
@@ -432,6 +436,7 @@ describe.skipIf(!live)('блок 1: телефон гостя и удалени�
     const ownerTry = await app.inject({ method: 'DELETE', url: '/users/me', headers: auth(owner.token) })
     expect(ownerTry.statusCode).toBe(409)
     expect(ownerTry.json().error.code).toBe('active_deals')
+    expect((await app.db!.query('select id from push_subscriptions where id=$1', [subscription])).rows).toEqual([{ id: subscription }])
 
     // Аккаунты живы: удаление не прошло наполовину.
     const { rows } = await app.db!.query<{ n: string }>(
