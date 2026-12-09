@@ -1881,6 +1881,7 @@ export function Timeline() {
 interface GuestRow {
   id: string
   name: string
+  group?: string | null
   status: 'yes' | 'no' | 'pending'
   plus: boolean
   partyId: string
@@ -1943,6 +1944,7 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
     () => (q.data ?? []).map((g, i): GuestRow => ({
       id: g.id ?? String(i),
       name: g.name ?? '',
+      group: g.group,
       status: g.status === 'yes' ? 'yes' : g.status === 'no' ? 'no' : 'pending',
       plus: !!g.plusOne,
       partyId: g.partyId ?? g.id ?? String(i),
@@ -2074,7 +2076,12 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
     setBulkErr(null)
     setBulkResult(null)
     try {
-      const rows: GuestImportRow[] = clean.map(r => ({ name: r.name, ...(r.phone ? { phone: r.phone } : {}), ...(r.plusOne ? { plusOne: true } : {}) }))
+      const rows: GuestImportRow[] = clean.map(r => ({
+        name: r.name,
+        ...(r.phone ? { phone: r.phone } : {}),
+        ...(r.plusOne ? { plusOne: true } : {}),
+        ...(r.group ? { group: r.group } : {}),
+      }))
       const res = await importGuests(weddingId, rows, scope)
       if (!scope.isCurrent()) return
       /* 201 без тела — не «добавлено 0»: итог без ответа не называем. */
@@ -2182,7 +2189,10 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
               <input type="file" accept=".csv,.txt" disabled={readingFile || busyId === 'import'}
                 className="block w-full mt-1 text-[12px]" onChange={event => void loadBulkFile(event.currentTarget)} />
             </label>
-            <p className="text-[10.5px] text-[var(--soft2)]">{t('CSV или TXT в UTF-8. Файл заменит текст в поле списка.')}</p>
+            <p className="text-[10.5px] text-[var(--soft2)]">
+              {t('CSV или TXT в UTF-8. Файл заменит текст в поле списка.')}{' '}
+              {t('Для групп гостей добавьте в CSV колонку «Группа» или «Сторона».')}
+            </p>
             {readingFile && <p role="status" className="text-[11px] text-[var(--soft)]">{t('Читаем список гостей…')}</p>}
             <textarea autoFocus value={bulkText} disabled={readingFile || busyId === 'import'}
               onChange={e => setBulkDraft(e.target.value, e.target.value ? bulkFormat : 'text')} rows={5} aria-label={t('Список гостей')}
@@ -2195,12 +2205,18 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
               <ul className="space-y-1">
                 {preview.map(r => (
                   <li key={r.index} className="flex items-center gap-2 text-[12px]">
-                    <span className={cn('flex-1 min-w-0 truncate', (r.error || r.dup) && 'text-[var(--soft)]')}>
-                      {r.error ? r.raw : [r.name, r.phone, r.plusOne ? t('с +1') : null].filter(Boolean).join(' · ')}
-                    </span>
+                    <div className={cn('flex-1 min-w-0', (r.error || r.dup) && 'text-[var(--soft)]')}>
+                      <span className="block truncate">
+                        {r.error ? r.raw : [r.name, r.phone, r.plusOne ? t('с +1') : null].filter(Boolean).join(' · ')}
+                      </span>
+                      {!r.error && r.group && <span className="block break-words text-[10px] text-[var(--soft)]">
+                        {t('Группа')} · {r.group}
+                      </span>}
+                    </div>
                     {r.error === 'name' && <span className="text-[10px] font-bold text-[var(--rose-ink)] shrink-0">{t('нет имени')}</span>}
                     {r.error === 'phone' && <span className="text-[10px] font-bold text-[var(--rose-ink)] shrink-0">{t('телефон не распознан')}</span>}
                     {r.error === 'format' && <span className="text-[10px] font-bold text-[var(--rose-ink)] shrink-0">{t('проверьте кавычки')}</span>}
+                    {r.error === 'group' && <span className="text-[10px] font-bold text-[var(--rose-ink)] shrink-0">{t('группа длиннее 60 символов')}</span>}
                     {r.dup && <span className="text-[10px] font-bold text-[var(--honey-ink)] shrink-0">{t('уже в списке')}</span>}
                   </li>
                 ))}
@@ -2273,6 +2289,7 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
               </div>
               <div className="flex-1 min-w-0">
                 <b className="text-[12.5px] block truncate">{g.name}</b>
+                {g.group && <p className="text-[10px] text-[var(--soft)] break-words">{t('Группа')} · {g.group}</p>}
                 <span className="text-[10px] text-[var(--soft)]">
                   {g.isPrimary
                     ? g.partySize > 1
