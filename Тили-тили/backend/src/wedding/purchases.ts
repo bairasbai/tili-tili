@@ -77,7 +77,7 @@ function normalize(body: Write, previous: Draft | null): Draft {
     seller: body.seller ? text(body.seller, 'seller') || null : null, sellerUrl: sellerUrl?.href ?? null,
     dueOn: body.dueOn ?? null, assigneeId: body.assigneeId ?? null, eventId: body.eventId ?? null,
     linkedDealId: body.linkedDealId ?? null, status: body.status,
-    rental: body.rental ? validateRental(body.rental) : previous?.rental ?? null }
+    rental: body.rental ? validateRental(body.rental, previous?.rental ?? null) : previous?.rental ?? null }
 }
 
 /** The caller owns the exclusive wedding lock, including when the ID is new. */
@@ -108,14 +108,16 @@ export async function saveWeddingPurchase(db: Queryable, weddingId: string, id: 
   const { rows: [saved] } = await db.query<Row>(`insert into wedding_purchase_versions
     (wedding_id,id,version,title,quantity,unit,category_id,estimated_amount,agreed_amount,seller,seller_url,
       due_on,assignee_id,event_id,linked_deal_id,status,status_changed,actor_id,
-      rental_pickup_on,rental_return_on,deposit_expected,deposit_paid,deposit_refunded,deposit_disputed,rental_changed)
-    values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+      rental_pickup_on,rental_return_on,deposit_expected,deposit_paid,deposit_refunded,deposit_disputed,rental_changed,
+      rental_return_time,rental_return_address)
+    values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
     returning ${fields}`, [weddingId,id,body.version+1,data.title,data.quantity,data.unit,data.categoryId,
     data.estimatedAmount,data.agreedAmount,data.seller,data.sellerUrl,data.dueOn,data.assigneeId,data.eventId,
     data.linkedDealId,data.status,previous?.status !== data.status,actorId,
     rental?.pickupOn ?? null,rental?.returnOn ?? null,rental?.depositAmount ?? null,rental?.paidAmount ?? null,
     rental?.refundedAmount ?? null,rental?.disputedAmount ?? null,
-    rental !== null && JSON.stringify(rental) !== JSON.stringify(previous?.rental ?? null)])
+    rental !== null && JSON.stringify(rental) !== JSON.stringify(previous?.rental ?? null),
+    rental?.returnTime ?? null,rental?.returnAddress ?? null])
   return view(saved!)
 }
 

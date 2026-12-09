@@ -28,7 +28,7 @@ export async function readMenuPoll(db: Queryable, weddingId: string) {
   const unselectedGuests = expectedPortions - options.reduce((sum, dish) => sum + dish.confirmedVotes, 0)
   // Голоса, RSVP и напоминания могут меняться во время редактирования блюд.
   const revision = createHash('sha256')
-    .update(JSON.stringify([weddingId, question, options.map(({ id, name, icon }) => [id, name, icon])]))
+    .update(JSON.stringify([weddingId.toLowerCase(), question, options.map(({ id, name, icon }) => [id, name, icon])]))
     .digest('hex')
   return { revision, question, sentAt: sent_at?.toISOString() ?? null, expectedPortions, unselectedGuests, options }
 }
