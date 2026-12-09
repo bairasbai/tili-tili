@@ -17,5 +17,5 @@ RUN pnpm run build
 FROM ${NGINX_IMAGE}
 COPY --from=build /repo/Тили-тили/app/dist /usr/share/nginx/html
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
-RUN sed -i 's#http://api:3000/#http://127.0.0.1:3001/#' /etc/nginx/conf.d/default.conf
+RUN sed -i 's#http://api:3000#http://127.0.0.1:3001#' /etc/nginx/conf.d/default.conf
 HEALTHCHECK --interval=5s --timeout=3s CMD wget -qO- http://127.0.0.1/ >/dev/null || exit 1
