@@ -5,6 +5,7 @@ import type { Queryable } from '../src/plugins/db.js'
 import { cleanup, eraseUser } from '../src/jobs/index.js'
 import { prepareLegacyCalendarScope } from '../src/resources/legacy-calendar-scope.js'
 import { Calendar371Fixture, ok } from './calendarBounds371.fixtures.js'
+import { expectCurrentPublicTableFrame } from './helpers/currentPublicTableFrame.js'
 
 type Frame = Record<string, string[]>
 const tombstone = (id: string) => {
@@ -32,7 +33,7 @@ describe.sequential('C6 native orphan erasure, immutable references and whole ro
   async function frame(client: Queryable = h.db): Promise<Frame> {
     const names = (await client.query<{ tablename: string }>(
       "select tablename from pg_tables where schemaname='public' order by tablename")).rows.map(row => row.tablename)
-    expect(names.length, 'SETUP_C6: whole current schema151 tables, including journal/audit').toBe(173); for (const table of ['invitation_designs','tilly_actions','media_uploads','media_objects','order_delivery_steps','order_delivery_attachments','guest_thanks_batches','guest_thanks_recipients','support_cases','support_case_events','complaint_appeals','home_tip_decisions','wedding_decisions','wedding_decision_versions','wedding_task_delegations','offer_price_breakdowns','budget_family_contribution_versions','wedding_purchase_versions','wedding_item_versions','shuttle_change_requests','shuttle_pickup_notices','lodging_rooms','lodging_placements','contract_agreements','vendor_free_date_confirmations','vendor_external_calendar_periods','service_plan_manual_orders','vendor_calendar_feeds','wedding_microsites','received_wedding_gift_versions','telegram_guest_link_attempts','telegram_guest_subscriptions','telegram_guest_notifications','telegram_guest_hook_receipts','account_recovery_settings','account_recovery_challenges','account_recovery_limits','account_recovery_mail','account_recovery_requests','guest_arrivals','wedding_pre_party_plans','vendor_hall_plans']) expect(names).toContain(table)
+    expectCurrentPublicTableFrame(names)
     const result: Frame = {}
     for (const name of names) result[name] = await h.raw(name, 'true', [], client)
     return result

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import RecoverySettings from './RecoverySettings'
@@ -38,7 +38,7 @@ describe('recovery settings', () => {
     fireEvent.change(field, { target: { value: email } })
     fireEvent.click(screen.getByRole('button', { name: 'Подтвердить текущий номер' }))
     const code = await screen.findByLabelText('Код из SMS')
-    expect(document.activeElement).toBe(code)
+    await waitFor(() => expect(document.activeElement).toBe(code))
     fireEvent.change(code, { target: { value: '804172' } })
     fireEvent.click(screen.getByRole('button', { name: 'Отправить письмо' }))
     expect(await screen.findByText('Откройте письмо в этом браузере, чтобы подтвердить адрес.')).toBeTruthy()
@@ -56,7 +56,7 @@ describe('recovery settings', () => {
     expect(post).not.toHaveBeenCalled()
     fireEvent.click(confirm)
     const heading = await screen.findByRole('heading', { name: 'Ваш код восстановления' })
-    expect(document.activeElement).toBe(heading)
+    await waitFor(() => expect(document.activeElement).toBe(heading))
     expect(screen.getByText(recoveryKey)).toBeTruthy()
     expect(recoveryLink('setup')).toBeUndefined()
     const submit = screen.getByRole('button', { name: 'Включить резервный доступ' }) as HTMLButtonElement

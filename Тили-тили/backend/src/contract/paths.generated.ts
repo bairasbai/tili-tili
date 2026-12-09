@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
- * Источник: Тили-тили_API_openapi.yaml (версия 0.145.0).
- * Операций: 435. Путей: 349. */
+ * Источник: Тили-тили_API_openapi.yaml (версия 0.146.0).
+ * Операций: 444. Путей: 356. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -87,6 +87,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/deals/{dealId}/order","url":"/deals/:dealId/order","operationId":null,"summary":"Прочитать черновик заказа","tag":"bookings"},
   {"method":"POST","openapi":"/deals/{dealId}/order/assignments","url":"/deals/:dealId/order/assignments","operationId":null,"summary":"Назначить заказ на мероприятие и позицию","tag":"bookings"},
   {"method":"POST","openapi":"/deals/{dealId}/order/assignments/{assignmentId}/cancel","url":"/deals/:dealId/order/assignments/:assignmentId/cancel","operationId":null,"summary":"Отменить одно назначение черновика","tag":"bookings"},
+  {"method":"GET","openapi":"/deals/{dealId}/order/banquet-menu-bookings","url":"/deals/:dealId/order/banquet-menu-bookings","operationId":null,"summary":"Банкетные мероприятия действующей брони площадки","tag":"catering"},
   {"method":"PATCH","openapi":"/deals/{dealId}/order/brief","url":"/deals/:dealId/order/brief","operationId":null,"summary":"Изменить применимый бриф","tag":"bookings"},
   {"method":"GET","openapi":"/deals/{dealId}/order/catalog","url":"/deals/:dealId/order/catalog","operationId":null,"summary":"Применимые поля и виды работы для этого заказа","tag":"bookings"},
   {"method":"GET","openapi":"/deals/{dealId}/order/delivery","url":"/deals/:dealId/order/delivery","operationId":"getOrderDelivery","summary":"Прочитать историю сдачи своей сделки","tag":"bookings"},
@@ -96,6 +97,9 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/deals/{dealId}/order/delivery/files/{uploadId}","url":"/deals/:dealId/order/delivery/files/:uploadId","operationId":null,"summary":"Проверить состояние своего файла черновика","tag":"bookings"},
   {"method":"POST","openapi":"/deals/{dealId}/order/delivery/files/{uploadId}/complete","url":"/deals/:dealId/order/delivery/files/:uploadId/complete","operationId":null,"summary":"Проверить загруженный файл","tag":"bookings"},
   {"method":"GET","openapi":"/deals/{dealId}/order/delivery/files/{uploadId}/content","url":"/deals/:dealId/order/delivery/files/:uploadId/content","operationId":null,"summary":"Скачать опубликованный файл сдачи","tag":"bookings"},
+  {"method":"GET","openapi":"/deals/{dealId}/order/events/{eventId}/banquet-menu/agreement","url":"/deals/:dealId/order/events/:eventId/banquet-menu/agreement","operationId":null,"summary":"Состояние согласования меню действующей брони","tag":"catering"},
+  {"method":"POST","openapi":"/deals/{dealId}/order/events/{eventId}/banquet-menu/agreement","url":"/deals/:dealId/order/events/:eventId/banquet-menu/agreement","operationId":null,"summary":"Утвердить, отправить, отозвать или подтвердить версию меню","tag":"catering"},
+  {"method":"GET","openapi":"/deals/{dealId}/order/events/{eventId}/banquet-menu/preview","url":"/deals/:dealId/order/events/:eventId/banquet-menu/preview","operationId":null,"summary":"Предпросмотр меню действующей брони площадки для пары","tag":"catering"},
   {"method":"PATCH","openapi":"/deals/{dealId}/order/external-contact","url":"/deals/:dealId/order/external-contact","operationId":null,"summary":"Дописать или исправить контакт внешнего подрядчика","tag":"bookings"},
   {"method":"GET","openapi":"/deals/{dealId}/order/next-action","url":"/deals/:dealId/order/next-action","operationId":"getVendorOrderNextAction","summary":"Следующее действие в карточке заказа подрядчика","tag":"orders"},
   {"method":"POST","openapi":"/deals/{dealId}/order/parts","url":"/deals/:dealId/order/parts","operationId":null,"summary":"Добавить часть заказа","tag":"bookings"},
@@ -175,6 +179,8 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/rsvp/{guestToken}","url":"/rsvp/:guestToken","operationId":null,"summary":"RSVP одной или нескольких персон семейного приглашения","tag":"guests"},
   {"method":"GET","openapi":"/rsvp/{guestToken}/events","url":"/rsvp/:guestToken/events","operationId":null,"summary":"Дополнительные мероприятия семьи — срок ответа и текущие ответы (T012)","tag":"guests"},
   {"method":"PUT","openapi":"/rsvp/{guestToken}/events/{eventId}/answers","url":"/rsvp/:guestToken/events/:eventId/answers","operationId":null,"summary":"Ответить за персон семьи на дополнительное мероприятие (T012)","tag":"guests"},
+  {"method":"GET","openapi":"/rsvp/{guestToken}/events/{eventId}/banquet-menu","url":"/rsvp/:guestToken/events/:eventId/banquet-menu","operationId":null,"summary":"Варианты блюд и выбор персон приглашённой семьи на дополнительный банкет","tag":"catering"},
+  {"method":"PUT","openapi":"/rsvp/{guestToken}/events/{eventId}/banquet-menu/choice","url":"/rsvp/:guestToken/events/:eventId/banquet-menu/choice","operationId":null,"summary":"Выбрать или снять блюдо для одной персоны семьи","tag":"catering"},
   {"method":"POST","openapi":"/rsvp/{guestToken}/events/{eventId}/requests","url":"/rsvp/:guestToken/events/:eventId/requests","operationId":null,"summary":"Попросить организатора изменить ответ после срока (T012)","tag":"guests"},
   {"method":"GET","openapi":"/support/cases","url":"/support/cases","operationId":null,"summary":"Получить свои обращения в поддержку","tag":"support"},
   {"method":"POST","openapi":"/support/cases","url":"/support/cases","operationId":null,"summary":"Создать обращение в поддержку","tag":"support"},
@@ -286,6 +292,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"PUT","openapi":"/weddings/{weddingId}/anti-gifts","url":"/weddings/:weddingId/anti-gifts","operationId":null,"summary":"Список «просим не дарить»","tag":"wishlist","servicePlanAccess":"wedding"},
   {"method":"GET","openapi":"/weddings/{weddingId}/attention","url":"/weddings/:weddingId/attention","operationId":null,"summary":"Режим внимания и действующий координатор","tag":"weddings"},
   {"method":"PATCH","openapi":"/weddings/{weddingId}/attention","url":"/weddings/:weddingId/attention","operationId":null,"summary":"Изменить режим внимания; только пара","tag":"weddings"},
+  {"method":"GET","openapi":"/weddings/{weddingId}/banquet-menu-bookings","url":"/weddings/:weddingId/banquet-menu-bookings","operationId":null,"summary":"Банкетные мероприятия с действующей бронью площадки для пары","tag":"catering"},
   {"method":"GET","openapi":"/weddings/{weddingId}/banquet-menu-summary","url":"/weddings/:weddingId/banquet-menu-summary","operationId":null,"summary":"Порции по блюдам для пары","tag":"catering"},
   {"method":"GET","openapi":"/weddings/{weddingId}/budget","url":"/weddings/:weddingId/budget","operationId":null,"summary":"Бюджет (статьи + автосуммы из слотов)","tag":"budget"},
   {"method":"PATCH","openapi":"/weddings/{weddingId}/budget/categories/{categoryId}/limit","url":"/weddings/:weddingId/budget/categories/:categoryId/limit","operationId":null,"summary":"Вернуть автоматический лимит категории с проверкой версии","tag":"budget","servicePlanAccess":"wedding"},
@@ -317,6 +324,8 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/weddings/{weddingId}/events","url":"/weddings/:weddingId/events","operationId":null,"summary":"Добавить мероприятие","tag":"timeline","servicePlanAccess":"wedding"},
   {"method":"DELETE","openapi":"/weddings/{weddingId}/events/{eventId}","url":"/weddings/:weddingId/events/:eventId","operationId":null,"summary":"Удалить пустое мероприятие","tag":"timeline","servicePlanAccess":"wedding"},
   {"method":"PATCH","openapi":"/weddings/{weddingId}/events/{eventId}","url":"/weddings/:weddingId/events/:eventId","operationId":null,"summary":"Изменить мероприятие","tag":"timeline","servicePlanAccess":"conditional"},
+  {"method":"GET","openapi":"/weddings/{weddingId}/events/{eventId}/banquet-menu","url":"/weddings/:weddingId/events/:eventId/banquet-menu","operationId":null,"summary":"Меню дополнительного банкета и порции для пары","tag":"catering"},
+  {"method":"PUT","openapi":"/weddings/{weddingId}/events/{eventId}/banquet-menu","url":"/weddings/:weddingId/events/:eventId/banquet-menu","operationId":null,"summary":"Сохранить для пары упорядоченный список блюд дополнительного банкета","tag":"catering"},
   {"method":"GET","openapi":"/weddings/{weddingId}/events/{eventId}/invitations","url":"/weddings/:weddingId/events/:eventId/invitations","operationId":null,"summary":"Состав приглашённых на мероприятие","tag":"guests"},
   {"method":"PUT","openapi":"/weddings/{weddingId}/events/{eventId}/invitations","url":"/weddings/:weddingId/events/:eventId/invitations","operationId":null,"summary":"Заменить состав приглашённых дополнительного мероприятия","tag":"guests"},
   {"method":"GET","openapi":"/weddings/{weddingId}/events/{eventId}/move-proposals","url":"/weddings/:weddingId/events/:eventId/move-proposals","operationId":null,"summary":"История предложений переноса дополнительного мероприятия — только пара","tag":"bookings"},

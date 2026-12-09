@@ -460,7 +460,10 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
       created_at: Date
       ack_at: Date | null
     }>(
-      `select u.id, w.title as wedding, w.date::text as date, u.kind, u.text, u.created_at, u.ack_at
+      `select u.id, w.title as wedding, w.date::text as date, u.kind,
+              case when u.kind='menu' and u.text like 'Опрос меню изменён:%'
+                then 'Опрос меню изменён' else u.text end as text,
+              u.created_at, u.ack_at
          from vendor_updates u join weddings w on w.id = u.wedding_id
         where u.vendor_id = $1 and w.archived_at is null and w.cancelled_at is null
           and exists (select 1 from deals d where d.wedding_id=u.wedding_id

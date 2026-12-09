@@ -56,6 +56,7 @@ function serve(overrides: RoutesMap) {
     '/weddings/w1/slots/s1/shortlist': [], '/catalog/categories': [{ id: 'photo', title: 'Фотограф', icon: '📷' }],
     '/me/favorites': [], '/vendor/profile': PROFILE, '/vendor/offer-requests': [], '/deals/d1/events': [],
     '/deals/d1/order/next-action': { action: 'prepare_brief' },
+    'GET /deals/d1/order/banquet-menu-bookings': { bookings: [] },
     ...overrides,
   }
   const calls: Call[] = []
