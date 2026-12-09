@@ -125,7 +125,6 @@ function OwnerCases() {
           {choices.map(wedding => <option key={wedding.id} value={wedding.id}>{wedding.title}</option>)}
         </select>
       </label>}
-      {invalidWedding && weddingReadFailed && <AsyncState q={weddings} forbiddenText={weddings.forbiddenText} />}
       {invalidWedding && !checkingWeddings && <p role="status" className="text-[var(--soft)]">
         {t('Выберите доступную свадьбу или отправьте общий вопрос.')}
       </p>}
@@ -133,6 +132,7 @@ function OwnerCases() {
         {write.busy ? t('Отправляем…') : t('Отправить обращение')}
       </button>
     </form>}
+    {data && weddingReadFailed && <AsyncState q={weddings} forbiddenText={weddings.forbiddenText} />}
     {data && write.error && <p role="alert" className="text-[var(--rose-ink)]">{write.error}</p>}
     {data && <>
       {data.items.length === 0 && !cursor && <p className="text-[var(--soft)]">{t('Обращений пока нет')}</p>}

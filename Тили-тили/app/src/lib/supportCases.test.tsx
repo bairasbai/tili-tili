@@ -202,6 +202,7 @@ describe('интерфейс поддержки', () => {
     fireEvent(window, new Event('focus'))
 
     const retry = await screen.findByRole('button', { name: 'Повторить' })
+    expect(retry.closest('form')).toBeNull()
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Отправить обращение' }).disabled).toBe(true)
     const readsBeforeRetry = fetcher.mock.calls.filter(([path, args]) => path.endsWith('/support/cases') && args?.method !== 'POST')
     fireEvent.click(retry)
