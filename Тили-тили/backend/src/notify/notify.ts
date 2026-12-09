@@ -72,6 +72,30 @@ export interface CapturedNotification {
   item: NewNotification; now: Date; tz: string; pushRequested: boolean; startAt: Date
 }
 
+/** All quota locks held by one transaction follow PostgreSQL's signed key order. */
+export async function lockNotificationQuota(client: Queryable, notices: readonly CapturedNotification[]): Promise<void> {
+  const { rows } = await client.query<{ key: number }>(
+    'select distinct hashtext(u) as key from unnest($1::text[]) u order by key',
+    [notices.filter(notice => notice.pushRequested).map(notice => notice.item.userId)],
+  )
+  for (const { key } of rows) {
+    if (!Number.isInteger(key) || key < -2147483648 || key > 2147483647) throw new Error('Invalid PostgreSQL quota key')
+    await client.query('select pg_advisory_xact_lock($1::int,$2::int)', [NOTIFY_LIMIT_LOCK, key])
+  }
+}
+
+/** Called after the wedding is pinned and before locking the acting principal. */
+export async function lockWeddingNotificationAudience(client: Queryable, weddingId: string, actorId: string): Promise<void> {
+  const { rows } = await client.query<{ id: string }>(
+    `select u.id from users u
+      where u.id=$2 or exists (select 1 from wedding_members m where m.wedding_id=$1 and m.user_id=u.id)
+      order by u.id for share`,
+    [weddingId, actorId],
+  )
+  await client.query('select user_id from notification_prefs where user_id=any($1::uuid[]) order by user_id for share',
+    [rows.map(row => row.id)])
+}
+
 /** Internal capture shared by immediate and explicitly enrolled emitters. */
 export async function captureNotification(db: Queryable, item: NewNotification, now: Date,
   weddingTz: string | null, broadcastId?: string): Promise<CapturedNotification | null> {
@@ -202,9 +226,20 @@ export async function notifyWedding(
       where d.wedding_id = $1 and $2 and d.state in ('booked','paid_deposit','done')`,
     [weddingId, withVendors, roles],
   )
+  const recipients = rows.filter(row => row.user_id !== exceptUserId)
+  if (!hasTx(db)) {
+    const notices: CapturedNotification[] = []
+    for (const row of recipients) {
+      const notice = await captureNotification(db, { ...item, userId: row.user_id }, now, row.tz)
+      if (notice) notices.push(notice)
+    }
+    await lockNotificationQuota(db, notices)
+    for (const notice of notices) await placeCapturedNotification(db, notice, true)
+    return notices.length
+  }
+
   let sent = 0
-  for (const row of rows) {
-    if (row.user_id === exceptUserId) continue
+  for (const row of recipients) {
     if (await notify(db, { ...item, userId: row.user_id }, now, row.tz)) sent += 1
   }
   return sent

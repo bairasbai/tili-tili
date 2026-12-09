@@ -71,8 +71,10 @@ export async function reportManualPayment(db: Db, orderId: string, userId: strin
       where info.order_id = $1 and info.submitted_at is null and info.reviewed_at is null and info.closed_at is null
     `, [orderId])
     if (rowCount) {
+      // notify() holds its signed quota key until this transaction commits.
       const { rows: recipients } = await tx.query<{ id: string }>(`
-        select id from users where id = any($1::uuid[]) and is_staff and deleted_at is null order by id
+        select id from users where id = any($1::uuid[]) and is_staff and deleted_at is null
+        order by hashtext(id::text), id
       `, [operatorIds])
       for (const { id } of recipients) {
         await notify(tx, {
