@@ -165,9 +165,12 @@ def verify_coordinator(browser, lang, errors):
                 choose_option(coordinator, picker, picker.locator(f'option[value="{wedding_id}"]'))
             choose_option(coordinator, task_select, task_select.get_by_role('option', name=title, exact=True))
             issue = coordinator.get_by_role('button', name=labels['issue'])
-            expect(issue).to_be_disabled()
             target = coordinator.get_by_role('textbox', name=labels['employee_code'])
             tab_to(coordinator, target)
+            if target.input_value():
+                target.press('ControlOrMeta+a')
+                target.press('Backspace')
+            expect(issue).to_be_disabled()
             coordinator.keyboard.insert_text(employee_code)
             path = f'/api/weddings/{wedding_id}/task-delegations'
             response = browser_write(coordinator, issue, 'POST', path, 201)
