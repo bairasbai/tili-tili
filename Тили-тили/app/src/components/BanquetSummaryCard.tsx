@@ -15,17 +15,19 @@ import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyAction
 
 type BanquetScope = { weddingId: string; requireCurrentSelection: boolean }
 
-export function BanquetSummaryCard({ weddingId, requireCurrentSelection = true }: {
-  weddingId: string; requireCurrentSelection?: boolean
+export function BanquetSummaryCard({ weddingId, requireCurrentSelection = true, accessDenied = false }: {
+  weddingId: string; requireCurrentSelection?: boolean; accessDenied?: boolean
 }) {
   const session = useLegacySessionKey(weddingId)
-  return <SummaryDisclosure key={session} weddingId={weddingId} requireCurrentSelection={requireCurrentSelection} />
+  return <SummaryDisclosure key={session} weddingId={weddingId} requireCurrentSelection={requireCurrentSelection}
+    accessDenied={accessDenied} />
 }
 
-function SummaryDisclosure(scope: BanquetScope) {
+function SummaryDisclosure({ accessDenied, ...scope }: BanquetScope & { accessDenied: boolean }) {
   const menuRequestKeys = useRef(new Map<string, string>())
   const [open, setOpen] = useState(false)
   const id = useId()
+  if (accessDenied) return null
   return <section className="card p-4" aria-labelledby={`${id}-heading`}>
     <h2 id={`${id}-heading`}>
       <button type="button" aria-expanded={open} aria-controls={`${id}-report`} onClick={() => setOpen(value => !value)}
@@ -61,7 +63,7 @@ async function readBanquet(weddingId: string, assertCurrent: () => void) {
 function BanquetReport({ weddingId, requireCurrentSelection }: BanquetScope) {
   const capture = useLegacyActionScope(weddingId, requireCurrentSelection ? weddingId : undefined)
   const q = useApi(() => readBanquet(weddingId, capture().assertCurrent), [weddingId, capture])
-  const online = useLiveAccess(q.reload)
+  const online = useLiveAccess(q.reload, true)
   const [changed, setChanged] = useState(false)
   if (!online) return <p role="status" className="text-[12px] text-[var(--soft)] py-3">
     {t('Подключитесь к сети, чтобы увидеть сводку для ресторана.')}
@@ -106,7 +108,7 @@ function BanquetReport({ weddingId, requireCurrentSelection }: BanquetScope) {
 function BanquetPortions({ weddingId, requireCurrentSelection }: BanquetScope) {
   const capture = useLegacyActionScope(weddingId, requireCurrentSelection ? weddingId : undefined)
   const q = useApi(() => getBanquetMenuSummary(weddingId, capture()), [weddingId, capture])
-  const online = useLiveAccess(q.reload)
+  const online = useLiveAccess(q.reload, true)
   if (!online || q.forbidden) return null
   return <section className="mb-3 space-y-2 text-sm">
     <h3 className="font-semibold">{t('Порции по блюдам')}</h3>
