@@ -15,14 +15,15 @@ const chair: Purchase = {
   rental: { pickupOn: '2027-06-14', returnOn: '2027-06-16', depositAmount: 500000, paidAmount: 500000, refundedAmount: 0, disputedAmount: 0 },
 }
 
-function fixture(readOnly = false) {
+function fixture(readOnly = false, sameDayRentals = false) {
   localStorage.setItem('tt_wedding_id', JSON.stringify('w1'))
   saveTokens({ accessToken: `header.${btoa(JSON.stringify({ sub: 'u1', sid: 'test', exp: 2000000000 }))}.signature`, refreshToken: 'fixture' })
   const writes: Array<{ path: string; body: PurchaseWrite }> = []
   const list: PurchaseList = {
     readOnly, categories: [{ id: 'rent', label: 'Инвентарь' }], members: [{ id: 'u1', label: 'Ирина' }], events: [], deals: [],
     items: [
-      { ...chair, id: 'rent-arch', title: 'Арка', status: 'ordered', nextStatuses: ['received'], rental: { ...chair.rental!, returnOn: '2027-06-18' } },
+      { ...chair, id: 'rent-arch', title: 'Арка', status: 'ordered', nextStatuses: ['received'],
+        rental: { ...chair.rental!, returnOn: sameDayRentals ? '2027-06-16' : '2027-06-18', returnTime: '13:00' } },
       { ...chair, id: 'buy-ribbon', title: 'Ленты', rental: undefined, nextStatuses: ['done'] },
       chair,
       { ...chair, id: 'rent-light', title: 'Светильники', status: 'returned', nextStatuses: [] },
@@ -38,7 +39,7 @@ function fixture(readOnly = false) {
       return Response.json(saved)
     }
     if (path.endsWith('/rent-chair/history')) return Response.json({
-      items: [{ version: 8, status: 'returned', actorName: 'Ирина', recordedAt: '2027-06-16T11:00:00Z', rental: chair.rental }],
+      items: [{ version: 8, status: 'returned', actorName: 'Ирина', recordedAt: '2027-06-16T11:00:00Z', rental: list.items.find(item => item.id === chair.id)?.rental }],
     })
     return Response.json(list)
   }))
@@ -62,10 +63,33 @@ it('uses one versioned server record for the return and its history', async () =
   const rentalCard = () => within(screen.getByRole('heading', { name: 'Стулья' }).closest('article')!)
   await waitFor(() => expect(rentalCard().getByText('Возвращено')).toBeTruthy())
   expect(writes).toEqual([{ path: '/api/weddings/w1/purchases/rent-chair', body: expect.objectContaining({
-    version: 7, status: 'returned', assigneeId: 'u1', rental: chair.rental,
+    version: 7, status: 'returned', assigneeId: 'u1', rental: { ...chair.rental, returnTime: null, returnAddress: null },
   }) }])
   fireEvent.click(rentalCard().getByRole('button', { name: 'История аренды' }))
   expect(await rentalCard().findByText(/Версия 8 · Возвращено/)).toBeTruthy()
+})
+
+it('sorts same-day returns by local time and displays the saved details in rental history', async () => {
+  const writes = fixture(false, true)
+  render(<MemoryRouter initialEntries={['/wedding/purchases?view=returns']}><WeddingPurchases /></MemoryRouter>)
+  const edit = await screen.findByRole('button', { name: 'Изменить аренду · Стулья' })
+  const order = () => screen.getAllByRole('heading', { level: 2 }).map(heading => heading.textContent)
+  expect(order()).toEqual(['Арка', 'Стулья', 'Светильники'])
+  fireEvent.click(edit)
+  fireEvent.change(screen.getByLabelText('Время возврата по местному времени'), { target: { value: '09:15' } })
+  fireEvent.change(screen.getByLabelText('Адрес возврата'), { target: { value: 'Тестовая улица, 5' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить аренду' }))
+  await waitFor(() => expect(writes[0]?.body).toMatchObject({
+    version: 7, rental: { returnTime: '09:15', returnAddress: 'Тестовая улица, 5' },
+  }))
+  const card = () => within(screen.getByRole('heading', { name: 'Стулья' }).closest('article')!)
+  await waitFor(() => expect(card().getByText('09:15')).toBeTruthy())
+  expect(card().getByText('Адрес возврата · Тестовая улица, 5')).toBeTruthy()
+  expect(order()).toEqual(['Стулья', 'Арка', 'Светильники'])
+  fireEvent.click(card().getByRole('button', { name: 'История аренды' }))
+  const history = within(await card().findByRole('list'))
+  expect(history.getByText('09:15')).toBeTruthy()
+  expect(history.getByText('Адрес возврата · Тестовая улица, 5')).toBeTruthy()
 })
 
 it('keeps rental history visible for a read-only wedding', async () => {
@@ -78,6 +102,23 @@ it('keeps rental history visible for a read-only wedding', async () => {
   fireEvent.click(card.getByRole('button', { name: 'История аренды' }))
   expect(await card.findByText(/Версия 8 · Возвращено/)).toBeTruthy()
   expect(writes).toHaveLength(0)
+})
+
+it('validates the address limit without truncating an emoji at the limit', async () => {
+  const writes = fixture()
+  render(<MemoryRouter initialEntries={['/wedding/purchases?view=returns']}><WeddingPurchases /></MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button', { name: 'Изменить аренду · Стулья' }))
+  const field = screen.getByLabelText('Адрес возврата')
+  expect(field.getAttribute('maxlength')).toBeNull()
+  const address = 'Я'.repeat(239) + '📍'
+  fireEvent.change(field, { target: { value: address + 'Я' } })
+  const save = screen.getByRole('button', { name: 'Сохранить аренду' })
+  fireEvent.click(save)
+  expect(screen.getByRole('alert').textContent).toContain('Адрес возврата должен содержать не более 240 символов')
+  expect(writes).toHaveLength(0)
+  fireEvent.change(field, { target: { value: address } })
+  fireEvent.click(save)
+  await waitFor(() => expect(writes[0]?.body.rental?.returnAddress).toBe(address))
 })
 
 it('keeps a linked purchase at the top of the all-records view', async () => {

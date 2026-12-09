@@ -463,6 +463,27 @@ describe.skipIf(!live)('этап 5: гости, RSVP, рассадка, логи
     expect(last.json()).toEqual(accepted)
   })
 
+  it('ревизия опроса не зависит от регистра UUID свадьбы', async () => {
+    const { weddingId, token } = await newWedding()
+    const lower = `/weddings/${weddingId.toLowerCase()}/menu-poll`
+    const upper = `/weddings/${weddingId.toUpperCase()}/menu-poll`
+    const headers = auth(token)
+    expect(upper).not.toBe(lower)
+    const initial = await app.inject({ method: 'PUT', url: lower, headers, payload: { options: [{ name: 'Рыба' }] } })
+    expect(initial.statusCode, initial.body).toBe(200)
+
+    const loaded = await app.inject({ method: 'GET', url: upper, headers })
+    expect(loaded.statusCode, loaded.body).toBe(200)
+    const { revision, options } = loaded.json()
+    const saved = await app.inject({ method: 'PUT', url: lower, headers, payload: { revision, options: [...options, { name: 'Суп' }] } })
+    expect(saved.statusCode, saved.body).toBe(200)
+    expect(saved.json().options.map((option: { name: string }) => option.name)).toEqual(['Рыба', 'Суп'])
+
+    const reread = await app.inject({ method: 'GET', url: upper, headers })
+    expect(reread.statusCode, reread.body).toBe(200)
+    expect(reread.json()).toEqual(saved.json())
+  })
+
   it('первое сохранение опроса и напоминание могут пройти одновременно', async () => {
     const wedding = await newWedding()
     const url = `/weddings/${wedding.weddingId}/menu-poll`

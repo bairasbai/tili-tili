@@ -1,5 +1,6 @@
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { AsyncState, ready } from '@/components/AsyncState'
+import { BanquetMenuAgreement } from '@/components/BanquetMenuAgreement'
 import { OwnedPdfButton } from '@/components/OwnedPdfButton'
 import { ApiError } from '@/lib/api/client'
 import { useApi } from '@/lib/api/useApi'
@@ -18,6 +19,7 @@ export function BanquetSummaryCard({ weddingId }: { weddingId: string }) {
 }
 
 function SummaryDisclosure({ weddingId }: { weddingId: string }) {
+  const menuRequestKeys = useRef(new Map<string, string>())
   const [open, setOpen] = useState(false)
   const id = useId()
   return <section className="card p-4" aria-labelledby={`${id}-heading`}>
@@ -28,6 +30,7 @@ function SummaryDisclosure({ weddingId }: { weddingId: string }) {
     <div id={`${id}-report`} hidden={!open}>
       {open && <>
         <BanquetPortions weddingId={weddingId} />
+        <BanquetMenuAgreement weddingId={weddingId} requestKeys={menuRequestKeys} />
         <BanquetReport weddingId={weddingId} />
       </>}
     </div>
