@@ -119,12 +119,12 @@
   без свадьбы предложить ручной выбор.
 - [x] Проверить в Chromium переход с двумя свадьбами, потерю связи, отзыв
   доступа, сохранение черновика блюда и PDF пары. Независимое ревью пройдено.
-- [ ] Сверить все семь проверок CI итогового SHA [№470](https://github.com/bairasbai/tili-tili/pull/470) и включить сводку в `main`.
+- [x] Сверить семь проверок CI [№470](https://github.com/bairasbai/tili-tili/pull/470).
+  Сводка влита в `main` коммитом [`8a81fb36`](https://github.com/bairasbai/tili-tili/commit/8a81fb36e0810cdcc1e7ac68d703eb123759625a).
 - [x] На объединённом локальном кандидате №470, №491 и №488 подтвердить
   сохранение черновика через обычное меню и уведомление. Проверить
   сброс после новой ревизии и отзыва доступа.
-- [ ] После слияния [№470](https://github.com/bairasbai/tili-tili/pull/470)
-  и [№491](https://github.com/bairasbai/tili-tili/pull/491) согласовать
+- [ ] После слияния [№491](https://github.com/bairasbai/tili-tili/pull/491) согласовать
   [№488](https://github.com/bairasbai/tili-tili/pull/488) с `main` и сверить CI.
 
 ## Перенос из архива v14 · рейтинг осмотров площадок
