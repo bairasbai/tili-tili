@@ -135,6 +135,57 @@ describe.skipIf(!DB)('FR011 manual payment correction and accessible amendment h
   expect(JSON.stringify(foreign.json().paymentCorrections)).not.toContain(partner.user)
   const self=await app.inject({url:'/users/me/export',headers:partner.headers});expect(self.statusCode,self.body).toBe(200);expect(self.json().paymentCorrections[0].actor_id).toBe(partner.user)
  })
+ it('uses the same couple membership for budget and correction history during export', async () => {
+   const owner = await fixture()
+   const partner = await fixture()
+   const db = app.db!
+   await db.query("insert into wedding_members (wedding_id,user_id,role) values ($1,$2,'couple')", [owner.wedding, partner.user])
+   const correctionResult = await patch(owner, correction())
+   expect(correctionResult.statusCode, correctionResult.body).toBe(200)
+   const transact = db.tx.bind(db)
+   let roleChanged = false
+   let historyReadWithMembership = false
+   // Commit the downgrade at the first transaction boundary after the history was read.
+   // A separate history transaction returns amounts chosen under a different role.
+   const watch = vi.spyOn(db, 'tx').mockImplementation(async action => {
+     let readHistory = false
+     let readMembership = false
+     const result = await transact(client => action({
+       query: <T extends pg.QueryResultRow>(sql: string, values?: readonly unknown[]) => {
+         if (sql.includes('from payment_corrections h left join users')) readHistory = true
+         if (sql.includes('w.guests_planned, w.budget_total')) readMembership = true
+         return client.query<T>(sql, values)
+       },
+     }))
+     if (readHistory && !roleChanged) {
+       roleChanged = true
+       historyReadWithMembership = readMembership
+       const changed = await app.inject({ method: 'PATCH', url: `/weddings/${owner.wedding}/members/${partner.user}`,
+         headers: owner.headers, payload: { role: 'helper' } })
+       expect(changed.statusCode, changed.body).toBe(200)
+     }
+     return result
+   })
+   const readExport = () => app.inject({ url: '/users/me/export', headers: partner.headers })
+   try {
+     const first = await readExport()
+     expect(first.statusCode, first.body).toBe(200)
+     expect(roleChanged).toBe(true)
+     expect(historyReadWithMembership).toBe(true)
+     const firstData = first.json()
+     expect(firstData.weddings.find((row: { id: string }) => row.id === owner.wedding)).toMatchObject({ role: 'couple', budget_total: '5000000' })
+     expect(firstData.paymentCorrections).toEqual([expect.objectContaining({ payment_id: owner.payment.id, after_amount: '125000' })])
+   } finally {
+     watch.mockRestore()
+   }
+   const next = await readExport()
+   expect(next.statusCode, next.body).toBe(200)
+   const nextData = next.json()
+   const wedding = nextData.weddings.find((row: { id: string }) => row.id === owner.wedding)
+   expect(wedding.role).toBe('helper')
+   expect(wedding).not.toHaveProperty('budget_total')
+   expect(nextData.paymentCorrections).toEqual([])
+ })
  it.each(['payment','old-stage','new-stage'] as const)('real plan link refuses exhausted %s with controlled409 and no effect',async(boundary)=>{
   const f=await fixture(),target=randomUUID();await app.db!.query("insert into payment_installments(id,deal_id,title,amount,due) values($1,$2,'Second stage',400000,'2027-05-02')",[target,f.deal])
   if(boundary==='payment')await app.db!.query('update payments set plan_version=2147483647 where id=$1',[f.payment.id])
