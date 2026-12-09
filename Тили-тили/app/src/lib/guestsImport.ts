@@ -21,9 +21,10 @@ export interface ParsedGuest {
   name: string
   /** Телефон как написан: к `+7XXXXXXXXXX` приводит сервер. */
   phone?: string
+  /** Группа из подписанной колонки CSV. */
+  group?: string
   plusOne: boolean
-  /** Ошибка имени, номера телефона или кавычек в строке. */
-  error?: 'name' | 'phone' | 'format'
+  error?: 'name' | 'phone' | 'format' | 'group'
 }
 
 /* Разделители полей внутри строки: запятая, точка с запятой, таб. Пробел
@@ -42,7 +43,7 @@ const PHONE_CHARS = /^[\d\s+\-().]+$/
 export const GUEST_FILE_MAX_BYTES = 1024 * 1024
 const CSV_DELIMITERS = [';', ',', '\t'] as const
 type CsvDelimiter = typeof CSV_DELIMITERS[number]
-type CsvColumns = { name: number; phone: number; plusOne: number }
+type CsvColumns = { name: number; phone: number; plusOne: number; group?: number }
 type CsvLayout = { delimiter: CsvDelimiter; columns: CsvColumns }
 export type GuestListFormat = 'text' | CsvLayout
 const guestLines = (text: string) => text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/).filter(line => line.trim())
@@ -136,6 +137,7 @@ function parseLine(raw: string, index: number): ParsedGuest {
 
 /** Предел имени гостя — как у сервера (`maxLength: 120` в схеме импорта). */
 export const NAME_MAX = 120
+const GROUP_MAX = 60
 
 function csvHeader(line: string, delimiter: CsvDelimiter): CsvColumns | null {
   const fields = readFields(line, delimiter) ?? []
@@ -143,18 +145,26 @@ function csvHeader(line: string, delimiter: CsvDelimiter): CsvColumns | null {
   const name = column(/^(имя|фио|name)$/i)
   const phone = column(/^(телефон|номер телефона|phone)$/i)
   const plusOne = column(/^(\+\s*1|плюс один|plus one)$/i)
-  if (name === -1 || (fields.length > 1 && phone === -1 && plusOne === -1)) return null
-  return { name, phone, plusOne }
+  const group = column(/^(группа|сторона|group|side)$/i)
+  if (name === -1 || (fields.length > 1 && phone === -1 && plusOne === -1 && group === -1)) return null
+  return { name, phone, plusOne, ...(group !== -1 ? { group } : {}) }
 }
 
 /** Resolve the layout once, before exposing the editable guest rows. */
 export function prepareGuestCsv(text: string): { text: string; format: CsvLayout } | null {
   const lines = guestLines(text)
   const first = lines[0] ?? ''
-  for (const delimiter of CSV_DELIMITERS) {
+  const declared = CSV_DELIMITERS.flatMap(delimiter => {
     const columns = csvHeader(first, delimiter)
-    if (columns) return { text: lines.slice(1).join('\n'), format: { delimiter, columns } }
+    return columns ? [{ delimiter, columns }] : []
+  })
+  // An unused heading can contain another separator. Keep a previously
+  // recognized layout ahead of new name/group-only matches.
+  const established = declared.find(({ columns }) => columns.group === undefined || columns.phone >= 0 || columns.plusOne >= 0)
+  if (established || declared.length === 1) {
+    return { text: lines.slice(1).join('\n'), format: established ?? declared[0]! }
   }
+  if (declared.length > 1) return null
   const candidates = CSV_DELIMITERS.map(delimiter => ({
     delimiter,
     rows: lines.filter(line => (readFields(line, delimiter)?.length ?? 0) > 1).length,
@@ -172,10 +182,13 @@ function parseCsv(lines: string[], { delimiter, columns }: CsvLayout): ParsedGue
     row.name = cells[columns.name] ?? ''
     const phone = cells[columns.phone]
     const plusOne = cells[columns.plusOne] ?? ''
+    const group = columns.group === undefined ? undefined : cells[columns.group]
     row.plusOne = PLUS_ONE.test(plusOne) || /^(да|yes|true|1)$/i.test(plusOne)
     if (guestNameKey(row.name).length < 2 || row.name.length > NAME_MAX) row.error = 'name'
     else if (phone && !normalizeRuPhone(phone)) row.error = 'phone'
+    else if (group && [...group].length > GROUP_MAX) row.error = 'group'
     else if (phone) row.phone = phone
+    if (!row.error && group) row.group = group
     return row
   })
 }
