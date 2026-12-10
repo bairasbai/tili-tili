@@ -8,6 +8,7 @@ import { disposablePgPort } from './disposablePgPort.js'
 import { buildApp } from '../src/app.js'
 import { signAccessToken } from '../src/auth/tokens.js'
 import { prepareLegacyCalendarScope } from '../src/resources/legacy-calendar-scope.js'
+import { lockVendorProfileWrite } from '../src/vendor/profile-locks.js'
 import type { Db, Queryable } from '../src/plugins/db.js'
 import type { ShortlistEntry } from '../src/routes/shortlist.js'
 
@@ -283,6 +284,34 @@ describe.skipIf(!DATABASE)('actual catalogue booking mode and concurrent first p
     const expired = await save(last)
     expect(expired.statusCode).toBe(401)
     expect(expired.body).not.toContain(first.packages[0]!.id)
+  })
+
+  it('invalidates an older editor and replay after a package-only write by the previous API', async () => {
+    const person = await actor()
+    const original = { ...profileBody('Synthetic rollback profile'), expectedRevision: null }
+    const save = (payload: object) => app.inject({ method: 'PUT', url: '/vendor/profile', headers: person.headers, payload })
+    const read = () => app.inject({ url: '/vendor/profile', headers: person.headers })
+    type Profile = { id: string; profileRevision: string; packages: { id: string; name: string }[] }
+    const before = ok<Profile>(await save(original))
+    const packageId = before.packages[0]!.id
+
+    await app.db!.tx(async client => {
+      const vendorId = await lockVendorProfileWrite(client, { userId: person.id, sessionId: person.session, policyVersion: POLICY }, [{ id: packageId }])
+      expect(vendorId).toBe(before.id)
+      // The previous API touches the profile columns even when only a package changes.
+      await client.query('update vendors set category_id=category_id where id=$1 and user_id=$2', [vendorId, person.id])
+      await client.query('update vendor_packages set name=$3 where id=$1 and vendor_id=$2', [packageId, vendorId, 'Saved on the previous API'])
+    })
+
+    const after = ok<Profile>(await read())
+    expect(after.profileRevision).toMatch(/^[a-f0-9]{64}$/)
+    expect(after.profileRevision).not.toBe(before.profileRevision)
+    expect(after.packages).toMatchObject([{ id: packageId, name: 'Saved on the previous API' }])
+    error(await save(original), 'vendor_profile_revision_conflict', 409)
+    error(await save({ ...original, expectedRevision: before.profileRevision,
+      packages: [{ ...original.packages[0]!, id: packageId }],
+    }), 'vendor_profile_revision_conflict', 409)
+    expect(ok<Profile>(await read())).toEqual(after)
   })
 
   async function state(person: Actor, c: Queryable = app.db!) {

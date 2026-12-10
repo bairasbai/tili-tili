@@ -1325,7 +1325,7 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765770000000_wedding_rental_return_details.cjs","kind":"migration","sha256":"0c5f284ce1e6e79061c2c91ac5aa337ba1f950c3dcdf75aa450d6549e09eb62f"},
   {"name":"1765780000000_event_banquet_menus.cjs","kind":"migration","sha256":"3fc290fbaab43982a52efea47aa3faea66f89e3cf9c5bf3f19f95708658307c9"},
   {"name":"1765790000000_venue_banquet_menu_agreements.cjs","kind":"migration","sha256":"5a1245c2d095bc8d88899952890ca3231cd8b21c1bd3be5e0a35e73952c603aa"},
-  {"name":"1765800000000_vendor_profile_revision.cjs","kind":"migration","sha256":"3233f99ab1b80f6376d4794acadb5221009115a83a924d4737926227bd365522"},
+  {"name":"1765800000000_vendor_profile_revision.cjs","kind":"migration","sha256":"3785a59d7ef730d75842d7f5b363248096699a3df1d3e7a3a5f19d258d5106ef"},
   {
     "name": "data/categories.json",
     "kind": "data",
