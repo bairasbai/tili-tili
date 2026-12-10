@@ -54,6 +54,7 @@ export function maskUrl(url: string): string {
     index > 0 && part && SECRET_AT_SECOND_SEGMENT.has(parts[index - 1] ?? '') ? '***' : part).join('/')
   if (/(?:^|\/)w\/[^/]+/.test(path)) return authority + maskedPath
   const supportRead = /(?:^|\/)admin\/weddings\/[^/]+(?:\/deals)?\/?$/.test(path)
+  const pushSubscription = /(?:^|\/)users\/me\/push-subscriptions\/?$/.test(path)
 
   /* Альбом принимает гостевой токен строкой запроса, живой канал чата —
    * токен доступа: браузерный WebSocket заголовки ставить не умеет.
@@ -66,6 +67,7 @@ export function maskUrl(url: string): string {
     let decoded = name
     try { decoded = decodeURIComponent(name.replace(/\+/g, ' ')) } catch { /* Keep malformed names literal. */ }
     return SECRET_PARAM.test(decoded) || (supportRead && /^(?:caseId|reason)$/i.test(decoded))
+      || (pushSubscription && /^endpoint$/i.test(decoded))
       ? `${separator}${name}=***` : whole
   })
   return authority + maskedPath + maskedQuery

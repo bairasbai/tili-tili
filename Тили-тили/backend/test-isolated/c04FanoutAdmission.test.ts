@@ -389,7 +389,7 @@ describe.sequential('independent C04 selected fanout owners, receipts and final-
   it.each(['absent','rebound'] as const)('subscription prepared %s identity refuses a committed foreign scope change after a real PG wait',async mode=>{
     await subscriptionConfig(async()=>{
       const caller=await actor(),original=await actor(),next=mode==='rebound'?await actor():original,users=[...new Set([caller.id,original.id,next.id])]
-      const id=allocate('subscription-race'),endpoint='https://push.example.invalid/'+id
+      const id=allocate('subscription-race'),endpoint='https://fcm.googleapis.com/wp/'+id
       const originalKeys={p256dh:'synthetic-original',auth:'synthetic-original'},changedKeys={p256dh:'synthetic-changed',auth:'synthetic-changed'},callerKeys={p256dh:'synthetic-caller',auth:'synthetic-caller'}
       if(mode==='rebound')await db().query('insert into push_subscriptions(id,user_id,endpoint,keys) values($1,$2,$3,$4::jsonb)',[id,original.id,endpoint,JSON.stringify(originalKeys)])
       else expect((await db().query('select id from push_subscriptions where endpoint=$1',[endpoint])).rows).toEqual([])
@@ -425,7 +425,7 @@ describe.sequential('independent C04 selected fanout owners, receipts and final-
   })
   it('ordinary subscription reassignment preserves 201 and identity; unconfigured 501 and self-user DELETE remain real controls',async()=>{
     await subscriptionConfig(async()=>{
-      const caller=await actor(),original=await actor(),id=allocate('subscription-control'),endpoint='https://push.example.invalid/'+id,keys={p256dh:'synthetic-control',auth:'synthetic-control'}
+      const caller=await actor(),original=await actor(),id=allocate('subscription-control'),endpoint='https://fcm.googleapis.com/wp/'+id,keys={p256dh:'synthetic-control',auth:'synthetic-control'}
       await db().query('insert into push_subscriptions(id,user_id,endpoint,keys) values($1,$2,$3,$4::jsonb)',[id,original.id,endpoint,JSON.stringify({p256dh:'synthetic-prior',auth:'synthetic-prior'})])
       const config=application().appConfig,saved=config.vapidPrivateKey;config.vapidPrivateKey=null
       try{const unavailable=await request('POST','/users/me/push-subscriptions',caller,{endpoint,keys});expect(unavailable.statusCode).toBe(501);expect(unavailable.json().error?.code).toBe('push_not_configured')}
