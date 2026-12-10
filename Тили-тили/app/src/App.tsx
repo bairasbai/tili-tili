@@ -1,6 +1,8 @@
 import { Fragment, Suspense, lazy, useEffect, useLayoutEffect, useReducer } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { StoreProvider, useStore } from '@/lib/store'
+import { isSharedGuestInvitePath } from '@/lib/guestInviteUrl'
+import GuestInviteShared from '@/pages/GuestInviteShared'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { TabBar, VendorTabBar, OfflineBanner } from '@/components/chrome'
 import { AppUpdate } from '@/components/AppUpdate'
@@ -374,6 +376,7 @@ function Shell() {
 export default function App() {
   const { pathname, hash, key } = useLocation()
   const navigate = useNavigate()
+  const sharedInvite = isSharedGuestInvitePath(pathname)
   const recovering = pathname === '/auth/recovery'
   const configuringRecovery = pathname === '/settings/recovery'
   useLayoutEffect(() => {
@@ -382,16 +385,15 @@ export default function App() {
     return () => { changed(); expired() }
   }, [])
   useEffect(() => {
-    if (!recovering) {
-      if (!configuringRecovery) clearRecoveryLink()
-      return
-    }
+    if (!recovering && !configuringRecovery) clearRecoveryLink()
+    if (!recovering && !sharedInvite) return
     const theme = safeGet('tt_theme') === 'dark' ? 'dark' : 'light'
     document.documentElement.lang = getI18nLang()
     document.documentElement.dataset.theme = theme
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#1E1A16' : '#FBF6F1')
-  }, [configuringRecovery, recovering])
+  }, [configuringRecovery, recovering, sharedInvite])
   useEffect(() => {
+    if (sharedInvite) return
     const followLink = () => {
       const kind = captureRecoveryLink(window.location.hash)
       if (kind) void navigate(recoveryLinkPath(kind), { replace: true })
@@ -399,7 +401,12 @@ export default function App() {
     if (hash) followLink()
     window.addEventListener('hashchange', followLink)
     return () => window.removeEventListener('hashchange', followLink)
-  }, [hash, navigate])
+  }, [hash, navigate, sharedInvite])
+  if (sharedInvite) {
+    return <ErrorBoundary><div className="app-shell no-tab">
+      <GuestInviteShared />
+    </div></ErrorBoundary>
+  }
   return (
     <ErrorBoundary>
       {recovering ? (

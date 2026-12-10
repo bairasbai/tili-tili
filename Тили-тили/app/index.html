@@ -67,7 +67,8 @@
         }
         var fragment = window.location.hash || ''
         var recoveryParams = new URLSearchParams(fragment.slice(1))
-        if (root !== null && (recoveryParams.has('recovery') || recoveryParams.has('recoverySetup'))) {
+        var sharedInvite = root !== null && p.replace(/\/$/, '') === root + 'i/shared'
+        if (root !== null && !sharedInvite && (recoveryParams.has('recovery') || recoveryParams.has('recoverySetup'))) {
           window.location.replace(window.location.origin + root + fragment)
           return
         }

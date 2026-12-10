@@ -7,6 +7,7 @@ import App from './App.tsx'
 import { observeController, observeRegistration } from '@/lib/serviceWorkerUpdate'
 import { sanitizeOfflineBootstrap } from '@/lib/offlineBootstrap'
 import { captureRecoveryLink, recoveryLinkPath } from '@/lib/recoveryLink'
+import { isSharedGuestInvitePath } from '@/lib/guestInviteUrl'
 
 // PWA: офлайн-режим и «установить на экран»
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
@@ -37,7 +38,9 @@ try {
  */
 const recoveredRedirectFragment = redirect && redirect.startsWith('/') && !redirect.startsWith('//')
   ? redirect.split('#').slice(1).join('#') : ''
-const recoveryKind = captureRecoveryLink(location.hash) ?? captureRecoveryLink(recoveredRedirectFragment)
+const redirectPathname = redirect?.split(/[?#]/, 1)[0] ?? ''
+const sharedInvite = isSharedGuestInvitePath(location.pathname, appRoot()) || isSharedGuestInvitePath(redirectPathname, appRoot())
+const recoveryKind = sharedInvite ? undefined : captureRecoveryLink(location.hash) ?? captureRecoveryLink(recoveredRedirectFragment)
 if (recoveryKind) {
   history.replaceState(null, '', appRoot() + recoveryLinkPath(recoveryKind).slice(1))
 } else if (redirect && redirect.startsWith('/') && !redirect.startsWith('//')) {
