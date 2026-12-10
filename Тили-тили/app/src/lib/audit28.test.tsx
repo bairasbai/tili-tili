@@ -133,6 +133,40 @@ describe('D3-01 приглашение гостя: сеть и 5xx не стир
   })
 })
 
+describe('D3-01 обмен именной ссылки при сохранённом приглашении', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    localStorage.setItem('tt_guest_token', 'stored-invite')
+  })
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  it.each([
+    { problem: 'потере сети', response: DOWN },
+    { problem: 'ответе 503', response: withStatus(503, 'unavailable', 'Временный сбой') },
+  ])('при $problem остаётся на новой ссылке и предлагает повторить', async ({ response }) => {
+    const calls = serve({ '/invite/TEST-CASE': response })
+    await open('/i/TEST-CASE', SERVER_DOWN)
+
+    expect(screen.getByRole('alert').textContent).toContain(SERVER_DOWN)
+    expect(screen.getByRole('button', { name: 'Повторить' })).toBeTruthy()
+    expect(calls.some(call => call.path === '/rsvp/stored-invite')).toBe(false)
+    expect(localStorage.getItem('tt_guest_token')).toBe('stored-invite')
+  })
+
+  it('при 410 просит новую ссылку, сохранённую открывает только по кнопке', async () => {
+    const calls = serve({ '/invite/TEST-CASE': withStatus(410, 'gone', 'Ссылка отозвана') })
+    await open('/i/TEST-CASE', 'Ссылка больше не действует')
+
+    expect(screen.getByRole('alert').textContent).toContain('Ссылка больше не действует')
+    expect(screen.getByText('Попросите пару прислать новую ссылку.')).toBeTruthy()
+    expect(calls.some(call => call.path === '/rsvp/stored-invite')).toBe(false)
+    expect(localStorage.getItem('tt_guest_token')).toBe('stored-invite')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Открыть его' }))
+    await waitFor(() => expect(calls.some(call => call.path === '/rsvp/stored-invite')).toBe(true))
+  })
+})
+
 /* ── D2-03. Мастер договора: за кнопкой запрос ──────────────────────────── */
 
 describe('D2-03 мастер договора', () => {

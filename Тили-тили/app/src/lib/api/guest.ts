@@ -42,9 +42,8 @@ export interface GuestWedding {
 /**
  * Обменять код из ссылки на постоянный токен гостя.
  *
- * Код одноразовый: сервер гасит его в этот же момент. Токен возвращается
- * ровно один раз, поэтому сохраняем его сразу — иначе гость, закрывший
- * вкладку, потеряет доступ к своей странице навсегда.
+ * Сервер допускает повтор после потери ответа в пределах окна обмена.
+ * Сохраняем выданный токен перед переходом на страницу приглашения.
  */
 export async function redeemInvite(shareCode: string): Promise<{ guestName?: string; wedding?: GuestWedding }> {
   const res = await api.get(url('/invite/{shareCode}', { shareCode }), { auth: false })
