@@ -914,6 +914,47 @@ describe('T7: кабинет подрядчика — blocked без кнопк�
     expect(text(r)).not.toContain('Анкета не опубликована')
   })
 
+  it('новая анкета открывает поля имени и города без преждевременной ошибки и записи', async () => {
+    signedIn()
+    const savedProfile = { ...PROFILE, name: 'Фотограф для беты' }
+    const calls = serve(cabinet(PROFILE, {
+      '/vendor/profile': (call: Call) => call.method === 'GET'
+        ? withStatus(404, 'not_found', 'Анкета пока не создана')
+        : savedProfile,
+    }))
+    const writes = () => calls.filter(call => call.method === 'PUT' && call.path === '/vendor/profile')
+    renderAt('/vendor-app/profile', <Route path="/vendor-app/profile" element={<VendorProfileWizard />} />)
+
+    const category = await screen.findByRole('button', { name: 'Фотограф' })
+    const next = screen.getByRole<HTMLButtonElement>('button', { name: 'Далее' })
+    await waitFor(() => expect(next.disabled).toBe(false))
+    fireEvent.click(next)
+    expect(screen.getByRole('alert').textContent).toBe('Выберите категорию')
+    expect(screen.queryByPlaceholderText('Как вас искать парам')).toBeNull()
+    expect(writes()).toHaveLength(0)
+
+    fireEvent.click(category)
+    fireEvent.click(next)
+    const name = await screen.findByPlaceholderText('Как вас искать парам')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(writes()).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Далее' }))
+    expect(screen.getByRole('alert').textContent).toContain('Имя, категория и город обязательны')
+    expect(writes()).toHaveLength(0)
+
+    fireEvent.change(name, { target: { value: savedProfile.name } })
+    fireEvent.click(screen.getByRole('button', { name: /Город работы/ }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Выбор города' }), { target: { value: 'Уфа' } })
+    fireEvent.click(screen.getByRole('button', { name: /^Уфа/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Далее' }))
+    expect(await screen.findByText('Шаг 3 из 5 · Услуги и цены')).toBeTruthy()
+    expect(writes()).toHaveLength(1)
+    expect(writes()[0]?.body).toMatchObject({
+      name: savedProfile.name, categoryId: 'photo', city: { name: 'Уфа' },
+    })
+  })
+
   it('мастер, шаг 5: blocked — кнопки «Опубликовать» нет, «Сохранить изменения» не шлёт publish', async () => {
     signedIn()
     const calls = serve(cabinet({ ...PROFILE, blocked: true, moderationReason: 'Старая причина' }, { '/vendor/profile/publish': withStatus(409, 'vendor_blocked', 'Анкета заблокирована') }))
