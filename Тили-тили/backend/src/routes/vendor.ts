@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { AppError, conflict, notFound, forbidden, validationFailed } from '../errors.js'
 import { UUID_ID, uuidv7 } from '../ids.js'
@@ -23,6 +24,7 @@ import { lockOrderPrincipal } from '../orders/context.js'
 const MONEY_MAX = Number.MAX_SAFE_INTEGER
 export const MAX_VIDEO_SECONDS = 180
 const PORTFOLIO_VIDEO_LIMIT = 60
+const PROFILE_REVISION_PATTERN = '^[a-f0-9]{64}$'
 type VideoRow = { id: string; url: string; durationS: number }
 
 /**
@@ -46,6 +48,7 @@ const MONEY_SCHEMA = {
 } as const
 
 interface UpsertBody extends ArtistProfilePatch {
+  expectedRevision?: string | null
   name: string
   categoryId: string
   city: { name: string; region: string }
@@ -58,6 +61,17 @@ interface UpsertBody extends ArtistProfilePatch {
   packages?: { id?: string; name: string; price?: { amount: number }; includes?: string[] }[]
   portfolioUrls?: string[]
   media?: { kind: 'photo' | 'video'; url: string; durationS?: number | null }[]
+}
+
+function nextProfileRevision(userId: string, body: UpsertBody): string {
+  if (body.expectedRevision === undefined) return randomBytes(32).toString('hex')
+  // The preceding revision is part of the digest. Restoring previous form
+  // values therefore cannot make an older request valid again.
+  const content = JSON.stringify(['vendor.profile.v1', userId, body], (_key, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+      : value)
+  return createHash('sha256').update(content).digest('hex')
 }
 
 // $9 is the normalized patch. The JSON key distinguishes clear from preserve.
@@ -76,8 +90,8 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
   }
 
   /** Анкета текущего пользователя. Одна на аккаунт — так стоит UNIQUE в БД. */
-  const myVendorId = async (userId: string): Promise<string | null> => {
-    const { rows } = await db().query<{ id: string }>('select id from vendors where user_id = $1', [userId])
+  const myVendorId = async (userId: string, q: Queryable = db()): Promise<string | null> => {
+    const { rows } = await q.query<{ id: string }>('select id from vendors where user_id = $1', [userId])
     return rows[0]?.id ?? null
   }
 
@@ -96,9 +110,9 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
   }
 
   /** `q` — клиент транзакции, когда ответ должен показать именно эту запись, а не следующую. */
-  const loadMine = async (vendorId: string, q: Queryable = db()) => {
-    const { rows } = await q.query<VendorRow & { about: string | null; city_region: string | null }>(
-      `select ${VENDOR_DETAIL_COLUMNS}, v.about, c.region as city_region
+  const loadMine = async (vendorId: string, q: Queryable) => {
+    const { rows } = await q.query<VendorRow & { about: string | null; city_region: string | null; profile_revision: string }>(
+      `select ${VENDOR_DETAIL_COLUMNS}, v.about, c.region as city_region, v.profile_revision
          from vendors v left join cities c on c.id = v.city_id
         where v.id = $1`,
       [vendorId],
@@ -121,6 +135,7 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
       from vendors v where v.id=$1`, [vendorId])
     return {
       ...detail,
+      profileRevision: rows[0]!.profile_revision,
       /* Регион отдаём владельцу: город в ответе — одна строка, и без региона
          анкету нельзя вернуть обратно, не потеряв справочную привязку. */
       cityRegion: rows[0]!.city_region,
@@ -147,11 +162,13 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
   }
 
   /* ── моя анкета ───────────────────────────────────────────────────── */
-  app.get('/vendor/profile', { preHandler: app.requireConsent }, async (request) => {
-    const id = await myVendorId(request.caller!.userId)
-    if (!id) throw notFound('Анкета ещё не создана')
-    return loadMine(id)
-  })
+  app.get('/vendor/profile', { preHandler: app.requireConsent }, request =>
+    db().tx(async client => {
+      await client.query('set transaction isolation level repeatable read read only')
+      const id = await myVendorId(request.caller!.userId, client)
+      if (!id) throw notFound('Анкета ещё не создана')
+      return loadMine(id, client)
+    }))
 
   app.get('/vendor/profile/videos', { preHandler: app.requireConsent }, async (request) => {
     const id = await requireVendorId(request.caller!.userId)
@@ -222,6 +239,7 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
           additionalProperties: false,
           properties: {
             ...artistProfileProperties,
+            expectedRevision: { type: 'string', pattern: PROFILE_REVISION_PATTERN, nullable: true },
             name: { type: 'string', minLength: 2, maxLength: 120 },
             categoryId: { type: 'string', maxLength: 40 },
             /* Регион необязателен: в ответе город приходит одной строкой, и
@@ -285,6 +303,7 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
       const body = request.body as UpsertBody
       const artist = artistProfilePatch(body.categoryId, body)
       const userId = request.caller!.userId
+      const nextRevision = nextProfileRevision(userId, body)
 
       const { rows: cat } = await db().query('select 1 from categories where id = $1', [body.categoryId])
       if (cat.length === 0) throw notFound(`Категория «${body.categoryId}» не найдена`)
@@ -356,21 +375,35 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
       return db().tx(async (client) => {
         const lockedVendorId = await lockVendorProfileWrite(client, { userId, sessionId: request.caller!.sessionId,
           policyVersion: app.appConfig.policyVersion }, body.packages)
+        if (body.expectedRevision !== undefined) {
+          const currentRevision = lockedVendorId === null ? null :
+            (await client.query<{ profile_revision: string }>(
+              'select profile_revision from vendors where id=$1', [lockedVendorId])).rows[0]!.profile_revision
+          if (lockedVendorId !== null && currentRevision === nextRevision) {
+            const result = await loadMine(lockedVendorId, client)
+            await assertSeatingToken(request)
+            return result
+          }
+          if (currentRevision !== body.expectedRevision) {
+            throw conflict('vendor_profile_revision_conflict', 'Анкета изменилась. Загрузите сохранённую версию')
+          }
+        }
         // Existing companies are updated by the ID held under the complete
         // scope. Do not send a phantom INSERT through association/birth guards.
         // The creation branch retains its unique-owner conflict protection.
         const { rows: saved } = await client.query<{ id: string }>(
           lockedVendorId !== null
-            ? `update vendors set category_id=$3, city_id=$4, name=$5, about=$6, price_from=$7, phone=$8, ${ARTIST_PROFILE_UPDATE}
+            ? `update vendors set category_id=$3, city_id=$4, name=$5, about=$6, price_from=$7, phone=$8,
+               profile_revision=$10, ${ARTIST_PROFILE_UPDATE}
                where id=$1 and user_id=$2 returning id`
             : `insert into vendors (id, user_id, category_id, city_id, name, about, price_from, currency, phone,
-                               artist_genre, artist_set_duration, artist_rider)
+                               artist_genre, artist_set_duration, artist_rider, profile_revision)
            values ($1, $2, $3, $4, $5, $6, $7, 'RUB', $8,
-                   $9::jsonb->>'artistGenre', $9::jsonb->>'artistSetDuration', $9::jsonb->>'artistRider')
+                   $9::jsonb->>'artistGenre', $9::jsonb->>'artistSetDuration', $9::jsonb->>'artistRider', $10)
            on conflict (user_id) do update
               set category_id = excluded.category_id, city_id = excluded.city_id,
                   name = excluded.name, about = excluded.about, price_from = excluded.price_from,
-                  phone = excluded.phone, ${ARTIST_PROFILE_UPDATE}
+                  phone = excluded.phone, profile_revision = excluded.profile_revision, ${ARTIST_PROFILE_UPDATE}
            returning id`,
           [
             lockedVendorId ?? uuidv7(),
@@ -382,6 +415,7 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
             body.priceFrom?.amount ?? null,
             body.phone ?? null,
             JSON.stringify(artist),
+            nextRevision,
           ],
         )
         const id = saved[0]!.id

@@ -29,6 +29,6 @@ describe('020 family invitation UI guards', () => {
     const source = fs.readFileSync(path.join(ROOT, 'lib/api/guest.ts'), 'utf8')
     expect(source).toContain('{ busId, ...(guestId ? { guestId } : {}) }')
     expect(source).toContain('{ optionId, ...(guestId ? { guestId } : {}) }')
-    expect(source).toContain("{ hotelId }, { idempotencyKey: newIdempotencyKey() }")
+    expect(source).toMatch(/\{ hotelId, expectedHotelId \},\s*\{ auth: false, idempotencyKey: newIdempotencyKey\(\) \}/)
   })
 })

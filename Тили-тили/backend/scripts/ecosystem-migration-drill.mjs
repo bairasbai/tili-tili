@@ -125,6 +125,10 @@ const EVENT_MENU_LATEST = 1765780000000
 const EVENT_MENU_MIGRATION = '1765780000000_event_banquet_menus'
 const VENUE_MENU_LATEST = 1765790000000
 const VENUE_MENU_MIGRATION = '1765790000000_venue_banquet_menu_agreements'
+const VENDOR_PROFILE_REVISION_LATEST = 1765800000000
+const VENDOR_PROFILE_REVISION_MIGRATION = '1765800000000_vendor_profile_revision'
+const EVENT_COORDINATION_LATEST = 1765810000000
+const EVENT_COORDINATION_MIGRATION = '1765810000000_event_coordination_scope'
 const EXTERNAL_CHAT_RETRY_LATEST = 1765820000000
 const EXTERNAL_CHAT_RETRY_MIGRATION = '1765820000000_external_vendor_message_retries'
 const FAMILY_SIDE_LATEST = 1765670000000
@@ -598,6 +602,148 @@ async function runVenueMenuCycle(fixture) {
   assert.deepEqual(await snapshot(), populated)
 }
 
+async function runVendorProfileRevisionCycle() {
+  const before = await snapshot()
+  assert(before.data.vendors.length > 0, 'Expected existing vendor profiles')
+  await migrate('up', VENDOR_PROFILE_REVISION_LATEST)
+  const after = await snapshot()
+  const revisions = after.data.vendors.map(row => row.profile_revision)
+  for (const revision of revisions) assert.match(revision, /^[a-f0-9]{64}$/)
+  assert.equal(new Set(revisions).size, before.data.vendors.length)
+  for (const [table, rows] of Object.entries(before.data)) {
+    if (table === 'vendors') {
+      assert.deepEqual(after.data.vendors.map(({ profile_revision: _profileRevision, ...row }) => row), rows)
+    } else if (table === 'pgmigrations') {
+      assert.deepEqual(after.data.pgmigrations.filter(row => row.name !== VENDOR_PROFILE_REVISION_MIGRATION), rows)
+    } else {
+      assert.deepEqual(after.data[table], rows, 'Vendor profile revision changed prior data in ' + table)
+    }
+  }
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= VENDOR_PROFILE_REVISION_LATEST).map(row => row.name))
+  await migrate('up', VENDOR_PROFILE_REVISION_LATEST)
+  assert.deepEqual(await snapshot(), after)
+  await migrate('down', VENDOR_PROFILE_REVISION_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', VENDOR_PROFILE_REVISION_LATEST)
+}
+
+async function runEventCoordinationScopeCycle({ wedding, deal, owner }) {
+  const table = 'wedding_event_coordination_scopes'
+  const index = 'wedding_event_coordination_scopes_pkey'
+  const trigger = 'wedding_event_coordination_scope'
+  const procedure = 'record_event_coordination_scope'
+  const scope = async (upgraded, eventSource = 'wedding_events') => (await db.query(`select e.id,e.location,
+      encode(sha256(convert_to(jsonb_build_array(e.id,e.date,e.time_zone,
+        extract(epoch from ${upgraded ? 'case when es.event_id is null then e.modified_at else es.scope_at end' : 'e.modified_at'}),
+        h.current_version_id,d.vendor_id,d.external_name)::text,'UTF8')),'hex') as key
+    from deals d join ${eventSource} e on e.wedding_id=d.wedding_id and e.is_main
+    left join deal_day_scope_heads h on h.wedding_id=d.wedding_id and h.deal_id=d.id
+    ${upgraded ? 'left join wedding_event_coordination_scopes es on es.event_id=e.id' : ''}
+    where d.wedding_id=$1 and d.id=$2`, [wedding, deal])).rows[0]
+  const legacy = await scope(false)
+  assert.match(legacy.key, /^[a-f0-9]{64}$/)
+  await write(`insert into dayx_vendor_status(wedding_id,deal_id,scope_key,revision,planned_arrival_at,arrived_at,arrived_by,ready_at,ready_by)
+    values($1,$2,$3,$4,'2027-06-14T10:00:00Z',now(),$5,now(),$5)`, [wedding, deal, legacy.key, randomUUID(), owner])
+  const before = await snapshot()
+  const priorRows = data => {
+    const previous = { ...data }
+    delete previous.pgmigrations
+    delete previous[table]
+    return previous
+  }
+  await migrate('up', EVENT_COORDINATION_LATEST)
+  const installed = await snapshot()
+  assert.deepEqual(installed.data[table], [])
+  assert.deepEqual(priorRows(installed.data), priorRows(before.data), 'Installing the scope preserves every existing data row')
+  assert.deepEqual(installed.data.pgmigrations.filter(row => row.name !== EVENT_COORDINATION_MIGRATION), before.data.pgmigrations)
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= EVENT_COORDINATION_LATEST).map(row => row.name))
+
+  const { schema } = installed
+  assert.deepEqual(schema.relations.filter(row => row.relname === table || row.relname === index)
+    .map(row => [row.relname, row.relkind]), [[table, 'r'], [index, 'i']])
+  assert.deepEqual(schema.columns.filter(row => row.table_name === table)
+    .map(row => [row.column_name, row.data_type, row.is_nullable]), [['event_id', 'uuid', 'NO'], ['scope_at', 'timestamp with time zone', 'YES']])
+  assert.deepEqual(schema.constraints.filter(row => row.table_name === table).map(row => [row.contype, row.definition]), [
+    ['f', 'FOREIGN KEY (event_id) REFERENCES wedding_events(id) ON DELETE CASCADE'],
+    ['p', 'PRIMARY KEY (event_id)'],
+  ])
+  assert.deepEqual(schema.indexes.filter(row => row.tablename === table).map(row => row.indexname), [index])
+  const triggers = schema.triggers.filter(row => row.tgname === trigger)
+  assert.equal(triggers.length, 1)
+  assert.equal(triggers[0].table_name, 'wedding_events')
+  assert.equal(triggers[0].tgenabled, 'O')
+  assert.match(triggers[0].definition, /AFTER UPDATE ON (?:public\.)?wedding_events FOR EACH ROW EXECUTE FUNCTION (?:public\.)?record_event_coordination_scope\(\)$/)
+  const functions = schema.functions.filter(row => row.proname === procedure)
+  assert.equal(functions.length, 1)
+  assert.equal(functions[0].arguments, '')
+  assert.match(functions[0].definition, /\bRETURNS trigger\b/)
+  assert.deepEqual({
+    ...schema,
+    relations: schema.relations.filter(row => row.relname !== table && row.relname !== index),
+    columns: schema.columns.filter(row => row.table_name !== table),
+    columnMetadata: schema.columnMetadata.filter(row => row.relname !== table && row.relname !== index),
+    constraints: schema.constraints.filter(row => row.table_name !== table),
+    indexes: schema.indexes.filter(row => row.tablename !== table),
+    triggers: schema.triggers.filter(row => row.tgname !== trigger),
+    functions: schema.functions.filter(row => row.proname !== procedure),
+    types: schema.types.filter(row => row.typname !== table && row.typname !== '_' + table),
+  }, before.schema, 'No schema definitions outside the new scope objects change')
+  assert.deepEqual(await scope(true), legacy, 'The original confirmation key still resolves after install')
+  await migrate('up', EVENT_COORDINATION_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', EVENT_COORDINATION_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before, 'An empty scope can roll back with existing arrival observations intact')
+  await migrate('up', EVENT_COORDINATION_LATEST)
+  const reinstalled = await snapshot()
+  assert.deepEqual(reinstalled.schema, installed.schema)
+  assert.deepEqual(priorRows(reinstalled.data), priorRows(before.data))
+  assert.deepEqual(reinstalled.data[table], [])
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= EVENT_COORDINATION_LATEST).map(row => row.name))
+
+  // The historical backfill can leave modified_at null. Exercise the installed
+  // trigger with that input in a temporary row without disabling event guards.
+  await write('begin')
+  try {
+    const eventSource = 'pg_temp.legacy_dayx_event_input'
+    await write(`create temporary table legacy_dayx_event_input (
+      id uuid, wedding_id uuid, is_main boolean, name text, date date, time_zone text, location text, modified_at timestamptz
+    ) on commit drop`)
+    await write(`insert into pg_temp.legacy_dayx_event_input
+      select id,wedding_id,is_main,name,date,time_zone,location,null from wedding_events where id=$1`, [legacy.id])
+    const beforeNullEdit = await scope(false, eventSource)
+    await write(`create trigger legacy_dayx_event_editorial after update on pg_temp.legacy_dayx_event_input
+      for each row execute function public.record_event_coordination_scope()`)
+    await write(`update pg_temp.legacy_dayx_event_input
+      set name='Synthetic legacy editorial edit',modified_at=clock_timestamp()`)
+    assert.deepEqual(await rows(table), [{ event_id: legacy.id, scope_at: null }])
+    assert.deepEqual(await scope(true, eventSource), beforeNullEdit, 'A recorded null retains the backfilled observation key')
+  } finally {
+    await db.query('rollback')
+  }
+  assert.deepEqual(await rows(table), [])
+
+  await write("update wedding_events set name='Synthetic coordination editorial edit' where id=$1", [legacy.id])
+  assert.deepEqual(await scope(true), legacy, 'The first editorial change retains the original confirmation key')
+  await write("update wedding_events set name='Synthetic coordination second edit' where id=$1", [legacy.id])
+  assert.deepEqual(await scope(true), legacy, 'A later editorial change retains the same confirmation key')
+  const location = 'Synthetic moved coordination venue'
+  assert.notEqual(location, legacy.location)
+  await write('update weddings set venue=$2 where id=$1', [wedding, location])
+  const moved = await scope(true)
+  assert.equal(moved.location, location)
+  assert.notEqual(moved.key, legacy.key)
+  await write('update weddings set venue=$2 where id=$1', [wedding, legacy.location])
+  const returned = await scope(true)
+  assert.equal(returned.location, legacy.location)
+  assert.notEqual(returned.key, legacy.key)
+  assert.notEqual(returned.key, moved.key, 'Returning to the original venue still starts a new coordination scope')
+  const populated = await snapshot()
+  assert.deepEqual(populated.data.dayx_vendor_status, before.data.dayx_vendor_status, 'Previously recorded observations remain in history')
+  await migrate('up', EVENT_COORDINATION_LATEST)
+  assert.deepEqual(await snapshot(), populated)
+  await expectAtomicRefusal('event_coordination_scope_preserving_down', EVENT_COORDINATION_MIGRATION, true)
+}
+
 async function runExternalChatRetryCycle({ wedding, vendor }) {
   const chat = randomUUID()
   await write("insert into chats(id,wedding_id,kind,vendor_id) values($1,$2,'vendor',$3)", [chat, wedding, vendor])
@@ -764,6 +910,8 @@ const expectedOwn = [
   RENTAL_RETURN_DETAILS_MIGRATION,
   EVENT_MENU_MIGRATION,
   VENUE_MENU_MIGRATION,
+  VENDOR_PROFILE_REVISION_MIGRATION,
+  EVENT_COORDINATION_MIGRATION,
   EXTERNAL_CHAT_RETRY_MIGRATION,
 ]
 function validateUrl(raw) {
@@ -1329,6 +1477,8 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765770000000_wedding_rental_return_details.cjs","kind":"migration","sha256":"0c5f284ce1e6e79061c2c91ac5aa337ba1f950c3dcdf75aa450d6549e09eb62f"},
   {"name":"1765780000000_event_banquet_menus.cjs","kind":"migration","sha256":"3fc290fbaab43982a52efea47aa3faea66f89e3cf9c5bf3f19f95708658307c9"},
   {"name":"1765790000000_venue_banquet_menu_agreements.cjs","kind":"migration","sha256":"5a1245c2d095bc8d88899952890ca3231cd8b21c1bd3be5e0a35e73952c603aa"},
+  {"name":"1765800000000_vendor_profile_revision.cjs","kind":"migration","sha256":"3785a59d7ef730d75842d7f5b363248096699a3df1d3e7a3a5f19d258d5106ef"},
+  {"name":"1765810000000_event_coordination_scope.cjs","kind":"migration","sha256":"5447fcbce43ba579078a225266d0e59e1ce6e2a9b08c218e054dfa735dfd8d19"},
   {"name":"1765820000000_external_vendor_message_retries.cjs","kind":"migration","sha256":"e28c0a1b8fcecebadb990d7d42502e3aa0a146af762b38fe845f73357e10bfe4"},
   {
     "name": "data/categories.json",
@@ -1342,8 +1492,8 @@ const APPROVED_MIGRATION_INPUTS = [
   }
 ]
 function assertMigrationInventory(entries, approved) {
-  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 154 regular CJS files and data/ with exactly two pinned regular JSON inputs')
-  assert.equal(entries.filter(row => row.kind === 'migration').length, 154)
+  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 156 regular CJS files and data/ with exactly two pinned regular JSON inputs')
+  assert.equal(entries.filter(row => row.kind === 'migration').length, 156)
   assert.equal(entries.filter(row => row.kind === 'data').length, 2)
   const files = entries.filter(row => row.kind === 'migration')
   assert.equal(files.at(-1).name, `${EXTERNAL_CHAT_RETRY_MIGRATION}.cjs`)
@@ -4323,6 +4473,8 @@ try {
   await runRentalReturnDetailsCycle(f)
   await runEventMenuCycle(f)
   await runVenueMenuCycle(f)
+  await runVendorProfileRevisionCycle()
+  await runEventCoordinationScopeCycle(f)
   await runExternalChatRetryCycle(f)
   // Current application erasure requires the complete schema.
   await eraseCurrentVendorFixture()

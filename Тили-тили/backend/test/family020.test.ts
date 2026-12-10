@@ -1530,6 +1530,94 @@ describe.skipIf(!live)('020: family invitations and separate people', () => {
     expect(counters[0]!.booked).toBe('1')
   })
 
+  it('rejects stale hotel moves without changing the family booking or room counts', async () => {
+    const f = await family()
+    const hotelIds: string[] = []
+    for (const name of ['Исходный номер', 'Вариант Б', 'Вариант В']) {
+      const hotel = await app.inject({
+        method: 'POST',
+        url: `/weddings/${f.weddingId}/logistics/hotels`,
+        headers: auth(f.token),
+        payload: { name, rooms: 1 },
+      })
+      expect(hotel.statusCode, hotel.body).toBe(201)
+      hotelIds.push(hotel.json().id as string)
+    }
+    const [first, second, third] = hotelIds as [string, string, string]
+    const url = `/join/${encodeURIComponent(f.guestToken)}/hotels`
+    const book = (hotelId: string, expectedHotelId?: string | null) =>
+      app.inject({ method: 'POST', url, payload: { hotelId, expectedHotelId } })
+    const expectCurrentBooking = async (hotelId: string) => {
+      const view = await app.inject({ url })
+      expect(view.statusCode, view.body).toBe(200)
+      const blocks = view.json<{ id: string; mine: boolean; booked: number }[]>()
+      expect(blocks).toHaveLength(hotelIds.length)
+      expect(blocks.filter(block => block.mine).map(block => block.id)).toEqual([hotelId])
+      for (const block of blocks) expect(block.booked).toBe(block.id === hotelId ? 1 : 0)
+    }
+    const expectChanged = (response: Awaited<ReturnType<typeof book>>) => {
+      expect(response.statusCode, response.body).toBe(409)
+      expect(response.json()).toEqual({
+        error: { code: 'hotel_booking_changed', message: 'Бронь номера изменилась. Проверьте её и повторите.' },
+      })
+    }
+
+    const initial = await book(first, null)
+    expect(initial.statusCode, initial.body).toBe(200)
+    expect(initial.json()).toMatchObject({ hotelId: first, alreadyBooked: false })
+    expectChanged(await book(second, null))
+    await expectCurrentBooking(first)
+
+    const confirmed = await book(second, first.toUpperCase())
+    expect(confirmed.statusCode, confirmed.body).toBe(200)
+    expect(confirmed.json()).toMatchObject({ hotelId: second, alreadyBooked: false })
+    const retry = await book(second, first)
+    expect(retry.statusCode, retry.body).toBe(200)
+    expect(retry.json()).toMatchObject({ hotelId: second, alreadyBooked: true })
+    expectChanged(await book(third, first))
+    await expectCurrentBooking(second)
+
+    const legacy = await book(third)
+    expect(legacy.statusCode, legacy.body).toBe(200)
+    expect(legacy.json()).toMatchObject({ hotelId: third, alreadyBooked: false })
+    await expectCurrentBooking(third)
+
+    const db = app.db!
+    const originalTx = db.tx.bind(db)
+    const startMoves = Promise.withResolvers<void>()
+    let started = 0
+    // Оба запроса входят в реальные транзакции до захвата блокировки семьи.
+    const tx = vi.spyOn(db, 'tx').mockImplementation(action => originalTx(async client => {
+      started++
+      await startMoves.promise
+      return action(client)
+    }))
+    const moves = Promise.all([book(first, third), book(second, third)])
+    try {
+      await vi.waitFor(() => expect(started).toBe(2), { timeout: 3_000 })
+    } finally {
+      startMoves.resolve()
+      tx.mockRestore()
+      await moves
+    }
+    const results = await moves
+    expect(results.map(result => result.statusCode).sort()).toEqual([200, 409])
+    expectChanged(results.find(result => result.statusCode === 409)!)
+    const winner = results.find(result => result.statusCode === 200)!.json<{ hotelId: string; alreadyBooked: boolean }>()
+    expect([first, second]).toContain(winner.hotelId)
+    expect(winner.alreadyBooked).toBe(false)
+    await expectCurrentBooking(winner.hotelId)
+
+    await db.query("update hotel_blocks set deadline = date '2000-01-01' where id = $1 and wedding_id = $2",
+      [winner.hotelId, f.weddingId])
+    for (const expected of [third, undefined]) {
+      const closed = await book(winner.hotelId, expected)
+      expect(closed.statusCode, closed.body).toBe(409)
+      expect(closed.json().error.code).toBe('deadline_passed')
+    }
+    await expectCurrentBooking(winner.hotelId)
+  })
+
   it('parallel family gift reservations cannot exceed the shared invitation quota', async () => {
     const f = await family()
     const max = app.appConfig.reservationsMaxPerGuest

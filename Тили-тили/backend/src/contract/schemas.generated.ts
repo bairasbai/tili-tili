@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 388. */
+ * Схем: 389. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -9093,6 +9093,26 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "OwnVendorProfile": {
+          "allOf": [
+              {
+                  "$ref": "contract#/definitions/VendorDetail"
+              },
+              {
+                  "type": "object",
+                  "required": [
+                      "profileRevision"
+                  ],
+                  "properties": {
+                      "profileRevision": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$",
+                          "description": "Версия редактирования анкеты. Возвращается только владельцу."
+                      }
+                  }
+              }
+          ]
+      },
       "PaymentAmendmentActor": {
           "type": "object",
           "additionalProperties": false,
@@ -16155,6 +16175,14 @@ export const CONTRACT_SCHEMAS = {
               "city"
           ],
           "properties": {
+              "expectedRevision": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "pattern": "^[a-f0-9]{64}$",
+                  "description": "Версия из своего GET/PUT. Передайте null при создании анкеты."
+              },
               "name": {
                   "type": "string"
               },
@@ -19127,6 +19155,7 @@ export type ContractSchemaName =
   | "OwnComplaint"
   | "OwnComplaintPage"
   | "OwnLegacyCalendarSourceList"
+  | "OwnVendorProfile"
   | "PaymentAmendmentActor"
   | "PaymentCorrection"
   | "PaymentCorrectionList"
