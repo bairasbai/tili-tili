@@ -28,6 +28,9 @@ function serve(queue: () => Response, respond: (route: string) => Response = () 
   const calls: { route: string; body: unknown }[] = []
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const [route = ''] = String(input).replace(/^\/api/, '').split('?')
+    if (route === path + '/activation' && init?.method === 'GET') {
+      return Promise.resolve(json({ mode: 'unconfigured', status: 'unconfigured', acceptingNew: false, canManage: true, revision: 0 }))
+    }
     if (route === path && init?.method === 'GET') return Promise.resolve(queue())
     if (route.startsWith(path + '/') && init?.method === 'POST') {
       calls.push({ route, body: JSON.parse(String(init.body)) })

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { AdminSafeDealActivation } from '@/components/AdminSafeDealActivation'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
 import { getSafeDealQueue, submitSafeDealOperatorAction, type SafeDealOperatorAction, type SafeDealQueueItem } from '@/lib/api/adminSafeDeals'
@@ -81,6 +82,7 @@ function AdminSafeDealQueue() {
     <div className="pb-10">
       <TopBar back fallback="/admin" title={t('Оператор безопасных сделок · песочница')} />
       <div className="px-5 mt-4 space-y-3">
+        <AdminSafeDealActivation />
         <h2 ref={heading} tabIndex={-1} className="font-semibold">{t('Очередь ручной проверки')}</h2>
         {!online ? <p role="status">{t('Нет связи с сервером')}</p>
           : blocked === 403 ? <p role="alert">{t('Раздел для сотрудников платформы')}</p>
