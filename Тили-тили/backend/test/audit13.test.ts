@@ -7,7 +7,7 @@ import { CONTRACT_OPERATIONS } from '../src/contract/paths.generated.js'
 import { CANCEL_CONFIRM_HOURS, cancelRequestPending } from '../src/routes/weddingLifecycle.js'
 import { localDayBounds } from '../src/notify/quiet.js'
 import { rolesSeeing } from '../src/chats/access.js'
-import { seesInviteUrl, toGuest } from '../src/routes/guests.js'
+import { remindText, seesInviteUrl, toGuest } from '../src/routes/guests.js'
 import { toWedding } from '../src/routes/weddings.js'
 import { allowedRoles } from '../src/wedding/access.js'
 import type { AppError } from '../src/errors.js'
@@ -331,6 +331,7 @@ describe('получатели уведомления о сообщении (ERR
 })
 
 describe('одноразовая ссылка гостя в списке (ERR: её видела вся команда)', () => {
+  const publicWebOrigin = 'https://tili-tili.ru'
   const row = {
     id: 'g1',
     name: 'Ольга',
@@ -359,7 +360,7 @@ describe('одноразовая ссылка гостя в списке (ERR: �
   it('помощник и координатор ссылку не получают', () => {
     for (const role of ['helper', 'coordinator'] as const) {
       expect(seesInviteUrl(role)).toBe(false)
-      const out = toGuest(row, seesInviteUrl(role))
+      const out = toGuest(row, seesInviteUrl(role), publicWebOrigin)
       expect(out).not.toHaveProperty('inviteUrl')
       expect(JSON.stringify(out)).not.toContain('ACDE-F234')
     }
@@ -367,17 +368,25 @@ describe('одноразовая ссылка гостя в списке (ERR: �
 
   it('пара ссылку получает — она и есть отправитель', () => {
     expect(seesInviteUrl('couple')).toBe(true)
-    expect(toGuest(row, true).inviteUrl).toBe('https://tili-tili.ru/i/ACDE-F234')
+    expect(toGuest(row, true, publicWebOrigin).inviteUrl).toBe('https://tili-tili.ru/i/ACDE-F234')
+  })
+
+  it('адрес локального стенда используется в списке гостей и напоминании пары', () => {
+    const origin = 'http://127.0.0.1:43173'
+    const link = origin + '/i/ACDE-F234'
+    expect(toGuest(row, true, origin).inviteUrl).toBe(link)
+    expect(toGuest(row, false, origin)).not.toHaveProperty('inviteUrl')
+    expect(remindText(row.name, row.invite_code, origin)).toContain(link)
   })
 
   it('состояние приглашения остаётся всей команде: это не ключ', () => {
     // Иначе помощник не может вести список — он не видит, кому уже отправили.
-    expect(toGuest({ ...row, invite_used: true }, false).inviteUrlUsed).toBe(true)
-    expect(toGuest(row, false).inviteUrlUsed).toBe(false)
+    expect(toGuest({ ...row, invite_used: true }, false, publicWebOrigin).inviteUrlUsed).toBe(true)
+    expect(toGuest(row, false, publicWebOrigin).inviteUrlUsed).toBe(false)
   })
 
   it('остальные поля гостя не потерялись вместе со ссылкой', () => {
-    const out = toGuest(row, false)
+    const out = toGuest(row, false, publicWebOrigin)
     expect(out.id).toBe('g1')
     expect(out.name).toBe('Ольга')
     expect(out.status).toBe('yes')
