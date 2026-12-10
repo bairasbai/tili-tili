@@ -4,6 +4,7 @@ import type { IndexHtmlTransformContext, Plugin } from 'vite'
 import viteConfig from '../../vite.config'
 import { CRITICAL_PAGES } from '../../build/criticalAssets'
 import { projectFile } from '@/test/projectFiles'
+import { LEGAL_TEXT_VERSION } from './legal'
 
 // Only the config's real HTML/worker hooks run here. Importing the Vite/esbuild
 // tool runtime into a jsdom realm violates its TextEncoder/Uint8Array invariant.
@@ -212,6 +213,21 @@ describe('compiled asset and injection guards', () => {
     expect(plugin?.enforce).toBe('post')
     expect(plugin?.transformIndexHtml).toMatchObject({ order: 'post' })
   })
+})
+
+it('publishes the client policy revision in the built HTML head', () => {
+  const plugin = configuredPlugins().find(candidate => candidate.name === 'legal-text-version')
+  const hook = plugin?.transformIndexHtml
+  expect(plugin?.apply).toBe('build')
+  if (typeof hook !== 'function') throw new Error('Legal text version HTML hook missing')
+  const tags = hook.call({} as PluginContext, compiledHtml(), {
+    path: '/index.html', filename: 'index.html', bundle: bundle(),
+  } as IndexHtmlTransformContext)
+  expect(tags).toEqual([{
+    tag: 'meta',
+    attrs: { name: 'tili-legal-text-version', content: LEGAL_TEXT_VERSION },
+    injectTo: 'head',
+  }])
 })
 
 function emittedWorker(html: string) {

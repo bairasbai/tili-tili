@@ -426,7 +426,8 @@ localStorage.setItem('tt_wedding_date', JSON.stringify({json.dumps(fixture['date
         ) as invalid_link:
             new_page.goto(invite_url, wait_until="domcontentloaded")
         assert invalid_link.value.status == 410
-        expect(new_page.get_by_text("Ссылка уже использована", exact=True)).to_be_visible()
+        expect(new_page.get_by_role("alert")).to_have_text("Ссылка больше не действует")
+        expect(new_page.get_by_text("Попросите пару прислать новую ссылку.", exact=True)).to_be_visible()
         new_page.goto(replacement_url, wait_until="domcontentloaded")
         new_page.wait_for_url("**/invite", timeout=15_000)
         new_page.get_by_role("button", name="Открыть приглашение", exact=True).click()

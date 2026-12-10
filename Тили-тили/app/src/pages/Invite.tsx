@@ -25,6 +25,7 @@ import { fmt } from '@/lib/money'
 import { cn, plural } from '@/lib/utils'
 import { getI18nLang, t } from '@/lib/i18n'
 import { useLiveAccess, useProgramOnline } from '@/lib/offlineProgramHooks'
+import { escapeContentText, foldContentLine } from '@/lib/contentLine'
 import { clearGuestDayRefusal, clearGuestEventRefusal, guestDayGeneration, guestDayIsCurrent, guestDayRefusal, guestDayRevision, guestEventIsCurrent, guestEventReadTicket, guestEventRefusal, guestEventScopeRevision, recallGuestDay, recallGuestEvent, selectGuestEvent, subscribeGuestDayChanges, type GuestDayCopy, type GuestEventSelector } from '@/lib/guestDayOffline'
 
 /*
@@ -48,17 +49,22 @@ import { clearGuestDayRefusal, clearGuestEventRefusal, guestDayGeneration, guest
  * со свадьбы.
  */
 
+function escapeCalendarText(value: string) {
+  // eslint-disable-next-line no-control-regex -- RFC 5545 TEXT permits tabs and escaped line breaks.
+  return escapeContentText(value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' '))
+}
+
 /** Скачивание .ics: событие календаря у гостя. */
 function downloadICS(title: string, date: string, location: string) {
   const day = date.replace(/-/g, '')
   const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//TiliTili//RU', 'BEGIN:VEVENT',
     `UID:${day}-${Math.round(Date.now() / 1000)}@tili-tili.ru`,
     `DTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d{3}/g, '').slice(0, 15)}Z`,
-    /* Дата без времени: часа церемонии контракт гостю не отдаёт, а выдуманный
-       час в календаре хуже отсутствующего — по нему выедут из дома. */
-    `DTSTART;VALUE=DATE:${day}`, `DTEND;VALUE=DATE:${day}`,
-    `SUMMARY:${title}`, `LOCATION:${location}`,
-    'END:VEVENT', 'END:VCALENDAR'].join('\r\n')
+    // RFC 5545 § 3.6.1. Дата без DTEND или DURATION задаёт событие на весь день.
+    `DTSTART;VALUE=DATE:${day}`,
+    foldContentLine(`SUMMARY:${escapeCalendarText(title)}`),
+    foldContentLine(`LOCATION:${escapeCalendarText(location)}`),
+    'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n')
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }))
   a.download = 'svadba.ics'

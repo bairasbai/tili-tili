@@ -1,76 +1,92 @@
-import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router'
-import { guestToken, redeemInvite } from '@/lib/api/guest'
+import { useContext, useLayoutEffect, useRef, useState } from 'react'
+import { UNSAFE_NavigationContext, useLocation, useNavigate, useParams, type Location } from 'react-router'
+import { guestToken, redeemInvite, saveGuestToken } from '@/lib/api/guest'
 import { explainError } from '@/lib/api/useApi'
 import { ApiError } from '@/lib/api/client'
 import { t } from '@/lib/i18n'
 
-/*
- * Обмен ссылки-приглашения на токен гостя.
- *
- * Пара присылает одноразовый код. Браузер гостя меняет его на персональный
- * токен, код в этот момент гаснет — ссылка, попавшая в общий чат, не пустит
- * второго. Токен дальше живёт в хранилище этого браузера: аккаунта у гостя
- * нет, и другого способа опознать его не существует.
- *
- * Экран промежуточный: он ничего не спрашивает, только меняет код и уводит на
- * приглашение. Отдельный он потому, что обмен нужно сделать ровно один раз —
- * внутри страницы приглашения он повторялся бы на каждой перерисовке.
- */
+/* Короткая именная ссылка открывает приглашение после успешного обмена кода. */
 export default function InviteRedeem() {
   const { code } = useParams()
+  const [attempt, setAttempt] = useState(0)
+  return <InviteExchange key={JSON.stringify([code, attempt])} code={code} retry={() => setAttempt(value => value + 1)} />
+}
+
+type InviteOutcome = { token: string } | { error: unknown }
+
+function InviteExchange({ code, retry }: { code?: string; retry: () => void }) {
   const nav = useNavigate()
+  const location = useLocation()
+  const { basename, navigator } = useContext(UNSAFE_NavigationContext)
+  const history = navigator as typeof navigator & { readonly location?: Location }
   const [err, setErr] = useState<string | null>(null)
-  const [used, setUsed] = useState(false)
+  const [linkDead, setLinkDead] = useState(false)
+  const started = useRef<ReturnType<typeof redeemInvite> | null>(null)
 
-  /*
-   * Обмен делается ровно один раз за жизнь экрана.
-   *
-   * Код одноразовый: второй вызов гасит уже погашенный и получает 410. В
-   * разработке React монтирует эффекты дважды — и гость, у которого обмен
-   * прошёл, видел «ссылка уже использована» вместо приглашения. Ref, а не
-   * состояние: он нужен до перерисовки, синхронно.
-   */
-  const started = useRef(false)
-
-  useEffect(() => {
-    if (!code || started.current) return
-    started.current = true
-    /*
-     * Отмены по размонтированию здесь нет намеренно. Обычно ответ устаревшего
-     * запроса выбрасывают, но этот запрос необратим: код уже погашен, и
-     * второго шанса не будет. В разработке React размонтирует эффект сразу
-     * после монтирования — с отменой единственная попытка отбрасывалась, токен
-     * сохранялся, а гость навсегда оставался на «Открываем приглашение…».
-     */
-    void redeemInvite(code)
-      .then(() => nav('/invite', { replace: true }))
-      .catch((e: unknown) => {
-        /* 410 — код погашен: на другом устройстве или давно на этом. Это не
-           ошибка приложения, а конец жизни одноразовой ссылки, и говорить о нём
-           надо словами гостя, а не кодом состояния. Токен на устройстве при этом
-           может быть ЧУЖИМ — сестры, открывавшей своё приглашение с этого же
-           телефона: до ревью 015 экран молча уводил на него, и гость читал чужое
-           приглашение как своё. Теперь — слова и кнопка «открыть то, что есть». */
-        if (e instanceof ApiError && e.status === 410) { setUsed(true); return }
-        /* Сеть, таймаут, 5xx при токене на руках — по этой ссылке на этом
-           устройстве уже заходили: ведём на приглашение, а не в тупик. */
-        if (guestToken()) { nav('/invite', { replace: true }); return }
-        setErr(explainError(e))
-      })
-  }, [code, nav])
-  const hasOther = used && !!guestToken()
+  useLayoutEffect(() => {
+    if (!code) return
+    const shareCode = code
+    let current = true
+    const base = basename.replace(/\/$/, '').toLowerCase()
+    const isCurrent = () => {
+      const live = history.location
+      return current && live?.key === location.key
+        && live.pathname.slice(0, base.length).toLowerCase() === base
+        && live.pathname.slice(base.length) === location.pathname
+        && live.search === location.search && live.hash === location.hash
+    }
+    let subscribed = false
+    let outcome: InviteOutcome | undefined
+    const receive = (result: InviteOutcome) => {
+      if (!current) return
+      outcome = result
+      syncExchange()
+    }
+    function syncExchange() {
+      if (!isCurrent()) return
+      if (!subscribed) {
+        subscribed = true
+        // StrictMode подписывается на тот же запрос.
+        const pending = started.current ??= redeemInvite(shareCode)
+        void pending.then(token => receive({ token }), error => receive({ error }))
+        return
+      }
+      if (!outcome) return
+      const result = outcome
+      outcome = undefined
+      if ('error' in result) {
+        const { error } = result
+        if (error instanceof ApiError && error.status === 410) setLinkDead(true)
+        else setErr(explainError(error))
+        return
+      }
+      saveGuestToken(result.token)
+      if (guestToken() !== result.token) {
+        setErr(t('Сервер недоступен. Попробуйте позже'))
+        return
+      }
+      nav('/invite', { replace: true })
+    }
+    syncExchange()
+    // Suspense может оставить экран смонтированным между «Назад» и «Вперёд».
+    window.addEventListener('popstate', syncExchange)
+    return () => {
+      current = false
+      window.removeEventListener('popstate', syncExchange)
+    }
+  }, [basename, code, history, location, nav])
+  const hasSavedInvite = linkDead && !!guestToken()
 
   return (
     <div className="min-h-dvh flex flex-col items-center justify-center px-8 text-center">
-      {!err && !used && <p className="text-[13px] text-[var(--soft)]">{t('Открываем приглашение…')}</p>}
-      {used && (
+      {!err && !linkDead && <p role="status" className="text-[13px] text-[var(--soft)]">{t('Открываем приглашение…')}</p>}
+      {linkDead && (
         <>
-          <p className="font-serif-d text-[22px]">{t('Ссылка уже использована')}</p>
+          <p role="alert" className="font-serif-d text-[22px]">{t('Ссылка больше не действует')}</p>
           <p className="text-[12.5px] text-[var(--soft)] mt-3 leading-relaxed">
-            {t('Каждая ссылка открывается один раз — так приглашение не уходит дальше по чатам. Попросите пару выслать новую.')}
+            {t('Попросите пару прислать новую ссылку.')}
           </p>
-          {hasOther && (
+          {hasSavedInvite && (
             <>
               <p className="text-[12.5px] text-[var(--soft)] mt-3 leading-relaxed">
                 {t('На этом устройстве уже открыто приглашение — возможно, ваше, по прежней ссылке.')}
@@ -83,7 +99,7 @@ export default function InviteRedeem() {
       {err && (
         <>
           <p role="alert" className="text-[13px] text-[var(--rose-ink)] leading-relaxed">{err}</p>
-          <button onClick={() => nav(0)} className="press mt-4 px-5 h-[42px] rounded-full card-s text-[12.5px] font-semibold">{t('Повторить')}</button>
+          <button onClick={retry} className="press mt-4 px-5 h-[42px] rounded-full card-s text-[12.5px] font-semibold">{t('Повторить')}</button>
         </>
       )}
     </div>

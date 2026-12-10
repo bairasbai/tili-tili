@@ -12,6 +12,70 @@ afterEach(() => {
   localStorage.clear()
 })
 
+it.each([
+  { saved: true, lost: 'headers' },
+  { saved: true, lost: 'body' },
+  { saved: false, lost: 'headers' },
+])('reconciles a lost confirmation response with saved=$saved, missing=$lost', async ({ saved, lost }) => {
+  saveTokens({ accessToken: `header.${btoa(JSON.stringify({ sub: 'venue', sid: 'test' }))}.signature`, refreshToken: 'test' })
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+  const event = { id: 'banquet', name: 'Банкет', date: '2027-06-16', timeZone: 'Europe/Moscow' }
+  const recipient = { id: 'venue', name: 'Площадка' }
+  const booking = { dealId: 'booking', event, recipient, isMain: true }
+  const current = { id: 'current-menu', event, needsApproval: false, late: false, summary: {
+    dishes: [{ id: 'fish', name: 'Рыба', portions: 1 }], confirmedGuests: 1, unselectedGuests: 0, guestsWithDietaryNotes: 1,
+  } }
+  const previous = { ...current, id: 'previous-menu' }
+  const requestKeys = { current: new Map<string, string>() }
+  const postKeys: Array<string | null> = []
+  let applied = false
+  let releaseRead!: () => void
+  const pendingRead = new Promise<void>(resolve => { releaseRead = resolve })
+  const agreement = () => Response.json({
+    role: 'vendor', event, recipient, sendWindow: 'regular', approved: null,
+    pending: applied ? null : current, confirmed: applied ? current : previous,
+  })
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/banquet-menu-bookings')) return Response.json({ bookings: [booking] })
+    if (!String(input).endsWith('/banquet-menu/agreement')) throw new Error('Unexpected test route')
+    if (init?.method !== 'POST') {
+      if (postKeys.length === 1) await pendingRead
+      return agreement()
+    }
+    postKeys.push(new Headers(init.headers).get('Idempotency-Key'))
+    if (postKeys.length === 1) {
+      applied = saved
+      if (lost === 'body') {
+        const body = new ReadableStream({
+          start(controller) { controller.error(new TypeError('The confirmation body was lost')) },
+        })
+        return new Response(body, { headers: { 'Content-Type': 'application/json' } })
+      }
+      throw new TypeError('The confirmation response was lost')
+    }
+    applied = true
+    return agreement()
+  }))
+  render(<MemoryRouter><BanquetMenuAgreement dealId="booking" requestKeys={requestKeys} /></MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button', { name: 'Подтвердить меню' }))
+  await screen.findByText('Проверяем доступ…')
+  expect(screen.queryByRole('alert')).toBeNull()
+  await act(async () => { releaseRead() })
+  if (!saved) {
+    expect((await screen.findByRole('alert')).textContent).toBe('Сервер недоступен. Попробуйте позже')
+    const retry = await screen.findByRole('button', { name: 'Подтвердить меню' })
+    expect(requestKeys.current.size).toBe(1)
+    fireEvent.click(retry)
+  }
+  await screen.findByRole('heading', { name: 'Меню подтверждено' })
+  expect(screen.queryByRole('button', { name: 'Подтвердить меню' })).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(postKeys).toHaveLength(saved ? 1 : 2)
+  expect(postKeys[0]).toBeTruthy()
+  if (!saved) expect(postKeys[1]).toBe(postKeys[0])
+  expect(requestKeys.current.size).toBe(0)
+})
+
 it.each(['visibilitychange', 'pageshow'])('hides the venue summary until access is rechecked on %s', async (eventType) => {
   saveTokens({ accessToken: `header.${btoa(JSON.stringify({ sub: 'venue', sid: 'test', exp: 2000000000 }))}.signature`, refreshToken: 'test' })
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)

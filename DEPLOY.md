@@ -69,6 +69,16 @@ PostgreSQL. Перед созданием заказа API ЮKassa должен 
 | наблюдение | `SENTRY_DSN` | выгрузка ошибок в Sentry отключена |
 | пределы | `OTP_*`, `RATE_LIMIT_PER_SECOND`, `RATE_LIMIT_WINDOW_SECONDS` (окно, по умолчанию 10 с), `ALBUM_MAX_PER_GUEST`, `CONTRIBUTIONS_MAX_PER_GUEST`, `RESERVATIONS_MAX_PER_GUEST`, `COLD_OUTREACH_PER_DAY`, `WEDDING_ARCHIVE_DAYS` | значения по умолчанию из `.env.example` — менять только осознанно |
 
+Web Push принимает подписки HTTPS-служб четырёх браузерных платформ.
+Адрес проверяется при регистрации и перед отправкой. Для ранее сохранённого
+неподдерживаемого адреса отправка завершается с `unsupported_endpoint`.
+Уведомление остаётся во входящих, а подписку можно отключить в настройках.
+Адреса служб указаны в документации и исходниках
+[Chromium](https://chromium.googlesource.com/chromium/src/+/refs/tags/148.0.7734.4/components/push_messaging/push_messaging_constants.cc),
+[Firefox](https://web.dev/articles/push-notifications-server-codelab),
+[Apple](https://developer.apple.com/documentation/usernotifications/sending-web-push-notifications-in-web-apps-and-browsers)
+и [Microsoft](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/push-notifications/firewall-allowlist-config).
+
 Redis включается вместе с составом и обязателен в production: без него нет
 ограничителя запросов, фоновых задач (push, уборка архива и удалённых
 аккаунтов, дайджесты, напоминания о брони) и живого канала между процессами.
@@ -188,8 +198,10 @@ node deploy/release-prod.mjs --base-url https://stage.example --policy-version 2
 node deploy/preflight-release.mjs --base-url https://stage.example --policy-version 2026-09-02
 ```
 
-Команда проверяет ответы API, готовность PostgreSQL и Redis, редакцию политики
-по API, JSON манифеста и выдачу HTML приложения для двух правовых страниц.
+Команда проверяет ответы API, готовность PostgreSQL и Redis и JSON манифеста.
+Редакция из `--policy-version` должна совпасть с ответом API и редакцией
+в HTML, который сервер отдаёт для обеих правовых страниц. Старая веб-сборка
+или сборка без отметки редакции завершит проверку с ошибкой.
 Код завершения `1` означает, что хотя бы одна проверка не прошла. Код `2`
 означает ошибку в параметрах запуска. Отдельно выполните сценарии ниже,
 включая установку PWA, доставку сообщений и визуальную проверку текстов.

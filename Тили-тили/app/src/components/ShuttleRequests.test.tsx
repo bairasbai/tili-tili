@@ -93,7 +93,8 @@ describe('доступ к запросам на перенос рейса', () =
 
     fireEvent.click(approve())
     await waitFor(expectHidden)
-    expect(getShuttleRequests).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(getShuttleRequests).toHaveBeenCalledTimes(2))
+    expectHidden()
     expect(onChanged).not.toHaveBeenCalled()
     await act(async () => next.reject(noAccess()))
     expect(screen.getByRole('alert').textContent).toContain('Свадьба не найдена')

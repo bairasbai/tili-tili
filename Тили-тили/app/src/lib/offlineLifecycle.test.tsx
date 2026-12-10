@@ -15,11 +15,18 @@ const block = { id: 'b1', name: 'Saved ceremony', startsAt: '2027-06-14T11:00:00
 const event = { id: 'e1', name: 'Ceremony', timeZone: 'Asia/Yekaterinburg', date: '2027-06-14', kind: 'main' }
 const wedding = { id: 'w1', date: '2027-06-14', tz: 'Europe/Moscow', members: [{ user: { id: 'u1', name: 'Person' }, role: 'couple' }] }
 const saved = () => ({ schema: 2, scope: { userId: 'u1', sessionId: 's1' }, role: 'couple', weddingId: 'w1', savedAt: '2027-06-14T10:00:00Z', etag: '"7"', weddingDate: '2027-06-14', weddingTimeZone: 'Europe/Moscow', timeline: [block], events: [event], planBActivatedAt: null, team: [] })
-function setup(status = 200, options: { contextStatus?: number; contextEtag?: string; timelineEtag?: string; memberRole?: string; noMember?: boolean; timeline?: typeof block[]; slots?: unknown[]; beforeTimeline?: () => Promise<void> } = {}) {
+function setup(status = 200, options: {
+  contextStatus?: number; contextEtag?: string; timelineEtag?: string
+  memberRole?: string; noMember?: boolean; timeline?: typeof block[]; slots?: unknown[]; beforeTimeline?: () => Promise<void>
+  sourceErrors?: Record<string, number>; beforeRead?: (path: string) => Promise<void>
+} = {}) {
   let currentStatus = status
   const fetcher = vi.fn(async (input: RequestInfo | URL) => {
     const path = String(input).replace(/^\/api/, '').split('?')[0]!
     if (path === '/weddings/w1/timeline') await options.beforeTimeline?.()
+    await options.beforeRead?.(path)
+    const sourceError = options.sourceErrors?.[path]
+    if (sourceError) return new Response(JSON.stringify({ error: { code: 'day_source_failed', message: 'Day source refused' } }), { status: sourceError, headers: { 'content-type': 'application/json' } })
     if (path === '/weddings/w1/events' && options.contextStatus) return new Response(JSON.stringify({ error: { code: 'forbidden', message: 'Context access removed' } }), { status: options.contextStatus, headers: { 'content-type': 'application/json' } })
     if (path === '/weddings/w1/timeline' && currentStatus !== 200) {
       if (currentStatus === 0) throw new TypeError('Failed to fetch')
@@ -52,6 +59,57 @@ describe('DayX actual offline and access lifecycle', () => {
     Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
   })
   afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
+
+  it.each(['planb', 'slots'] as const)('keeps the timeline PDF available when %s returns 503', async source => {
+    setup(200, { sourceErrors: { [`/weddings/w1/${source}`]: 503 } })
+    open()
+    fireEvent.click(await screen.findByRole('tab', { name: 'Папка Дня X' }))
+    const download = () => screen.getByRole('button', { name: 'Скачать PDF Дня X' })
+    await waitFor(() => expect(download()).toHaveProperty('disabled', false))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Контакты команды и подрядчиков' }))
+    expect(download()).toHaveProperty('disabled', source === 'slots')
+  })
+
+  it.each([200, 404])('waits for wedding access after reconnect without waiting for Plan B (HTTP %i)', async status => {
+    let reconnecting = false
+    let finishWedding!: () => void
+    let finishPlanB!: () => void
+    const weddingRead = new Promise<void>(resolve => { finishWedding = resolve })
+    const planBRead = new Promise<void>(resolve => { finishPlanB = resolve })
+    const sourceErrors: Record<string, number> = {}
+    const control = setup(200, {
+      sourceErrors,
+      beforeRead: async path => {
+        if (!reconnecting) return
+        if (path === '/weddings/w1') await weddingRead
+        if (path === '/weddings/w1/planb') await planBRead
+      },
+    })
+    open()
+    const brief = () => screen.queryByRole('tab', { name: 'Папка Дня X' })
+    await screen.findByRole('tab', { name: 'Папка Дня X' })
+    const firstReads = dayReadCounts(control.fetcher)
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
+    fireEvent(window, new Event('offline'))
+    expect(brief()).toBeNull()
+    reconnecting = true
+    if (status === 404) sourceErrors['/weddings/w1'] = status
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+    fireEvent(window, new Event('online'))
+    await waitFor(() => expect(dayReadCounts(control.fetcher)['/weddings/w1']).toBeGreaterThan(firstReads['/weddings/w1']!))
+    expect(brief()).toBeNull()
+    try {
+      await act(async () => finishWedding())
+      if (status === 200) {
+        fireEvent.click(await screen.findByRole('tab', { name: 'Папка Дня X' }))
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Скачать PDF Дня X' })).toHaveProperty('disabled', false))
+      } else {
+        expect(brief()).toBeNull()
+      }
+    } finally {
+      await act(async () => finishPlanB())
+    }
+  })
 
   it('retains the preparation schedule across refresh, offline and a rate limit, then retires it on access denial', async () => {
     const control = setup(); open()

@@ -397,9 +397,9 @@ describe.skipIf(!live)('этап 1: вход, согласие, профиль, 
     await consent(caller.accessToken)
     const other = await signIn(`+79${RUN}${String(++phoneCounter).padStart(3, '0')}`)
     await consent(other.accessToken)
-    const endpoint = `https://push.example.test/${caller.user.id}/phone`
-    const transferred = `https://push.example.test/${caller.user.id}/transfer`
-    const tablet = `https://push.example.test/${caller.user.id}/tablet`
+    const endpoint = `https://fcm.googleapis.com/wp/${caller.user.id}-phone`
+    const transferred = `https://fcm.googleapis.com/wp/${caller.user.id}-transfer`
+    const tablet = `https://fcm.googleapis.com/wp/${caller.user.id}-tablet`
     const subscribe = async (token: string, address: string) => {
       const response = await app.inject({ method: 'POST', url: '/users/me/push-subscriptions', headers: auth(token),
         payload: { endpoint: address, keys: { p256dh: 'synthetic', auth: 'synthetic' } } })

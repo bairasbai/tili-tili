@@ -288,7 +288,7 @@ describe.skipIf(!DATABASE)('durable subscription delivery (real PostgreSQL, mock
     for (let i = 0; i < count; i++) {
       const sub = randomUUID(); subscriptions.push(sub)
       await db.query('insert into push_subscriptions(id,user_id,endpoint,keys) values($1,$2,$3,$4)',
-        [sub, user, `https://push.example.invalid/${sub}`, JSON.stringify({ p256dh: 'test', auth: 'test' })])
+        [sub, user, `https://fcm.googleapis.com/wp/${sub}`, JSON.stringify({ p256dh: 'test', auth: 'test' })])
     }
     return { user, id, subscriptions }
   }
@@ -326,6 +326,84 @@ describe.skipIf(!DATABASE)('durable subscription delivery (real PostgreSQL, mock
       return db.query<T>(sql, values)
     } }
   }
+
+  async function pushPolicyApi(user: string) {
+    assert(isolation)
+    const sid = randomUUID(), policyVersion = '2026-09-02'
+    const jwtAccessSecret = 'synthetic-push-policy-access-'.repeat(2)
+    await db.query('insert into sessions(id,user_id,refresh_hash) values($1,$2,$3)', [sid, user, randomUUID()])
+    await db.query('insert into consents(id,user_id,policy_version,adult) values($1,$2,$3,true)', [randomUUID(), user, policyVersion])
+    const headers = { authorization: `Bearer ${await signAccessToken(jwtAccessSecret, { sub: user, sid })}` }
+    const app = await buildApp({ ...config, databaseUrl: isolation.url, redisUrl: null, jwtAccessSecret,
+      jwtRefreshSecret: 'synthetic-push-policy-refresh-'.repeat(2), policyVersion })
+    return { app, headers }
+  }
+
+  it('rejects a new unsupported push provider without storing the subscription', async () => {
+    const { user } = await fixture(0)
+    const { app, headers } = await pushPolicyApi(user)
+    try {
+      const response = await app.inject({ method: 'POST', url: '/users/me/push-subscriptions', headers,
+        payload: { endpoint: `https://push.example.invalid/${randomUUID()}`, applicationServerKey: keys.publicKey,
+          keys: { p256dh: keys.publicKey, auth: 'AAAAAAAAAAAAAAAAAAAAAA' } } })
+      expect(response.statusCode, response.body).toBe(422)
+      expect(response.json().error).toMatchObject({ code: 'validation_failed', fields: { endpoint: expect.any(String) } })
+      expect((await db.query('select id from push_subscriptions where user_id=$1', [user])).rows).toEqual([])
+      expect(send()).not.toHaveBeenCalled()
+    } finally { await app.close() }
+  })
+
+  it.each([
+    { label: 'only a legacy endpoint', includeSupported: false },
+    { label: 'a legacy and a supported endpoint', includeSupported: true },
+  ])('keeps the inbox with $label and skips unsupported provider I/O', async ({ includeSupported }) => {
+    const { user, id } = await fixture(0)
+    const legacy = randomUUID(), endpoint = `https://push.example.invalid/${legacy}`
+    const resource = `/wp/${randomUUID()}?synthetic=unchanged%2Bvalue`
+    const supported = `https://fcm.googleapis.com:443${resource}`
+    const subscriptionKeys = { p256dh: keys.publicKey, auth: 'AAAAAAAAAAAAAAAAAAAAAA' }
+    await db.query('insert into push_subscriptions(id,user_id,endpoint,keys) values($1,$2,$3,$4)',
+      [legacy, user, endpoint, JSON.stringify(subscriptionKeys)])
+    const { app, headers } = await pushPolicyApi(user)
+    try {
+      if (includeSupported) {
+        const response = await app.inject({ method: 'POST', url: '/users/me/push-subscriptions', headers,
+          payload: { endpoint: supported, applicationServerKey: keys.publicKey, keys: subscriptionKeys } })
+        expect(response.statusCode, response.body).toBe(201)
+      }
+
+      for (let pass = 0; pass < 2; pass++) {
+        await sendDuePushes(db, config)
+        expect(ownCalls(id).map(([subscription]) => subscription.endpoint))
+          .toEqual(includeSupported ? [`https://fcm.googleapis.com${resource}`] : [])
+      }
+      const deliveries = await rows(id)
+      expect(deliveries).toHaveLength(includeSupported ? 2 : 1)
+      expect(deliveries.find(row => row.subscription_id === legacy)).toMatchObject({
+        status: 'permanent_failure', attempts: 0, last_error: 'unsupported_endpoint', provider_accepted_at: null,
+        lease_token: null, lease_until: null,
+      })
+      if (includeSupported) {
+        expect(deliveries.find(row => row.subscription_id !== legacy)).toMatchObject({
+          status: 'provider_accepted', attempts: 1, provider_accepted_at: expect.any(Date),
+        })
+      }
+      expect((await settled(id)).pushed_at).toEqual(expect.any(Date))
+      const inbox = await app.inject({ method: 'GET', url: '/notifications', headers })
+      expect(inbox.statusCode, inbox.body).toBe(200)
+      expect(inbox.json()).toEqual([expect.objectContaining({ id, body: 'Only this notice', read: false,
+        push: { state: includeSupported ? 'provider_accepted' : 'unconfirmed',
+          providerAcceptedAt: includeSupported ? expect.any(String) : null, confirmedDeliveryAt: null } })])
+
+      const subscriptionEndpoints = async () =>
+        (await db.query<{ endpoint: string }>('select endpoint from push_subscriptions where user_id=$1 order by endpoint', [user]))
+          .rows.map(row => row.endpoint)
+      expect(await subscriptionEndpoints()).toEqual(includeSupported ? [supported, endpoint] : [endpoint])
+      const deleted = await app.inject({ method: 'DELETE', url: `/users/me/push-subscriptions?endpoint=${encodeURIComponent(endpoint)}`, headers })
+      expect(deleted.statusCode, deleted.body).toBe(204)
+      expect(await subscriptionEndpoints()).toEqual(includeSupported ? [supported] : [])
+    } finally { await app.close() }
+  })
 
   it('keeps text and routes of previously queued notices out of the provider payload', async () => {
     const f = await fixture()
@@ -379,7 +457,7 @@ describe.skipIf(!DATABASE)('durable subscription delivery (real PostgreSQL, mock
     const active = await buildApp(appConfig)
     const provider = send().mockRejectedValueOnce(Object.assign(new Error('Synthetic temporary refusal'), { statusCode: 503 }))
     try {
-      const endpoint = `https://push.example.invalid/t006/${randomUUID()}`
+      const endpoint = `https://fcm.googleapis.com/wp/t006-${randomUUID()}`
       expect((await active.inject({ method: 'GET', url: '/notifications/channels' })).statusCode).toBe(401)
       const channels = await active.inject({ method: 'GET', url: '/notifications/channels', headers })
       expect(channels.statusCode, channels.body).toBe(200)

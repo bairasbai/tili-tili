@@ -7,6 +7,7 @@ import type { Db, Queryable } from '../plugins/db.js'
 import { pruneTaskNotifications, taskPushReady } from './task-notifications.js'
 import { notificationPushReady } from './preflight.js'
 import { prepareExistingNoticeScope, runNoticeTransaction } from './notice-transactions.js'
+import { pushProviderUrl } from './push-endpoint.js'
 
 export interface PushResult {
   /** Successful provider handoffs; not device delivery or reading. */
@@ -238,6 +239,11 @@ export async function sendDuePushes(db: Db, config: Config, limit = 200): Promis
       await resolveUnsent()
       continue
     }
+    const endpoint = pushProviderUrl(item.endpoint)
+    if (endpoint === null) {
+      await finish('permanent_failure', 'unsupported_endpoint', 0, db, true)
+      continue
+    }
     const remaining = Math.floor(PUSH_PASS_BUDGET_MS-(performance.now()-started))
     if (remaining<=0) { await releaseUnsent(); break }
     const requestTimeout = Math.min(PUSH_TIMEOUT_MS, remaining)
@@ -261,7 +267,7 @@ export async function sendDuePushes(db: Db, config: Config, limit = 200): Promis
       const message = item.plan_b
         ? { title: 'Активирован план Б', body: 'Сценарий включён — проверьте точку сбора и тайминг' }
         : { title: 'Тили-тили', body: 'Откройте приложение, чтобы прочитать уведомление' }
-      await Promise.race([webpush.sendNotification({ endpoint: item.endpoint, keys: item.keys },
+      await Promise.race([webpush.sendNotification({ endpoint, keys: item.keys },
         JSON.stringify({ ...message, data: { link: '/notifications', notificationId: claim.notification_id } }),
         { timeout: requestTimeout, TTL: item.ttl, agent, vapidDetails: channel.vapid }), timeout])
       accepted = true
