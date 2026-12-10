@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 import { Send } from 'lucide-react'
-import { ApiError } from '@/lib/api/client'
+import { ApiError, newIdempotencyKey } from '@/lib/api/client'
 import { useApi, explainError } from '@/lib/api/useApi'
 import { ErrorState } from '@/components/AsyncState'
 import { OfflineProgramView, ProgramReader } from '@/components/ProgramReader'
@@ -29,17 +29,21 @@ type GuestVendorPage = Awaited<ReturnType<typeof getGuestVendor>>
 type PageResult = { token: string; tick: number; page: GuestVendorPage | null; error: unknown }
 
 /** Загрузка кабинета: 410 — ссылка мертва (полный экран, ничего больше), остальное — обычный отказ с «Повторить». */
-function useGuestVendorPage(token: string) {
+function useGuestVendorPage(token: string, onRefused: (error: ApiError) => void) {
   const [result, setResult] = useState<PageResult | null>(null)
   const [tick, setTick] = useState(0)
 
   useEffect(() => {
-    let alive = true
-    getGuestVendor(token)
-      .then(p => { if (alive) setResult({ token, tick, page: (p ?? null) as GuestVendorPage | null, error: null }) })
-      .catch((e: unknown) => { if (alive) setResult({ token, tick, page: null, error: e }) })
-    return () => { alive = false }
-  }, [token, tick])
+    const controller = new AbortController()
+    getGuestVendor(token, controller.signal)
+      .then(p => { if (!controller.signal.aborted) setResult({ token, tick, page: (p ?? null) as GuestVendorPage | null, error: null }) })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return
+        if (isLinkRefusal(error)) onRefused(error)
+        setResult({ token, tick, page: null, error })
+      })
+    return () => controller.abort()
+  }, [token, tick, onRefused])
 
   const reload = useCallback(() => setTick(n => n + 1), [])
   /* Ответ устаревшего токена (маршрут сменился без размонтирования — не
@@ -48,24 +52,47 @@ function useGuestVendorPage(token: string) {
   const current = result?.token === token && result.tick === tick ? result : null
   const page = current?.page ?? null
   const error: unknown = current?.error ?? null
-  const dead = error instanceof ApiError && error.status === 410
-  return { page, loading: current === null, error, dead, reload }
+  return { page, loading: current === null, error, reload }
 }
 
 export default function GuestVendor() {
-  const { token } = useParams<{ token: string }>()
-  const online = useProgramOnline()
-  const scope = useExternalProgramNamespace(token ?? '')
-  if (scope.pending) return <p className="px-5 py-8 text-sm">{t('Загружаем…')}</p>
-  if (!online) return <div className="min-h-dvh px-5 pt-8 pb-16 max-w-[640px] mx-auto"><p role="alert" className="text-sm mb-3">{t('Нет связи с сервером')}</p><OfflineProgramView namespace={scope.namespace} reload={() => {}} /></div>
-  return <GuestVendorPageRead key={token} token={token ?? ''} namespace={scope.namespace} />
+  const { token = '' } = useParams<{ token: string }>()
+  return <GuestVendorSession key={token} token={token} />
 }
 
-function GuestVendorPageRead({ token, namespace }: { token: string; namespace: string | null }) {
-  const q = useGuestVendorPage(token)
+function GuestVendorSession({ token }: { token: string }) {
+  const composer = useGuestVendorComposer(token)
+  const { discard } = composer
+  const online = useProgramOnline()
+  const scope = useExternalProgramNamespace(token)
   const [refusal, setRefusal] = useState<ApiError | null>(null)
-  const onRefused = useCallback((error: ApiError) => setRefusal(error), [])
-  const retry = () => { setRefusal(null); q.reload() }
+  const onRefused = useCallback((error: ApiError) => {
+    discard()
+    setRefusal(error)
+  }, [discard])
+
+  if (refusal?.status === 410) return (
+    <div className="min-h-dvh flex flex-col items-center justify-center px-8 text-center">
+      <p role="alert" className="font-serif-d text-[20px]">{t('Ссылка истекла или отозвана')}</p>
+    </div>
+  )
+  if (scope.pending) return <p className="px-5 py-8 text-sm">{t('Загружаем…')}</p>
+  if (!online) return (
+    <div className="min-h-dvh px-5 pt-8 pb-16 max-w-[640px] mx-auto">
+      <p role="alert" className="text-sm mb-3">{refusal ? explainError(refusal) : t('Нет связи с сервером')}</p>
+      {!refusal && <OfflineProgramView namespace={scope.namespace} reload={() => {}} />}
+    </div>
+  )
+  return <GuestVendorPageRead token={token} namespace={scope.namespace} composer={composer}
+    refusal={refusal} onRefused={onRefused} clearRefusal={() => setRefusal(null)} />
+}
+
+function GuestVendorPageRead({ token, namespace, composer, refusal, onRefused, clearRefusal }: {
+  token: string; namespace: string | null; composer: GuestVendorComposer;
+  refusal: ApiError | null; onRefused: (error: ApiError) => void; clearRefusal: () => void
+}) {
+  const q = useGuestVendorPage(token, onRefused)
+  const retry = () => { clearRefusal(); q.reload() }
 
   if (q.loading) return (
     <div className="min-h-dvh flex flex-col items-center justify-center px-8 text-center">
@@ -73,14 +100,6 @@ function GuestVendorPageRead({ token, namespace }: { token: string; namespace: s
     </div>
   )
 
-  /* 410 — ссылка отозвана или истекла: полноэкранное сообщение и ничего
-     больше (ни тайминга, ни композитора чата — им нечего показывать без
-     живой ссылки, R-172: заглушка не притворяется содержимым). */
-  if (q.dead || refusal?.status === 410) return (
-    <div className="min-h-dvh flex flex-col items-center justify-center px-8 text-center">
-      <p role="alert" className="font-serif-d text-[20px]">{t('Ссылка истекла или отозвана')}</p>
-    </div>
-  )
 
   if (!refusal && q.error instanceof ApiError && q.error.isDown) return <div className="min-h-dvh px-5 pt-8 pb-16 max-w-[640px] mx-auto"><OfflineProgramView namespace={namespace} reload={retry} reloadDisabled={false} /></div>
 
@@ -90,12 +109,21 @@ function GuestVendorPageRead({ token, namespace }: { token: string; namespace: s
     </div>
   )
 
-  return <GuestVendorView page={q.page} token={token} namespace={namespace} onRefused={onRefused} />
+  return <GuestVendorView page={q.page} token={token} namespace={namespace} onRefused={onRefused} composer={composer} />
 }
 
-function GuestVendorView({ page, token, namespace, onRefused }: { page: GuestVendorPage; token: string; namespace: string | null; onRefused: (error: ApiError) => void }) {
+function GuestVendorView({ page, token, namespace, onRefused, composer }: {
+  page: GuestVendorPage; token: string; namespace: string | null; onRefused: (error: ApiError) => void; composer: GuestVendorComposer
+}) {
   const holdHours = page?.holdHours
-  const [readOnly, setReadOnly] = useState(false)
+  const [live, setLive] = useState(false)
+  const { suspend } = composer
+  const changeLive = useCallback((ready: boolean) => {
+    setLive(ready)
+    if (!ready) suspend()
+  }, [suspend])
+  const { start: startProgramRead } = useLatestLinkRequest()
+  const { start: startAcknowledgment, abort: abortAcknowledgment } = useLatestLinkRequest()
 
   return (
     <div className="min-h-dvh px-5 pt-8 pb-16 max-w-[640px] mx-auto break-words">
@@ -113,41 +141,151 @@ function GuestVendorView({ page, token, namespace, onRefused }: { page: GuestVen
         )}
       </div>
 
-      <div className="mt-8"><ProgramReader namespace={namespace} read={() => getExternalProgram(token)}
-        acknowledge={(proof, tag) => acknowledgeExternalProgram(token, proof, tag)} onRefused={onRefused} onOfflineChange={setReadOnly} /></div>
-      {!readOnly && <GuestVendorChat token={token} onRefused={onRefused} />}
+      <div className="mt-8"><ProgramReader namespace={namespace} read={() => {
+        abortAcknowledgment()
+        return getExternalProgram(token, startProgramRead())
+      }}
+        acknowledge={(proof, tag) => acknowledgeExternalProgram(token, proof, tag, startAcknowledgment())} onRefused={onRefused} onLiveChange={changeLive} /></div>
+      {live && <GuestVendorChat token={token} onRefused={onRefused} composer={composer} />}
     </div>
   )
 }
 
-function linkRefusal(error: unknown, onRefused: (error: ApiError) => void) {
-  if (error instanceof ApiError && [401, 403, 404, 410].includes(error.status)) onRefused(error)
+const isLinkRefusal = (error: unknown): error is ApiError =>
+  error instanceof ApiError && [401, 403, 404, 410].includes(error.status)
+
+
+function useLatestLinkRequest() {
+  const request = useRef<AbortController | null>(null)
+  const abort = useCallback(() => request.current?.abort(), [])
+  useEffect(() => abort, [abort])
+  const start = useCallback(() => {
+    abort()
+    const controller = new AbortController()
+    request.current = controller
+    return controller.signal
+  }, [abort])
+  return { start, abort }
 }
 
-/*
- * Чат с парой. Список перечитывается после каждой отправки (не оптимистичная
- * вставка): проще и без риска задвоить свою реплику со следующим её приходом
- * в списке. Живого канала нет — контракт не даёт сокета этому токену — вместо
- * опроса короткая подсказка обновить страницу.
- */
-function GuestVendorChat({ token, onRefused }: { token: string; onRefused: (error: ApiError) => void }) {
-  const q = useApi(() => getGuestVendorMessages(token).catch((error: unknown) => { linkRefusal(error, onRefused); throw error }), [token, onRefused])
-  const [textVal, setTextVal] = useState('')
-  const [sending, setSending] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
-  const items = q.data?.items ?? []
+const CHAT_RECEIPT_TIMEOUT_MS = 15_000
+type ChatAttempt = { idempotencyKey: string; text: string }
+type ChatRequest = { controller: AbortController; timer: ReturnType<typeof setTimeout> }
 
-  const send = () => void (async () => {
-    const body = textVal.trim()
-    if (!body || sending) return
-    setSending(true)
-    setErr(null)
+function useGuestVendorComposer(token: string) {
+  const [draft, setDraftState] = useState('')
+  const draftRef = useRef('')
+  const [status, setStatus] = useState<'idle' | 'sending' | 'sent'>('idle')
+  const [error, setError] = useState<string | null>(null)
+  const [historyVersion, setHistoryVersion] = useState(0)
+  const pending = useRef<ChatAttempt | null>(null)
+  const inFlight = useRef<ChatRequest | null>(null)
+  const setDraft = useCallback((value: string) => {
+    draftRef.current = value
+    setDraftState(value)
+  }, [])
+  const cancelWaiting = useCallback(() => {
+    const request = inFlight.current
+    inFlight.current = null
+    if (!request) return
+    clearTimeout(request.timer)
+    request.controller.abort()
+  }, [])
+
+  // The pending attempt lives only inside this invitation, even when its UI is offline.
+  useEffect(() => cancelWaiting, [cancelWaiting])
+
+  const discard = useCallback(() => {
+    pending.current = null
+    cancelWaiting()
+    setDraft('')
+    setStatus('idle')
+    setError(null)
+  }, [cancelWaiting, setDraft])
+
+  const suspend = useCallback(() => {
+    // Only an attempted delivery may need reconciliation after reconnect.
+    const waiting = inFlight.current !== null
+    cancelWaiting()
+    if (waiting) {
+      setStatus('idle')
+      setError(t('Не удалось подтвердить отправку. Повторите попытку.'))
+    }
+    setDraft(pending.current?.text ?? '')
+    if (!pending.current) {
+      setStatus('idle')
+      setError(null)
+    }
+  }, [cancelWaiting, setDraft])
+
+  useEffect(() => {
+    window.addEventListener('offline', suspend)
+    return () => window.removeEventListener('offline', suspend)
+  }, [suspend])
+
+  const change = (value: string) => {
+    setDraft(value)
+    setStatus('idle')
+    setError(null)
+  }
+
+  const send = (onRefused: (error: ApiError) => void) => void (async () => {
+    const text = draftRef.current.trim()
+    if (!text || !navigator.onLine || inFlight.current) return
+
+    const attempt = pending.current?.text === text ? pending.current : { idempotencyKey: newIdempotencyKey(), text }
+    pending.current = attempt
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), CHAT_RECEIPT_TIMEOUT_MS)
+    const request = { controller, timer }
+    inFlight.current = request
+    setStatus('sending')
+    setError(null)
     try {
-      await postGuestVendorMessage(token, body)
-      setTextVal('')
-      q.reload()
-    } catch (e) { linkRefusal(e, onRefused); setErr(explainError(e)) } finally { setSending(false) }
+      const receipt = await postGuestVendorMessage(token, attempt.text, attempt.idempotencyKey, controller.signal)
+      if (inFlight.current !== request) return
+      if (!receipt?.id || !receipt.sentAt || receipt.mine !== true || receipt.text !== attempt.text) {
+        setStatus('idle')
+        setError(t('Не удалось подтвердить отправку. Повторите попытку.'))
+        return
+      }
+      pending.current = null
+      setDraft('')
+      setStatus('sent')
+      setHistoryVersion(version => version + 1)
+    } catch (error) {
+      if (inFlight.current !== request) return
+      if (isLinkRefusal(error)) onRefused(error)
+      if (inFlight.current !== request) return
+      setStatus('idle')
+      setError(error instanceof ApiError && error.isDown
+        ? t('Не удалось подтвердить отправку. Повторите попытку.') : explainError(error))
+    } finally {
+      clearTimeout(timer)
+      if (inFlight.current === request) inFlight.current = null
+    }
   })()
+
+  return { draft, status, error, historyVersion, change, send, discard, suspend }
+}
+
+type GuestVendorComposer = ReturnType<typeof useGuestVendorComposer>
+
+/* Без сокета у внешней ссылки перечитываем чат после квитанции. */
+function GuestVendorChat({ token, onRefused, composer }: {
+  token: string; onRefused: (error: ApiError) => void; composer: GuestVendorComposer
+}) {
+  const { start: startRead } = useLatestLinkRequest()
+  const q = useApi(() => getGuestVendorMessages(token, undefined, startRead()), [token, startRead, composer.historyVersion])
+  const refusal = isLinkRefusal(q.failure) ? q.failure : null
+  useEffect(() => {
+    if (refusal) onRefused(refusal)
+  }, [refusal, onRefused])
+  if (refusal) return null
+
+  const items = q.data?.items ?? []
+  const sending = composer.status === 'sending'
+  const send = () => composer.send(onRefused)
 
   return (
     <section aria-label={t('Написать паре')} className="border-t border-[var(--line)] pt-5 mt-6">
@@ -171,14 +309,17 @@ function GuestVendorChat({ token, onRefused }: { token: string; onRefused: (erro
       )}
       <p className="text-[10px] text-[var(--soft)] mt-3">{t('Обновите страницу, чтобы увидеть новые сообщения')}</p>
       <div className="flex gap-2.5 mt-3">
-        <input value={textVal} onChange={e => setTextVal(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()}
+        <input value={composer.draft} readOnly={sending} onChange={e => composer.change(e.target.value)} onKeyDown={e => e.key === 'Enter' && !e.repeat && !sending && send()}
           placeholder={t('Сообщение…')} className="flex-1 bg-[var(--card)] rounded-full px-5 h-[44px] text-[13px] outline-none placeholder:text-[var(--soft2)]" style={{ boxShadow: 'var(--shadow)' }} />
-        <button disabled={sending || !textVal.trim()} onClick={send} aria-label={t('Отправить')}
+        <button disabled={sending || !composer.draft.trim()} onClick={send} aria-label={t('Отправить')}
           className="press w-[44px] h-[44px] rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0 disabled:opacity-40">
           <Send size={16} />
         </button>
       </div>
-      {err && <p role="alert" className="text-[11.5px] mt-2 text-[var(--rose-ink)]">{err}</p>}
+      <p aria-live="polite" aria-atomic="true" className={composer.status === 'idle' ? 'sr-only' : 'text-[11.5px] mt-2'}>
+        {sending ? t('Отправляем…') : composer.status === 'sent' ? t('Сообщение отправлено') : ''}
+      </p>
+      {composer.error && <p role="alert" className="text-[11.5px] mt-2 text-[var(--rose-ink)]">{composer.error}</p>}
     </section>
   )
 }

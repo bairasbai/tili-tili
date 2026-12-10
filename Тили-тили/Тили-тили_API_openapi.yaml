@@ -8095,14 +8095,23 @@ paths:
       description: >
         Сохранённая выданная сделка и live wedding/invite/slot/deal проверяются под блокировками в одной транзакции.
         Actual TTL после всех ожиданий. Отказ откатывает сообщение/chat, не публикует realtime/notify. senderId null —
-        владение ссылкой, не подтверждённая личность. Realtime/уведомления только после commit; sentAt actual clock
-        после wait.
+        владение ссылкой, не подтверждённая личность. В пределах той же ссылки и сделки повтор с тем же
+        `Idempotency-Key` и точным текстом возвращает исходное сообщение с теми же `id`, `sentAt` и `mine`.
+        Повтор требует действующей ссылки. Без ключа каждый запрос отправляет новое сообщение.
+        Realtime и уведомления публикуются после commit новой записи.
       parameters:
         - name: token
           in: path
           required: true
           schema:
             type: string
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
       requestBody:
         required: true
         content:
@@ -8119,13 +8128,19 @@ paths:
       security: []
       responses:
         '201':
-          description: Отправлено
+          description: Новое сообщение или квитанция ранее отправленного сообщения
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Message'
+        '400':
+          description: '`idempotency_key_too_long` — ключ длиннее 200 символов'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '409':
-          description: '`program_link_unbound` — нужна новая ссылка от пары'
+          description: '`program_link_unbound` — нужна новая ссылка от пары. `idempotency_key_reused` — ключ использован с другим текстом.'
           content:
             application/json:
               schema:

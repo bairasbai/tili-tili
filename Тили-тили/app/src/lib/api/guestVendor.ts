@@ -11,25 +11,27 @@ import { api, url } from './client'
  * (план §11) — ни гостей, ни бюджета, ни остальной команды здесь нет.
  */
 
+const linkScope = (signal?: AbortSignal) => ({
+  auth: false as const,
+  signal,
+  // A previous view must not publish a refusal into a newer view of the same link.
+  assertCurrent: () => signal?.throwIfAborted(),
+})
+
 /** Кабинет гостя-подрядчика: дата свадьбы, слот, срок мягкой брони, тайминг дня. 410 — ссылка истекла или отозвана. */
-export const getGuestVendor = (token: string) =>
-  api.get(url('/guest-vendor/{token}', { token }), { auth: false })
+export const getGuestVendor = (token: string, signal?: AbortSignal) =>
+  api.get(url('/guest-vendor/{token}', { token }), linkScope(signal))
 
-export const getExternalProgram = (token: string) =>
-  api.getSnapshot(url('/guest-vendor/{token}/timeline', { token }), { auth: false })
+export const getExternalProgram = (token: string, signal?: AbortSignal) =>
+  api.getSnapshot(url('/guest-vendor/{token}/timeline', { token }), linkScope(signal))
 
-export const acknowledgeExternalProgram = (token: string, readToken: string, etag: string) =>
-  api.post(url('/guest-vendor/{token}/timeline/ack', { token }), { readToken }, { auth: false, ifMatch: etag })
+export const acknowledgeExternalProgram = (token: string, readToken: string, etag: string, signal?: AbortSignal) =>
+  api.post(url('/guest-vendor/{token}/timeline/ack', { token }), { readToken }, { ...linkScope(signal), ifMatch: etag })
 
 /** Переписка своего подрядчика с парой; `cursor` — курсор следующей страницы (контракт: `nextCursor`). */
-export const getGuestVendorMessages = (token: string, cursor?: string) =>
-  api.get(`${url('/guest-vendor/{token}/messages', { token })}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}` as '/guest-vendor/{token}/messages', { auth: false })
+export const getGuestVendorMessages = (token: string, cursor?: string, signal?: AbortSignal) =>
+  api.get(`${url('/guest-vendor/{token}/messages', { token })}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}` as '/guest-vendor/{token}/messages', linkScope(signal))
 
-/*
- * Написать паре. Контракт не объявляет `Idempotency-Key` для этого пути (в
- * отличие от `joinShuttle`/`bookHotelRoom` в `lib/api/guest.ts`) — повторный
- * тап на плохой связи в худшем случае дублирует одну реплику, а не бронь или
- * платёж, поэтому ключ здесь не нужен и не посылается.
- */
-export const postGuestVendorMessage = (token: string, text: string) =>
-  api.post(url('/guest-vendor/{token}/messages', { token }), { text }, { auth: false })
+/** Повтор одной отправки возвращает прежнюю квитанцию. */
+export const postGuestVendorMessage = (token: string, text: string, idempotencyKey: string, signal: AbortSignal) =>
+  api.post(url('/guest-vendor/{token}/messages', { token }), { text }, { ...linkScope(signal), idempotencyKey })

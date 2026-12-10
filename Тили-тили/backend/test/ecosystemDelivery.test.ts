@@ -91,7 +91,7 @@ async function prepareDeliveryDatabase(): Promise<string> {
   const dir = join(root, run); mkdirSync(dir); isolation = { run, dir, name, url: url.toString(), parent: null, own: null, createdOID: null }
   const migrationsDir = join(backend, 'migrations'), cli = join(backend, 'node_modules', 'node-pg-migrate', 'bin', 'node-pg-migrate.js')
   const migrationNames = readdirSync(migrationsDir).filter(n => /^[0-9]{13}_[a-z0-9_]+\.cjs$/.test(n)).sort().map(n => n.slice(0, -4))
-  assert.equal(migrationNames.length, 153); assert.equal(migrationNames.at(-1), '1765790000000_venue_banquet_menu_agreements')
+  assert.equal(migrationNames.length, 154); assert.equal(migrationNames.at(-1), '1765820000000_external_vendor_message_retries')
   const sources = [fileURLToPath(import.meta.url), cli, ...readdirSync(migrationsDir).filter(n => /\.(cjs|sql)$/.test(n)).sort().map(n => join(migrationsDir, n))]
   const sourcePins = sources.map(file => { const bytes = readFileSync(file); return { file, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex').toUpperCase() } })
   assert.equal(sourcePins.find(pin => pin.file === join(migrationsDir, '1765190000000_complete_wedding_date_task.cjs'))!.sha256, 'C9B99DDC88307B31B7B98F9D9A1D55F96F3FC93ADFE3E28C723723D0FDACCDBC')
@@ -118,6 +118,7 @@ async function prepareDeliveryDatabase(): Promise<string> {
   assert.equal(sourcePins.find(p => p.file === join(migrationsDir, '1765120000000_arrival_boarding.cjs'))!.sha256, '8F360149F3F0A4C9479F0B6628052D5B1C42D10536C3D2AF3E893E8383A646EA')
   assert.equal(sourcePins.find(p => p.file === join(migrationsDir, '1765130000000_person_lodging.cjs'))!.sha256, 'C553F1E9E37C65FCF0E8DE0798201AD0179A8242A6A7F398301906B58A7BDC2F')
   assert.equal(sourcePins.find(p => p.file === join(migrationsDir, '1765140000000_wedding_staff_delegations.cjs'))!.sha256, 'BFA5BD3327077122A42D1B06F6E90D7BB6DABC6095C72AB2B10F8E8DBB6B76CA')
+  assert.equal(sourcePins.find(p => p.file === join(migrationsDir, '1765820000000_external_vendor_message_retries.cjs'))!.sha256, 'E28C0A1B8FCECEBADB990D7D42502E3AA0A146AF762B38FE845F73357E10BFE4')
   const setupClients = new Set<pg.Client>(), closing = new Map<pg.Client, Promise<void>>()
   const closeSetupClient = (client: pg.Client) => { let done = closing.get(client); if (!done) { done = client.end(); closing.set(client, done) }; return done }
   let migrationChild: ChildProcess | null = null, setupExpired = false

@@ -2023,6 +2023,8 @@ Object.assign(EN, {
   'Открываем приглашение…': 'Opening the invitation…',
   'Открыть на карте': 'Open on the map',
   'Отправляем…': 'Sending…',
+  'Сообщение отправлено': 'Message sent',
+  'Не удалось подтвердить отправку. Повторите попытку.': 'Could not confirm delivery. Please try again.',
   'Ваш ответ уже виден паре в списке гостей.': 'The couple already sees your reply in their guest list.',
   'Пара получила ваш ответ. ♥': 'The couple got your reply. ♥',
   'Что на горячее?': 'What would you like as a main?',

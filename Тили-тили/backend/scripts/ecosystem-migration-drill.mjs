@@ -125,6 +125,8 @@ const EVENT_MENU_LATEST = 1765780000000
 const EVENT_MENU_MIGRATION = '1765780000000_event_banquet_menus'
 const VENUE_MENU_LATEST = 1765790000000
 const VENUE_MENU_MIGRATION = '1765790000000_venue_banquet_menu_agreements'
+const EXTERNAL_CHAT_RETRY_LATEST = 1765820000000
+const EXTERNAL_CHAT_RETRY_MIGRATION = '1765820000000_external_vendor_message_retries'
 const FAMILY_SIDE_LATEST = 1765670000000
 const FAMILY_SIDE_MIGRATION = '1765670000000_budget_family_contribution_sides'
 const TELEGRAM_GUEST_LATEST = 1765680000000
@@ -596,6 +598,35 @@ async function runVenueMenuCycle(fixture) {
   assert.deepEqual(await snapshot(), populated)
 }
 
+async function runExternalChatRetryCycle({ wedding, vendor }) {
+  const chat = randomUUID()
+  await write("insert into chats(id,wedding_id,kind,vendor_id) values($1,$2,'vendor',$3)", [chat, wedding, vendor])
+  await write("insert into messages(id,chat_id,text) values($1,$3,'Synthetic legacy message'),($2,$3,'Synthetic legacy message')",
+    [randomUUID(), randomUUID(), chat])
+  const previousColumns = await columns('messages')
+  const before = await snapshot()
+  await migrate('up', EXTERNAL_CHAT_RETRY_LATEST)
+  const installed = await snapshot()
+  assert.deepEqual({ ...installed.data, messages: await rows('messages', previousColumns),
+    pgmigrations: installed.data.pgmigrations.filter(row => row.name !== EXTERNAL_CHAT_RETRY_MIGRATION) }, before.data)
+  assert(installed.data.messages.every(row => row.external_send_digest === null), 'Inherited messages must have no retry digest')
+  await assertJournal(manifest.map(row => row.name))
+  await migrate('up', EXTERNAL_CHAT_RETRY_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+
+  const keyedMessage = "insert into messages(id,chat_id,text,external_send_digest) values($1,$2,'Synthetic keyed message',$3)"
+  const digest = 'a'.repeat(64)
+  await write(keyedMessage, [randomUUID(), chat, digest])
+  await assert.rejects(() => write(keyedMessage, [randomUUID(), chat, digest]),
+    { code: '23505', constraint: 'messages_external_send_digest_idx' })
+  const retainedMessages = await rows('messages', previousColumns)
+  await migrate('down', EXTERNAL_CHAT_RETRY_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), { ...before, data: { ...before.data, messages: retainedMessages } },
+    'Rollback must preserve legacy and newly sent messages')
+  await migrate('up', EXTERNAL_CHAT_RETRY_LATEST)
+  assert.deepEqual(await rows('messages', previousColumns), retainedMessages)
+}
+
 async function runServicePlanPriceCycle(checkPublishedGuard) {
   const before = await snapshot()
   await migrate('up', SERVICE_PLAN_LATEST)
@@ -733,6 +764,7 @@ const expectedOwn = [
   RENTAL_RETURN_DETAILS_MIGRATION,
   EVENT_MENU_MIGRATION,
   VENUE_MENU_MIGRATION,
+  EXTERNAL_CHAT_RETRY_MIGRATION,
 ]
 function validateUrl(raw) {
   assert(raw, 'Both explicit database URLs are required')
@@ -1297,6 +1329,7 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765770000000_wedding_rental_return_details.cjs","kind":"migration","sha256":"0c5f284ce1e6e79061c2c91ac5aa337ba1f950c3dcdf75aa450d6549e09eb62f"},
   {"name":"1765780000000_event_banquet_menus.cjs","kind":"migration","sha256":"3fc290fbaab43982a52efea47aa3faea66f89e3cf9c5bf3f19f95708658307c9"},
   {"name":"1765790000000_venue_banquet_menu_agreements.cjs","kind":"migration","sha256":"5a1245c2d095bc8d88899952890ca3231cd8b21c1bd3be5e0a35e73952c603aa"},
+  {"name":"1765820000000_external_vendor_message_retries.cjs","kind":"migration","sha256":"e28c0a1b8fcecebadb990d7d42502e3aa0a146af762b38fe845f73357e10bfe4"},
   {
     "name": "data/categories.json",
     "kind": "data",
@@ -1309,12 +1342,12 @@ const APPROVED_MIGRATION_INPUTS = [
   }
 ]
 function assertMigrationInventory(entries, approved) {
-  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 153 regular CJS files and data/ with exactly two pinned regular JSON inputs')
-  assert.equal(entries.filter(row => row.kind === 'migration').length, 153)
+  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 154 regular CJS files and data/ with exactly two pinned regular JSON inputs')
+  assert.equal(entries.filter(row => row.kind === 'migration').length, 154)
   assert.equal(entries.filter(row => row.kind === 'data').length, 2)
   const files = entries.filter(row => row.kind === 'migration')
-  assert.equal(files.at(-1).name, `${VENUE_MENU_MIGRATION}.cjs`)
-  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= VENUE_MENU_LATEST))
+  assert.equal(files.at(-1).name, `${EXTERNAL_CHAT_RETRY_MIGRATION}.cjs`)
+  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= EXTERNAL_CHAT_RETRY_LATEST))
 }
 function migrationManifest() {
   assert(lstatSync(migrationsDir).isDirectory() && !lstatSync(migrationsDir).isSymbolicLink())
@@ -4290,6 +4323,7 @@ try {
   await runRentalReturnDetailsCycle(f)
   await runEventMenuCycle(f)
   await runVenueMenuCycle(f)
+  await runExternalChatRetryCycle(f)
   // Current application erasure requires the complete schema.
   await eraseCurrentVendorFixture()
   assert.equal((await db.query(`${totalSql} and deal_id=$1`, [f.deal])).rows[0].paid, '24000000', 'Original 20m + 7m - 3m remains intact after the additional erasure fixture')
@@ -4302,7 +4336,7 @@ try {
   console.log(`Resource-plan checks passed: ${planNegativeCount} actual SQL refusals including deferred orphan COMMIT; immutable bytes, safe projection, scoped heads/schema2 terms, no inferred/reserved capacity and rollback-contained whole-wedding cascade`)
   console.log(`Resource-commitment checks passed: ${commitmentNegativeCount} actual SQL refusals; distinct synthetic historical proof, immutable origin/replacement/member/allocation facts, inherited baseline/shared whole-window counters, one-way matching release, foreign conflict and rollback-contained complete wedding cascade; no real human or public booking acceptance claim`)
   console.log(`Guarded-down checks passed: ${atomicDownCount} actual CLI failures with exact guard messages and complete row/journal/schema preservation`)
-  console.log(`Verified ${expectedOwn.length} own migrations through ${VENUE_MENU_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
+  console.log(`Verified ${expectedOwn.length} own migrations through ${EXTERNAL_CHAT_RETRY_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
   console.log(`Evidence source SHA-256: ${createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex')}; migration manifest SHA-256: ${createHash('sha256').update(JSON.stringify(manifest)).digest('hex')}`)
   console.log('Snapshot covers public rows/journal and relation/column/type/constraint/index/trigger/function/sequence-definition metadata, extension ownership/members/operator classes/families/operators, ACLs and comments; runtime sequence counters are nontransactional and excluded')
   console.log('ECOSYSTEM_MIGRATION_DRILL_PASSED')

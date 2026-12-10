@@ -8,7 +8,7 @@ import { buildPage, encodeCursor, parsePageQuery } from '../pagination.js'
 import { notify } from '../notify/notify.js'
 import { rolesSeeing } from '../chats/access.js'
 import type { Queryable } from '../plugins/db.js'
-import { withIdempotency } from '../deals/idempotency.js'
+import { readKeyHeader, withIdempotency } from '../deals/idempotency.js'
 import { cancelDeal } from '../deals/cancel.js'
 import { replaceLegacySlotBooking, type ReplaceLegacySlotInput } from '../deals/replace.js'
 import { bookVendor, lockBookingActor, lockBookingContext, lockBookingReplay } from '../deals/book.js'
@@ -27,6 +27,7 @@ import {
 import { HOLD_HOURS, assertTransition, type DealState } from '../deals/state.js'
 import { lockTimelineForRequest } from '../timeline/version.js'
 import { assertExternalLinkNotExpired, lockExternalProgramAccess } from '../vendor/external-program-access.js'
+import { recordExternalChatMessage } from '../vendor/external-chat-message.js'
 import { assertSeatingToken } from '../wedding/access.js'
 import { lockOrderWedding } from '../orders/context.js'
 import { TASK_TEMPLATE } from '../wedding/templates.js'
@@ -557,6 +558,7 @@ export async function slotRoutes(app: FastifyInstance): Promise<void> {
       const { text } = request.body as { text: string }
       const committed = await db().tx(async client => {
         const access = await lockExternalProgramAccess(client, token, false)
+        const key = readKeyHeader(request, false)
         const chatId = await externalChatId(client, access.weddingId, access.slotId, access.dealId)
 
         /* Отправитель пустой: аккаунта у своего подрядчика нет, а выдумывать
@@ -564,24 +566,21 @@ export async function slotRoutes(app: FastifyInstance): Promise<void> {
          * с правами, входом и восстановлением, которых у него не будет.
          * В этом виде чата системных записей не бывает, поэтому пустой
          * отправитель читается однозначно (контракт, Message.senderId). */
-        const id = uuidv7()
-        const { rows } = await client.query<{ created_at: Date }>(
-          'insert into messages (id, chat_id, sender_id, text, created_at) values ($1,$2,null,$3,clock_timestamp()) returning created_at',
-          [id, chatId, text],
-        )
+        const { id, sentAt, inserted } = await recordExternalChatMessage(client, access, chatId, text, key)
         const message = {
           id,
           chatId,
           senderId: null,
           text,
           attachmentUrl: null,
-          sentAt: rows[0]!.created_at.toISOString(),
+          sentAt,
           system: false,
           // Гостей в чате со своим подрядчиком не бывает — имя гостя всегда пустое (фича 009).
           guestName: null,
           // Всем по живому каналу — без признака; автору в ответе — своя (фича 014).
           mine: null as boolean | null,
         }
+        if (!inserted) return { message, recipients: null }
 
         /* Получатели — только те, кому чат external виден по матрице,
          * не все участники свадьбы: тело не должно утекать помощнику (ERR-0106). */
@@ -590,20 +589,21 @@ export async function slotRoutes(app: FastifyInstance): Promise<void> {
           [access.weddingId, rolesSeeing('external')],
         )
         await assertExternalLinkNotExpired(client, access.expiresAt)
-        return { message, members, tz: access.tz }
+        return { message, recipients: { members, tz: access.tz } }
       })
-      const { message, members, tz } = committed
+      const { message, recipients } = committed
+      if (!recipients) return reply.code(201).send({ ...message, mine: true })
       const { chatId } = message
       // Publish only a committed message, never a later rolled-back denial.
       await app.realtime.publish({ chatId, type: 'message', actorId: 'external', payload: { message } })
-      for (const m of members) {
+      for (const m of recipients.members) {
         await notify(db(), {
           userId: m.user_id,
           kind: 'chat',
           title: 'Сообщение от своего подрядчика',
           body: text.length > 120 ? `${text.slice(0, 119)}…` : text,
           link: `/chats/${chatId}`,
-        }, new Date(), tz)
+        }, new Date(), recipients.tz)
       }
       return reply.code(201).send({ ...message, mine: true })
     },

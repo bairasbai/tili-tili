@@ -12,7 +12,7 @@
  * входа (у гостя-подрядчика нет аккаунта — только токен в самой ссылке, как
  * у гостя дня X).
  */
-import { render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
+import { act, render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import App from '@/App'
@@ -20,7 +20,7 @@ import { projectFile } from '@/test/projectFiles'
 import type { VendorProgram } from './api/vendor'
 
 type Routes = Record<string, unknown>
-type Call = { method: string; path: string; url: string; body: unknown }
+type Call = { method: string; path: string; url: string; body: unknown; idempotencyKey: string | null; signal?: AbortSignal | null }
 
 function isStatus(v: unknown): v is { __status: number; body: unknown } {
   return typeof v === 'object' && v !== null && '__status' in v
@@ -36,13 +36,14 @@ function serve(routes: Routes): Call[] {
     const path = decodeURIComponent(full.split('?')[0] ?? '')
     let body: unknown = null
     try { body = init?.body ? JSON.parse(String(init.body)) : null } catch { body = init?.body }
-    const call: Call = { method: init?.method ?? 'GET', path, url: full, body }
+    const call: Call = { method: init?.method ?? 'GET', path, url: full, body,
+      idempotencyKey: new Headers(init?.headers).get('Idempotency-Key'), signal: init?.signal }
     calls.push(call)
     if (!(path in routes)) return Promise.resolve(json({ error: { code: 'not_found', message: `нет ответа для ${path}` } }, 404))
     const stored = routes[path]
     const reply = typeof stored === 'function' ? (stored as (c: Call) => unknown)(call) : stored
-    if (isStatus(reply)) return Promise.resolve(json(reply.body, reply.__status))
-    return Promise.resolve(json(reply))
+    return Promise.resolve(reply).then(value =>
+      value instanceof Response ? value : isStatus(value) ? json(value.body, value.__status) : json(value))
   }))
   return calls
 }
@@ -116,6 +117,119 @@ describe('FL-02 · /guest-vendor/:token — кабинет гостя-подря
     expect(posts(calls, '/guest-vendor/tok1/messages')[0]!.body).toEqual({ text: 'Уже еду, буду в 12' })
     await waitFor(() => expect(msgGets).toBeGreaterThanOrEqual(2))
   })
+
+
+  it('сохраняет черновик и ключ после потери успешного ответа и возврата сети', async () => {
+    const path = '/guest-vendor/tok1/messages'
+    let sends = 0
+    let reads = 0
+    let finishStaleRead!: (value: unknown) => void
+    const staleRead = new Promise<unknown>(resolve => { finishStaleRead = resolve })
+    const receipt = { id: 'm2', chatId: 'c1', text: 'Буду в 16:00', sentAt: '2027-06-13T11:00:00.000Z', mine: true }
+    const calls = serve({
+      '/guest-vendor/tok1': { weddingDate: '2027-06-14', slot: SLOT, chatId: 'c1', holdHours: 72, timeline: TIMELINE },
+      '/guest-vendor/tok1/timeline': PROGRAM,
+      [path]: (call: Call) => {
+        if (call.method !== 'POST') {
+          if (++reads === 1) return staleRead
+          return sends ? { items: [receipt], nextCursor: null } : MESSAGES_INITIAL
+        }
+        if (++sends === 1) throw new TypeError('Lost HTTP response')
+        return { __status: 201, body: receipt }
+      },
+    })
+    await open('/guest-vendor/tok1', 'Церемония')
+    const input = await screen.findByPlaceholderText<HTMLInputElement>('Сообщение…')
+    fireEvent.change(input, { target: { value: receipt.text } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeNull())
+    const firstKey = posts(calls, path)[0]?.idempotencyKey
+    expect(firstKey).toBeTruthy()
+    expect(input.value).toBe(receipt.text)
+    expect(screen.queryByText('Сообщение отправлено')).toBeNull()
+
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    try {
+      fireEvent(window, new Event('offline'))
+      await waitFor(() => expect(screen.queryByPlaceholderText('Сообщение…')).toBeNull())
+      online.mockReturnValue(true)
+      fireEvent(window, new Event('online'))
+      const retry = await screen.findByPlaceholderText<HTMLInputElement>('Сообщение…')
+      expect(retry.value).toBe(receipt.text)
+      await screen.findByText(receipt.text)
+      await act(async () => finishStaleRead(withStatus(403, 'forbidden', 'Ответ старой проверки')))
+      expect(retry.value).toBe(receipt.text)
+      expect(screen.queryByText('Ответ старой проверки')).toBeNull()
+      expect(posts(calls, path)).toHaveLength(1)
+      fireEvent.keyDown(retry, { key: 'Enter' })
+      await screen.findByText('Сообщение отправлено')
+      expect(posts(calls, path).map(call => call.idempotencyKey)).toEqual([firstKey, firstKey])
+      expect(retry.value).toBe('')
+      expect(screen.getAllByText(receipt.text)).toHaveLength(1)
+    } finally { online.mockRestore() }
+  })
+
+  it('пустой успешный ответ не подтверждает отправку и не выбрасывает черновик', async () => {
+    const path = '/guest-vendor/tok1/messages'
+    const calls = serve({
+      '/guest-vendor/tok1': { weddingDate: '2027-06-14', slot: SLOT, chatId: 'c1', holdHours: 72, timeline: TIMELINE },
+      '/guest-vendor/tok1/timeline': PROGRAM,
+      [path]: (call: Call) => call.method === 'POST' ? { __status: 204, body: null } : MESSAGES_INITIAL,
+    })
+    const r = await open('/guest-vendor/tok1', 'Церемония')
+    const input = await screen.findByPlaceholderText<HTMLInputElement>('Сообщение…')
+    fireEvent.change(input, { target: { value: 'Нужно подтвердить встречу' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await screen.findByText('Не удалось подтвердить отправку. Повторите попытку.')
+    expect(posts(calls, path)).toHaveLength(1)
+    expect(input.value).toBe('Нужно подтвердить встречу')
+    expect(text(r)).not.toContain('Сообщение отправлено')
+  })
+
+
+
+  it('при офлайне прерывает ожидание тела квитанции и разрешает повтор той же попытки', async () => {
+    const path = '/guest-vendor/tok1/messages'
+    const receipt = { id: 'm2', chatId: 'c1', text: 'Встречаемся у входа', sentAt: '2027-06-13T11:00:00.000Z', mine: true }
+    let firstSignal: AbortSignal | undefined
+    const calls = serve({
+      '/guest-vendor/tok1': { weddingDate: '2027-06-14', slot: SLOT, chatId: 'c1', holdHours: 72, timeline: TIMELINE },
+      '/guest-vendor/tok1/timeline': PROGRAM,
+      [path]: (call: Call) => {
+        if (call.method !== 'POST') return MESSAGES_INITIAL
+        if (firstSignal) return { __status: 201, body: receipt }
+        firstSignal = call.signal ?? undefined
+        return new Response(new ReadableStream({ start(controller) {
+          call.signal?.addEventListener('abort', () => controller.error(new DOMException('Aborted', 'AbortError')), { once: true })
+        } }), { status: 201, headers: { 'content-type': 'application/json' } })
+      },
+    })
+    await open('/guest-vendor/tok1', 'Церемония')
+    const input = await screen.findByPlaceholderText<HTMLInputElement>('Сообщение…')
+    fireEvent.change(input, { target: { value: receipt.text } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await screen.findByText('Отправляем…')
+    expect(firstSignal?.aborted).toBe(false)
+
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    try {
+      fireEvent(window, new Event('offline'))
+      await waitFor(() => expect(firstSignal?.aborted).toBe(true))
+      online.mockReturnValue(true)
+      fireEvent(window, new Event('online'))
+      const retry = await screen.findByPlaceholderText<HTMLInputElement>('Сообщение…')
+      expect(retry.value).toBe(receipt.text)
+      expect(posts(calls, path)).toHaveLength(1)
+      fireEvent.keyDown(retry, { key: 'Enter', repeat: true })
+      expect(posts(calls, path)).toHaveLength(1)
+      fireEvent.keyDown(retry, { key: 'Enter' })
+      await screen.findByText('Сообщение отправлено')
+      const attempts = posts(calls, path)
+      expect(attempts).toHaveLength(2)
+      expect(attempts[1]?.idempotencyKey).toBe(attempts[0]?.idempotencyKey)
+    } finally { online.mockRestore() }
+  })
+
 
   it('T3 ссылка истекла: полноэкранное сообщение и ничего больше', async () => {
     serve({ '/guest-vendor/tok2': withStatus(410, 'gone', 'Ссылка истекла или отозвана') })
