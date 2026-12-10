@@ -1,4 +1,5 @@
 import type { getSlots } from './api/weddingData'
+import { escapeContentText, foldContentLine } from './contentLine'
 import type { OfflineDay } from './offlineDay'
 
 type Slot = Awaited<ReturnType<typeof getSlots>>[number]
@@ -29,33 +30,12 @@ function contactName(name: string | null | undefined): string {
   return name?.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ').trim() ?? ''
 }
 
-const encoder = new TextEncoder()
-
-function foldLine(line: string): string {
-  let bytes = 0
-  let result = ''
-  for (const character of line) {
-    const width = encoder.encode(character).length
-    if (bytes + width > 75) {
-      result += '\r\n '
-      bytes = 1
-    }
-    result += character
-    bytes += width
-  }
-  return result
-}
-
-function escapeName(name: string): string {
-  return name.replace(/\\/g, '\\\\').replace(/\r\n?|\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;')
-}
-
 /** RFC 6350. Each logical line is folded at UTF-8 character boundaries. */
 export function dayXContactCards(contacts: readonly Contact[]): string {
   const lines = contacts.flatMap(contact => [
     'BEGIN:VCARD',
     'VERSION:4.0',
-    foldLine(`FN:${escapeName(contact.name)}`),
+    foldContentLine(`FN:${escapeContentText(contact.name)}`),
     `TEL;VALUE=text;TYPE=work:${contact.phone}`,
     'END:VCARD',
   ])

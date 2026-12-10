@@ -5311,7 +5311,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/VendorDetail'
+                $ref: '#/components/schemas/OwnVendorProfile'
         '404':
           $ref: '#/components/responses/NotFound'
     put:
@@ -5333,6 +5333,11 @@ paths:
         `validation_failed` с тем же полем. Ответ — анкета, прочитанная в той
         же транзакции: пакеты в нём идут в присланном порядке, и новый пакет
         получает `id` на том же месте списка.
+
+        С `expectedRevision` запись выполняется только поверх этой версии.
+        Точный повтор последней записи возвращает текущую анкету и те же ID
+        пакетов без второй записи. Устаревшая версия даёт 409
+        `vendor_profile_revision_conflict`. `null` означает первое сохранение.
       security:
         - bearerAuth: []
       requestBody:
@@ -5347,13 +5352,15 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/VendorDetail'
+                $ref: '#/components/schemas/OwnVendorProfile'
         '404':
           description: категория или город не найдены в справочнике
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '422':
           $ref: '#/components/responses/Validation'
   /vendor/profile/hall-plans:
@@ -10328,6 +10335,10 @@ paths:
 
         При отсутствующей или некорректной конфигурации VAPID возвращается 501
         `push_not_configured`. Уведомления остаются доступны через GET /notifications.
+
+        Адрес подписки должен принадлежать поддерживаемой HTTPS-службе Web Push.
+        Если служба не поддерживается, возвращается 422 `validation_failed` с полем
+        `endpoint`. Уведомления по-прежнему доступны в приложении.
 
         При изменении найденной подписки, её владельца или подготовленных источников
         во время ожидания отвечает 409 `push_subscription_scope_changed`; действие
@@ -19556,6 +19567,16 @@ components:
           type: integer
           minimum: 1
           maximum: 180
+    OwnVendorProfile:
+      allOf:
+        - $ref: '#/components/schemas/VendorDetail'
+        - type: object
+          required: [profileRevision]
+          properties:
+            profileRevision:
+              type: string
+              pattern: '^[a-f0-9]{64}$'
+              description: Версия редактирования анкеты. Возвращается только владельцу.
     VendorDetail:
       allOf:
         - $ref: '#/components/schemas/Vendor'
@@ -20381,6 +20402,11 @@ components:
         - categoryId
         - city
       properties:
+        expectedRevision:
+          type: string
+          nullable: true
+          pattern: '^[a-f0-9]{64}$'
+          description: Версия из своего GET/PUT. Передайте null при создании анкеты.
         name:
           type: string
         categoryId:

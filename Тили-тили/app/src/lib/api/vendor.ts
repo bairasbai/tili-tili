@@ -53,11 +53,12 @@ export interface VendorDraft {
   artistRider?: string | null
 }
 
-export const saveVendorProfile = (draft: VendorDraft, options?: { assertCurrent?: () => void }) =>
+export const saveVendorProfile = (draft: VendorDraft, options?: { assertCurrent?: () => void; expectedRevision?: string | null }) =>
   api.put('/vendor/profile', {
     name: draft.name,
     categoryId: draft.categoryId,
     city: draft.city,
+    expectedRevision: options?.expectedRevision,
     ...(draft.about ? { about: draft.about } : {}),
     ...(draft.phone ? { phone: draft.phone } : {}),
     ...(draft.priceFrom ? { priceFrom: { amount: draft.priceFrom, currency: 'RUB' } } : {}),

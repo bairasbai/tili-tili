@@ -165,3 +165,4 @@
 Тили-тили/backend/migrations/1765770000000_wedding_rental_return_details.cjs text eol=lf
 Тили-тили/backend/migrations/1765780000000_event_banquet_menus.cjs text eol=lf
 Тили-тили/backend/migrations/1765790000000_venue_banquet_menu_agreements.cjs text eol=lf
+Тили-тили/backend/migrations/1765800000000_vendor_profile_revision.cjs text eol=lf

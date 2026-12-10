@@ -2,6 +2,7 @@ import { expectCurrentPublicTableFrame } from './helpers/currentPublicTableFrame
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { randomInt } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
+import type { components } from '../src/contract/api.generated.js'
 import type { Db, Queryable } from '../src/plugins/db.js'
 import { buildApp } from '../src/app.js'
 import { hashCode } from '../src/auth/otp.js'
@@ -17,6 +18,7 @@ const live = Boolean(DB)
 
 const SECRET_A = 'a'.repeat(48)
 const SECRET_R = 'b'.repeat(48)
+type OwnVendorProfile = components['schemas']['OwnVendorProfile']
 
 describe.skipIf(!live)('перепроверка после этапа 3', () => {
   let app: FastifyInstance
@@ -68,6 +70,26 @@ describe.skipIf(!live)('перепроверка после этапа 3', () =>
   function sameProfileFrame(after: Record<string, string[]>, before: Record<string, string[]>): void {
     expect(Object.keys(after)).toEqual(Object.keys(before))
     for (const table of Object.keys(before)) expect(JSON.stringify(after[table]) === JSON.stringify(before[table]), `profile literal ${table}`).toBe(true)
+  }
+  function legacyProfileRevision(before: OwnVendorProfile, after: OwnVendorProfile): string {
+    const { profileRevision: previous, ...beforeFields } = before
+    const { profileRevision: revision, ...afterFields } = after
+    expect(afterFields).toEqual(beforeFields)
+    expect(revision).toMatch(/^[a-f0-9]{64}$/)
+    expect(revision).not.toBe(previous)
+    return revision
+  }
+  async function expectOnlyProfileRevisionChanged(
+    before: Record<string, string[]>, vendorId: string, previous: string, revision: string,
+  ): Promise<void> {
+    const previousField = `"profile_revision":${JSON.stringify(previous)}`
+    const updatedField = `"profile_revision":${JSON.stringify(revision)}`
+    const vendors = before.vendors!.map(row => {
+      if (JSON.parse(row).id !== vendorId) return row
+      expect(row).toContain(previousField)
+      return row.replace(previousField, updatedField)
+    })
+    sameProfileFrame(await profileLiteralFrame(), { ...before, vendors })
   }
   async function profileCommands<T>(body: () => Promise<T>): Promise<{ value: T; commands: { callbacks: number; vendorInsert: number; vendorUpdate: number } }> {
     const db = app.db!, original = db.tx, invoke: Db['tx'] = original.bind(db)
@@ -201,12 +223,19 @@ describe.skipIf(!live)('перепроверка после этапа 3', () =>
       payload: { name: 'Студия', categoryId: 'photo', city: { name: 'Уфа', region: 'Башкортостан' } } })
     const observed = await profileCommands(async () => {
       const seeded = await put(); expect(seeded.statusCode).toBe(200)
-      const id = seeded.json().id as string, before = await profileLiteralFrame()
+      const original = seeded.json<OwnVendorProfile>(), before = await profileLiteralFrame()
       const [a, b] = await Promise.all([put(), put()])
       expect([a.statusCode, b.statusCode]).toEqual([200, 200])
-      expect(a.json()).toEqual(seeded.json()); expect(b.json()).toEqual(seeded.json())
-      expect(await app.db!.query('select id from vendors where user_id=$1', [user.id]).then(r => r.rows)).toEqual([{ id }])
-      sameProfileFrame(await profileLiteralFrame(), before)
+      const first = legacyProfileRevision(original, a.json<OwnVendorProfile>())
+      const second = legacyProfileRevision(original, b.json<OwnVendorProfile>())
+      expect(first).not.toBe(second)
+      const { rows } = await app.db!.query<{ id: string; profile_revision: string }>(
+        'select id, profile_revision from vendors where user_id=$1', [user.id],
+      )
+      expect(rows).toHaveLength(1)
+      expect(rows[0]!.id).toBe(original.id)
+      expect([first, second]).toContain(rows[0]!.profile_revision)
+      await expectOnlyProfileRevisionChanged(before, original.id, original.profileRevision, rows[0]!.profile_revision)
     })
     // Exactly one real creation callback, then two existing-row UPDATEs; an
     // INSERT ... ON CONFLICT phantom path is not accepted for those updates.
@@ -245,13 +274,17 @@ describe.skipIf(!live)('перепроверка после этапа 3', () =>
       expect(replies.map(r => r.statusCode).sort()).toEqual([200, 409])
       const winner = replies.find(r => r.statusCode === 200)!, losing = replies.find(r => r.statusCode === 409)!
       expect(losing.json().error.code).toBe('calendar_scope_changed')
-      const id = winner.json().id as string
-      expect(await app.db!.query('select id from vendors where user_id=$1', [user.id]).then(r => r.rows)).toEqual([{ id }])
+      const original = winner.json<OwnVendorProfile>()
+      const ownerRow = async () => (await app.db!.query<{ id: string; profile_revision: string }>(
+        'select id, profile_revision from vendors where user_id=$1', [user.id],
+      )).rows
+      expect(await ownerRow()).toEqual([{ id: original.id, profile_revision: original.profileRevision }])
       const beforeRetry = await profileLiteralFrame()
       const retry = await put()
-      expect(retry.statusCode).toBe(200); expect(retry.json()).toEqual(winner.json())
-      expect(await app.db!.query('select id from vendors where user_id=$1', [user.id]).then(r => r.rows)).toEqual([{ id }])
-      sameProfileFrame(await profileLiteralFrame(), beforeRetry)
+      expect(retry.statusCode).toBe(200)
+      const revision = legacyProfileRevision(original, retry.json<OwnVendorProfile>())
+      expect(await ownerRow()).toEqual([{ id: original.id, profile_revision: revision }])
+      await expectOnlyProfileRevisionChanged(beforeRetry, original.id, original.profileRevision, revision)
     })
     // Holder + two requests + fresh retry, one actual INSERT and one UPDATE.
     expect(observed.commands).toEqual({ callbacks: 4, vendorInsert: 1, vendorUpdate: 1 })

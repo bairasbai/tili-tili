@@ -7170,7 +7170,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["VendorDetail"];
+                        "application/json": components["schemas"]["OwnVendorProfile"];
                     };
                 };
                 404: components["responses"]["NotFound"];
@@ -7192,6 +7192,11 @@ export interface paths {
          *     `validation_failed` с тем же полем. Ответ — анкета, прочитанная в той
          *     же транзакции: пакеты в нём идут в присланном порядке, и новый пакет
          *     получает `id` на том же месте списка.
+         *
+         *     С `expectedRevision` запись выполняется только поверх этой версии.
+         *     Точный повтор последней записи возвращает текущую анкету и те же ID
+         *     пакетов без второй записи. Устаревшая версия даёт 409
+         *     `vendor_profile_revision_conflict`. `null` означает первое сохранение.
          */
         put: {
             parameters: {
@@ -7212,7 +7217,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["VendorDetail"];
+                        "application/json": components["schemas"]["OwnVendorProfile"];
                     };
                 };
                 /** @description категория или город не найдены в справочнике */
@@ -7224,6 +7229,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                409: components["responses"]["Conflict"];
                 422: components["responses"]["Validation"];
             };
         };
@@ -14329,6 +14335,10 @@ export interface paths {
          *
          *     При отсутствующей или некорректной конфигурации VAPID возвращается 501
          *     `push_not_configured`. Уведомления остаются доступны через GET /notifications.
+         *
+         *     Адрес подписки должен принадлежать поддерживаемой HTTPS-службе Web Push.
+         *     Если служба не поддерживается, возвращается 422 `validation_failed` с полем
+         *     `endpoint`. Уведомления по-прежнему доступны в приложении.
          *
          *     При изменении найденной подписки, её владельца или подготовленных источников
          *     во время ожидания отвечает 409 `push_subscription_scope_changed`; действие
@@ -23813,6 +23823,10 @@ export interface components {
             url: string;
             durationS: number;
         };
+        OwnVendorProfile: components["schemas"]["VendorDetail"] & {
+            /** @description Версия редактирования анкеты. Возвращается только владельцу. */
+            profileRevision: string;
+        };
         VendorDetail: components["schemas"]["Vendor"] & {
             /** @description Длительность выступления в анкете артиста. */
             artistSetDuration?: string;
@@ -24182,6 +24196,8 @@ export interface components {
          *     сохранении имени или телефона.
          */
         VendorUpsert: {
+            /** @description Версия из своего GET/PUT. Передайте null при создании анкеты. */
+            expectedRevision?: string | null;
             name: string;
             categoryId: string;
             artistGenre?: components["schemas"]["ArtistGenre"] | (null);
