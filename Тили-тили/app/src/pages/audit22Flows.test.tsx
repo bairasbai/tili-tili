@@ -138,6 +138,7 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
     expect(writes(`/weddings/${W}`)[0]!.body).toEqual({ budgetTotal: money(15_000_000) })
   })
   it.each(['10 000', '10\u00a0000', '10\u202f000'])('FE08 hotel grouped price %s sends exactly ten thousand rubles', async price => {
+    localStorage.setItem('tt_wedding_id', JSON.stringify(W))
     mount(<Logistics />); fireEvent.click(await screen.findByRole('button', { name: 'Добавить отельный блок' }))
     fireEvent.change(screen.getByPlaceholderText('Название отеля'), { target: { value: 'Тестовый отель' } })
     fireEvent.change(screen.getByPlaceholderText('Номеров'), { target: { value: '5' } })
@@ -147,11 +148,13 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
     expect(writes('/hotels')[0]!.body).toMatchObject({ price: money(1_000_000) })
   })
   it('FE08 malformed hotel price remains in the form and sends no request', async () => {
+    localStorage.setItem('tt_wedding_id', JSON.stringify(W))
     mount(<Logistics />); fireEvent.click(await screen.findByRole('button', { name: 'Добавить отельный блок' }))
     fireEvent.change(screen.getByPlaceholderText('Название отеля'), { target: { value: 'Тестовый отель' } })
     fireEvent.change(screen.getByPlaceholderText('Номеров'), { target: { value: '5' } })
     fireEvent.change(screen.getByPlaceholderText('₽/ночь'), { target: { value: '1000,50' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить отель' })); await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить отель' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Введите цену целым числом рублей')
     expect(writes('/hotels')).toHaveLength(0)
     expect((screen.getByPlaceholderText('₽/ночь') as HTMLInputElement).value).toBe('1000,50')
   })
