@@ -180,7 +180,7 @@ export function createYooKassaSafeDealSandboxProvider(config: YooKassaSafeDealSa
     },
     async createPayout(input) {
       const amount = money(input.amountMinor)
-      if (typeof input.payoutToken !== 'string' || !/^[A-Za-z0-9_:.=+\/-]{1,2048}$/.test(input.payoutToken) ||
+      if (typeof input.payoutToken !== 'string' || !/^[A-Za-z0-9_:.=+/-]{1,2048}$/.test(input.payoutToken) ||
           /^[\d-]+$/.test(input.payoutToken)) invalid()
       await openDeal(input)
       const body = await create('payouts', input.idempotencyKey, {
