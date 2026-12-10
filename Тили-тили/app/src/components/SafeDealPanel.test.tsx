@@ -95,7 +95,7 @@ it('показывает срок приёмки, выдаёт действия 
   render(<SafeDealPanel dealId="d1" />)
   await screen.findByText('Work is in the seven-day review period')
   expect(screen.getByText('2,000.50 ₽')).toBeTruthy()
-  expect(screen.getByText('Review and dispute deadline').nextElementSibling?.querySelector('time')?.dateTime).toBe(deadline)
+  expect(screen.getByText('Review deadline').nextElementSibling?.querySelector('time')?.dateTime).toBe(deadline)
   expect(screen.getByRole('button', { name: 'Open a dispute' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Send a test payout' })).toBeNull()
   fireEvent.change(screen.getByLabelText('Partial refund amount in rubles'), { target: { value: '125.50' } })
@@ -103,6 +103,63 @@ it('показывает срок приёмки, выдаёт действия 
   await screen.findByText('The review period ended. A manual review has started')
   expect(String(fetcher.mock.calls[1]?.[0])).toMatch(/\/partial-consent$/)
   expect(fetcher.mock.calls[1]?.[1]).toMatchObject({ method: 'POST', body: '{"refundMinor":12550}' })
+})
+
+it.each([false, undefined, true])('показывает ручную сверку с учётом canSync=%s', async canSync => {
+  serve(() => json({ ...initial, phase: 'payment_pending', canSync }))
+  render(<SafeDealPanel dealId="d1" />)
+  await screen.findByText('Ожидается подтверждение оплаты')
+  expect(!!screen.queryByRole('button', { name: 'Сверить статус безопасной сделки' })).toBe(canSync !== false)
+})
+
+it.each([
+  ['payment_pending', false],
+  ['payment_pending', undefined],
+  ['held', true],
+] as const)('не сверяет возврат из %s при флаге %s', async (phase, canSync) => {
+  const fetcher = serve(() => json({ ...initial, phase, canSync }))
+  const claimPaymentReturn = vi.fn(() => true)
+  render(<SafeDealPanel dealId="d1" claimPaymentReturn={claimPaymentReturn} />)
+  await waitFor(() => expect(claimPaymentReturn).toHaveBeenCalledTimes(1))
+  expect(fetcher.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['GET'])
+})
+
+it.each([true, false])('показывает отдельную первичную причину только после её уточнения (%s)', async updated => {
+  const original = 'Первая причина спора'
+  const statement = updated ? 'Уточнённая позиция пары' : original
+  serve(() => json({ ...initial, phase: 'disputed', disputeReason: original, customerStatement: statement,
+    ownPartialConsentMinor: 12550, agreedPartialRefundMinor: 25050 }))
+  render(<SafeDealPanel dealId="d1" />)
+  await screen.findByText(statement)
+  const label = screen.queryByText('Первичная причина спора')
+  if (updated) expect(label?.nextElementSibling?.textContent).toBe(original)
+  else expect(label).toBeNull()
+  expect(screen.getByText('Сумма частичного возврата, на которую вы согласились').nextElementSibling?.textContent).toBe('125,50 ₽')
+  expect(screen.getByText('Сумма частичного возврата, согласованная обеими сторонами').nextElementSibling?.textContent).toBe('250,50 ₽')
+})
+
+it.each([
+  ['vendor', false, false],
+  ['vendor', true, true],
+  ['couple', false, false],
+  ['couple', true, true],
+  ['couple', undefined, true],
+] as const)('соблюдает разрешённые действия сдачи для %s при флаге %s', async (actorRole, allowed, visible) => {
+  const safeDealActions = allowed === undefined ? undefined : { canSubmit: allowed, canReview: allowed }
+  const steps = actorRole === 'couple' ? [{
+    kind: 'submitted', revision: 1, summary: 'Готовая работа', materialUrl: null,
+    dueOn: null, comment: null, createdAt: '2027-06-14T12:00:00Z', files: [],
+  }] : []
+  serve(route => json(route === path ? initial : {
+    safeDealEnabled: true, safeDealActions, available: true, actorRole, revision: steps.length,
+    uploadEnabled: false, drafts: [], steps,
+  }))
+  render(<OrderDelivery dealId="d1" />)
+  fireEvent.click(screen.getByRole('button', { name: 'Материалы по сделке' }))
+  await screen.findByText(actorRole === 'couple' ? 'Готовая работа' : 'Результат ещё не сдан.')
+  const name = actorRole === 'couple' ? 'Принять результат' : 'Сдать результат'
+  expect(!!screen.queryByRole('button', { name })).toBe(visible)
+  expect(!!screen.queryByRole('button', { name: 'Запросить правки' })).toBe(visible && actorRole === 'couple')
 })
 
 it('отправляет причину спора и отдельно сверяет его состояние', async () => {

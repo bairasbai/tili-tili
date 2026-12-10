@@ -1,7 +1,11 @@
 import { api, url } from './client'
 import type { components } from './schema'
 
-export type SafeDealView = components['schemas']['VendorSafeDealView']
+export type SafeDealView = components['schemas']['VendorSafeDealView'] & {
+  canSync?: boolean
+  ownPartialConsentMinor?: number | null
+  agreedPartialRefundMinor?: number | null
+}
 
 type SafeDealAction =
   | { name: 'checkout'; body: components['schemas']['VendorSafeDealCheckout'] }
@@ -13,7 +17,7 @@ type SafeDealAction =
 const path = '/deals/{dealId}/order/safe-deal'
 type Options = Parameters<typeof api.get>[1]
 
-export const getSafeDeal = (dealId: string, options?: Options) => api.get(url(path, { dealId }), options)
+export const getSafeDeal = (dealId: string, options?: Options): Promise<SafeDealView> => api.get(url(path, { dealId }), options)
 
 export function updateSafeDeal(dealId: string, action: SafeDealAction, options?: Options): Promise<SafeDealView> {
   const endpoint = url(`${path}/${action.name}`, { dealId })

@@ -161,7 +161,16 @@ function DealRoutes({ dealId }: { dealId: string }) {
 
 function DealView({ s }: { s: Slot }) {
   const nav = useNavigate()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const paymentReturnClaimed = useRef(false)
+  const claimPaymentReturn = useCallback(() => {
+    if (paymentReturnClaimed.current || searchParams.get('safeDealReturn') !== '1') return false
+    paymentReturnClaimed.current = true
+    const next = new URLSearchParams(searchParams)
+    next.delete('safeDealReturn')
+    setSearchParams(next, { replace: true })
+    return true
+  }, [searchParams, setSearchParams])
   const { weddingId, weddingDate, paySlot, cancelBooking, advanceDealTo, refreshSlots } = useStore()
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -362,7 +371,8 @@ function DealView({ s }: { s: Slot }) {
             экране журнал обязан перечитаться, иначе он показывает историю до
             последнего шага и выглядит так, будто шага не было. */}
       {money && s.dealId && <OrderDraft dealId={s.dealId} initiallyOpen={s.external && searchParams.get('agreement') === '1'} onExternalContactChanged={refreshSlots} />}
-      {money && s.dealId && !s.external && <OrderDelivery dealId={s.dealId} />}
+      {money && s.dealId && !s.external && <OrderDelivery dealId={s.dealId}
+        claimPaymentReturn={searchParams.get('safeDealReturn') === '1' ? claimPaymentReturn : undefined} />}
         {money && s.dealId && <OrderResourcePlan dealId={s.dealId} />}
         {money && s.dealId && <OrderTerms key={priceProposal ?? s.dealId} dealId={s.dealId} initiallyOpen={priceProposal !== null} onPriceChanged={refreshSlots} paymentScheduleWeddingId={weddingId} />}
         {money && s.dealId && <DealEventMoveLinks dealId={s.dealId} />}

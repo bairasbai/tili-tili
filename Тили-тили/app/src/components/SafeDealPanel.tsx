@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { getSafeDeal, updateSafeDeal, type SafeDealView } from '@/lib/api/safeDeal'
 import { useApi } from '@/lib/api/useApi'
@@ -44,10 +44,17 @@ function displayDateTime(value: string) {
 
 type Action = Parameters<typeof updateSafeDeal>[1]
 
-export function SafeDealPanel({ dealId }: { dealId: string }) {
+type SafeDealPanelProps = {
+  dealId: string
+  claimPaymentReturn?: (() => boolean) | undefined
+  onPhaseChanged?: (() => void) | undefined
+}
+
+export function SafeDealPanel({ dealId, claimPaymentReturn, onPhaseChanged }: SafeDealPanelProps) {
   const capture = useLegacyActionScope('safe-deal:' + dealId)
   const q = useApi(() => getSafeDeal(dealId, { assertCurrent: capture().assertCurrent }), [dealId, capture])
-  const online = useLiveAccess(q.reload, true)
+  const { data, reload } = q
+  const online = useLiveAccess(reload, true)
   const [latest, setLatest] = useState<{ basedOn: SafeDealView; view: SafeDealView } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -55,12 +62,12 @@ export function SafeDealPanel({ dealId }: { dealId: string }) {
   useEffect(() => () => pending.current?.abort(), [])
 
   const view = online && ready(q) && !q.refreshing
-    ? latest && latest.basedOn === q.data ? latest.view : q.data
+    ? latest && latest.basedOn === data ? latest.view : data
     : null
   const checkoutLink = view?.phase === 'payment_pending' ? sandboxCheckoutUrl(view.checkoutUrl) : null
 
-  async function run(action: Action) {
-    if (!view || !q.data || !navigator.onLine || pending.current) return
+  const run = useCallback(async (action: Action) => {
+    if (!view || !data || !navigator.onLine || pending.current) return
     const session = capture(), controller = new AbortController()
     const assertCurrent = () => { session.assertCurrent(); controller.signal.throwIfAborted() }
     const current = () => session.isCurrent() && !controller.signal.aborted
@@ -71,7 +78,8 @@ export function SafeDealPanel({ dealId }: { dealId: string }) {
     try {
       const next = await updateSafeDeal(dealId, action, { assertCurrent, signal: controller.signal })
       assertCurrent()
-      setLatest({ basedOn: q.data, view: next })
+      setLatest({ basedOn: data, view: next })
+      if (action.name !== 'checkout' && view.phase !== next.phase) onPhaseChanged?.()
       if (action.name === 'checkout' && !sandboxCheckoutUrl(next.checkoutUrl)) {
         setError(t('Ссылка для тестовой оплаты недоступна'))
       }
@@ -79,12 +87,17 @@ export function SafeDealPanel({ dealId }: { dealId: string }) {
       if (!current()) return
       // Server errors may contain details of the submitted field.
       setError(t('Действие не подтверждено. Сверьте статус безопасной сделки.'))
-      q.reload()
+      reload()
     } finally {
       if (pending.current === controller) pending.current = null
       if (current()) setBusy(false)
     }
-  }
+  }, [capture, dealId, onPhaseChanged, data, reload, view])
+
+  useEffect(() => {
+    if (!view || !navigator.onLine || !claimPaymentReturn?.()) return
+    if (view.phase === 'payment_pending' && view.canSync === true) void run({ name: 'sync' })
+  }, [claimPaymentReturn, run, view])
 
   function submitDispute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -133,6 +146,12 @@ export function SafeDealPanel({ dealId }: { dealId: string }) {
               {displayDateTime(view.reviewDeadline)}</time></dd></>}
             {view.processorExpiresAt && <><dt>{t('Срок резерва у платёжного сервиса')}</dt><dd><time dateTime={view.processorExpiresAt}>
               {displayDateTime(view.processorExpiresAt)}</time></dd></>}
+            {view.disputeReason && view.disputeReason !== view.customerStatement && view.disputeReason !== view.vendorStatement &&
+              <><dt>{t('Первичная причина спора')}</dt><dd className="min-w-0 break-words">{view.disputeReason}</dd></>}
+            {view.ownPartialConsentMinor != null && <><dt>{t('Сумма частичного возврата, на которую вы согласились')}</dt>
+              <dd>{fmt(view.ownPartialConsentMinor)}</dd></>}
+            {view.agreedPartialRefundMinor != null && <><dt>{t('Сумма частичного возврата, согласованная обеими сторонами')}</dt>
+              <dd>{fmt(view.agreedPartialRefundMinor)}</dd></>}
             {view.customerStatement && <><dt>{t('Позиция пары')}</dt><dd>{view.customerStatement}</dd></>}
             {view.vendorStatement && <><dt>{t('Позиция подрядчика')}</dt><dd>{view.vendorStatement}</dd></>}
             {view.resolutionReason && <><dt>{t('Решение поддержки')}</dt><dd>{view.resolutionReason}</dd></>}
@@ -143,7 +162,7 @@ export function SafeDealPanel({ dealId }: { dealId: string }) {
               onClick={() => void run({ name: 'checkout', body: {} })}>{t('Создать ссылку для тестовой оплаты')}</button>}
             {!busy && checkoutLink && <a className={actionClass} href={checkoutLink} target="_blank" rel="noopener noreferrer">
               {t('Открыть тестовую оплату в новой вкладке')}</a>}
-            {view.phase !== 'unavailable' && <button type="button" className={actionClass} disabled={busy}
+            {(view.canSync ?? (view.phase !== 'unavailable')) && <button type="button" className={actionClass} disabled={busy}
               onClick={() => void run({ name: 'sync' })}>{t('Сверить статус безопасной сделки')}</button>}
           </div>
           {view.canDispute && <form className="space-y-2" onSubmit={submitDispute}>

@@ -21,26 +21,30 @@ const fileAction = `press card-s px-3 py-2 disabled:opacity-50 ${focus}`
 const field = `block w-full min-w-0 rounded-xl border p-2 ${focus}`
 const action = `press grad px-4 py-2 rounded-full text-[var(--on-grad)] disabled:opacity-50 aria-disabled:opacity-50 ${focus}`
 
-type DeliveryProps = { dealId: string; onChanged?: (() => void) | undefined }
-
-export function OrderDelivery({ dealId, onChanged }: DeliveryProps) {
-  const key = useLegacySessionKey(dealId)
-  return <OrderDeliveryDisclosure key={key} dealId={dealId} onChanged={onChanged} />
+type DeliveryProps = {
+  dealId: string
+  onChanged?: (() => void) | undefined
+  claimPaymentReturn?: (() => boolean) | undefined
 }
 
-function OrderDeliveryDisclosure({ dealId, onChanged }: DeliveryProps) {
-  const [open, setOpen] = useState(false)
+export function OrderDelivery({ dealId, onChanged, claimPaymentReturn }: DeliveryProps) {
+  const key = useLegacySessionKey(dealId)
+  return <OrderDeliveryDisclosure key={key} dealId={dealId} onChanged={onChanged} claimPaymentReturn={claimPaymentReturn} />
+}
+
+function OrderDeliveryDisclosure({ dealId, onChanged, claimPaymentReturn }: DeliveryProps) {
+  const [open, setOpen] = useState(!!claimPaymentReturn)
   const sectionId = useId()
   return (
     <section className="card-s p-4 mt-3">
       <button type="button" className={`press w-full text-left font-semibold text-sm ${focus}`} aria-expanded={open}
         aria-controls={sectionId} onClick={() => setOpen(value => !value)}>{t('Материалы по сделке')}</button>
-      <div id={sectionId}>{open && <OrderDeliveryDetails dealId={dealId} onChanged={onChanged} />}</div>
+      <div id={sectionId}>{open && <OrderDeliveryDetails dealId={dealId} onChanged={onChanged} claimPaymentReturn={claimPaymentReturn} />}</div>
     </section>
   )
 }
 
-function OrderDeliveryDetails({ dealId, onChanged }: DeliveryProps) {
+function OrderDeliveryDetails({ dealId, onChanged, claimPaymentReturn }: DeliveryProps) {
   const capture = useLegacyActionScope(`order-delivery:${dealId}`)
   const q = useApi(() => getOrderDelivery(dealId, { assertCurrent: capture().assertCurrent }), [dealId, capture])
   const { reload } = q
@@ -75,8 +79,10 @@ function OrderDeliveryDetails({ dealId, onChanged }: DeliveryProps) {
   }, [refresh, stopDownload])
   const online = useLiveAccess(recheck)
   const intent = useRef<{ payload: string; key: string } | null>(null)
-  const delivery: (NonNullable<typeof q.data> & { safeDealEnabled?: boolean }) | null =
+  const delivery: (NonNullable<typeof q.data> & { safeDealActions?: { canSubmit: boolean; canReview: boolean } }) | null =
     online && ready(q) && !q.refreshing ? q.data : null
+  const canSubmit = delivery?.available && delivery.safeDealActions?.canSubmit !== false
+  const canReview = delivery?.available && delivery.safeDealActions?.canReview !== false
   const head = delivery?.steps[0]
   const disabled = busy || delivery === null
 
@@ -106,7 +112,7 @@ function OrderDeliveryDetails({ dealId, onChanged }: DeliveryProps) {
   }
 
   function send(body: OrderDeliveryWrite) {
-    if (!delivery?.available) return
+    if (body.kind === 'submitted' ? !canSubmit : !canReview) return
     void run(async options => {
       const payload = JSON.stringify(body)
       if (intent.current?.payload !== payload) intent.current = { payload, key: newIdempotencyKey() }
@@ -131,7 +137,9 @@ function OrderDeliveryDetails({ dealId, onChanged }: DeliveryProps) {
       {online && q.refreshing && <p role="status">{t('Обновляем…')}</p>}
       <p role="status" className="sr-only">{busy && !progress ? t('Обновляем…') : head && t(labels[head.kind])}</p>
       {delivery && <div ref={details} className="space-y-3">
-        {delivery.safeDealEnabled === true && <SafeDealPanel dealId={dealId} />}
+        {delivery.safeDealEnabled === true && (
+          <SafeDealPanel dealId={dealId} claimPaymentReturn={claimPaymentReturn} onPhaseChanged={refresh} />
+        )}
         {delivery.steps.length === 0 && <p>{t('Результат ещё не сдан.')}</p>}
         {delivery.steps.length > 0 && <ol className="space-y-2">
           {delivery.steps.map(step => <li key={step.revision} className="rounded-xl border border-[var(--line)] p-3">
@@ -159,7 +167,7 @@ function OrderDeliveryDetails({ dealId, onChanged }: DeliveryProps) {
             <time className="block text-xs text-[var(--soft)]" dateTime={step.createdAt}>{formatWeddingDate(step.createdAt.slice(0, 10))}</time>
           </li>)}
         </ol>}
-        {delivery.available && delivery.actorRole === 'vendor' && (!head || head.kind === 'changes_requested') && (
+        {canSubmit && delivery.actorRole === 'vendor' && (!head || head.kind === 'changes_requested') && (
           <form className="space-y-2" onSubmit={event => {
             event.preventDefault()
             if (!unchecked) send({ kind: 'submitted', expectedRevision: delivery.revision, summary,
@@ -206,7 +214,7 @@ function OrderDeliveryDetails({ dealId, onChanged }: DeliveryProps) {
             <button className={action} type="submit" disabled={unchecked} aria-disabled={busy}>{t('Сдать результат')}</button>
           </form>
         )}
-        {delivery.available && delivery.actorRole === 'couple' && head?.kind === 'submitted' && (
+        {canReview && delivery.actorRole === 'couple' && head?.kind === 'submitted' && (
           <div className="space-y-2">
             <p>{t('Открытие ссылки не означает приёмку.')}</p>
             <button className={action} type="button" aria-disabled={busy}
