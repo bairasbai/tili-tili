@@ -154,6 +154,17 @@ PostgreSQL. Подтверждены ожидание свежего бюдже�
 [Экран](Тили-тили/app/src/pages/Wedding.tsx) ·
 [Регрессии](Тили-тили/app/src/lib/audit48.test.tsx)
 
+## 9 декабря 2026 · черновик дополнительного банкета
+
+Локальный кандидат `602afb4d` объединяет код [№470](https://github.com/bairasbai/tili-tili/pull/470),
+[№491](https://github.com/bairasbai/tili-tili/pull/491) и [№488](https://github.com/bairasbai/tili-tili/pull/488).
+Прошли 96 тестов, проверка типов, линтер, production-сборка и четыре
+сценария Chromium с Fastify и PostgreSQL 16. Обычное меню и реальное
+уведомление проверены на RU и EN, независимое ревью пройдено.
+После слияния №470 и №491 перенести
+проверенную правку в №488 и дождаться CI новой версии.
+[Приёмка](tasks/wedding-platform-master-plan/delivery.md#черновик-дополнительного-банкета--9-декабря-2026)
+
 ## 9 декабря 2026 · счётчик напоминаний о меню
 
 [№469](https://github.com/bairasbai/tili-tili/pull/469) влит в `main`
