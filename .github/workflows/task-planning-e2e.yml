@@ -170,7 +170,8 @@ jobs:
         assert family['steps']==['pair-created-two-person-family-through-ui','one-family-invite-link-issued',
                                 'family-keyboard-ru','family-keyboard-en','per-person-rsvp-saved',
                                 'two-menu-votes-two-bus-seats-one-family-room','one-shared-family-gift-reservation',
-                                'sc007-committed-import-response-lost-and-retried'] and not family['pageErrors']
+                                'sc007-committed-import-response-lost-and-retried',
+                                'reissue-revoked-old-invite-and-session'] and not family['pageErrors']
         PYCODE
     - uses: actions/upload-artifact@v4
       if: always()

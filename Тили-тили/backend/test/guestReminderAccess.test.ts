@@ -9,6 +9,7 @@ import { REMIND_MAX_PER_CALL } from '../src/routes/guests.js'
 
 const DB = process.env.TEST_DATABASE_URL
 const SECRET = 'a'.repeat(48), POLICY = '2026-09-02'
+const PUBLIC_WEB_ORIGIN = 'http://127.0.0.1:43173'
 const APPLICATION = 'guest_reminder_' + randomUUID()
 
 describe.skipIf(!DB)('guest reminders: current claim access and committed bookkeeping without real SMS', () => {
@@ -18,13 +19,14 @@ describe.skipIf(!DB)('guest reminders: current claim access and committed bookke
     const target = new URL(DB!)
     target.searchParams.set('application_name', APPLICATION)
     app = await buildApp({ env: 'test', databaseUrl: target.href, redisUrl: null,
-      jwtAccessSecret: SECRET, jwtRefreshSecret: 'b'.repeat(48), policyVersion: POLICY, smsProvider: null })
+      jwtAccessSecret: SECRET, jwtRefreshSecret: 'b'.repeat(48), policyVersion: POLICY, smsProvider: null,
+      publicWebOrigin: PUBLIC_WEB_ORIGIN })
     await app.ready()
     sender = app.sms.send
     app.sms.send = async () => { calls++ }
   })
   afterAll(async () => { if (app) { app.sms.send = sender; await app.close() } })
-  async function setup() {
+  async function setup(hostHeaders: Record<string, string> = {}) {
     calls = 0
     const userId = randomUUID(), sessionId = randomUUID(), weddingId = randomUUID(), consentId = randomUUID()
     const phone = '+79' + randomInt(100000000, 999999999)
@@ -34,18 +36,40 @@ describe.skipIf(!DB)('guest reminders: current claim access and committed bookke
     await app.db!.query(`insert into weddings(id,owner_id,title,date,tz,invite_code)
       values($1,$2,'Reminder access test','2027-06-14','Europe/Moscow',$3)`, [weddingId, userId, randomUUID()])
     await app.db!.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'couple')", [weddingId, userId])
-    const headers = { authorization: 'Bearer ' + await signAccessToken(SECRET, { sub: userId, sid: sessionId }) }
+    const headers = { ...hostHeaders, authorization: 'Bearer ' + await signAccessToken(SECRET, { sub: userId, sid: sessionId }) }
     const base = `/weddings/${weddingId}/guests`
     const guest = await app.inject({ method: 'POST', url: base, headers, payload: { name: 'Reminder recipient', phone } })
     expect(guest.statusCode, guest.body).toBe(201)
     const guestId = guest.json().id as string
     const invite = await app.inject({ method: 'POST', url: `${base}/${guestId}/invite-link`, headers })
     expect(invite.statusCode, invite.body).toBe(200)
-    return { userId, sessionId, weddingId, consentId, guestId, headers, base }
+    return { userId, sessionId, weddingId, consentId, guestId, headers, base, inviteUrl: invite.json<{ url: string }>().url }
   }
   type Fixture = Awaited<ReturnType<typeof setup>>
   type Response = Awaited<ReturnType<FastifyInstance['inject']>>
   const send = (w: Fixture) => app.inject({ method: 'POST', url: w.base + '/remind', headers: w.headers })
+  it('issues, lists and reminds using the configured public origin', async () => {
+    const w = await setup({ host: 'incoming.example.test', 'x-forwarded-host': 'proxy.example.test' })
+    const invite = new URL(w.inviteUrl)
+    expect(invite.origin).toBe(PUBLIC_WEB_ORIGIN)
+    expect(invite.pathname).toMatch(/^\/i\/[A-Z0-9]{4}-[A-Z0-9]{4}$/)
+    const listed = await app.inject({ method: 'GET', url: w.base, headers: w.headers })
+    expect(listed.statusCode, listed.body).toBe(200)
+    expect(listed.json()).toEqual([expect.objectContaining({ id: w.guestId, inviteUrl: w.inviteUrl })])
+
+    const ordinary = app.sms.send
+    const messages: string[] = []
+    app.sms.send = async (_phone, message) => { messages.push(message) }
+    try {
+      const sent = await send(w)
+      expect(sent.statusCode, sent.body).toBe(200)
+      expect(sent.json().sent).toBe(1)
+      expect(messages).toEqual([expect.stringContaining(w.inviteUrl)])
+    } finally {
+      app.sms.send = ordinary
+    }
+  })
+
   async function mark(w: Fixture, client: Queryable = app.db!) {
     const res = await client.query<{ stamp: string | null }>('select guests_reminded_at::text as stamp from weddings where id=$1', [w.weddingId])
     return res.rows[0]!.stamp
