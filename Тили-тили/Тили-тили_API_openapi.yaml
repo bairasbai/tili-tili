@@ -13790,6 +13790,36 @@ paths:
         '422': { $ref: '#/components/responses/Validation' }
         '503':
           description: Тестовая безопасная сделка выключена
+  /admin/safe-deals/{dealId}/reconcile-payment:
+    post:
+      tags: [admin]
+      operationId: reconcileVendorSafeDealPayment
+      summary: Сверить платёж с потерянным ответом
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorSafeDealReconciliation' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealAdminReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: Тестовая безопасная сделка выключена
   /admin/safe-deals/{dealId}/refund:
     post:
       tags: [admin]
@@ -16037,6 +16067,31 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/VendorSafeDealCheckout' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: Тестовая безопасная сделка выключена
+  /deals/{dealId}/order/safe-deal/cancel-checkout:
+    post:
+      tags: [bookings]
+      operationId: cancelVendorSafeDealCheckout
+      summary: Запросить отмену тестовой оплаты
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
       responses:
         '200':
           description: OK
@@ -27568,9 +27623,14 @@ components:
         processorExpiresAt: { type: string, format: date-time, nullable: true }
         checkoutUrl: { type: string, format: uri, maxLength: 2048, nullable: true }
         canCheckout: { type: boolean }
+        canCancelCheckout: { type: boolean }
+        checkoutCancellationPending: { type: boolean }
         canDispute: { type: boolean }
         canPayout: { type: boolean }
         canConsentToPartialRefund: { type: boolean }
+        canSync: { type: boolean }
+        ownPartialConsentMinor: { type: integer, minimum: 1, maximum: 9007199254740991, nullable: true }
+        agreedPartialRefundMinor: { type: integer, minimum: 1, maximum: 9007199254740991, nullable: true }
         disputeReason: { type: string, maxLength: 2000, nullable: true }
         customerStatement: { type: string, maxLength: 2000, nullable: true }
         vendorStatement: { type: string, maxLength: 2000, nullable: true }
@@ -27606,6 +27666,12 @@ components:
         decision: { type: string, enum: [release, refund] }
         reason: { type: string, minLength: 1, maxLength: 2000 }
         refundMinor: { type: integer, minimum: 1, maximum: 9007199254740991 }
+    VendorSafeDealReconciliation:
+      type: object
+      additionalProperties: false
+      required: [providerPaymentId]
+      properties:
+        providerPaymentId: { type: string, format: uuid }
     VendorSafeDealAdminReceipt:
       type: object
       additionalProperties: false
@@ -27639,6 +27705,7 @@ components:
               vendorRefundMinor: { type: string, nullable: true }
               deliveryRevision: { type: integer, nullable: true }
               requiresProcessorReview: { type: boolean }
+              checkoutCancellationRequestedAt: { type: string, format: date-time, nullable: true }
     OrderDeliveryView:
       type: object
       additionalProperties: false
@@ -27649,6 +27716,13 @@ components:
         revision: { type: integer, minimum: 0, maximum: 2147483647 }
         uploadEnabled: { type: boolean }
         safeDealEnabled: { type: boolean }
+        safeDealActions:
+          type: object
+          additionalProperties: false
+          required: [canSubmit, canReview]
+          properties:
+            canSubmit: { type: boolean }
+            canReview: { type: boolean }
         drafts:
           type: array
           items:

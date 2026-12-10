@@ -34,7 +34,7 @@ function fixture(...responses: unknown[]) {
     expect(options?.redirect).toBe('error')
     expect(options?.signal).toBeInstanceOf(AbortSignal)
     const body = typeof options?.body === 'string' ? JSON.parse(options.body) : undefined
-    calls.push({ path: address.pathname, method: options!.method!, key: new Headers(options?.headers).get('Idempotence-Key'), body })
+    calls.push({ path: address.pathname + address.search, method: options!.method!, key: new Headers(options?.headers).get('Idempotence-Key'), body })
     const result = responses.shift()
     if (result instanceof Error) throw result
     if (!result) throw new Error('Unexpected request')
@@ -84,6 +84,22 @@ describe('sandbox safe deal protocol', () => {
     expect(calls[2]?.key).toBe(key.idempotencyKey)
     expect(await provider.readRefund({ ...refundInput, amountMinor, refundId })).toMatchObject({ id: refundId })
     expect(calls.map(c => c.path)).toEqual(['/v3/payments/' + uuid, '/v3/me', '/v3/refunds', '/v3/payments/' + uuid, '/v3/refunds/' + refundId])
+  })
+  it('reconciles an expired deal only from a separately confirmed matching refund', async () => {
+    const previousId = '3a618906-0015-5000-a000-1555d6d94c48'
+    const list = { type: 'list', items: [{ ...refund, id: previousId }, refund] }
+    const { provider, calls } = fixture(payment, list, refund)
+    expect(await provider.findConfirmedRefund({ ...refundInput, priorRefundId: previousId })).toEqual({
+      id: refundId, status: 'succeeded',
+    })
+    expect(calls.map(c => [c.method, c.path])).toEqual([
+      ['GET', '/v3/payments/' + uuid],
+      ['GET', '/v3/refunds?payment_id=' + uuid + '&status=succeeded&limit=100'],
+      ['GET', '/v3/refunds/' + refundId],
+    ])
+    await expect(fixture(payment, { ...list, next_cursor: 'cursor' }).provider.findConfirmedRefund(refundInput)).rejects.toThrow()
+    await expect(fixture(payment, list).provider.findConfirmedRefund(refundInput)).rejects.toThrow()
+    expect(await fixture(payment, { type: 'list', items: [] }).provider.findConfirmedRefund(refundInput)).toBeNull()
   })
   it.each([{ ...shop, test: false }, { ...shop, account_id: 'other' }, { ...shop, status: 'disabled' }])('refuses an unconfirmed test shop', async bad => {
     const { calls, provider } = fixture(bad)

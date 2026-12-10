@@ -79,7 +79,7 @@ function OrderDeliveryDetails({ dealId, onChanged, claimPaymentReturn }: Deliver
   }, [refresh, stopDownload])
   const online = useLiveAccess(recheck)
   const intent = useRef<{ payload: string; key: string } | null>(null)
-  const delivery: (NonNullable<typeof q.data> & { safeDealActions?: { canSubmit: boolean; canReview: boolean } }) | null =
+  const delivery: NonNullable<typeof q.data> | null =
     online && ready(q) && !q.refreshing ? q.data : null
   const canSubmit = delivery?.available && delivery.safeDealActions?.canSubmit !== false
   const canReview = delivery?.available && delivery.safeDealActions?.canReview !== false

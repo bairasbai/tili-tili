@@ -64,7 +64,7 @@ export function SafeDealPanel({ dealId, claimPaymentReturn, onPhaseChanged }: Sa
   const view = online && ready(q) && !q.refreshing
     ? latest && latest.basedOn === data ? latest.view : data
     : null
-  const checkoutLink = view?.phase === 'payment_pending' ? sandboxCheckoutUrl(view.checkoutUrl) : null
+  const checkoutLink = view?.phase === 'payment_pending' && !view.checkoutCancellationPending ? sandboxCheckoutUrl(view.checkoutUrl) : null
 
   const run = useCallback(async (action: Action) => {
     if (!view || !data || !navigator.onLine || pending.current) return
@@ -157,9 +157,12 @@ export function SafeDealPanel({ dealId, claimPaymentReturn, onPhaseChanged }: Sa
             {view.resolutionReason && <><dt>{t('Решение поддержки')}</dt><dd>{view.resolutionReason}</dd></>}
           </dl>
           {view.canCheckout && <p>{t('Принять результат сможет тот, кто начнёт оплату.')}</p>}
+          {view.checkoutCancellationPending && <p role="status">{t('Запрос на отмену получен. Проверяем, что произошло с оплатой.')}</p>}
           <div className="flex flex-wrap gap-2">
             {view.canCheckout && <button type="button" className={actionClass} disabled={busy}
               onClick={() => void run({ name: 'checkout', body: {} })}>{t('Создать ссылку для тестовой оплаты')}</button>}
+            {view.canCancelCheckout && <button type="button" className={actionClass} disabled={busy}
+              onClick={() => void run({ name: 'cancel-checkout' })}>{t('Запросить отмену тестовой оплаты')}</button>}
             {!busy && checkoutLink && <a className={actionClass} href={checkoutLink} target="_blank" rel="noopener noreferrer">
               {t('Открыть тестовую оплату в новой вкладке')}</a>}
             {(view.canSync ?? (view.phase !== 'unavailable')) && <button type="button" className={actionClass} disabled={busy}

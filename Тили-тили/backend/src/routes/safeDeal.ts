@@ -51,6 +51,10 @@ export function registerSafeDealRoutes(app: FastifyInstance, services: Services)
     await processor().checkout(locked(request), reviewerId)
     return read(request)
   })
+  app.post(path + '/cancel-checkout', { preHandler, schema }, async request => {
+    await processor().cancelCheckout(locked(request))
+    return read(request)
+  })
   app.post(path + '/sync', { preHandler, schema }, async request => {
     await processor().sync(locked(request))
     return read(request)
@@ -99,12 +103,15 @@ export function registerSafeDealRoutes(app: FastifyInstance, services: Services)
         s.review_due_at as "reviewDeadline",s.dispute_reason as "disputeReason",s.resolution_reason as "resolutionReason",
         s.customer_statement as "customerStatement",s.vendor_statement as "vendorStatement",
         s.customer_refund_minor::text as "customerRefundMinor",s.vendor_refund_minor::text as "vendorRefundMinor",
-        s.delivery_revision as "deliveryRevision",
-        exists(select 1 from vendor_safe_deal_operations o where o.deal_id=s.deal_id and
-          (o.result='canceled' and o.kind in ('payout','refund') or
-          o.result='unconfirmed' and o.first_attempt_at<=clock_timestamp()-interval '23 hours')) as "requiresProcessorReview"
+        s.delivery_revision as "deliveryRevision",s.checkout_cancel_requested_at as "checkoutCancellationRequestedAt",
+        review.required as "requiresProcessorReview"
         from vendor_safe_deals s
-        where (phase='review' and review_due_at<=clock_timestamp())
+        cross join lateral (select exists(select 1 from vendor_safe_deal_operations o where o.deal_id=s.deal_id and
+          (o.result='canceled' and o.kind in ('payout','refund') or
+          o.result='unconfirmed' and o.first_attempt_at<=clock_timestamp()-interval '23 hours')) as required) review
+        where review.required
+          or (phase in ('unpaid','payment_pending') and checkout_cancel_requested_at is not null)
+          or (phase='review' and review_due_at<=clock_timestamp())
           or phase in ('disputed','refund_ready','refund_processing','payout_processing')
           or (phase in ('unpaid','payment_pending','held','review','release_ready') and provider_expires_at<=clock_timestamp()+interval '3 days')
         order by provider_expires_at nulls last,review_due_at nulls last,deal_id limit 100`)
@@ -127,6 +134,14 @@ export function registerSafeDealRoutes(app: FastifyInstance, services: Services)
     })
     return { ok: true }
   })
+  app.post(admin + '/:dealId/reconcile-payment', { preHandler, schema: { params, body: ref('VendorSafeDealReconciliation') } },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store')
+      const { dealId } = request.params as { dealId: string }
+      const { providerPaymentId } = request.body as Schemas['VendorSafeDealReconciliation']
+      await processor().reconcilePayment(dealId, providerPaymentId, async client => { await staff(request)(client) })
+      return { ok: true }
+    })
   app.post(admin + '/:dealId/refund', { preHandler, schema: { params } }, async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
     const { dealId } = request.params as { dealId: string }

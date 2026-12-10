@@ -28,19 +28,32 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
   const users: string[] = [], weddings: string[] = []
   const safeDealPaymentCommands: number[] = [], safeDealRefundCommands: number[] = []
   const safeDealPayoutCommands: { key: string; amount: number }[] = []
+  let reportedDealClosure: { id: string; expiresAt: Date } | undefined
+  let reportedExpiredRefund: string | undefined
+  let reportedCanceledPayment: string | undefined
+  let loseCheckoutResponse = false
   const safeDealProvider: SafeDealProvider = {
     async createDeal() { return { id: randomUUID(), status: 'opened', expiresAt: new Date(Date.now() + 30 * 86400000) } },
-    async readDeal() { throw new Error('Unexpected provider lookup') },
+    async readDeal(input) {
+      if (reportedDealClosure?.id !== input.dealId) throw new Error('Unexpected provider lookup')
+      return { ...reportedDealClosure, status: 'closed' }
+    },
     async createPayment(input) {
       safeDealPaymentCommands.push(input.amountMinor)
+      if (loseCheckoutResponse) throw new AppError(502, 'test_lost_response', 'Тест потерянного ответа оплаты')
       return { id: randomUUID(), status: 'pending', confirmationUrl: 'https://yookassa.ru/checkout-test' }
     },
-    async readPayment(input) { return { id: input.paymentId, status: 'succeeded', confirmationUrl: null } },
+    async readPayment(input) {
+      return { id: input.paymentId, status: input.paymentId === reportedCanceledPayment ? 'canceled' : 'succeeded', confirmationUrl: null }
+    },
     async createRefund(input) {
       safeDealRefundCommands.push(input.amountMinor)
       return { id: randomUUID(), status: 'succeeded' }
     },
     async readRefund() { throw new Error('Unexpected provider lookup') },
+    async findConfirmedRefund() {
+      return reportedExpiredRefund ? { id: reportedExpiredRefund, status: 'succeeded' } : null
+    },
     async createPayout(input) {
       safeDealPayoutCommands.push({ key: input.idempotencyKey, amount: input.amountMinor })
       if (safeDealPayoutCommands.length === 1) throw new AppError(502, 'test_lost_response', 'Тест потерянного ответа')
@@ -347,14 +360,10 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
     expect(reply.body).not.toContain('Private frozen package'); expect(reply.body).not.toContain('Frozen gallery')
   }
 
-  it('holds the exact price through review, a partial refund and payout recovery', async () => {
-    const f = await fixture()
+  async function prepareSafeDeal(f: Fixture) {
     await app.db!.query('delete from payments where deal_id=$1', [f.deal])
     await app.db!.query('update deals set price=420001 where id=$1', [f.deal])
     await app.db!.query('update vendors set verified_at=clock_timestamp() where id=$1', [f.vendor])
-    const reviewer = await actor('Назначенный участник пары'), staff = await actor('Сотрудник песочницы')
-    await app.db!.query("insert into wedding_members(wedding_id,user_id,role) values ($1,$2,'couple')", [f.wedding, reviewer.id])
-    await app.db!.query('update users set is_staff=true where id=$1', [staff.id])
     const dueAt = new Date(Date.now() + 2 * 86400000).toISOString()
     const draft = await app.inject({ method: 'POST', url: '/deals/' + f.deal + '/order/parts',
       headers: { ...f.vendorOwner.headers, 'idempotency-key': randomUUID() },
@@ -363,6 +372,14 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
     ok(await proposal(f, f.vendorOwner, randomUUID(), { expectedOrderVersion: draft.json().version, expectedTermsRevision: '0' }))
     ok(await accept(f, await view(f, f.vendorOwner), f.vendorOwner))
     ok(await accept(f, await view(f)))
+  }
+
+  it('holds the exact price through review, a partial refund and payout recovery', async () => {
+    const f = await fixture()
+    await prepareSafeDeal(f)
+    const reviewer = await actor('Назначенный участник пары'), staff = await actor('Сотрудник песочницы')
+    await app.db!.query("insert into wedding_members(wedding_id,user_id,role) values ($1,$2,'couple')", [f.wedding, reviewer.id])
+    await app.db!.query('update users set is_staff=true where id=$1', [staff.id])
     const path = '/deals/' + f.deal + '/order/safe-deal', admin = '/admin/safe-deals'
     const local = (url: string, caller = f.owner, payload?: object) => app.inject({
       method: payload === undefined ? 'GET' : 'POST', url, headers: caller.headers, ...(payload === undefined ? {} : { payload }),
@@ -433,6 +450,81 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
     expect(safeDealPayoutCommands[0]).toEqual(safeDealPayoutCommands[1])
     expect(safeDealPayoutCommands[0]?.amount).toBe(380000)
     expect((await app.db!.query('select count(*)::int as n from payments where deal_id=$1', [f.deal])).rows[0]?.n).toBe(0)
+  })
+
+  it('requires provider evidence before recording a refund after escrow expiry', async () => {
+    const f = await fixture()
+    await prepareSafeDeal(f)
+    const path = '/deals/' + f.deal + '/order/safe-deal'
+    const request = (suffix: string, payload: object = {}) => app.inject({
+      method: 'POST', url: path + suffix, headers: f.owner.headers, payload,
+    })
+    const checkout = await request('/checkout')
+    expect(checkout.statusCode, checkout.body).toBe(200)
+    const paid = await request('/sync')
+    expect(paid.statusCode, paid.body).toBe(200)
+    expect(paid.json().phase).toBe('held')
+    const closing = new Date(Date.now() - 1000)
+    const expired = (await app.db!.query<{ provider_deal_id: string }>(`update vendor_safe_deals
+      set provider_expires_at=$2 where deal_id=$1 returning provider_deal_id`, [f.deal, closing])).rows[0]!
+    reportedDealClosure = { id: expired.provider_deal_id, expiresAt: closing }
+    try {
+      const unknown = await request('/sync')
+      expect(unknown.statusCode, unknown.body).toBe(409)
+      expect((await app.inject({ url: path, headers: f.owner.headers })).json().phase).toBe('held')
+      reportedExpiredRefund = randomUUID()
+      const confirmed = await request('/sync')
+      expect(confirmed.statusCode, confirmed.body).toBe(200)
+      expect(confirmed.json()).toMatchObject({ phase: 'refunded', refundedMinor: 420001 })
+      const stored = await app.db!.query('select provider_expiry_refund_id from vendor_safe_deals where deal_id=$1', [f.deal])
+      expect(stored.rows[0]?.provider_expiry_refund_id).toBe(reportedExpiredRefund)
+      expect((await request('/sync')).json().phase).toBe('refunded')
+    } finally {
+      reportedDealClosure = undefined
+      reportedExpiredRefund = undefined
+    }
+  })
+
+  it('queues an uncertain checkout for staff and unlocks ordinary edits only on confirmed cancellation', async () => {
+    const f = await fixture(), staff = await actor('Оператор сверки')
+    await prepareSafeDeal(f)
+    await app.db!.query('update users set is_staff=true where id=$1', [staff.id])
+    const path = '/deals/' + f.deal + '/order/safe-deal', admin = '/admin/safe-deals'
+    const request = (url: string, payload: object, user = f.owner) => app.inject({
+      method: 'POST', url, headers: user.headers, payload,
+    })
+    const first = await app.inject({ url: path, headers: f.owner.headers })
+    expect(first.json().phase).toBe('unpaid')
+    reportedCanceledPayment = randomUUID()
+    loseCheckoutResponse = true
+    try {
+      expect((await request(path + '/checkout', {})).statusCode).toBe(502)
+      await app.db!.query("update vendor_safe_deal_operations set first_attempt_at=clock_timestamp()-interval '24 hours' where deal_id=$1 and kind='payment'",
+        [f.deal])
+      const refused = await request(path + '/checkout', {})
+      expect(refused.statusCode, refused.body).toBe(409)
+      expect(refused.json().error.code).toBe('safe_deal_needs_reconciliation')
+      const queue = await app.inject({ url: admin, headers: staff.headers })
+      expect(queue.json().items).toEqual(expect.arrayContaining([expect.objectContaining({
+        dealId: f.deal, phase: 'unpaid', requiresProcessorReview: true,
+      })]))
+      const cancel = await request(path + '/cancel-checkout', {})
+      expect(cancel.statusCode, cancel.body).toBe(200)
+      expect(cancel.json()).toMatchObject({ phase: 'unpaid', canCheckout: false, checkoutCancellationPending: true, checkoutUrl: null })
+      const attach = admin + '/' + f.deal + '/reconcile-payment'
+      expect((await request(attach, { providerPaymentId: reportedCanceledPayment })).statusCode).toBe(403)
+      await expect(app.db!.query('update deals set price=700000 where id=$1', [f.deal])).rejects.toMatchObject({
+        constraint: 'vendor_safe_deal_legacy_write',
+      })
+      const reconciled = await request(attach, { providerPaymentId: reportedCanceledPayment }, staff)
+      expect(reconciled.statusCode, reconciled.body).toBe(200)
+      const status = await request(path + '/sync', {})
+      expect(status.json()).toMatchObject({ phase: 'payment_canceled', checkoutCancellationPending: false })
+      await app.db!.query('update deals set price=700000 where id=$1', [f.deal])
+    } finally {
+      loseCheckoutResponse = false
+      reportedCanceledPayment = undefined
+    }
   })
 
   it('FR-048 reports the actual next action through terms, delivery, corrections and acceptance', async () => {

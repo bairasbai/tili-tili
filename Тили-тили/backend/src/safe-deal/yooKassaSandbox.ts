@@ -203,6 +203,23 @@ export function createYooKassaSafeDealSandboxProvider(config: YooKassaSafeDealSa
       })
       return refundSnapshot(body, input)
     },
+    async findConfirmedRefund(input) {
+      await checkRefundPayment(input)
+      const query = new URLSearchParams({ payment_id: input.paymentId, status: 'succeeded', limit: '100' })
+      const list = await request('refunds?' + query)
+      if (list.type !== 'list' || !Array.isArray(list.items) || list.next_cursor != null || list.items.length > 100) invalid()
+      const expected = money(input.amountMinor)
+      const matches = list.items.map(record).filter(refund => {
+        const amount = record(refund.amount)
+        return refund.payment_id === input.paymentId && refund.id !== input.priorRefundId &&
+          amount.currency === expected.currency && amount.value === expected.value
+      })
+      if (matches.length > 1) invalid()
+      if (!matches.length) return null
+      const refundId = id(matches[0]!.id, 'refund')
+      const read = refundSnapshot(await request('refunds/' + refundId), input, refundId)
+      return read.status === 'succeeded' ? read : null
+    },
     async readRefund(input) {
       const refundId = id(input.refundId, 'refund')
       await checkRefundPayment(input)

@@ -5,7 +5,6 @@ import { deliveryPaymentPhase, safeDealDisplayPhase, safeDealResolutionAmount, t
 
 export interface SafeDealRow {
   deal_id: string
-  slot_id: string
   wedding_id: string
   terms_id: string
   vendor_id: string | null
@@ -16,8 +15,10 @@ export interface SafeDealRow {
   phase: SafeDealPhase
   provider_deal_id: string | null
   provider_payment_id: string | null
+  provider_expiry_refund_id: string | null
   provider_expires_at: Date | null
   checkout_url: string | null
+  checkout_cancel_requested_at: Date | null
   delivery_revision: number | null
   review_due_at: Date | null
   disputed_by: string | null
@@ -51,8 +52,7 @@ export function safeDealUnavailable() {
 
 export async function loadSafeDeal(client: Queryable, dealId: string, write = false) {
   return (await client.query<SafeDealRow>(
-    'select s.*, d.slot_id, clock_timestamp() as now from vendor_safe_deals s join deals d on d.id=s.deal_id where s.deal_id=$1' +
-      (write ? ' for update of s' : ''),
+    'select *, clock_timestamp() as now from vendor_safe_deals where deal_id=$1' + (write ? ' for update' : ''),
     [dealId],
   )).rows[0] ?? null
 }
@@ -109,8 +109,17 @@ export async function enrollSafeDeal(client: Queryable, order: OrderContext, buy
 }
 
 const disputePhases = new Set<SafeDealPhase>(['held', 'review', 'release_ready'])
-const financialParties = (order: OrderContext, row: SafeDealRow, actor: string) =>
+export const financialParties = (order: OrderContext, row: SafeDealRow, actor: string) =>
   order.actorRole === 'vendor' ? row.vendor_id === order.vendorId : [row.buyer_id, row.reviewer_id].includes(actor)
+
+export async function safeDealDeliveryActions(client: Queryable, order: OrderContext, actorId: string) {
+  const row = await loadSafeDeal(client, order.dealId)
+  if (!row || row.phase === 'payment_canceled') return undefined
+  const current = row.provider_expires_at !== null && row.provider_expires_at > row.now
+  const phase = safeDealDisplayPhase({ phase: row.phase, reviewerId: row.reviewer_id, reviewDueAt: row.review_due_at }, row.now)
+  return { canSubmit: current && order.actorRole === 'vendor' && phase === 'held',
+    canReview: current && order.actorRole === 'couple' && row.reviewer_id === actorId && phase === 'review' }
+}
 
 export async function safeDealView(client: Queryable, order: OrderContext, actorId: string) {
   const row = await loadSafeDeal(client, order.dealId)
@@ -119,7 +128,7 @@ export async function safeDealView(client: Queryable, order: OrderContext, actor
     return {
       phase: terms ? 'unpaid' : 'unavailable', amountMinor: terms?.amount ?? null, refundedMinor: 0,
       plannedDeliveryAt: terms?.deadline.toISOString() ?? null, reviewDeadline: null, processorExpiresAt: null,
-      canCheckout: !!terms && order.actorRole === 'couple', canDispute: false, canPayout: false, canConsentToPartialRefund: false,
+      canCheckout: !!terms && order.actorRole === 'couple', canDispute: false, canPayout: false, canConsentToPartialRefund: false, canSync: false,
     }
   }
   const permitted = financialParties(order, row, actorId)
@@ -129,10 +138,17 @@ export async function safeDealView(client: Queryable, order: OrderContext, actor
     plannedDeliveryAt: row.planned_delivery_at.toISOString(), reviewDeadline: row.review_due_at?.toISOString() ?? null,
     processorExpiresAt: row.provider_expires_at?.toISOString() ?? null,
     checkoutUrl: row.buyer_id === actorId ? row.checkout_url : null,
-    canCheckout: row.buyer_id === actorId && row.phase === 'unpaid',
+    canCheckout: row.buyer_id === actorId && row.phase === 'unpaid' && row.checkout_cancel_requested_at === null,
+    canCancelCheckout: row.buyer_id === actorId && row.checkout_cancel_requested_at === null &&
+      ['unpaid', 'payment_pending'].includes(row.phase),
+    checkoutCancellationPending: row.checkout_cancel_requested_at !== null && ['unpaid', 'payment_pending'].includes(row.phase),
     canDispute: permitted && (disputePhases.has(row.phase) || row.phase === 'disputed'),
     canPayout: order.actorRole === 'vendor' && ['release_ready', 'payout_processing'].includes(row.phase),
     canConsentToPartialRefund: permitted && row.phase === 'disputed',
+    canSync: permitted && (row.checkout_cancel_requested_at !== null && row.phase === 'unpaid' ||
+      !['unpaid', 'payment_canceled', 'paid_out', 'refunded'].includes(row.phase)),
+    ownPartialConsentMinor: permitted ? Number(order.actorRole === 'vendor' ? row.vendor_refund_minor : row.customer_refund_minor) || null : null,
+    agreedPartialRefundMinor: permitted && row.customer_refund_minor === row.vendor_refund_minor ? Number(row.customer_refund_minor) || null : null,
     disputeReason: permitted ? row.dispute_reason : null,
     customerStatement: permitted ? row.customer_statement : null,
     vendorStatement: permitted ? row.vendor_statement : null,
@@ -143,7 +159,10 @@ export async function safeDealView(client: Queryable, order: OrderContext, actor
 export async function applySafeDealDelivery(client: Queryable, order: OrderContext, actor: string,
   update: { revision: number; kind: 'submitted' | 'accepted' | 'changes_requested' }) {
   const row = await loadSafeDeal(client, order.dealId, true)
-  if (!row) return
+  if (!row || row.phase === 'payment_canceled') return
+  if (row.provider_expires_at && row.provider_expires_at <= row.now) {
+    throw conflict('safe_deal_processor_expired', 'Срок хранения истёк, обратитесь в поддержку')
+  }
   const phase = deliveryPaymentPhase({ phase: row.phase, reviewerId: row.reviewer_id, reviewDueAt: row.review_due_at },
     update.kind, actor, row.now)
   const due = phase === 'review' ? (await client.query<{ deadline: Date; can_hold: boolean }>(`

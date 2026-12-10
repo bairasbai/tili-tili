@@ -15,8 +15,10 @@ exports.up = pgm => pgm.sql(`
        'release_ready', 'refund_ready', 'payout_processing', 'refund_processing', 'paid_out', 'refunded')),
     provider_deal_id text unique,
     provider_payment_id text unique,
+    provider_expiry_refund_id text unique,
     provider_expires_at timestamptz,
     checkout_url text,
+    checkout_cancel_requested_at timestamptz,
     delivery_revision integer check (delivery_revision > 0),
     review_due_at timestamptz,
     disputed_by uuid references users(id) on delete set null,
@@ -34,7 +36,8 @@ exports.up = pgm => pgm.sql(`
       references deal_terms_versions(wedding_id, deal_id, id) on delete cascade,
     check ((provider_deal_id is null) = (provider_expires_at is null)),
     check (provider_payment_id is null or provider_deal_id is not null),
-    check (checkout_url is null or phase = 'payment_pending'),
+    check (provider_expiry_refund_id is null or (provider_payment_id is not null and phase='refunded')),
+    check (checkout_url is null or (phase = 'payment_pending' and checkout_cancel_requested_at is null)),
     check (phase <> 'review' or (delivery_revision is not null and review_due_at is not null)),
     check (phase not in ('refund_ready', 'refund_processing') or planned_refund_minor is not null)
   );

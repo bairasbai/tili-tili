@@ -1,15 +1,11 @@
 import { api, url } from './client'
 import type { components } from './schema'
 
-export type SafeDealView = components['schemas']['VendorSafeDealView'] & {
-  canSync?: boolean
-  ownPartialConsentMinor?: number | null
-  agreedPartialRefundMinor?: number | null
-}
+export type SafeDealView = components['schemas']['VendorSafeDealView']
 
 type SafeDealAction =
   | { name: 'checkout'; body: components['schemas']['VendorSafeDealCheckout'] }
-  | { name: 'sync' }
+  | { name: 'sync' | 'cancel-checkout' }
   | { name: 'dispute'; body: components['schemas']['VendorSafeDealDispute'] }
   | { name: 'partial-consent'; body: components['schemas']['VendorSafeDealPartialConsent'] }
   | { name: 'payout'; body: components['schemas']['VendorSafeDealPayout'] }

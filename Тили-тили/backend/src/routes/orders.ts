@@ -29,7 +29,7 @@ import { loadOrderPriceBreakdown, quoteOrderPriceAmendment } from '../orders/pri
 import { applyVenueMenuAction, listVenueBanquetBookings, previewVenueBanquetMenu, readVenueMenuAgreement,
   readVenueMenuScope, type BanquetMenuAction } from '../orders/banquet-menu.js'
 import type { components } from '../contract/api.generated.js'
-import { applySafeDealDelivery } from '../safe-deal/model.js'
+import { applySafeDealDelivery, safeDealDeliveryActions } from '../safe-deal/model.js'
 import { createSafeDealProcessor } from '../safe-deal/operations.js'
 import type { SafeDealProvider } from '../safe-deal/provider.js'
 import { registerSafeDealRoutes } from './safeDeal.js'
@@ -150,10 +150,11 @@ export async function orderRoutes(app: FastifyInstance,
   app.get('/deals/:dealId/order/delivery', { preHandler: app.requireConsent, schema: { params,
     response: { 200: ref('OrderDeliveryView') } } }, request => db().tx(async client => {
     const scope = await input(client, request)
-    const result = await readDelivery(client, await lockOrderReadContext(client, scope.weddingId, scope.dealId, scope.actor),
-      scope.actor.userId, app.managedMedia?.canUploadDelivery(app.appConfig.env) ?? false)
+    const order = await lockOrderReadContext(client, scope.weddingId, scope.dealId, scope.actor)
+    const result = await readDelivery(client, order, scope.actor.userId, app.managedMedia?.canUploadDelivery(app.appConfig.env) ?? false)
+    const safeDealActions = safeDeal ? await safeDealDeliveryActions(client, order, scope.actor.userId) : undefined
     await assertSeatingToken(request)
-    return safeDeal ? { ...result, safeDealEnabled: true } : result
+    return safeDeal ? { ...result, safeDealEnabled: true, safeDealActions } : result
   }))
   app.get('/deals/:dealId/order/banquet-menu-bookings', { preHandler: app.requireConsent, schema: {
     params, response: { 200: ref('VenueBanquetMenuBookings') },

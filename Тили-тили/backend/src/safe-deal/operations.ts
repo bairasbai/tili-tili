@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { AppError, conflict, forbidden, notFound, validationFailed } from '../errors.js'
 import type { Db, Queryable } from '../plugins/db.js'
 import type { OrderContext } from '../orders/context.js'
-import { enrollSafeDeal, loadSafeDeal, safeDealUnavailable, type SafeDealRow } from './model.js'
+import { enrollSafeDeal, financialParties, loadSafeDeal, safeDealUnavailable, type SafeDealRow } from './model.js'
 import type { SafeDealOperation, SafeDealPayment, SafeDealProvider, SafeDealSnapshot } from './provider.js'
 
 type Kind = 'deal' | 'payment' | 'refund' | 'payout'
@@ -102,9 +102,14 @@ async function saveProviderResult(client: Queryable, work: Work, result: SafeDea
     await client.query('update vendor_safe_deals set provider_deal_id=$2,provider_expires_at=$3 where deal_id=$1',
       [row.deal_id, result.id, result.expiresAt])
   } else if (kind === 'payment' && 'confirmationUrl' in result) {
-    const phase = result.status === 'succeeded' ? 'held' : result.status === 'canceled' ? 'payment_canceled' : 'payment_pending'
-    await client.query(`update vendor_safe_deals set phase=$2,provider_payment_id=$3,checkout_url=$4 where deal_id=$1`,
-      [row.deal_id, phase, result.id, result.status === 'pending' ? result.confirmationUrl : null])
+    const latePayment = row.checkout_cancel_requested_at !== null && result.status === 'succeeded'
+    const phase = result.status === 'succeeded' ? latePayment ? 'disputed' : 'held'
+      : result.status === 'canceled' ? 'payment_canceled' : 'payment_pending'
+    await client.query(`update vendor_safe_deals set phase=$2,provider_payment_id=$3,checkout_url=$4,
+      disputed_by=case when $5 then buyer_id else disputed_by end,
+      dispute_reason=case when $5 then 'Оплата подтверждена после запроса отмены' else dispute_reason end
+      where deal_id=$1`,
+    [row.deal_id, phase, result.id, result.status === 'pending' && !row.checkout_cancel_requested_at ? result.confirmationUrl : null, latePayment])
   } else if (kind === 'refund' && result.status === 'succeeded') {
     const phase = Number(work.op.amount_minor) === Number(row.amount_minor) ? 'refunded' : 'release_ready'
     await client.query('update vendor_safe_deals set phase=$2,refunded_minor=$3 where deal_id=$1',
@@ -119,7 +124,7 @@ export function createSafeDealProcessor(db: Db, provider: SafeDealProvider, retu
     if (!work) return
     try {
       // Stable return target, independent of Host headers and request payload.
-      const returnUrl = new URL('/wedding/slot/' + work.row.slot_id, returnOrigin).href
+      const returnUrl = new URL('/deal/' + work.row.deal_id + '?safeDealReturn=1', returnOrigin).href
       const result = await runRemote(provider, work, returnUrl)
       await db.tx(client => saveProviderResult(client, work, result))
     } catch (error) {
@@ -133,6 +138,7 @@ export function createSafeDealProcessor(db: Db, provider: SafeDealProvider, retu
     const createDeal = await db.tx(async client => {
       const { order, userId } = await permit(client)
       const row = await enrollSafeDeal(client, order, userId, reviewer)
+      if (row.checkout_cancel_requested_at) throw safeDealUnavailable()
       return row.phase === 'unpaid' && !row.provider_deal_id ? acquire(client, row, 'deal', null) : null
     })
     await execute(createDeal)
@@ -140,7 +146,7 @@ export function createSafeDealProcessor(db: Db, provider: SafeDealProvider, retu
       const { order, userId } = await permit(client)
       const row = await loadSafeDeal(client, order.dealId, true)
       if (!row || row.buyer_id !== userId) throw notFound('Безопасная сделка не найдена')
-      if (row.phase !== 'unpaid') return null
+      if (row.phase !== 'unpaid' || row.checkout_cancel_requested_at) return null
       const minExpiry = Math.max(row.planned_delivery_at.getTime(), row.now.getTime()) + 11 * 24 * 60 * 60 * 1000
       if (!row.provider_expires_at || row.provider_expires_at.getTime() < minExpiry) {
         throw conflict('safe_deal_processor_expiring', 'Тестовый срок хранения заканчивается слишком рано для проверки заказа')
@@ -148,6 +154,54 @@ export function createSafeDealProcessor(db: Db, provider: SafeDealProvider, retu
       return acquire(client, row, 'payment', Number(row.amount_minor))
     })
     await execute(createPayment)
+  }
+
+  async function cancelCheckout(permit: Permit) {
+    await db.tx(async client => {
+      const { order, userId } = await permit(client)
+      if (order.actorRole !== 'couple') throw forbidden('Отмену запрашивает плательщик')
+      const row = await loadSafeDeal(client, order.dealId, true)
+      if (!row || row.buyer_id !== userId) throw notFound('Безопасная сделка не найдена')
+      if (row.phase === 'payment_canceled' || row.checkout_cancel_requested_at) return
+      if (!['unpaid', 'payment_pending'].includes(row.phase)) throw safeDealUnavailable()
+      const payment = await existingOperation(client, row.deal_id, 'payment')
+      // Without a reserved payment command no provider payment can be running.
+      await client.query(`update vendor_safe_deals set phase=$2,checkout_cancel_requested_at=clock_timestamp(),
+        checkout_url=null where deal_id=$1`, [row.deal_id, payment ? row.phase : 'payment_canceled'])
+    })
+    await sync(permit)
+  }
+
+  async function syncExpiredRefund(permit: Permit) {
+    const snapshot = await db.tx(async client => {
+      const { order, userId } = await permit(client)
+      const row = await loadSafeDeal(client, order.dealId, true)
+      if (!row || !financialParties(order, row, userId) || row.vendor_id !== order.vendorId ||
+          !row.provider_deal_id || !row.provider_payment_id || !row.provider_expires_at || row.provider_expires_at > row.now ||
+          !['held', 'review', 'disputed', 'refund_ready', 'release_ready'].includes(row.phase)) return null
+      const previousRefund = await existingOperation(client, row.deal_id, 'refund')
+      if (previousRefund && previousRefund.result !== 'succeeded') throw reconcile()
+      return { row, previousRefundId: previousRefund?.provider_id ?? undefined }
+    })
+    if (!snapshot) return
+    const { row, previousRefundId } = snapshot
+    const deal = await provider.readDeal({ ...reference(row), dealId: row.provider_deal_id! })
+    if (deal.status !== 'closed' || deal.expiresAt > row.now) throw reconcile()
+    const resolved = await provider.findConfirmedRefund({
+      ...refundReference(row, Number(row.amount_minor) - Number(row.refunded_minor)),
+      ...(previousRefundId ? { priorRefundId: previousRefundId } : {}),
+    })
+    if (resolved?.status !== 'succeeded') throw reconcile()
+    await db.tx(async client => {
+      const { order, userId } = await permit(client)
+      const current = await loadSafeDeal(client, order.dealId, true)
+      if (!current || order.dealId !== row.deal_id || current.vendor_id !== order.vendorId ||
+          !financialParties(order, current, userId)) throw notFound('Безопасная сделка не найдена')
+      if (current.phase === 'refunded' && current.provider_expiry_refund_id === resolved.id) return
+      if (current.phase !== row.phase || current.refunded_minor !== row.refunded_minor) throw reconcile()
+      await client.query(`update vendor_safe_deals set phase='refunded',refunded_minor=amount_minor,provider_expiry_refund_id=$2
+        where deal_id=$1`, [row.deal_id, resolved.id])
+    })
   }
 
   async function sync(permit: Permit) {
@@ -168,7 +222,8 @@ export function createSafeDealProcessor(db: Db, provider: SafeDealProvider, retu
       if (op.result === 'canceled') throw reconcile()
       return acquire(client, row, kind, Number(op.amount_minor))
     })
-    await execute(work)
+    if (work) await execute(work)
+    else await syncExpiredRefund(permit)
   }
 
   async function payout(permit: Permit, payoutToken: string) {
@@ -196,6 +251,34 @@ export function createSafeDealProcessor(db: Db, provider: SafeDealProvider, retu
     await execute(work)
   }
 
+  async function reconcilePayment(dealId: string, paymentId: string, permit: (client: Queryable) => Promise<void>) {
+    async function eligiblePayment(client: Queryable) {
+      await permit(client)
+      const row = await loadSafeDeal(client, dealId, true)
+      if (!row) throw notFound('Безопасная сделка не найдена')
+      const op = await existingOperation(client, dealId, 'payment')
+      if (row.provider_payment_id === paymentId && op?.provider_id === paymentId) return null
+      if (row.phase !== 'unpaid' || !row.provider_deal_id || !op || op.result !== 'unconfirmed' || op.provider_id) {
+        throw safeDealUnavailable()
+      }
+      if (op.lease_until && op.lease_until > row.now) throw inProgress()
+      return { row, op }
+    }
+
+    const snapshot = await db.tx(eligiblePayment)
+    if (!snapshot) return
+    const checked = await provider.readPayment({ ...paymentReference(snapshot.row, Number(snapshot.op.amount_minor)), paymentId })
+    await db.tx(async client => {
+      const current = await eligiblePayment(client)
+      if (!current) return
+      if (current.op.operation_id !== snapshot.op.operation_id || current.row.provider_deal_id !== snapshot.row.provider_deal_id) throw reconcile()
+      const lease = randomUUID()
+      await client.query(`update vendor_safe_deal_operations set lease_id=$2,lease_until=clock_timestamp()+interval '90 seconds'
+        where operation_id=$1`, [current.op.operation_id, lease])
+      await saveProviderResult(client, { ...current, lease, token: undefined }, checked)
+    })
+  }
+
   async function refund(dealId: string, permit: (client: Queryable) => Promise<void>) {
     const work = await db.tx(async client => {
       await permit(client)
@@ -213,7 +296,7 @@ export function createSafeDealProcessor(db: Db, provider: SafeDealProvider, retu
     await execute(work)
   }
 
-  return { checkout, sync, payout, refund }
+  return { checkout, cancelCheckout, sync, payout, refund, reconcilePayment }
 }
 
 export type SafeDealProcessor = ReturnType<typeof createSafeDealProcessor>

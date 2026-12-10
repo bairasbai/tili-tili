@@ -21,4 +21,5 @@ export interface SafeDealProvider {
   readPayout(input: SafeDealAmount & { payoutId: string }): Promise<SafeDealOperation>
   createRefund(input: SafeDealRefund & SafeDealCommand): Promise<SafeDealOperation>
   readRefund(input: SafeDealRefund & { refundId: string }): Promise<SafeDealOperation>
+  findConfirmedRefund(input: SafeDealRefund & { priorRefundId?: string }): Promise<SafeDealOperation | null>
 }

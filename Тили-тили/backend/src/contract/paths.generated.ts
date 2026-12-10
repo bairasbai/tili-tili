@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.146.0).
- * Операций: 453. Путей: 365. */
+ * Операций: 455. Путей: 367. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -29,6 +29,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/admin/moderation/vendors","url":"/admin/moderation/vendors","operationId":null,"summary":"Очередь пост-модерации анкет","tag":"admin"},
   {"method":"POST","openapi":"/admin/moderation/vendors/{vendorId}","url":"/admin/moderation/vendors/:vendorId","operationId":null,"summary":"Решение по анкете","tag":"admin"},
   {"method":"GET","openapi":"/admin/safe-deals","url":"/admin/safe-deals","operationId":"listVendorSafeDealReview","summary":"Очередь ручной проверки и сверки","tag":"admin"},
+  {"method":"POST","openapi":"/admin/safe-deals/{dealId}/reconcile-payment","url":"/admin/safe-deals/:dealId/reconcile-payment","operationId":"reconcileVendorSafeDealPayment","summary":"Сверить платёж с потерянным ответом","tag":"admin"},
   {"method":"POST","openapi":"/admin/safe-deals/{dealId}/refund","url":"/admin/safe-deals/:dealId/refund","operationId":"refundVendorSafeDeal","summary":"Исполнить согласованный тестовый возврат","tag":"admin"},
   {"method":"POST","openapi":"/admin/safe-deals/{dealId}/resolve","url":"/admin/safe-deals/:dealId/resolve","operationId":"resolveVendorSafeDeal","summary":"Зафиксировать решение по тестовой сделке","tag":"admin"},
   {"method":"GET","openapi":"/admin/service-plans","url":"/admin/service-plans","operationId":null,"summary":"Посмотреть цены сервиса и их историю","tag":"admin"},
@@ -116,6 +117,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/deals/{dealId}/order/resource-plan","url":"/deals/:dealId/order/resource-plan","operationId":"getOrderResourcePlan","summary":"Прочитать план ресурсов своего заказа","tag":"bookings"},
   {"method":"PATCH","openapi":"/deals/{dealId}/order/resource-plan","url":"/deals/:dealId/order/resource-plan","operationId":"saveOrderResourcePlan","summary":"Сохранить новую редакцию плана ресурсов","tag":"bookings"},
   {"method":"GET","openapi":"/deals/{dealId}/order/safe-deal","url":"/deals/:dealId/order/safe-deal","operationId":"getVendorSafeDeal","summary":"Статус тестовой безопасной сделки","tag":"bookings"},
+  {"method":"POST","openapi":"/deals/{dealId}/order/safe-deal/cancel-checkout","url":"/deals/:dealId/order/safe-deal/cancel-checkout","operationId":"cancelVendorSafeDealCheckout","summary":"Запросить отмену тестовой оплаты","tag":"bookings"},
   {"method":"POST","openapi":"/deals/{dealId}/order/safe-deal/checkout","url":"/deals/:dealId/order/safe-deal/checkout","operationId":"checkoutVendorSafeDeal","summary":"Начать тестовое удержание","tag":"bookings"},
   {"method":"POST","openapi":"/deals/{dealId}/order/safe-deal/dispute","url":"/deals/:dealId/order/safe-deal/dispute","operationId":"disputeVendorSafeDeal","summary":"Открыть спор по тестовой сделке","tag":"bookings"},
   {"method":"POST","openapi":"/deals/{dealId}/order/safe-deal/partial-consent","url":"/deals/:dealId/order/safe-deal/partial-consent","operationId":"consentVendorSafeDealPartialRefund","summary":"Согласовать сумму частичного возврата","tag":"bookings"},

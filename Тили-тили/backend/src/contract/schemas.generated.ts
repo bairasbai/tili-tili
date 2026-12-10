@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 398. */
+ * Схем: 399. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -7846,6 +7846,22 @@ export const CONTRACT_SCHEMAS = {
               },
               "safeDealEnabled": {
                   "type": "boolean"
+              },
+              "safeDealActions": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                      "canSubmit",
+                      "canReview"
+                  ],
+                  "properties": {
+                      "canSubmit": {
+                          "type": "boolean"
+                      },
+                      "canReview": {
+                          "type": "boolean"
+                      }
+                  }
               },
               "drafts": {
                   "type": "array",
@@ -15800,6 +15816,13 @@ export const CONTRACT_SCHEMAS = {
                           },
                           "requiresProcessorReview": {
                               "type": "boolean"
+                          },
+                          "checkoutCancellationRequestedAt": {
+                              "type": [
+                                  "string",
+                                  "null"
+                              ],
+                              "format": "date-time"
                           }
                       }
                   }
@@ -15892,6 +15915,19 @@ export const CONTRACT_SCHEMAS = {
               "refunded"
           ]
       },
+      "VendorSafeDealReconciliation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "providerPaymentId"
+          ],
+          "properties": {
+              "providerPaymentId": {
+                  "type": "string",
+                  "format": "uuid"
+              }
+          }
+      },
       "VendorSafeDealResolution": {
           "type": "object",
           "additionalProperties": false,
@@ -15983,6 +16019,12 @@ export const CONTRACT_SCHEMAS = {
               "canCheckout": {
                   "type": "boolean"
               },
+              "canCancelCheckout": {
+                  "type": "boolean"
+              },
+              "checkoutCancellationPending": {
+                  "type": "boolean"
+              },
               "canDispute": {
                   "type": "boolean"
               },
@@ -15991,6 +16033,25 @@ export const CONTRACT_SCHEMAS = {
               },
               "canConsentToPartialRefund": {
                   "type": "boolean"
+              },
+              "canSync": {
+                  "type": "boolean"
+              },
+              "ownPartialConsentMinor": {
+                  "type": [
+                      "integer",
+                      "null"
+                  ],
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+              },
+              "agreedPartialRefundMinor": {
+                  "type": [
+                      "integer",
+                      "null"
+                  ],
+                  "minimum": 1,
+                  "maximum": 9007199254740991
               },
               "disputeReason": {
                   "type": [
@@ -19623,6 +19684,7 @@ export type ContractSchemaName =
   | "VendorSafeDealPartialConsent"
   | "VendorSafeDealPayout"
   | "VendorSafeDealPhase"
+  | "VendorSafeDealReconciliation"
   | "VendorSafeDealResolution"
   | "VendorSafeDealView"
   | "VendorStaffDutiesPage"

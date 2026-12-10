@@ -19312,6 +19312,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/safe-deals/{dealId}/reconcile-payment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Сверить платёж с потерянным ответом */
+        post: operations["reconcileVendorSafeDealPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/safe-deals/{dealId}/refund": {
         parameters: {
             query?: never;
@@ -21989,6 +22006,23 @@ export interface paths {
         put?: never;
         /** Начать тестовое удержание */
         post: operations["checkoutVendorSafeDeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/order/safe-deal/cancel-checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Запросить отмену тестовой оплаты */
+        post: operations["cancelVendorSafeDealCheckout"];
         delete?: never;
         options?: never;
         head?: never;
@@ -27930,9 +27964,14 @@ export interface components {
             /** Format: uri */
             checkoutUrl?: string | null;
             canCheckout: boolean;
+            canCancelCheckout?: boolean;
+            checkoutCancellationPending?: boolean;
             canDispute: boolean;
             canPayout: boolean;
             canConsentToPartialRefund: boolean;
+            canSync?: boolean;
+            ownPartialConsentMinor?: number | null;
+            agreedPartialRefundMinor?: number | null;
             disputeReason?: string | null;
             customerStatement?: string | null;
             vendorStatement?: string | null;
@@ -27956,6 +27995,10 @@ export interface components {
             decision: "release" | "refund";
             reason: string;
             refundMinor?: number;
+        };
+        VendorSafeDealReconciliation: {
+            /** Format: uuid */
+            providerPaymentId: string;
         };
         VendorSafeDealAdminReceipt: {
             /** @enum {boolean} */
@@ -27981,6 +28024,8 @@ export interface components {
                 vendorRefundMinor: string | null;
                 deliveryRevision: number | null;
                 requiresProcessorReview: boolean;
+                /** Format: date-time */
+                checkoutCancellationRequestedAt?: string | null;
             }[];
         };
         OrderDeliveryView: {
@@ -27990,6 +28035,10 @@ export interface components {
             revision: number;
             uploadEnabled: boolean;
             safeDealEnabled?: boolean;
+            safeDealActions?: {
+                canSubmit: boolean;
+                canReview: boolean;
+            };
             drafts: {
                 /** Format: uuid */
                 uploadId: string;
@@ -29323,6 +29372,44 @@ export interface operations {
             };
         };
     };
+    reconcileVendorSafeDealPayment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorSafeDealReconciliation"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealAdminReceipt"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Тестовая безопасная сделка выключена */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     refundVendorSafeDeal: {
         parameters: {
             query?: never;
@@ -29434,6 +29521,40 @@ export interface operations {
                 "application/json": components["schemas"]["VendorSafeDealCheckout"];
             };
         };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Тестовая безопасная сделка выключена */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    cancelVendorSafeDealCheckout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {

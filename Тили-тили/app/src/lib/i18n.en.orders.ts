@@ -25,6 +25,8 @@ export const EN_ORDERS: Readonly<Record<string, string>> = {
   'Добавить позицию по спору': 'Add a statement to the dispute',
   'Срок резерва у платёжного сервиса': 'Payment provider hold expires',
   'Создать ссылку для тестовой оплаты': 'Create a test payment link',
+  'Запросить отмену тестовой оплаты': 'Request test payment cancellation',
+  'Запрос на отмену получен. Проверяем, что произошло с оплатой.': 'Cancellation requested. We are checking the payment status.',
   'Открыть тестовую оплату в новой вкладке': 'Open test payment in a new tab',
   'Ссылка для тестовой оплаты недоступна': 'The test payment link is unavailable',
   'Сверить статус безопасной сделки': 'Check secure deal status',
