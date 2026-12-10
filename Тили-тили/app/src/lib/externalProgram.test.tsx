@@ -254,9 +254,13 @@ describe('external link actual API client and program UI', () => {
   })
   it('chat POST revocation removes program and composer too', async () => {
     serve(c => c.path === CHAT ? { status: 410, body: { error: { code: 'gone', message: 'gone' } } } : { body: program(), etag: '"17"' })
-    view(); await screen.findByText('Permitted ceremony')
-    fireEvent.change(screen.getByPlaceholderText('Сообщение…'), { target: { value: 'hello' } }); fireEvent.click(button('Отправить'))
-    await screen.findByText('Ссылка истекла или отозвана'); expect(screen.queryByText('Permitted ceremony')).toBeNull()
+    view()
+    await screen.findByText('Permitted ceremony')
+    const composer = await screen.findByPlaceholderText('Сообщение…')
+    fireEvent.change(composer, { target: { value: 'hello' } })
+    fireEvent.click(button('Отправить'))
+    await screen.findByText('Ссылка истекла или отозвана')
+    expect(screen.queryByText('Permitted ceremony')).toBeNull()
     expect(screen.queryByPlaceholderText('Сообщение…')).toBeNull()
   })
   it('English explicit review uses translated controls', async () => {
