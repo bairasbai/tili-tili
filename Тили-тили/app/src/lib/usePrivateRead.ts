@@ -22,7 +22,7 @@ export function usePrivateReadSession(scope: string) {
 }
 
 /** Keep a private response out of the restored document until the server confirms access. */
-export function usePrivateRead<T>(query: AsyncData<T>) {
+export function usePrivateRead<T>(query: AsyncData<T>, reloadRelated?: () => void) {
   const { reload } = query
   const region = useRef<HTMLDivElement>(null)
   const inHistory = useRef(false)
@@ -38,7 +38,8 @@ export function usePrivateRead<T>(query: AsyncData<T>) {
   const refresh = useCallback(() => {
     keepFocus()
     reload()
-  }, [keepFocus, reload])
+    reloadRelated?.()
+  }, [keepFocus, reload, reloadRelated])
 
   const recheck = useCallback(() => {
     if (inHistory.current || rechecking.current || document.visibilityState === 'hidden') return
