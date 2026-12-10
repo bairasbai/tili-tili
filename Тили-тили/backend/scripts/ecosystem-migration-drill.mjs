@@ -608,7 +608,7 @@ async function runVendorProfileRevisionCycle() {
   assert.equal(new Set(revisions).size, before.data.vendors.length)
   for (const [table, rows] of Object.entries(before.data)) {
     if (table === 'vendors') {
-      assert.deepEqual(after.data.vendors.map(({ profile_revision, ...row }) => row), rows)
+      assert.deepEqual(after.data.vendors.map(({ profile_revision: _profileRevision, ...row }) => row), rows)
     } else if (table === 'pgmigrations') {
       assert.deepEqual(after.data.pgmigrations.filter(row => row.name !== VENDOR_PROFILE_REVISION_MIGRATION), rows)
     } else {
