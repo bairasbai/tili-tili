@@ -89,4 +89,195 @@ describe('интерфейс поддержки', () => {
     expect(screen.queryByText(subject)).toBeNull()
     expect(screen.queryByText(message)).toBeNull()
   })
+
+  it('после отзыва сеанса сотрудника убирает историю и переводит фокус на вход', async () => {
+    const denied = () => error(401, 'unauthorized', 'Сеанс завершён')
+    const fetcher = vi.fn().mockResolvedValueOnce(reply(detail)).mockImplementation(async () => denied())
+    vi.stubGlobal('fetch', fetcher)
+    render(<MemoryRouter initialEntries={['/admin/support/' + id]}><Routes>
+      <Route path="/admin/support/:caseId" element={<StaffSupport />} />
+    </Routes></MemoryRouter>)
+
+    const label = 'Ответ пользователю'
+    const field = await screen.findByLabelText<HTMLTextAreaElement>(label)
+    fireEvent.change(field, { target: { value: 'Черновик сотрудника' } })
+    field.focus()
+    fireEvent(window, new Event('focus'))
+
+    const signIn = await screen.findByText('Войти', { exact: true })
+    expect(document.activeElement).toBe(signIn)
+    expect(fetcher.mock.calls[2]?.[0]).toMatch(/\/auth\/refresh$/)
+    expect(screen.queryByText(message)).toBeNull()
+    expect(screen.queryByLabelText(label)).toBeNull()
+  })
+
+  it('удерживает фокус в очереди, когда взять обращение не удалось', async () => {
+    const pending = { id, createdAt, assignedToMe: false, status: 'open' }
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(reply({ items: [pending], nextCursor: null }))
+      .mockResolvedValueOnce(error(409, 'conflict', 'Обращение уже взято'))
+      .mockResolvedValueOnce(reply({ items: [], nextCursor: null }))
+    vi.stubGlobal('fetch', fetcher)
+    render(<MemoryRouter initialEntries={['/admin/support']}><Routes>
+      <Route path="/admin/support" element={<StaffSupport />} />
+    </Routes></MemoryRouter>)
+
+    const claim = await screen.findByRole('button', { name: /Взять обращение/ })
+    claim.focus()
+    fireEvent.click(claim)
+
+    expect(await screen.findByText('В очереди пока нет обращений')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Взять обращение/ })).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Очередь поддержки' }))
+  })
+
+  it('удерживает фокус в очереди при повторном чтении после ошибки связи', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(error(503, 'unavailable', 'Временный сбой очереди'))
+      .mockResolvedValueOnce(reply({ items: [], nextCursor: null }))
+    vi.stubGlobal('fetch', fetcher)
+    render(<MemoryRouter initialEntries={['/admin/support']}><Routes>
+      <Route path="/admin/support" element={<StaffSupport />} />
+    </Routes></MemoryRouter>)
+
+    const retry = await screen.findByRole('button', { name: 'Повторить' })
+    retry.focus()
+    fireEvent.click(retry)
+
+    expect(await screen.findByText('В очереди пока нет обращений')).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Очередь поддержки' }))
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+
+  it('скрывает назначенное обращение перед сохранением истории и ждёт свежую очередь', async () => {
+    let finish!: (value: Response) => void
+    const stale = { id, createdAt, assignedToMe: true, status: 'in_progress' }
+    const refresh = new Promise<Response>(done => { finish = done })
+    const fetcher = vi.fn().mockResolvedValueOnce(reply({ items: [stale], nextCursor: null })).mockReturnValueOnce(refresh)
+    vi.stubGlobal('fetch', fetcher)
+    render(<MemoryRouter initialEntries={['/admin/support']}><Routes>
+      <Route path="/admin/support" element={<StaffSupport />} />
+    </Routes></MemoryRouter>)
+    const linkName = 'Открыть обращение #' + id.slice(-8)
+    const link = await screen.findByRole('link', { name: linkName })
+    link.focus()
+    fireEvent(window, new PageTransitionEvent('pagehide', { persisted: true }))
+    expect(screen.queryByRole('link', { name: linkName })).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Очередь поддержки' }))
+
+    fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }))
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('status').textContent).toBe('Проверяем доступ…')
+    await act(async () => { finish(reply({ items: [{ ...stale, assignedToMe: false, status: 'open' }], nextCursor: null })) })
+    expect(await screen.findByRole('button', { name: 'Взять обращение #' + id.slice(-8) })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: linkName })).toBeNull()
+  })
+
+  it('после потери сети показывает черновик сотрудника только после нового разрешения', async () => {
+    let finish!: (value: Response) => void
+    const refresh = new Promise<Response>(done => { finish = done })
+    const fetcher = vi.fn().mockResolvedValueOnce(reply(detail)).mockReturnValueOnce(refresh)
+    vi.stubGlobal('fetch', fetcher)
+    render(<MemoryRouter initialEntries={['/admin/support/' + id]}><Routes>
+      <Route path="/admin/support/:caseId" element={<StaffSupport />} />
+    </Routes></MemoryRouter>)
+    const label = 'Ответ пользователю'
+    const draft = 'Мой ещё не отправленный ответ'
+    const input = await screen.findByLabelText<HTMLTextAreaElement>(label)
+    fireEvent.change(input, { target: { value: draft } })
+    input.focus()
+    fireEvent(window, new Event('offline'))
+    expect(screen.queryByLabelText(label)).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Обращение в поддержку' }))
+
+    fireEvent(window, new Event('online'))
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('status').textContent).toBe('Проверяем доступ…')
+    expect(screen.queryByLabelText(label)).toBeNull()
+    await act(async () => { finish(reply(detail)) })
+    expect((await screen.findByLabelText<HTMLTextAreaElement>(label)).value).toBe(draft)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  it('перечитывает доступные свадьбы и требует изменить недоступную привязку, сохраняя черновик', async () => {
+    let returnWeddings!: (value: Response) => void
+    let reads = 0
+    const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return reply({ id }, 201)
+      if (input.endsWith('/weddings')) {
+        if (++reads === 1) return reply([{ id: weddingId, role: 'couple', title: 'Закрытая свадьба' }])
+        return new Promise<Response>(done => { returnWeddings = done })
+      }
+      return reply({ items: [], nextCursor: null })
+    })
+    vi.stubGlobal('fetch', fetcher)
+    render(<MemoryRouter initialEntries={['/support']}><Routes>
+      <Route path="/support" element={<SupportCases />} />
+      <Route path="/support/cases/:caseId" element={<div>Новое обращение</div>} />
+    </Routes></MemoryRouter>)
+    const select = await screen.findByLabelText('Свадьба по обращению')
+    fireEvent.change(screen.getByLabelText('Тема обращения'), { target: { value: subject } })
+    fireEvent.change(screen.getByLabelText('Опишите вопрос'), { target: { value: message } })
+    fireEvent.change(select, { target: { value: weddingId } })
+
+    fireEvent(window, new PageTransitionEvent('pagehide', { persisted: true }))
+    expect(screen.queryByRole('option', { name: 'Закрытая свадьба' })).toBeNull()
+    fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }))
+    await waitFor(() => expect(reads).toBe(2))
+    expect(screen.queryByRole('option', { name: 'Закрытая свадьба' })).toBeNull()
+    await act(async () => { returnWeddings(reply([])) })
+    const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Отправить обращение' })
+    expect(submit.disabled).toBe(true)
+    expect((screen.getByLabelText('Тема обращения') as HTMLInputElement).value).toBe(subject)
+    expect((screen.getByLabelText('Опишите вопрос') as HTMLTextAreaElement).value).toBe(message)
+    const unavailableWedding = screen.getByLabelText('Свадьба по обращению')
+    unavailableWedding.focus()
+    fireEvent.change(unavailableWedding, { target: { value: '' } })
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Мои обращения' }))
+    fireEvent.click(submit)
+    expect(await screen.findByText('Новое обращение')).toBeTruthy()
+    const writes = fetcher.mock.calls.filter(([, args]) => args?.method === 'POST')
+    expect(writes).toHaveLength(1)
+    expect(JSON.parse(String(writes[0]?.[1]?.body))).toEqual({ subject, message })
+  })
+
+
+  it('повторяет только чтение свадеб после отдельной ошибки и возвращает прежнюю привязку', async () => {
+    let readWeddings = 0
+    const wedding = { id: weddingId, role: 'couple', title: 'Активная свадьба' }
+    const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return reply({ id }, 201)
+      if (!input.endsWith('/weddings')) return reply({ items: [], nextCursor: null })
+      if (++readWeddings === 2) return error(503, 'unavailable', 'Временный сбой списка свадеб')
+      return reply([wedding])
+    })
+    vi.stubGlobal('fetch', fetcher)
+    render(<MemoryRouter initialEntries={['/support']}><Routes>
+      <Route path="/support" element={<SupportCases />} />
+      <Route path="/support/cases/:caseId" element={<div>Обращение отправлено</div>} />
+    </Routes></MemoryRouter>)
+    const select = await screen.findByLabelText<HTMLSelectElement>('Свадьба по обращению')
+    fireEvent.change(screen.getByLabelText('Тема обращения'), { target: { value: subject } })
+    fireEvent.change(screen.getByLabelText('Опишите вопрос'), { target: { value: message } })
+    fireEvent.change(select, { target: { value: weddingId } })
+    fireEvent(window, new Event('focus'))
+
+    const retry = await screen.findByRole('button', { name: 'Повторить' })
+    expect(retry.closest('form')).toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Отправить обращение' }).disabled).toBe(true)
+    const readsBeforeRetry = fetcher.mock.calls.filter(([path, args]) => path.endsWith('/support/cases') && args?.method !== 'POST')
+    retry.focus()
+    fireEvent.click(retry)
+    expect(await screen.findByRole('option', { name: wedding.title })).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Мои обращения' }))
+    expect(screen.getByLabelText<HTMLSelectElement>('Свадьба по обращению').value).toBe(weddingId)
+    expect(readWeddings).toBe(3)
+    expect(fetcher.mock.calls.filter(([path, args]) => path.endsWith('/support/cases') && args?.method !== 'POST')).toHaveLength(readsBeforeRetry.length)
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить обращение' }))
+    expect(await screen.findByText('Обращение отправлено')).toBeTruthy()
+    const writes = fetcher.mock.calls.filter(([, args]) => args?.method === 'POST')
+    expect(writes).toHaveLength(1)
+    expect(JSON.parse(String(writes[0]?.[1]?.body))).toEqual({ subject, message, weddingId })
+  })
 })
