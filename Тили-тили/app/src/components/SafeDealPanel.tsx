@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { AsyncState, ready } from '@/components/AsyncState'
+import { SafeDealLivePayout } from '@/components/SafeDealLivePayout'
 import { getSafeDeal, updateSafeDeal, type SafeDealView } from '@/lib/api/safeDeal'
 import { useApi } from '@/lib/api/useApi'
 import { t } from '@/lib/i18n'
@@ -12,7 +13,7 @@ const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visi
 const actionClass = 'press card-s px-3 py-2 disabled:opacity-50 ' + focus
 const fieldClass = 'block w-full min-w-0 rounded-xl border p-2 ' + focus
 
-function sandboxCheckoutUrl(value: string | null | undefined) {
+function safeDealCheckoutUrl(value: string | null | undefined) {
   const link = value && URL.parse(value)
   if (!link || link.protocol !== 'https:' || link.port || link.username || link.password ||
       !['yookassa.ru', 'yoomoney.ru'].includes(link.hostname)) return null
@@ -41,7 +42,10 @@ export function SafeDealPanel({ dealId, claimPaymentReturn, onPhaseChanged }: Sa
   const view = online && ready(q) && !q.refreshing
     ? latest && latest.basedOn === data ? latest.view : data
     : null
-  const checkoutLink = view?.phase === 'payment_pending' && !view.checkoutCancellationPending ? sandboxCheckoutUrl(view.checkoutUrl) : null
+  const live = (view?.mode ?? data?.mode) === 'live'
+  const title = t(view && !live ? 'Безопасная сделка · песочница' : 'Безопасная сделка')
+  const checkoutLink = view?.phase === 'payment_pending' && !view.checkoutCancellationPending ? safeDealCheckoutUrl(view.checkoutUrl) : null
+  const liveAccountId = live && view?.payoutAccountId && /^\d{3,20}$/.test(view.payoutAccountId) ? view.payoutAccountId : null
 
   const run = useCallback(async (action: Action) => {
     if (!view || !data || !navigator.onLine || pending.current) return
@@ -57,8 +61,8 @@ export function SafeDealPanel({ dealId, claimPaymentReturn, onPhaseChanged }: Sa
       assertCurrent()
       setLatest({ basedOn: data, view: next })
       if (action.name !== 'checkout' && view.phase !== next.phase) onPhaseChanged?.()
-      if (action.name === 'checkout' && !sandboxCheckoutUrl(next.checkoutUrl)) {
-        setError(t('Ссылка для тестовой оплаты недоступна'))
+      if (action.name === 'checkout' && !safeDealCheckoutUrl(next.checkoutUrl)) {
+        setError(t(live ? 'Ссылка для оплаты недоступна' : 'Ссылка для тестовой оплаты недоступна'))
       }
     } catch {
       if (!current()) return
@@ -69,7 +73,7 @@ export function SafeDealPanel({ dealId, claimPaymentReturn, onPhaseChanged }: Sa
       if (pending.current === controller) pending.current = null
       if (current()) setBusy(false)
     }
-  }, [capture, dealId, onPhaseChanged, data, reload, view])
+  }, [capture, dealId, onPhaseChanged, data, reload, view, live])
 
   useEffect(() => {
     if (!view || !navigator.onLine || !claimPaymentReturn?.()) return
@@ -95,7 +99,7 @@ export function SafeDealPanel({ dealId, claimPaymentReturn, onPhaseChanged }: Sa
 
   function submitPayout(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!view?.canPayout || pending.current) return
+    if (!view?.canPayout || live || pending.current) return
     const form = event.currentTarget
     const payoutToken = String(new FormData(form).get('payoutToken') ?? '').trim()
     form.reset()
@@ -107,8 +111,8 @@ export function SafeDealPanel({ dealId, claimPaymentReturn, onPhaseChanged }: Sa
   }
 
   return (
-    <section aria-label={t('Безопасная сделка · песочница')} className="space-y-3 rounded-xl border border-[var(--line)] p-3">
-      <h3 className="font-semibold">{t('Безопасная сделка · песочница')}</h3>
+    <section aria-label={title} className="space-y-3 rounded-xl border border-[var(--line)] p-3">
+      <h3 className="font-semibold">{title}</h3>
       {online ? <AsyncState q={q} /> : <p role="status">{t('Нет связи с сервером')}</p>}
       {online && q.refreshing && <p role="status">{t('Обновляем…')}</p>}
       {view && (
@@ -137,11 +141,11 @@ export function SafeDealPanel({ dealId, claimPaymentReturn, onPhaseChanged }: Sa
           {view.checkoutCancellationPending && <p role="status">{t('Запрос на отмену получен. Проверяем, что произошло с оплатой.')}</p>}
           <div className="flex flex-wrap gap-2">
             {view.canCheckout && <button type="button" className={actionClass} disabled={busy}
-              onClick={() => void run({ name: 'checkout', body: {} })}>{t('Создать ссылку для тестовой оплаты')}</button>}
+              onClick={() => void run({ name: 'checkout', body: {} })}>{t(live ? 'Создать ссылку для оплаты' : 'Создать ссылку для тестовой оплаты')}</button>}
             {view.canCancelCheckout && <button type="button" className={actionClass} disabled={busy}
-              onClick={() => void run({ name: 'cancel-checkout' })}>{t('Запросить отмену тестовой оплаты')}</button>}
+              onClick={() => void run({ name: 'cancel-checkout' })}>{t(live ? 'Запросить отмену оплаты' : 'Запросить отмену тестовой оплаты')}</button>}
             {!busy && checkoutLink && <a className={actionClass} href={checkoutLink} target="_blank" rel="noopener noreferrer">
-              {t('Открыть тестовую оплату в новой вкладке')}</a>}
+              {t(live ? 'Открыть оплату в новой вкладке' : 'Открыть тестовую оплату в новой вкладке')}</a>}
             {(view.canSync ?? (view.phase !== 'unavailable')) && <button type="button" className={actionClass} disabled={busy}
               onClick={() => void run({ name: 'sync' })}>{t('Сверить статус безопасной сделки')}</button>}
           </div>
@@ -157,7 +161,11 @@ export function SafeDealPanel({ dealId, claimPaymentReturn, onPhaseChanged }: Sa
             </label>
             <button type="submit" className={actionClass} disabled={busy}>{t('Согласиться на частичный возврат')}</button>
           </form>}
-          {view.canPayout && <form className="space-y-2" autoComplete="off" onSubmit={submitPayout}>
+          {view.canPayout && live && (liveAccountId
+            ? <SafeDealLivePayout key={dealId + ':' + liveAccountId} accountId={liveAccountId} busy={busy}
+              onPayout={payoutToken => void run({ name: 'payout', body: { payoutToken } })} />
+            : <p>{t('Форма выплаты недоступна')}</p>)}
+          {view.canPayout && !live && <form className="space-y-2" autoComplete="off" onSubmit={submitPayout}>
             <label className="block">{t('Токен выплаты из песочницы')}
               <input className={fieldClass} name="payoutToken" type="password" autoComplete="off" maxLength={2048} required disabled={busy} />
             </label>
