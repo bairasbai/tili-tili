@@ -289,6 +289,15 @@ describe('D6-06: шим deep-link', () => {
     expect(runShim('/assets/app.js').replaced).toEqual([])
   })
 
+  it.each([['/i/shared', '/'], ['/app/i/shared/', '/app/']])(
+    'оставляет фрагмент гостевой ссылки частью пути %s', (path, root) => {
+      const fragment = '#recovery=bad'
+      const result = runShim(path, fragment)
+      expect(result.stored.tt_redirect).toBe(path + fragment)
+      expect(result.replaced).toEqual(['https://tili-tili.ru' + root])
+    },
+  )
+
   it('переносит фрагмент восстановления через корень без записи в sessionStorage', () => {
     const hash = `#recovery=11111111-1111-4111-8111-111111111111&proof=${'1'.repeat(64)}`
     const result = runShim('/app/auth/recovery', hash)
@@ -326,6 +335,20 @@ describe('D6-06: восстановление адреса в main.tsx', () => {
     expect(location.pathname).toBe('/wedding/guests')
     expect(sessionStorage.getItem('tt_redirect')).toBeNull()
   })
+
+  it.each(['адресной строки', 'сохранённого пути'])(
+    'не открывает восстановление для гостевой ссылки из %s', async source => {
+      const path = '/i/shared/'
+      const hash = '#recovery=bad'
+      if (source === 'адресной строки') history.replaceState(null, '', path + hash)
+      else sessionStorage.setItem('tt_redirect', path + hash)
+
+      await import('@/main')
+      expect(location.pathname).toBe(path)
+      expect(location.hash).toBe(hash)
+      expect(sessionStorage.getItem('tt_redirect')).toBeNull()
+    },
+  )
 
   it('открывает экран восстановления без доказательства в адресной строке', async () => {
     const proof = '1'.repeat(64)

@@ -1,10 +1,7 @@
 import { useRef, useState } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { ApiError } from '@/lib/api/client'
-import { getGuests } from '@/lib/api/weddingData'
-import { listMyWeddings } from '@/lib/api/wedding'
 import { explainError } from '@/lib/api/useApi'
-import { isGuestInviteUrl } from '@/lib/guestInviteUrl'
+import { confirmGuestInviteAccess } from '@/lib/guestInviteAccess'
 import { t } from '@/lib/i18n'
 import { loadQrPngRenderer } from '@/lib/qrPng'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
@@ -43,16 +40,11 @@ function InviteQrDialog({ weddingId, guestId, issuedUrl, guestName, onAccessChec
   }
 
   async function confirmUrl(action: ReturnType<typeof begin>) {
-    const { assertCurrent } = action
     try {
-      const role = (await listMyWeddings({ assertCurrent })).find(entry => entry.id === weddingId)?.role
-      if (role !== 'couple') throw new ApiError('http', 403, 'forbidden', t('QR именного приглашения доступен паре.'))
-      const guest = (await getGuests(weddingId, { assertCurrent })).find(entry => entry.id === guestId)
-      if (guest?.inviteUrl !== issuedUrl) throw new ApiError('http', 409, 'invite_link_changed', t('Именная ссылка изменилась.'))
-      if (!isGuestInviteUrl(guest.inviteUrl, window.location.origin)) {
-        throw new ApiError('http', 409, 'invite_link_invalid', t('Не удалось проверить именную ссылку.'))
-      }
-      return guest.inviteUrl
+      return await confirmGuestInviteAccess({
+        weddingId, guestId, issuedUrl, assertCurrent: action.assertCurrent,
+        forbiddenMessage: t('QR именного приглашения доступен паре.'),
+      })
     } catch (error) {
       if (action.isCurrent()) onAccessCheckFailed?.(explainError(error))
       throw error
