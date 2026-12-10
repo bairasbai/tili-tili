@@ -292,8 +292,85 @@ describe('T1: гость видит свою бронь отеля и перен
     expect(text(r)).toContain('Перенести бронь?')
     fireEvent.click(screen.getByText('Перенести бронь?'))
     await waitFor(() => expect(posts(calls, HOTELS).length).toBe(1))
-    expect(posts(calls, HOTELS)[0]!.body).toEqual({ hotelId: 'h2' })
+    expect(posts(calls, HOTELS)[0]!.body).toEqual({ hotelId: 'h2', expectedHotelId: 'h1' })
   })
+
+
+  it('после потери ответа сверяет бронь и запрашивает подтверждение перед переносом', async () => {
+    const fresh = gate()
+    let committed = false
+    const calls = serve(guestRoutes((call: Call) => {
+      if (call.method === 'POST') {
+        committed = true
+        return DOWN
+      }
+      return committed ? fresh.reply : [{ ...H1, mine: false }, H2]
+    }))
+    openInvite()
+    const otherHotel = await screen.findByRole('button', { name: /Агидель/ })
+    const hotelReads = () => calls.filter(call => call.path === HOTELS && call.method === 'GET')
+    const originalReads = hotelReads().length
+    fireEvent.click(screen.getByRole('button', { name: /Башкирия/ }))
+
+    await waitFor(() => expect(hotelReads().length).toBeGreaterThan(originalReads))
+    expect(otherHotel.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(otherHotel)
+    expect(posts(calls, HOTELS)).toHaveLength(1)
+    expect(screen.queryByText('Бронь номера сохранена')).toBeNull()
+
+    await act(async () => fresh.release([H1, H2]))
+    expect(await screen.findByText('Бронь номера сохранена')).toBeTruthy()
+    expect(screen.getByText('Вы здесь')).toBeTruthy()
+    expect(screen.queryByText('Сервер недоступен. Попробуйте позже')).toBeNull()
+    fireEvent.click(otherHotel)
+    expect(screen.getByText('Перенести бронь?')).toBeTruthy()
+    expect(posts(calls, HOTELS)).toHaveLength(1)
+  })
+
+
+
+  it('не объявляет сохранение по снимку, который устарел во время запроса', async () => {
+    const delayedPost = gate()
+    const finalRead = gate()
+    let readDuringPost = false
+    let finalReadStarted = false
+    let responseLost = false
+    const calls = serve(guestRoutes((call: Call) => {
+      if (call.method === 'POST') return delayedPost.reply
+      if (responseLost) {
+        finalReadStarted = true
+        return finalRead.reply
+      }
+      return readDuringPost ? [H1, H2] : [{ ...H1, mine: false }, H2]
+    }))
+    openInvite()
+    const first = await screen.findByRole('button', { name: /Башкирия/ })
+    fireEvent.click(first)
+    await waitFor(() => expect(posts(calls, HOTELS)).toHaveLength(1))
+    readDuringPost = true
+    fireEvent.focus(window)
+    await screen.findByText('Вы здесь')
+
+    responseLost = true
+    await act(async () => delayedPost.release(withStatus(503, 'unavailable', 'Сервис временно недоступен')))
+    await waitFor(() => expect(finalReadStarted).toBe(true))
+    expect(screen.queryByText('Бронь номера сохранена')).toBeNull()
+    expect(screen.getByText('Проверяем бронь…')).toBeTruthy()
+    await act(async () => finalRead.release([{ ...H1, mine: false }, { ...H2, mine: true }]))
+    expect(screen.queryByText('Бронь номера сохранена')).toBeNull()
+    expect(screen.getByText('Сервер недоступен. Попробуйте позже')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Агидель/ })).toBeNull()
+  })
+
+  it('не отправляет заявку по приглашению, которое уже сменили в другой вкладке', async () => {
+    const calls = serve(guestRoutes([{ ...H1, mine: false }, H2]))
+    openInvite()
+    const first = await screen.findByRole('button', { name: /Башкирия/ })
+    localStorage.setItem('tt_guest_token', 'new-token')
+    fireEvent.click(first)
+    expect(posts(calls, HOTELS)).toHaveLength(0)
+  })
+
 
   it('своей брони нет — первый тап занимает номер сразу (контроль)', async () => {
     const calls = serve(guestRoutes([{ ...H1, mine: false }, H2]))

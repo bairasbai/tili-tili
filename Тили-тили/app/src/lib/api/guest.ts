@@ -120,7 +120,7 @@ export const sendRsvp = (token: string, status: 'yes' | 'no', plusOne?: boolean,
 
 /** Отельные блоки, доступные гостю. */
 export const getGuestHotels = (token: string) =>
-  api.get(url('/join/{guestToken}/hotels', { guestToken: token }))
+  api.get(url('/join/{guestToken}/hotels', { guestToken: token }), { auth: false })
 
 /*
  * Место в автобусе и номер в отеле занимаются атомарно: при переполнении
@@ -134,8 +134,9 @@ export const joinShuttle = (token: string, busId: string, guestId?: string) =>
     { idempotencyKey: newIdempotencyKey() },
   )
 
-export const bookHotelRoom = (token: string, hotelId: string) =>
-  api.post(url('/join/{guestToken}/hotels', { guestToken: token }), { hotelId }, { idempotencyKey: newIdempotencyKey() })
+export const bookHotelRoom = (token: string, hotelId: string, expectedHotelId: string | null) =>
+  api.post(url('/join/{guestToken}/hotels', { guestToken: token }), { hotelId, expectedHotelId },
+    { auth: false, idempotencyKey: newIdempotencyKey() })
 
 /** Выбор горячего в опросе меню. */
 export const voteMenu = (token: string, optionId: string, guestId?: string) =>

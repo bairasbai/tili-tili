@@ -11,6 +11,7 @@ import { UUID_ID, uuidv7, isUuid } from '../ids.js'
 import { sendChatMessage } from '../chats/post.js'
 import { notifyCoupleOfferEvent } from '../offers/notify.js'
 import { isUniqueViolation } from '../plugins/db.js'
+import { hasValidInnChecksum } from '../vendor/inn.js'
 import { lockVendorProgramAccess } from '../vendor/program-access.js'
 import { lockOrderPrincipal } from '../orders/context.js'
 import { assertSeatingToken } from '../wedding/access.js'
@@ -988,6 +989,13 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
   app.post(
     '/vendor/verification',
     {
+      preValidation: async (request) => {
+        // Сохраняем ИНН строкой до приведения типов Ajv, включая ведущие нули.
+        const body = request.body as { inn?: unknown } | null | undefined
+        if (body?.inn !== undefined && typeof body.inn !== 'string') {
+          throw validationFailed({ inn: 'Укажите ИНН строкой из цифр' })
+        }
+      },
       preHandler: app.requireConsent,
       schema: {
         /* Тело — схема контракта `VerificationSubmit` (фича 014): одна на
@@ -1010,6 +1018,9 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
       // Вторая заявка при неразобранной первой — это не второй документ,
       // а второе нажатие: очередь модератора от этого только растёт.
       if (pending.length > 0) throw conflict('verification_pending', 'Заявка уже на проверке')
+      if (body.inn !== undefined && !hasValidInnChecksum(body.inn)) {
+        throw validationFailed({ inn: 'Проверьте контрольные цифры ИНН' })
+      }
 
       try {
         await db().query(

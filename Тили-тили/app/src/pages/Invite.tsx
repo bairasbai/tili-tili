@@ -790,7 +790,7 @@ function InviteView({
           />
         )}
         {(familyAttending || page.hasLodging) && (
-          <GuestHotels token={token} actionsBlocked={actionsBlocked} canRequest={familyAttending} T={T} shadow={shadow} />
+          <GuestHotels key={token} token={token} actionsBlocked={actionsBlocked} canRequest={familyAttending} T={T} shadow={shadow} />
         )}
 
         {(familyAttending || page.events?.some(event => !event.isMain)) && (
@@ -990,11 +990,12 @@ type Theme = (typeof inviteThemes)[number]
  * что автобус вообще был, и ехал сам. Пустой блок и блок с ошибкой — разные
  * вещи, и второй должен быть виден.
  */
-function GuestBlockError({ title, error, onRetry, T, shadow }: { title: string; error: string; onRetry: () => void; T: Theme; shadow: string }) {
+function GuestBlockError({ title, error, onRetry, T, shadow, headingRef }: { title: string; error: string; onRetry: () => void; T: Theme; shadow: string; headingRef?: React.Ref<HTMLHeadingElement> }) {
   return (
     <div className="px-6 mt-6 relative z-10 rv">
       <div className="rounded-[24px] p-5" style={{ background: T.card, boxShadow: shadow }}>
-        <p className="text-[11px] font-semibold">{title}</p>
+        {headingRef ? <h2 ref={headingRef} tabIndex={-1} className={`text-[11px] font-semibold ${guestChoiceFocus}`}>{title}</h2>
+          : <p className="text-[11px] font-semibold">{title}</p>}
         <p role="alert" className="text-[11.5px] mt-2" style={{ color: T.accent }}>{error}</p>
         <button onClick={onRetry} className="press mt-3 px-4 h-[36px] rounded-full text-[11.5px] font-semibold" style={{ background: T.bg, color: T.ink }}>{t('Повторить')}</button>
       </div>
@@ -1579,49 +1580,58 @@ function GuestHotels({ token, actionsBlocked, canRequest, T, shadow }: {
   const q = useApi(() => getGuestHotels(token), [token])
   useLiveAccess(q.reload)
   const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
+  const [receipt, setReceipt] = useState<{ hotelId: string; error: string | null } | null>(null)
   const booking = useRef(false)
   const headingId = useId()
   const heading = useRef<HTMLHeadingElement>(null)
   const bookingButton = useRef<HTMLButtonElement | null>(null)
-  /* Блок, перенос в который ждёт второго тапа. */
-  const [moveTo, setMoveTo] = useState<string | null>(null)
+  const [move, setMove] = useState<{ from: string; to: string } | null>(null)
+  const blocks = (q.data ?? []).filter(h => canRequest || h.placements?.length)
+  const currentHotelId = blocks.find(h => h.mine)?.id ?? null
+  const moveTo = move && move.from === currentHotelId ? move.to : null
+  const saved = receipt !== null && !q.refreshing && receipt.hotelId === currentHotelId
+  const checking = receipt !== null && q.refreshing
+  const failure = receipt && !checking && !saved
+    ? receipt.error ?? t('Бронь номера изменилась. Проверьте её и повторите.')
+    : null
+  const readError = q.error ?? (q.forbidden ? q.forbiddenText ?? t('Что-то пошло не так') : null)
   useLayoutEffect(() => {
-    if (!saved || q.refreshing || !bookingButton.current) return
+    if ((!saved && !readError) || q.refreshing || !bookingButton.current) return
     const button = bookingButton.current
     bookingButton.current = null
     if (!button.isConnected && document.activeElement === document.body) heading.current?.focus()
-  }, [saved, q.refreshing])
-  const blocks = (q.data ?? []).filter(h => canRequest || h.placements?.length)
-  if (q.error) return <GuestBlockError title={t('Где остановиться')} error={q.error} onRetry={q.reload} T={T} shadow={shadow} />
-  if (!blocks.length) return null
+  }, [saved, readError, q.refreshing])
+  if (readError) return <GuestBlockError title={t('Где остановиться')}
+    error={readError} onRetry={q.reload} T={T} shadow={shadow} headingRef={heading} />
+  if (!blocks.length && !receipt) return null
 
-  const booked = blocks.some(h => h.mine)
   const managed = blocks.some(h => h.placements?.some(p => p.current))
   const requestPending = actionsBlocked || busy || q.refreshing
   const book = (hotelId: string, button: HTMLButtonElement) => void (async () => {
     booking.current = true
     bookingButton.current = document.activeElement === button ? button : null
     setBusy(true)
-    setErr(null)
-    setSaved(false)
-    setMoveTo(null)
+    setReceipt(null)
+    setMove(null)
     try {
-      await bookHotelRoom(token, hotelId)
-      q.reload()
-      setSaved(true)
+      await bookHotelRoom(token, hotelId, currentHotelId)
+      setReceipt({ hotelId, error: null })
     } catch (e) {
-      setErr(explainError(e))
-      if (e instanceof ApiError && e.code === 'hotel_full') q.reload()
+      setReceipt({ hotelId, error: explainError(e) })
     } finally {
+      // Даже если ответ пропал, сервер мог сохранить заявку. Перед следующим
+      // действием читаем фактическую бронь и ждём свежего списка.
+      q.reload()
       booking.current = false
       setBusy(false)
     }
   })()
   const tap = (hotelId: string, button: HTMLButtonElement) => {
-    if (requestPending || booking.current || !navigator.onLine) return
-    if (booked && moveTo !== hotelId) { setMoveTo(hotelId); return }
+    if (requestPending || booking.current || !navigator.onLine || guestToken() !== token) return
+    if (currentHotelId && moveTo !== hotelId) {
+      setMove({ from: currentHotelId, to: hotelId })
+      return
+    }
     book(hotelId, button)
   }
 
@@ -1686,8 +1696,10 @@ function GuestHotels({ token, actionsBlocked, canRequest, T, shadow }: {
         </div>
         {blocks.some(h => h.placements?.length) && <p className="text-[10.5px] mt-2">{t('План размещения не подтверждает оплату гостиницы.')}</p>}
         {managed && <p className="text-[10.5px] mt-1">{t('Для переноса размещения свяжитесь с организатором.')}</p>}
-        <p role="status" className={saved ? 'text-[11.5px] mt-2' : 'sr-only'}>{busy ? t('Сохраняем…') : saved ? t('Бронь номера сохранена') : ''}</p>
-        {err && <p role="alert" className="text-[11.5px] mt-2" style={{ color: T.accent }}>{err}</p>}
+        <p role="status" className={saved || checking ? 'text-[11.5px] mt-2' : 'sr-only'}>
+          {busy ? t('Сохраняем…') : checking ? t('Проверяем бронь…') : saved ? t('Бронь номера сохранена') : ''}
+        </p>
+        {failure && <p role="alert" className="text-[11.5px] mt-2" style={{ color: T.accent }}>{failure}</p>}
       </section>
     </div>
   )

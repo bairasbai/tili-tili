@@ -7,7 +7,7 @@
  * имени и телефона для пометки «уже в списке» до запроса.
  */
 import { describe, it, expect } from 'vitest'
-import { parseGuestList, prepareGuestCsv, guestNameKey, normalizeRuPhone } from './guestsImport'
+import { parseGuestList, prepareGuestCsv, preparePastedGuestList, guestNameKey, normalizeRuPhone } from './guestsImport'
 
 describe('CSV для существующего импорта', () => {
   const parseCsv = (file: string) => {
@@ -18,6 +18,13 @@ describe('CSV для существующего импорта', () => {
     expect(parseGuestList('"Ольга" Петрова, +79170001111')[0]).toMatchObject({
       name: '"Ольга" Петрова', phone: '+79170001111',
     })
+  })
+
+  it('понимает английские колонки Guest, Phone и Side в таблице из буфера', () => {
+    const draft = preparePastedGuestList('Guest\tPhone\tSide\r\nAlice\t+79170001111\tFriends', 'text')!
+    expect(parseGuestList(draft.text, draft.format)).toMatchObject([
+      { name: 'Alice', phone: '+79170001111', group: 'Friends' },
+    ])
   })
 
   it('не подставляет телефон или +1 вместо пустого имени и отклоняет потерянную кавычку', () => {
