@@ -22,6 +22,7 @@ import { render, cleanup, waitFor, fireEvent, screen } from '@testing-library/re
 import { MemoryRouter } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import App from '@/App'
+import { setI18nLang } from '@/lib/i18n'
 
 type Routes = Record<string, unknown>
 type Call = { method: string; path: string; url: string; body: unknown }
@@ -204,6 +205,38 @@ describe('карточка заявки: документ открывается
     expect(text).toContain('0276123456')
     expect(text).toContain('ИП')
     expect(text).toContain('2026')
+    expect(screen.queryByText('Заявленный тип заявителя')).toBeNull()
+    expect(screen.queryByText('Заявленное имя или наименование')).toBeNull()
+  })
+
+  it.each([
+    ['ru', 'self_employed', 'Заявленный тип заявителя', 'Самозанятый', 'Заявленное имя или наименование'],
+    ['en', 'ip', 'Declared applicant type', 'Sole trader', 'Declared legal name'],
+    ['en', 'ooo', 'Declared applicant type', 'Limited liability company', 'Declared legal name'],
+  ] as const)('показывает заявленные реквизиты в карточке (%s, %s)', async (lang, declaredEntityType, typeLabel, typeText, nameLabel) => {
+    localStorage.setItem('tt_lang', lang)
+    setI18nLang(lang)
+    try {
+      serve({
+        '/admin/verifications/r1': card({
+          kind: 'passport', declaredEntityType, declaredLegalName: 'Студия «Свет»',
+        }),
+      })
+      await open('/admin/verifications/r1', nameLabel)
+      expect(screen.getByText(typeLabel).tagName).toBe('DT')
+      expect(screen.getByText(typeText).tagName).toBe('DD')
+      expect(screen.getByText(nameLabel).tagName).toBe('DT')
+      expect(screen.getByText('Студия «Свет»').tagName).toBe('DD')
+    } finally {
+      setI18nLang('ru')
+    }
+  })
+
+  it('показывает только заполненные заявленные реквизиты', async () => {
+    serve({ '/admin/verifications/r1': card({ declaredLegalName: 'Студия «Свет»' }) })
+    await open('/admin/verifications/r1', 'Студия «Свет»')
+    expect(screen.getByText('Заявленное имя или наименование').tagName).toBe('DT')
+    expect(screen.queryByText('Заявленный тип заявителя')).toBeNull()
   })
 
   it('документа нет — карточка говорит это словами, а ссылки нет', async () => {

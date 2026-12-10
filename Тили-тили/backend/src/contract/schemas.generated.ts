@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 399. */
+ * Схем: 401. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -1129,6 +1129,9 @@ export const CONTRACT_SCHEMAS = {
                       "spam"
                   ]
               },
+              "reasonDetail": {
+                  "$ref": "contract#/definitions/ComplaintReasonDetail"
+              },
               "text": {
                   "type": "string"
               },
@@ -1520,6 +1523,16 @@ export const CONTRACT_SCHEMAS = {
                   ]
               }
           }
+      },
+      "ComplaintReasonDetail": {
+          "type": "string",
+          "description": "Уточнение категории жалобы. Поддельная анкета допустима для анкеты, поддельный отзыв — для отзыва. Неприемлемые материалы относятся к категории content, мошенническая предоплата — к fraud.",
+          "enum": [
+              "fake_profile",
+              "fake_review",
+              "inappropriate_content",
+              "scam_prepayment"
+          ]
       },
       "ConciergeDecision": {
           "type": "object",
@@ -8994,6 +9007,9 @@ export const CONTRACT_SCHEMAS = {
                       "no_show",
                       "spam"
                   ]
+              },
+              "reasonDetail": {
+                  "$ref": "contract#/definitions/ComplaintReasonDetail"
               },
               "text": {
                   "type": [
@@ -17149,6 +17165,15 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "VerificationDeclaredEntityType": {
+          "type": "string",
+          "description": "Форма деятельности, указанная подрядчиком в заявке.",
+          "enum": [
+              "self_employed",
+              "ip",
+              "ooo"
+          ]
+      },
       "VerificationItem": {
           "type": "object",
           "description": "Заявка в очереди. Ни ссылки на документ, ни ИНН здесь нет — только\nпризнак `hasFile`: документы отдаются в карточке одному сотруднику\nи с записью в журнал, а не страницами всем подряд.\n",
@@ -17201,7 +17226,7 @@ export const CONTRACT_SCHEMAS = {
       },
       "VerificationRequest": {
           "type": "object",
-          "description": "Карточка заявки: то, по чему принимается решение. Единственный ответ,\nгде ссылка на документ и ИНН выходят наружу, — и только сотруднику.\n",
+          "description": "Карточка сотрудника со ссылкой на документ, ИНН и заявленными данными.\n",
           "properties": {
               "id": {
                   "type": "string"
@@ -17236,6 +17261,13 @@ export const CONTRACT_SCHEMAS = {
                       "string",
                       "null"
                   ]
+              },
+              "declaredEntityType": {
+                  "$ref": "contract#/definitions/VerificationDeclaredEntityType"
+              },
+              "declaredLegalName": {
+                  "type": "string",
+                  "description": "Заявленное подрядчиком юридическое имя."
               },
               "status": {
                   "type": "string",
@@ -17328,6 +17360,16 @@ export const CONTRACT_SCHEMAS = {
                   "type": "string",
                   "pattern": "^[0-9]{10}$|^[0-9]{12}$",
                   "description": "Необязательный ИНН из 10 или 12 цифр. При подаче заявки сервер\nпроверяет контрольные цифры и отклоняет номера из одних нулей.\nОшибка возвращается в `error.fields.inn` с HTTP 422. Проверку\nпринадлежности ИНН выполняют отдельно при рассмотрении документов.\n"
+              },
+              "declaredEntityType": {
+                  "$ref": "contract#/definitions/VerificationDeclaredEntityType"
+              },
+              "declaredLegalName": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+                  "description": "Юридическое имя, указанное подрядчиком для сверки с документом."
               }
           }
       },
@@ -19385,6 +19427,7 @@ export type ContractSchemaName =
   | "ComplaintAppealStaffDetail"
   | "ComplaintAppealView"
   | "ComplaintDecision"
+  | "ComplaintReasonDetail"
   | "ConciergeDecision"
   | "ConciergePage"
   | "ConciergeRequest"
@@ -19714,6 +19757,7 @@ export type ContractSchemaName =
   | "VenueHallPreset"
   | "VenueHallTable"
   | "VerificationDecision"
+  | "VerificationDeclaredEntityType"
   | "VerificationItem"
   | "VerificationPage"
   | "VerificationRequest"

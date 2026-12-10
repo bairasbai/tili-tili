@@ -1,4 +1,5 @@
 import { api, url, type EventWriteOptions } from './client'
+import type { components } from './schema'
 
 /*
  * Отзывы о подрядчиках — сторона пары.
@@ -51,6 +52,7 @@ export const sendCoupleReview = (vendorId: string, rating: number, text: string)
 export type ComplaintTarget = 'vendor' | 'review' | 'message' | 'deal'
 /** Причина — из четырёх, которые знает модерация; свободный текст — отдельно. */
 export type ComplaintCategory = 'fraud' | 'content' | 'no_show' | 'spam'
+export type ComplaintReasonDetail = components['schemas']['ComplaintReasonDetail']
 
 /**
  * Жалоба модерации (`POST /complaints`, §18.2). Сервер отвечает 201 и на
@@ -58,8 +60,13 @@ export type ComplaintCategory = 'fraud' | 'content' | 'no_show' | 'spam'
  * До сверки планов 2026-09-18 путь был на сервере, а кнопки в приложении не
  * было ни одной — очередь `/admin/complaints` стояла без источника.
  */
-export const sendComplaint = (targetKind: ComplaintTarget, targetId: string, category: ComplaintCategory, text?: string) =>
-  api.post('/complaints', { targetKind, targetId, category, ...(text?.trim() ? { text: text.trim() } : {}) })
+export const sendComplaint = (
+  targetKind: ComplaintTarget, targetId: string, category: ComplaintCategory, text?: string, reasonDetail?: ComplaintReasonDetail,
+) => api.post('/complaints', {
+  targetKind, targetId, category,
+  ...(text?.trim() ? { text: text.trim() } : {}),
+  ...(reasonDetail ? { reasonDetail } : {}),
+})
 
 export const getOwnComplaints = (cursor: string | null, scope: Pick<EventWriteOptions, 'assertCurrent'>) =>
   api.get(cursor ? `/complaints?cursor=${encodeURIComponent(cursor)}` as '/complaints' : '/complaints', scope)

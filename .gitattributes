@@ -168,3 +168,5 @@
 Тили-тили/backend/migrations/1765800000000_vendor_profile_revision.cjs text eol=lf
 Тили-тили/backend/migrations/1765810000000_event_coordination_scope.cjs text eol=lf
 Тили-тили/backend/migrations/1765820000000_external_vendor_message_retries.cjs text eol=lf
+Тили-тили/backend/migrations/1765830000000_complaint_reason_detail.cjs text eol=lf
+Тили-тили/backend/migrations/1765840000000_vendor_verification_declarations.cjs text eol=lf

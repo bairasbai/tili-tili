@@ -3,7 +3,8 @@ import { X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/i18n'
 import { explainError } from '@/lib/api/useApi'
-import { sendComplaint, type ComplaintCategory, type ComplaintTarget } from '@/lib/api/reviews'
+import { sendComplaint, type ComplaintCategory, type ComplaintReasonDetail, type ComplaintTarget } from '@/lib/api/reviews'
+import { complaintReasonDetailLabels, complaintReasonDetails } from '@/lib/complaintReasonDetails'
 
 /*
  * Шторка жалобы (§18.2) — одна на четыре места: анкета подрядчика, отзыв в
@@ -31,17 +32,20 @@ export function ComplaintSheet({ target, targetId, title, onClose }: {
   onClose: () => void
 }) {
   const [category, setCategory] = useState<ComplaintCategory | null>(null)
+  const [detail, setDetail] = useState<ComplaintReasonDetail>()
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [sent, setSent] = useState(false)
+  const details = complaintReasonDetails(target, category)
+  const reasonDetail = details.find(reason => reason === detail)
 
   const submit = () => void (async () => {
     if (!category || busy) return
     setBusy(true)
     setErr(null)
     try {
-      await sendComplaint(target, targetId, category, text)
+      await sendComplaint(target, targetId, category, text, reasonDetail)
       setSent(true)
     } catch (e) {
       setErr(explainError(e))
@@ -52,7 +56,7 @@ export function ComplaintSheet({ target, targetId, title, onClose }: {
 
   return (
     <div role="dialog" aria-modal="true" aria-label={t('Пожаловаться')} className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center" onClick={onClose}>
-      <div className="w-full max-w-[430px] bg-[var(--bg)] rounded-t-[32px] p-6 pb-[max(28px,env(safe-area-inset-bottom))] fade-up" onClick={e => e.stopPropagation()}>
+      <div className="w-full max-w-[430px] max-h-dvh overflow-y-auto bg-[var(--bg)] rounded-t-[32px] p-6 pb-[max(28px,env(safe-area-inset-bottom))] fade-up" onClick={e => e.stopPropagation()}>
         <div className="flex items-center gap-3">
           <div className="flex-1 min-w-0">
             <b className="font-serif-d text-[19px] block">{t('Пожаловаться')}</b>
@@ -77,7 +81,10 @@ export function ComplaintSheet({ target, targetId, title, onClose }: {
                   key={c.id}
                   role="radio"
                   aria-checked={category === c.id}
-                  onClick={() => setCategory(c.id)}
+                  onClick={() => {
+                    if (category !== c.id) setDetail(undefined)
+                    setCategory(c.id)
+                  }}
                   className={cn('press w-full card-s p-3.5 text-left', category === c.id && 'ring-2 ring-[var(--rose)]')}
                 >
                   <b className="text-[12.5px] block">{t(c.label)}</b>
@@ -85,6 +92,19 @@ export function ComplaintSheet({ target, targetId, title, onClose }: {
                 </button>
               ))}
             </div>
+            {details.length > 0 && (
+              <label className="mt-3 block space-y-1 text-[11.5px]">
+                <span>{t('Уточнение причины (необязательно)')}</span>
+                <select
+                  value={reasonDetail ?? ''}
+                  onChange={event => setDetail(details.find(reason => reason === event.target.value))}
+                  className="w-full rounded-[18px] bg-[var(--card)] px-4 py-3 text-[13px]"
+                >
+                  <option value="">{t('Без уточнения')}</option>
+                  {details.map(reason => <option key={reason} value={reason}>{t(complaintReasonDetailLabels[reason])}</option>)}
+                </select>
+              </label>
+            )}
             <textarea
               value={text}
               onChange={e => setText(e.target.value.slice(0, 4000))}

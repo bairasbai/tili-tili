@@ -6,6 +6,7 @@ import { AsyncState, num, ready } from '@/components/AsyncState'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { ApiError } from '@/lib/api/client'
 import { getI18nLang, t } from '@/lib/i18n'
+import { complaintReasonDetailLabels } from '@/lib/complaintReasonDetails'
 import { fmt } from '@/lib/money'
 import { plural } from '@/lib/utils'
 import { useEscape } from '@/lib/useEscape'
@@ -623,6 +624,12 @@ export function AdminVerifications() {
  */
 const HTTPS_DOC = /^https:\/\//
 
+const DECLARED_ENTITY_LABELS = {
+  self_employed: 'Самозанятый',
+  ip: 'ИП',
+  ooo: 'ООО',
+} as const
+
 export function AdminVerification() {
   const nav = useNavigate()
   const { requestId } = useParams()
@@ -677,6 +684,22 @@ export function AdminVerification() {
             <p className="text-[12.5px] text-[var(--ink2)]">
               {r.inn ? `${t('ИНН')} ${r.inn}` : t('ИНН не указан')}
             </p>
+            {(r.declaredEntityType || r.declaredLegalName) && (
+              <dl className="space-y-2 text-[12.5px] text-[var(--ink2)]">
+                {r.declaredEntityType && (
+                  <div>
+                    <dt className="text-[var(--soft)]">{t('Заявленный тип заявителя')}</dt>
+                    <dd>{t(DECLARED_ENTITY_LABELS[r.declaredEntityType])}</dd>
+                  </div>
+                )}
+                {r.declaredLegalName && (
+                  <div>
+                    <dt className="text-[var(--soft)]">{t('Заявленное имя или наименование')}</dt>
+                    <dd className="break-words">{r.declaredLegalName}</dd>
+                  </div>
+                )}
+              </dl>
+            )}
             {/* Ссылка ведёт в хранилище и открывается отдельно от приложения:
                 документ — чужой файл, а не экран панели. Схему проверяем
                 здесь (см. `HTTPS_DOC`): недопустимый адрес называется словами
@@ -876,6 +899,7 @@ function AdminComplaintQueue() {
               <span className="text-[10.5px] text-[var(--soft)] block mt-0.5">
                 {[targetLabel(c.targetKind), fmtDateTime(c.createdAt)].filter(Boolean).join(' · ')}
               </span>
+              {c.reasonDetail && <p className="mt-2 text-[12.5px] font-medium">{t(complaintReasonDetailLabels[c.reasonDetail])}</p>}
               {c.text && <p className="text-[12.5px] text-[var(--ink2)] leading-relaxed mt-2">{c.text}</p>}
 
               {/* Жалоба на подрядчика разбирается по его анкете: без неё

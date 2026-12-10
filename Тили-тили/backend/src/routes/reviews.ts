@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { AppError, conflict, forbidden, notFound } from '../errors.js'
+import { AppError, conflict, forbidden, notFound, validationFailed } from '../errors.js'
 import { UUID_ID, uuidv7, isUuid } from '../ids.js'
 import { isUniqueViolation } from '../plugins/db.js'
 import { lockGuestInvitation, readGuestToken } from '../guests/access.js'
@@ -13,9 +13,18 @@ import { listOwnComplaints } from '../reviews/complaint-history.js'
 import { lockOrderPrincipal } from '../orders/context.js'
 import { assertSeatingToken } from '../wedding/access.js'
 import { ref } from '../contract/schemas.generated.js'
+import type { components } from '../contract/api.generated.js'
 
 /** Окно на отзыв после завершения сделки (План §18.2). */
 const REVIEW_WINDOW_DAYS = 14
+
+type ComplaintReasonDetail = components['schemas']['ComplaintReasonDetail']
+const complaintReasonRules: Record<ComplaintReasonDetail, { category: string; targets: readonly string[] }> = {
+  fake_profile: { category: 'content', targets: ['vendor'] },
+  fake_review: { category: 'content', targets: ['review'] },
+  inappropriate_content: { category: 'content', targets: ['vendor', 'review'] },
+  scam_prepayment: { category: 'fraud', targets: ['vendor', 'review'] },
+}
 
 export async function reviewRoutes(app: FastifyInstance): Promise<void> {
   const db = () => {
@@ -273,13 +282,16 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
             targetKind: { type: 'string', enum: ['vendor', 'review', 'message', 'deal'] },
             targetId: { type: 'string', maxLength: 40 },
             category: { type: 'string', enum: ['fraud', 'content', 'no_show', 'spam'] },
+            reasonDetail: ref('ComplaintReasonDetail'),
             text: { type: 'string', maxLength: 4000 },
           },
         },
       },
     },
     async (request, reply) => {
-      const body = request.body as { targetKind: string; targetId: string; category: string; text?: string }
+      const body = request.body as {
+        targetKind: string; targetId: string; category: string; reasonDetail?: ComplaintReasonDetail; text?: string
+      }
       if (!isUuid(body.targetId)) throw notFound('Объект жалобы не найден')
 
       /* Цель жалобы существует, и жаловаться на сделку вправе только её
@@ -320,11 +332,18 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
         await chatForUser(db(), msg[0]!.chat_id, request.caller!.userId)
       }
 
+      if (body.reasonDetail !== undefined) {
+        const { category, targets } = complaintReasonRules[body.reasonDetail]
+        if (category !== body.category || !targets.includes(body.targetKind)) {
+          throw validationFailed({ reasonDetail: 'Уточнение не подходит к выбранной причине или объекту жалобы' })
+        }
+      }
+
       const res = await db().query(
-        `insert into complaints (id, reporter_id, target_kind, target_id, category, text)
-         values ($1,$2,$3,$4,$5,$6)
+        `insert into complaints (id, reporter_id, target_kind, target_id, category, text, reason_detail)
+         values ($1,$2,$3,$4,$5,$6,$7)
          on conflict (reporter_id, target_kind, target_id) where reporter_id is not null do nothing`,
-        [uuidv7(), request.caller!.userId, body.targetKind, body.targetId, body.category, body.text ?? null],
+        [uuidv7(), request.caller!.userId, body.targetKind, body.targetId, body.category, body.text ?? null, body.reasonDetail ?? null],
       )
       /* Повтор — то же 201: человек нажал ещё раз, а не подал вторую жалобу.
        * Отказ здесь выглядел бы как «вас не услышали». */

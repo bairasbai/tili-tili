@@ -18832,6 +18832,7 @@ export interface paths {
                         targetId: string;
                         /** @enum {string} */
                         category: "fraud" | "content" | "no_show" | "spam";
+                        reasonDetail?: components["schemas"]["ComplaintReasonDetail"];
                         text?: string;
                     };
                 };
@@ -18846,6 +18847,7 @@ export interface paths {
                 };
                 403: components["responses"]["Forbidden"];
                 404: components["responses"]["NotFound"];
+                422: components["responses"]["Validation"];
             };
         };
         delete?: never;
@@ -19115,9 +19117,8 @@ export interface paths {
         };
         /**
          * Карточка заявки на верификацию
-         * @description Вид документа, ИНН и ссылка на сам документ — единственное место, где
-         *     они выходят наружу, и только сотруднику. Ссылка ведёт в хранилище и
-         *     открывается отдельно от приложения.
+         * @description Сотрудник видит вид документа, ИНН и заявленные подрядчиком сведения.
+         *     Ссылка на документ доступна в карточке сотрудника и ведёт в хранилище.
          *
          *     Каждое чтение пишется в журнал действий (`verification.view`): кто,
          *     когда и какую заявку открыл. Запись делается ДО ответа — просмотр,
@@ -26681,6 +26682,11 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        /**
+         * @description Уточнение категории жалобы. Поддельная анкета допустима для анкеты, поддельный отзыв — для отзыва. Неприемлемые материалы относятся к категории content, мошенническая предоплата — к fraud.
+         * @enum {string}
+         */
+        ComplaintReasonDetail: "fake_profile" | "fake_review" | "inappropriate_content" | "scam_prepayment";
         Complaint: {
             id?: string;
             /** @enum {string} */
@@ -26688,6 +26694,7 @@ export interface components {
             targetId?: string;
             /** @enum {string} */
             category?: "fraud" | "content" | "no_show" | "spam";
+            reasonDetail?: components["schemas"]["ComplaintReasonDetail"];
             text?: string;
             /** @enum {string} */
             status?: "new" | "resolved";
@@ -26729,6 +26736,11 @@ export interface components {
              */
             version?: string;
         };
+        /**
+         * @description Форма деятельности, указанная подрядчиком в заявке.
+         * @enum {string}
+         */
+        VerificationDeclaredEntityType: "self_employed" | "ip" | "ooo";
         /** @description Тело подачи документов на верификацию (фича 014: одна схема — и контракту, и обработчику). */
         VerificationSubmit: {
             /** @enum {string} */
@@ -26746,6 +26758,9 @@ export interface components {
              *     принадлежности ИНН выполняют отдельно при рассмотрении документов.
              */
             inn?: string;
+            declaredEntityType?: components["schemas"]["VerificationDeclaredEntityType"];
+            /** @description Юридическое имя, указанное подрядчиком для сверки с документом. */
+            declaredLegalName?: string;
         };
         /** @description Тело правки справочника категорий (фича 014: одна схема — и контракту, и обработчику). */
         AdminCategoriesUpdate: {
@@ -26903,6 +26918,7 @@ export interface components {
             targetKind: "vendor" | "review" | "message" | "deal";
             /** @enum {string} */
             category: "fraud" | "content" | "no_show" | "spam";
+            reasonDetail?: components["schemas"]["ComplaintReasonDetail"];
             text: string | null;
             /** @enum {string} */
             status: "new" | "resolved";
@@ -26984,10 +27000,7 @@ export interface components {
             items?: components["schemas"]["VerificationItem"][];
             nextCursor?: string | null;
         };
-        /**
-         * @description Карточка заявки: то, по чему принимается решение. Единственный ответ,
-         *     где ссылка на документ и ИНН выходят наружу, — и только сотруднику.
-         */
+        /** @description Карточка сотрудника со ссылкой на документ, ИНН и заявленными данными. */
         VerificationRequest: {
             id?: string;
             vendorId?: string;
@@ -27003,6 +27016,9 @@ export interface components {
             /** @description Ссылка на документ во внешнем хранилище. Пусто — документ не приложен. */
             fileUrl?: string | null;
             inn?: string | null;
+            declaredEntityType?: components["schemas"]["VerificationDeclaredEntityType"];
+            /** @description Заявленное подрядчиком юридическое имя. */
+            declaredLegalName?: string;
             /** @enum {string} */
             status?: "pending" | "approved" | "rejected";
             /** Format: date-time */
