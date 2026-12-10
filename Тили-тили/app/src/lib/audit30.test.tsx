@@ -457,9 +457,44 @@ describe('RF-06: приглашение гостя после ответа ос�
     localStorage.clear()
     localStorage.setItem('tt_guest_token', 'tok1')
   })
-  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
   const PAGE = { guestName: 'Марина', status: 'pending', wedding: { title: 'Аня ♥ Боря', date: '2027-06-14', city: { name: 'Уфа' }, inviteText: 'Ждём вас', inviteThemeId: 0 } }
+
+  it('скачивает однодневное приглашение ICS с целыми символами UTF-8', async () => {
+    const venue = 'Зал, корпус; этаж\\2\r\nВход:\u000bсевер ' + '🎷'.repeat(25)
+    serve({
+      '/rsvp/tok1': { ...PAGE, wedding: { ...PAGE.wedding, title: 'Аня, Боря; команда\nСвадьба', venue } },
+      '/join/tok1/menu-vote': { question: '', options: [] },
+      '/join/tok1/shuttle': { routes: [] },
+      '/join/tok1/hotels': [],
+    })
+    const create = vi.fn<(blob: Blob) => string>(() => 'blob:wedding-calendar')
+    vi.stubGlobal('URL', class extends URL { static createObjectURL = create; static revokeObjectURL = vi.fn() })
+    const filenames: string[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      filenames.push(this.download)
+    })
+    renderAt('/invite', <Route path="/invite" element={<Invite />} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Добавить в календарь (.ics)' }))
+
+    expect(filenames).toEqual(['svadba.ics'])
+    const blob = create.mock.calls[0][0]
+    expect(blob.type).toBe('text/calendar;charset=utf-8')
+    const raw = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result as string)
+      reader.onerror = () => reject(reader.error)
+      reader.readAsText(blob)
+    })
+    const lines = raw.replaceAll('\r\n ', '').split('\r\n')
+    expect(lines).toContain('DTSTART;VALUE=DATE:20270614')
+    expect(lines.some(line => /^(DTEND|DURATION)[;:]/i.test(line))).toBe(false)
+    expect(lines).toContain('SUMMARY:Аня\\, Боря\\; команда\\nСвадьба')
+    expect(lines).toContain('LOCATION:Зал\\, корпус\\; этаж\\\\2\\nВход: север ' + '🎷'.repeat(25) + '\\, Уфа')
+    expect(raw.endsWith('END:VCALENDAR\r\n')).toBe(true)
+    expect(raw.split('\r\n').every(line => new TextEncoder().encode(line).length <= 75)).toBe(true)
+  })
 
   it('после «Приду» при зависшем втором getRsvp имя гостя и блок RSVP на месте, заглушки нет', async () => {
     let gets = 0
