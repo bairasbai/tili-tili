@@ -239,6 +239,52 @@ describe.skipIf(!DATABASE)('actual catalogue booking mode and concurrent first p
   const profileBody = (name: string) => ({ name, categoryId: 'florist', city: { name: city.name, region: city.region }, priceFrom: { amount: 25000, currency: 'RUB' },
     packages: [{ name: 'Actual first package', price: { amount: 30000, currency: 'RUB' }, includes: ['Declared bouquet'] }] })
   const saveProfile = (person: Actor, name: string) => app.inject({ method: 'PUT', url: '/vendor/profile', headers: person.headers, payload: profileBody(name) })
+
+  it('replays a profile save without replacing package identities and rejects older revisions', async () => {
+    const person = await actor()
+    const original = { ...profileBody('Synthetic retry profile'), expectedRevision: null }
+    const save = (payload: object) => app.inject({ method: 'PUT', url: '/vendor/profile', headers: person.headers, payload })
+    const read = () => app.inject({ url: '/vendor/profile', headers: person.headers })
+    type Profile = { id: string; profileRevision: string; packages: { id: string }[] }
+    const first = ok<Profile>(await save(original))
+    expect(first.profileRevision).toMatch(/^[a-f0-9]{64}$/)
+    expect(first.packages).toHaveLength(1)
+    const { city: initialCity, ...otherFields } = original
+    const reordered = { city: { region: initialCity.region, name: initialCity.name }, ...otherFields }
+    expect(ok<Profile>(await save(reordered))).toEqual(first)
+    expect(ok<Profile>(await read())).toEqual(first)
+
+    const packageInput = original.packages[0]!
+    const second = { ...original, expectedRevision: first.profileRevision,
+      packages: [{ ...packageInput, id: first.packages[0]!.id }, packageInput] }
+    const duplicate = ok<Profile>(await save(second))
+    expect(duplicate.profileRevision).not.toBe(first.profileRevision)
+    expect(duplicate.packages).toHaveLength(2)
+    expect(duplicate.packages[0]!.id).toBe(first.packages[0]!.id)
+    expect(duplicate.packages[1]!.id).not.toBe(first.packages[0]!.id)
+    error(await save(original), 'vendor_profile_revision_conflict', 409)
+
+    const restored = ok<Profile>(await save({ ...original, expectedRevision: duplicate.profileRevision, packages: [second.packages[0]!] }))
+    expect(restored.packages).toEqual(first.packages)
+    expect(restored.profileRevision).not.toBe(first.profileRevision)
+    error(await save(second), 'vendor_profile_revision_conflict', 409)
+    error(await save({ ...original, expectedRevision: restored.profileRevision,
+      packages: [{ ...packageInput, id: randomUUID() }] }), 'unknown_package', 422)
+    expect(ok<Profile>(await read())).toEqual(restored)
+
+    const { expectedRevision: current, ...legacy } = { ...original, expectedRevision: restored.profileRevision }
+    const legacySaved = ok<Profile>(await save({ ...legacy, packages: [second.packages[0]!] }))
+    expect(legacySaved.profileRevision).not.toBe(current)
+    error(await save({ ...original, expectedRevision: current }), 'vendor_profile_revision_conflict', 409)
+
+    const last = { ...original, expectedRevision: legacySaved.profileRevision, packages: [second.packages[0]!] }
+    ok<Profile>(await save(last))
+    await app.db!.query('update sessions set revoked_at=now() where id=$1', [person.session])
+    const expired = await save(last)
+    expect(expired.statusCode).toBe(401)
+    expect(expired.body).not.toContain(first.packages[0]!.id)
+  })
+
   async function state(person: Actor, c: Queryable = app.db!) {
     const result: unknown[] = []
     for (const [table, where] of [

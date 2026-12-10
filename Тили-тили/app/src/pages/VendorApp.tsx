@@ -600,6 +600,15 @@ const noProfile = (e: unknown) => {
 /** Пакет черновика: `key` — только для экрана (строка списка, перенос id из ответа), на сервер не уходит. */
 type DraftPackage = VendorDraftPackage & { key: string }
 type WizardDraft = Omit<VendorDraft, 'packages'> & { packages: DraftPackage[] }
+type ArtistDraftChanges = Pick<VendorDraft, 'artistGenre' | 'artistSetDuration' | 'artistRider'>
+type ProfileSave = {
+  form: WizardDraft
+  draft: WizardDraft
+  artistChanges: ArtistDraftChanges
+  priceText: string | null
+  confirmRights: boolean
+  expectedRevision: string | null
+}
 
 /* Ключ нового пакета — счётчиком и только из обработчика (чистота рендера, инвариант 4). */
 let draftSeq = 0
@@ -633,6 +642,7 @@ export function VendorProfileWizard() {
 
 function ScopedVendorProfileWizard() {
   const origin = useRef<ReturnType<typeof beginLocalSessionAction> | null>(null)
+  const pendingSave = useRef<ProfileSave | null>(null)
   const [sessionChanged, setSessionChanged] = useState(false)
   const [rightsConfirmed, setRightsConfirmed] = useState(false)
   const assertCurrent = () => {
@@ -648,22 +658,22 @@ function ScopedVendorProfileWizard() {
   const [step, setStep] = useState(0)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [needsReload, setNeedsReload] = useState(false)
   const [publishedNow, setPublishedNow] = useState(false)
 
   const profile = useApi(() => getVendorProfile().catch(noProfile), [])
-  const [savedVideoProfile, setSavedVideoProfile] = useState<NonNullable<typeof profile.data> | null>(null)
+  const [loadedProfile, setLoadedProfile] = useState<typeof profile.data | undefined>(undefined)
   const cats = useApi(() => getCategories(), [])
 
   /* Поля заполняются ответом сервера один раз — дальше ими владеет форма.
      Без этого каждое перечитывание анкеты затирало бы то, что человек печатает. */
   const [form, setForm] = useState<WizardDraft | null>(null)
-  const [artistChanges, setArtistChanges] = useState<Pick<VendorDraft, 'artistGenre' | 'artistSetDuration' | 'artistRider'>>({})
+  const [artistChanges, setArtistChanges] = useState<ArtistDraftChanges>({})
   /* Сырая строка нужна только после правки поля: иначе `1500,50` сразу
      превращалось в 150050 и уже выглядело валидными рублями. `null` значит,
      что серверное значение не трогали — в том числе цену с копейками. */
   const [priceFromDraft, setPriceFromDraft] = useState<string | null>(null)
-  const p = profile.data
-  const videoProfile = savedVideoProfile ?? p
+  const p = loadedProfile === undefined ? profile.data : loadedProfile
   if (!sessionChanged && form === null && ready(profile)) {
     setForm({
       name: p?.name ?? '',
@@ -704,9 +714,9 @@ function ScopedVendorProfileWizard() {
   /* После заполнения основных полей сохраняем данные при каждом переходе,
      чтобы черновик пережил закрытие вкладки. */
   const saveAnd = (next: () => void | Promise<void>, confirmRights = false) => void (async () => {
-    if (!form || sessionChanged || busy) return
+    if (!form || sessionChanged || busy || needsReload) return
     try { assertCurrent() } catch { return }
-    if (step === 0 && !videoProfile) {
+    if (step === 0 && !p) {
       if (!form.categoryId) {
         setErr(t('Выберите категорию'))
         return
@@ -733,18 +743,25 @@ function ScopedVendorProfileWizard() {
       ...(submittedPriceText === null ? {} : { priceFrom: parsedPrice === null ? undefined : rub(parsedPrice) }),
       ...(confirmRights ? { mediaRights: true } : {}),
     }
+    const previous = pendingSave.current
+    const submission = previous ?? {
+      form, draft: submittedForm, artistChanges, priceText: submittedPriceText,
+      confirmRights, expectedRevision: p ? p.profileRevision : null,
+    }
+    pendingSave.current = submission
     setBusy(true)
     setErr(null)
     try {
-      const sent = submittedForm.packages
+      const sent = submission.draft.packages
       const saved = await saveVendorProfile({
-        ...submittedForm,
-        artistGenre: artistChanges.artistGenre,
-        artistSetDuration: artistChanges.artistSetDuration,
-        artistRider: artistChanges.artistRider,
-      }, { assertCurrent })
+        ...submission.draft,
+        artistGenre: submission.artistChanges.artistGenre,
+        artistSetDuration: submission.artistChanges.artistSetDuration,
+        artistRider: submission.artistChanges.artistRider,
+      }, { assertCurrent, expectedRevision: submission.expectedRevision })
       assertCurrent()
-      setSavedVideoProfile(saved)
+      pendingSave.current = null
+      setLoadedProfile(saved)
       /* id новых пакетов — из ответа, по месту в списке: сервер пишет пакеты в присланном
          порядке и читает ответ в той же транзакции (019, FR-006). Без переноса следующий шаг
          прислал бы пакет снова без id — сервер завёл бы его заново, а только что созданный
@@ -760,18 +777,34 @@ function ScopedVendorProfileWizard() {
         artistRider: saved.artistRider,
         /* После правки берём каноническое значение из того же ответа, а не из
            ввода: пустое/нулевое поле сервер хранит как `null`, не как 0 ₽. */
-        ...(submittedPriceText === null ? {} : { priceFrom: saved.priceFrom?.amount }),
+        ...(submission.priceText === null ? {} : { priceFrom: saved.priceFrom?.amount }),
         packages: ids
           ? f.packages.map(pkg => (pkg.id || !ids.has(pkg.key) ? pkg : { ...pkg, id: ids.get(pkg.key) }))
           : f.packages,
       })
-      setArtistChanges(current => current === artistChanges ? {} : current)
-      if (submittedPriceText !== null) {
-        setPriceFromDraft(current => current === submittedPriceText ? null : current)
+      setArtistChanges(current => current === submission.artistChanges ? {} : current)
+      if (submission.priceText !== null) {
+        setPriceFromDraft(current => current === submission.priceText ? null : current)
+      }
+      if (previous && (submission.form !== form || submission.artistChanges !== artistChanges ||
+        submission.priceText !== submittedPriceText || submission.confirmRights !== confirmRights)) {
+        setErr(t('Предыдущее сохранение подтверждено. Нажмите ещё раз, чтобы сохранить новые правки.'))
+        return
       }
       assertCurrent(); await next(); assertCurrent()
     } catch (e) {
-      try { assertCurrent(); setErr(explainError(e)) } catch { /* previous owner */ }
+      try {
+        assertCurrent()
+        if (pendingSave.current === submission && e instanceof ApiError && e.code === 'vendor_profile_revision_conflict') {
+          pendingSave.current = null
+          setNeedsReload(true)
+        } else {
+          // Validation rejected this payload. Let the user send the corrected
+          // form even if the response to the original invalid write was lost.
+          if (e instanceof ApiError && [400, 401, 403, 404, 422].includes(e.status)) pendingSave.current = null
+          setErr(explainError(e))
+        }
+      } catch { /* previous owner */ }
     } finally {
       try { assertCurrent(); setBusy(false) } catch { /* unmounted/switched */ }
     }
@@ -800,6 +833,29 @@ function ScopedVendorProfileWizard() {
     setPkgIncludes((pkg?.includes ?? []).join('\n'))
   }
   const closePkg = () => { setPkgForm(null); setPkgName(''); setPkgPrice(''); setPkgIncludes('') }
+
+  const reloadSavedProfile = () => void (async () => {
+    if (busy || !needsReload) return
+    setBusy(true)
+    try {
+      assertCurrent()
+      const latest = await getVendorProfile({ assertCurrent }).catch(noProfile)
+      assertCurrent()
+      setLoadedProfile(latest)
+      setForm(null)
+      setArtistChanges({})
+      setPriceFromDraft(null)
+      setRightsConfirmed(false)
+      closePkg()
+      setStep(0)
+      setNeedsReload(false)
+      setErr(null)
+    } catch (e) {
+      try { assertCurrent(); setErr(explainError(e)) } catch { /* previous owner */ }
+    } finally {
+      try { assertCurrent(); setBusy(false) } catch { /* unmounted/switched */ }
+    }
+  })()
 
   /* Название и цена — обязательны и словами: «Добавить» с пустой или нулевой
      ценой молчал, и подрядчик не узнавал, что пакет не добавлен (F-RL-8-03,
@@ -1004,8 +1060,8 @@ function ScopedVendorProfileWizard() {
           <div className="space-y-3">
             <PortfolioPhotos confirmed={!!p?.mediaRights || rightsConfirmed} confirming={busy}
               onConfirmRights={() => saveAnd(() => setRightsConfirmed(true), true)} legacy={p?.gallery ?? []} />
-            {videoProfile?.id && <VendorVideoEditor profileId={videoProfile.id} confirmed={!!videoProfile.mediaRights || rightsConfirmed}
-              published={!!videoProfile.published} blocked={!!videoProfile.blocked} />}
+            {p?.id && <VendorVideoEditor profileId={p.id} confirmed={!!p.mediaRights || rightsConfirmed}
+              published={!!p.published} blocked={!!p.blocked} />}
             {p?.id && p.categoryId === 'venue' && form?.categoryId === 'venue' && !p.blocked &&
               <VenueHallEditor profileId={p.id} published={!!p.published} />}
           </div>
@@ -1052,11 +1108,12 @@ function ScopedVendorProfileWizard() {
       </div>
 
       {err && <p role="alert" className="px-5 text-[12px] text-[var(--rose-ink)]">{err}</p>}
+      {needsReload && <p role="alert" className="px-5 text-[12px] text-[var(--rose-ink)]">{t('Анкета изменилась. При загрузке сохранённой версии несохранённые правки будут сброшены.')}</p>}
       <div className="px-5 pt-5 space-y-2">
-        <button disabled={busy || !form} onClick={() => step === 4 ? (p?.blocked ? saveAnd(() => setPublishedNow(true)) : publish()) : saveAnd(() => setStep(Math.min(4, step + 1)))}
+        <button disabled={busy || !form} onClick={() => needsReload ? reloadSavedProfile() : step === 4 ? (p?.blocked ? saveAnd(() => setPublishedNow(true)) : publish()) : saveAnd(() => setStep(Math.min(4, step + 1)))}
           className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px] flex items-center justify-center gap-2 disabled:opacity-50"
           style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>
-          {busy ? t('Сохраняем…') : step === 4 ? (p?.blocked || p?.published ? t('Сохранить изменения') : t('Опубликовать анкету ✨')) : t('Далее')} <ChevronRight size={16} />
+          {needsReload ? (busy ? t('Загружаем…') : t('Загрузить сохранённую анкету')) : busy ? t('Сохраняем…') : step === 4 ? (p?.blocked || p?.published ? t('Сохранить изменения') : t('Опубликовать анкету ✨')) : t('Далее')} <ChevronRight size={16} />
         </button>
         {step > 0 && <button onClick={() => setStep(step - 1)} className="press w-full h-11 rounded-full bg-[var(--bg)] text-[12.5px] font-semibold text-[var(--soft)]">{t('Назад')}</button>}
       </div>
