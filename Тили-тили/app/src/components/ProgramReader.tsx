@@ -32,13 +32,13 @@ export function OfflineProgramView({ namespace, weddingId, reload, reloadDisable
   </>
 }
 
-export function ProgramReader({ namespace, weddingId, read, acknowledge, onRefused, onOfflineChange }: {
+export function ProgramReader({ namespace, weddingId, read, acknowledge, onRefused, onLiveChange }: {
   namespace: string | null
   weddingId?: string
   read: () => Promise<{ data: VendorProgram; etag: string | null }>
   acknowledge: (proof: string, etag: string) => Promise<VendorProgramAck>
   onRefused?: (error: ApiError) => void
-  onOfflineChange?: (offline: boolean) => void
+  onLiveChange?: (offline: boolean) => void
 }) {
   const generation = useSyncExternalStore(subscribeOfflineChanges, offlineGeneration)
   const q = useApi(async () => {
@@ -66,7 +66,8 @@ export function ProgramReader({ namespace, weddingId, read, acknowledge, onRefus
   const mismatch = !!snapshot && !!weddingId && snapshot.data.weddingId !== weddingId
   const unavailable = !online || !!q.failure?.isDown || (!settled && !!recalled(namespace, weddingId))
   const fallbackAllowed = !refusalError && !mismatch && !(q.failure && !q.failure.isDown)
-  useEffect(() => { onOfflineChange?.(unavailable) }, [unavailable, onOfflineChange])
+  const live = online && settled && !mismatch && !refusalError
+  useEffect(() => { onLiveChange?.(live) }, [live, onLiveChange])
   useEffect(() => {
     if (online && settled && !mismatch && !refusalError && snapshot) rememberProgram(namespace, snapshot, generation)
   }, [online, settled, mismatch, refusalError, snapshot, namespace, generation])

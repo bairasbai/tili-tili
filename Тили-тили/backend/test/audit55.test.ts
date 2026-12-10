@@ -280,7 +280,17 @@ function idempotencyUsage(slice: string): IdempotencyUsage {
   }
   if (/\bguestKey\(/.test(slice)) return { reads: true, required: true, conditionalProgramEventContext: false }
   if (/\bwithIdempotency\s*\(/.test(slice)) return { reads: true, ...withIdempotencyRequired(slice) }
-  if (/\breadKeyHeader\(\s*request\s*,/.test(slice)) return { reads: true, required: true, conditionalProgramEventContext: false }
+  const directReads = [...slice.matchAll(/\breadKeyHeader\s*\(\s*request\s*,/g)]
+  if (directReads.length) {
+    const code = executableText(slice)
+    const required = directReads.some(call => {
+      // Masked text can include executable template interpolations. Keep those reads mandatory.
+      if (!code.startsWith('readKeyHeader', call.index)) return true
+      const args = callArguments(slice, call.index + call[0].indexOf('('))
+      return args?.length !== 2 || executableText(args[1]!).trim() !== 'false'
+    })
+    return { reads: true, required, conditionalProgramEventContext: false }
+  }
   return { reads: false, required: false, conditionalProgramEventContext: false }
 }
 
@@ -641,6 +651,18 @@ describe('audit55 — версия контракта и единственны�
       ['false', optional], ['true', mandatory], ['eventContext !== undefined', conditional],
     ] as const)('sixth required argument %s remains distinct from nested commas and the replay callback', (expression, expected) => {
       expect(idempotencyUsage(commandSlice(expression))).toEqual(expected)
+    })
+
+    it.each([
+      ['readKeyHeader(request, false)', optional],
+      ['readKeyHeader(request, true)', mandatory],
+      ['readKeyHeader(request, requiresKey(input))', mandatory],
+      ["readKeyHeader(request, 'false')", mandatory],
+      ['readKeyHeader(request, false); readKeyHeader(request, true)', mandatory],
+      ['const key = `scope:${readKeyHeader(request, true)}`', mandatory],
+      ["const example = 'readKeyHeader(request, false)'", mandatory],
+    ] as const)('checks the actual required argument for a direct key read: %s', (source, expected) => {
+      expect(idempotencyUsage(source)).toEqual(expected)
     })
 
     it.each([

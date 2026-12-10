@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { randomInt, randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { buildApp } from '../src/app.js'
@@ -188,8 +188,8 @@ describe.skipIf(!live)('фича 005: чат по сделке, пакет сд�
   }
 
   const cabinet = (token: string) => app.inject({ method: 'GET', url: `/guest-vendor/${token}` })
-  const sayByToken = (token: string, text: string) =>
-    app.inject({ method: 'POST', url: `/guest-vendor/${token}/messages`, payload: { text } })
+  const sayByToken = (token: string, text: string, headers?: Record<string, string>) =>
+    app.inject({ method: 'POST', url: `/guest-vendor/${token}/messages`, headers, payload: { text } })
   const textsByToken = async (token: string) => {
     const res = await app.inject({ method: 'GET', url: `/guest-vendor/${token}/messages` })
     expect(res.statusCode, res.body.slice(0, 200)).toBe(200)
@@ -340,6 +340,100 @@ describe.skipIf(!live)('фича 005: чат по сделке, пакет сд�
       expect((await sayByToken(token, `Буду к 14:00 ${RUN}`)).statusCode).toBe(201)
       expect((await say(w.token, chatId, `Розетки у сцены ${RUN}`)).statusCode).toBe(201)
       expect(await textsByToken(token)).toEqual([`Розетки у сцены ${RUN}`, `Буду к 14:00 ${RUN}`])
+    })
+
+    it('одна запись и рассылка на ключ ссылки, даже при гонке и повторе ответа', async () => {
+      const w = await newWedding()
+      const coordinator = await newUser()
+      const helper = await newUser()
+      await sql(`insert into wedding_members (wedding_id, user_id, role)
+                 values ($1, $2, 'coordinator'), ($1, $3, 'helper')`, [w.weddingId, coordinator.userId, helper.userId])
+      const slotId = (await slotIn(w, 'florist')).id
+      await addExternal(w, slotId, `Флорист ${RUN}`)
+      const token = await inviteExternal(w, slotId)
+      const siblingToken = await inviteExternal(w, slotId)
+      const chatId = (await cabinet(token)).json().chatId as string
+      expect((await cabinet(siblingToken)).json().chatId).toBe(chatId)
+      const otherSlotId = (await slotIn(w, 'photo')).id
+      await addExternal(w, otherSlotId, `Фотограф ${RUN}`)
+      const otherToken = await inviteExternal(w, otherSlotId)
+      const otherChatId = (await cabinet(otherToken)).json().chatId as string
+      expect(otherChatId).not.toBe(chatId)
+
+      const headers = { 'idempotency-key': randomUUID().padEnd(200, 'a') }
+      const text = 'Буду к 14:00'
+      const raceKey = key()
+      const publish = vi.spyOn(app.realtime, 'publish')
+      const notices = async (id: string) => (await sql<{ id: string; user_id: string; body: string }>(
+        "select id,user_id,body from notifications where kind='chat' and link=$1 order by user_id,id",
+        [`/chats/${id}`],
+      )).rows
+      const messageCount = async (id: string) => (await sql('select id from messages where chat_id=$1', [id])).rowCount
+      const recipients = [w.userId, coordinator.userId].sort()
+      try {
+        const first = await sayByToken(token, text, headers)
+        expect(first.statusCode, first.body).toBe(201)
+        expect(first.json()).toMatchObject({ id: expect.stringMatching(/^.{14}7/), sentAt: expect.any(String), mine: true })
+        const firstNotices = await notices(chatId)
+        expect(firstNotices.map(n => n.user_id)).toEqual(recipients)
+        expect(firstNotices.map(n => n.body)).toEqual([text, text])
+
+        const repeated = await sayByToken(token, text, headers)
+        expect(repeated.statusCode, repeated.body).toBe(201)
+        expect(repeated.json()).toEqual(first.json())
+        expect(await notices(chatId)).toEqual(firstNotices)
+
+        const conflict = await sayByToken(token, `${text} `, headers)
+        expect(conflict.statusCode, conflict.body).toBe(409)
+        expect(conflict.json().error.code).toBe('idempotency_key_reused')
+        expect(conflict.body).not.toContain(text)
+        expect(conflict.body).not.toContain(headers['idempotency-key'])
+        const invalid = await sayByToken(token, text, { 'idempotency-key': 'a'.repeat(201) })
+        expect(invalid.statusCode, invalid.body).toBe(400)
+        expect(invalid.json().error.code).toBe('idempotency_key_too_long')
+
+        const raceText = 'Место уточню утром'
+        const [left, right] = await Promise.all([sayByToken(token, raceText, raceKey), sayByToken(token, raceText, raceKey)])
+        expect(left.statusCode, left.body).toBe(201)
+        expect(right.statusCode, right.body).toBe(201)
+        expect(left.json()).toEqual(right.json())
+        expect(left.json().id).not.toBe(first.json().id)
+        expect(await messageCount(chatId)).toBe(2)
+        expect((await notices(chatId)).filter(n => n.body === raceText).map(n => n.user_id)).toEqual(recipients)
+        expect(publish).toHaveBeenCalledTimes(2)
+
+        const isolated = await sayByToken(siblingToken, text, headers)
+        expect(isolated.statusCode, isolated.body).toBe(201)
+        expect(isolated.json()).toMatchObject({ chatId })
+        expect(isolated.json().id).not.toBe(first.json().id)
+        const otherChat = await sayByToken(otherToken, text, headers)
+        expect(otherChat.statusCode, otherChat.body).toBe(201)
+        expect(otherChat.json()).toMatchObject({ chatId: otherChatId })
+        expect(otherChat.json().id).not.toBe(first.json().id)
+
+        const legacyFirst = await sayByToken(token, text)
+        const legacySecond = await sayByToken(token, text)
+        expect(legacyFirst.statusCode, legacyFirst.body).toBe(201)
+        expect(legacySecond.statusCode, legacySecond.body).toBe(201)
+        expect(legacyFirst.json().id).not.toBe(legacySecond.json().id)
+        const beforeRevocation = await notices(chatId)
+        expect(beforeRevocation).toHaveLength(10)
+        expect(await messageCount(chatId)).toBe(5)
+        expect(await messageCount(otherChatId)).toBe(1)
+        expect(publish).toHaveBeenCalledTimes(6)
+
+        await sql('update external_invites set revoked_at=clock_timestamp() where token=$1', [token])
+        const revoked = await sayByToken(token, text, headers)
+        expect(revoked.statusCode, revoked.body).toBe(410)
+        expect(revoked.json().error.code).toBe('gone')
+        expect(revoked.body).not.toContain(first.json().id)
+        expect((await sayByToken(siblingToken, text, headers)).json()).toEqual(isolated.json())
+        expect(await notices(chatId)).toEqual(beforeRevocation)
+        expect(await messageCount(chatId)).toBe(5)
+        expect(publish).toHaveBeenCalledTimes(6)
+      } finally {
+        publish.mockRestore()
+      }
     })
 
     it('слот без сделки под живой ссылкой — 410 gone, а не чат чужой сделки', async () => {

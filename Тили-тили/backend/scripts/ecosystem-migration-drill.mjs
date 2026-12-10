@@ -129,6 +129,8 @@ const VENDOR_PROFILE_REVISION_LATEST = 1765800000000
 const VENDOR_PROFILE_REVISION_MIGRATION = '1765800000000_vendor_profile_revision'
 const EVENT_COORDINATION_LATEST = 1765810000000
 const EVENT_COORDINATION_MIGRATION = '1765810000000_event_coordination_scope'
+const EXTERNAL_CHAT_RETRY_LATEST = 1765820000000
+const EXTERNAL_CHAT_RETRY_MIGRATION = '1765820000000_external_vendor_message_retries'
 const FAMILY_SIDE_LATEST = 1765670000000
 const FAMILY_SIDE_MIGRATION = '1765670000000_budget_family_contribution_sides'
 const TELEGRAM_GUEST_LATEST = 1765680000000
@@ -654,7 +656,7 @@ async function runEventCoordinationScopeCycle({ wedding, deal, owner }) {
   assert.deepEqual(installed.data[table], [])
   assert.deepEqual(priorRows(installed.data), priorRows(before.data), 'Installing the scope preserves every existing data row')
   assert.deepEqual(installed.data.pgmigrations.filter(row => row.name !== EVENT_COORDINATION_MIGRATION), before.data.pgmigrations)
-  await assertJournal(manifest.map(row => row.name))
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= EVENT_COORDINATION_LATEST).map(row => row.name))
 
   const { schema } = installed
   assert.deepEqual(schema.relations.filter(row => row.relname === table || row.relname === index)
@@ -696,7 +698,7 @@ async function runEventCoordinationScopeCycle({ wedding, deal, owner }) {
   assert.deepEqual(reinstalled.schema, installed.schema)
   assert.deepEqual(priorRows(reinstalled.data), priorRows(before.data))
   assert.deepEqual(reinstalled.data[table], [])
-  await assertJournal(manifest.map(row => row.name))
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= EVENT_COORDINATION_LATEST).map(row => row.name))
 
   // The historical backfill can leave modified_at null. Exercise the installed
   // trigger with that input in a temporary row without disabling event guards.
@@ -740,6 +742,35 @@ async function runEventCoordinationScopeCycle({ wedding, deal, owner }) {
   await migrate('up', EVENT_COORDINATION_LATEST)
   assert.deepEqual(await snapshot(), populated)
   await expectAtomicRefusal('event_coordination_scope_preserving_down', EVENT_COORDINATION_MIGRATION, true)
+}
+
+async function runExternalChatRetryCycle({ wedding, vendor }) {
+  const chat = randomUUID()
+  await write("insert into chats(id,wedding_id,kind,vendor_id) values($1,$2,'vendor',$3)", [chat, wedding, vendor])
+  await write("insert into messages(id,chat_id,text) values($1,$3,'Synthetic legacy message'),($2,$3,'Synthetic legacy message')",
+    [randomUUID(), randomUUID(), chat])
+  const previousColumns = await columns('messages')
+  const before = await snapshot()
+  await migrate('up', EXTERNAL_CHAT_RETRY_LATEST)
+  const installed = await snapshot()
+  assert.deepEqual({ ...installed.data, messages: await rows('messages', previousColumns),
+    pgmigrations: installed.data.pgmigrations.filter(row => row.name !== EXTERNAL_CHAT_RETRY_MIGRATION) }, before.data)
+  assert(installed.data.messages.every(row => row.external_send_digest === null), 'Inherited messages must have no retry digest')
+  await assertJournal(manifest.map(row => row.name))
+  await migrate('up', EXTERNAL_CHAT_RETRY_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+
+  const keyedMessage = "insert into messages(id,chat_id,text,external_send_digest) values($1,$2,'Synthetic keyed message',$3)"
+  const digest = 'a'.repeat(64)
+  await write(keyedMessage, [randomUUID(), chat, digest])
+  await assert.rejects(() => write(keyedMessage, [randomUUID(), chat, digest]),
+    { code: '23505', constraint: 'messages_external_send_digest_idx' })
+  const retainedMessages = await rows('messages', previousColumns)
+  await migrate('down', EXTERNAL_CHAT_RETRY_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), { ...before, data: { ...before.data, messages: retainedMessages } },
+    'Rollback must preserve legacy and newly sent messages')
+  await migrate('up', EXTERNAL_CHAT_RETRY_LATEST)
+  assert.deepEqual(await rows('messages', previousColumns), retainedMessages)
 }
 
 async function runServicePlanPriceCycle(checkPublishedGuard) {
@@ -881,6 +912,7 @@ const expectedOwn = [
   VENUE_MENU_MIGRATION,
   VENDOR_PROFILE_REVISION_MIGRATION,
   EVENT_COORDINATION_MIGRATION,
+  EXTERNAL_CHAT_RETRY_MIGRATION,
 ]
 function validateUrl(raw) {
   assert(raw, 'Both explicit database URLs are required')
@@ -1447,6 +1479,7 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765790000000_venue_banquet_menu_agreements.cjs","kind":"migration","sha256":"5a1245c2d095bc8d88899952890ca3231cd8b21c1bd3be5e0a35e73952c603aa"},
   {"name":"1765800000000_vendor_profile_revision.cjs","kind":"migration","sha256":"3785a59d7ef730d75842d7f5b363248096699a3df1d3e7a3a5f19d258d5106ef"},
   {"name":"1765810000000_event_coordination_scope.cjs","kind":"migration","sha256":"5447fcbce43ba579078a225266d0e59e1ce6e2a9b08c218e054dfa735dfd8d19"},
+  {"name":"1765820000000_external_vendor_message_retries.cjs","kind":"migration","sha256":"e28c0a1b8fcecebadb990d7d42502e3aa0a146af762b38fe845f73357e10bfe4"},
   {
     "name": "data/categories.json",
     "kind": "data",
@@ -1459,12 +1492,12 @@ const APPROVED_MIGRATION_INPUTS = [
   }
 ]
 function assertMigrationInventory(entries, approved) {
-  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 155 regular CJS files and data/ with exactly two pinned regular JSON inputs')
-  assert.equal(entries.filter(row => row.kind === 'migration').length, 155)
+  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 156 regular CJS files and data/ with exactly two pinned regular JSON inputs')
+  assert.equal(entries.filter(row => row.kind === 'migration').length, 156)
   assert.equal(entries.filter(row => row.kind === 'data').length, 2)
   const files = entries.filter(row => row.kind === 'migration')
-  assert.equal(files.at(-1).name, `${EVENT_COORDINATION_MIGRATION}.cjs`)
-  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= EVENT_COORDINATION_LATEST))
+  assert.equal(files.at(-1).name, `${EXTERNAL_CHAT_RETRY_MIGRATION}.cjs`)
+  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= EXTERNAL_CHAT_RETRY_LATEST))
 }
 function migrationManifest() {
   assert(lstatSync(migrationsDir).isDirectory() && !lstatSync(migrationsDir).isSymbolicLink())
@@ -4442,6 +4475,7 @@ try {
   await runVenueMenuCycle(f)
   await runVendorProfileRevisionCycle()
   await runEventCoordinationScopeCycle(f)
+  await runExternalChatRetryCycle(f)
   // Current application erasure requires the complete schema.
   await eraseCurrentVendorFixture()
   assert.equal((await db.query(`${totalSql} and deal_id=$1`, [f.deal])).rows[0].paid, '24000000', 'Original 20m + 7m - 3m remains intact after the additional erasure fixture')
@@ -4454,7 +4488,7 @@ try {
   console.log(`Resource-plan checks passed: ${planNegativeCount} actual SQL refusals including deferred orphan COMMIT; immutable bytes, safe projection, scoped heads/schema2 terms, no inferred/reserved capacity and rollback-contained whole-wedding cascade`)
   console.log(`Resource-commitment checks passed: ${commitmentNegativeCount} actual SQL refusals; distinct synthetic historical proof, immutable origin/replacement/member/allocation facts, inherited baseline/shared whole-window counters, one-way matching release, foreign conflict and rollback-contained complete wedding cascade; no real human or public booking acceptance claim`)
   console.log(`Guarded-down checks passed: ${atomicDownCount} actual CLI failures with exact guard messages and complete row/journal/schema preservation`)
-  console.log(`Verified ${expectedOwn.length} own migrations through ${EVENT_COORDINATION_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
+  console.log(`Verified ${expectedOwn.length} own migrations through ${EXTERNAL_CHAT_RETRY_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
   console.log(`Evidence source SHA-256: ${createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex')}; migration manifest SHA-256: ${createHash('sha256').update(JSON.stringify(manifest)).digest('hex')}`)
   console.log('Snapshot covers public rows/journal and relation/column/type/constraint/index/trigger/function/sequence-definition metadata, extension ownership/members/operator classes/families/operators, ACLs and comments; runtime sequence counters are nontransactional and excluded')
   console.log('ECOSYSTEM_MIGRATION_DRILL_PASSED')

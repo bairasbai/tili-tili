@@ -42,7 +42,7 @@ describe('external link actual API client and program UI', () => {
     expect(document.body.textContent).toContain('Europe/Moscow')
     expect(document.body.textContent).toContain('10.5')
     expect(document.body.textContent).not.toContain('Legacy clock')
-    expect(calls.map(c => c.method)).toEqual(['GET', 'GET', 'GET'])
+    await waitFor(() => expect(calls.map(c => c.method)).toEqual(['GET', 'GET', 'GET']))
     expect(calls.every(c => !c.headers.has('authorization'))).toBe(true)
     expect(button('Подтвердить ознакомление').disabled).toBe(true)
     expect(JSON.stringify(localStorage)).not.toContain('external-proof')
@@ -210,6 +210,33 @@ describe('external link actual API client and program UI', () => {
     expect(screen.getByRole('status').textContent).toBe('')
     expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false)
   })
+
+  it('an obsolete acknowledgment refusal cannot close the chat after a fresh program read', async () => {
+    let finish!: (reply: Reply) => void
+    let readAgain = false
+    serve(c => {
+      if (c.path === ACK) return new Promise(resolve => { finish = resolve })
+      if (c.path === READ && readAgain) return {
+        body: { ...program(), sourceVersion: '18',
+          blocks: [{ ...program().blocks[0]!, name: 'Current ceremony' }] },
+        etag: '"18"',
+      }
+      return { body: program(), etag: '"17"' }
+    })
+    view()
+    await ack()
+    await waitFor(() => expect(finish).toBeTypeOf('function'))
+    readAgain = true
+    fireEvent(window, new Event('focus'))
+    await screen.findByText('Current ceremony')
+    await screen.findByPlaceholderText('Сообщение…')
+    await act(async () => finish({ status: 403, body: { error: { code: 'forbidden', message: 'Obsolete refusal' } } }))
+    expect(screen.queryByText('Obsolete refusal')).toBeNull()
+    expect(screen.getByText('Current ceremony')).toBeTruthy()
+    expect(screen.getByPlaceholderText('Сообщение…')).toBeTruthy()
+  })
+
+
   it('pending confirmation stays single-flight', async () => {
     let finish!: (r: Reply) => void
     const calls = serve(c => c.path === ACK ? new Promise(r => { finish = r }) : { body: program(), etag: '"17"' })

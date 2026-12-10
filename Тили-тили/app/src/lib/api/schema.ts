@@ -10415,12 +10415,14 @@ export interface paths {
         put?: never;
         /**
          * Написать паре
-         * @description Сохранённая выданная сделка и live wedding/invite/slot/deal проверяются под блокировками в одной транзакции. Actual TTL после всех ожиданий. Отказ откатывает сообщение/chat, не публикует realtime/notify. senderId null — владение ссылкой, не подтверждённая личность. Realtime/уведомления только после commit; sentAt actual clock после wait.
+         * @description Сохранённая выданная сделка и live wedding/invite/slot/deal проверяются под блокировками в одной транзакции. Actual TTL после всех ожиданий. Отказ откатывает сообщение/chat, не публикует realtime/notify. senderId null — владение ссылкой, не подтверждённая личность. В пределах той же ссылки и сделки повтор с тем же `Idempotency-Key` и точным текстом возвращает исходное сообщение с теми же `id`, `sentAt` и `mine`. Повтор требует действующей ссылки. Без ключа каждый запрос отправляет новое сообщение. Realtime и уведомления публикуются после commit новой записи.
          */
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    "Idempotency-Key"?: string;
+                };
                 path: {
                     token: string;
                 };
@@ -10434,7 +10436,7 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Отправлено */
+                /** @description Новое сообщение или квитанция ранее отправленного сообщения */
                 201: {
                     headers: {
                         [name: string]: unknown;
@@ -10443,7 +10445,16 @@ export interface paths {
                         "application/json": components["schemas"]["Message"];
                     };
                 };
-                /** @description `program_link_unbound` — нужна новая ссылка от пары */
+                /** @description `idempotency_key_too_long` — ключ длиннее 200 символов */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `program_link_unbound` — нужна новая ссылка от пары. `idempotency_key_reused` — ключ использован с другим текстом. */
                 409: {
                     headers: {
                         [name: string]: unknown;
