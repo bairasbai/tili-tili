@@ -958,21 +958,22 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
           type: 'object',
           required: ['hotelId'],
           additionalProperties: false,
-          properties: { hotelId: UUID_ID },
+          properties: { hotelId: UUID_ID, expectedHotelId: { ...UUID_ID, nullable: true } },
         },
       },
     },
     async (request) => {
       const { guestToken } = request.params as { guestToken: string }
-      const { hotelId } = request.body as { hotelId: string }
+      const { hotelId, expectedHotelId } = request.body as { hotelId: string; expectedHotelId?: string | null }
       return db().tx(async (client) => {
         const guest = await lockGuestInvitationForPartyWrite(client, guestToken)
         // После свадьбы и семьи блокируем целевой и прежний отели в одном порядке.
-        await client.query(
-          `select h.id from hotel_blocks h
+        const { rows: hotels } = await client.query<{ id: string; mine: boolean }>(
+          `select h.id, b.party_id is not null as mine from hotel_blocks h
+             left join hotel_bookings b on b.hotel_id = h.id and b.party_id = $3
             where h.wedding_id = $2
-              and (h.id = $1 or h.id in (select b.hotel_id from hotel_bookings b where b.party_id = $3))
-            order by h.id for update`,
+              and (h.id = $1 or b.party_id is not null)
+            order by h.id for update of h`,
           [hotelId, guest.weddingId, guest.partyId],
         )
         /* Дедлайн блока — до какого дня отель держит номера по брони пары
@@ -999,6 +1000,14 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
           [hotelId, guest.partyId])
           if (!rows[0]) throw conflict('lodging_managed', 'Размещение уже внесено в план. Для переноса свяжитесь с организатором')
           return { partyId: guest.partyId, hotelId, alreadyBooked: true, ...rows[0] }
+        }
+        if (expectedHotelId !== undefined) {
+          const currentBookings = hotels.filter(hotel => hotel.mine)
+          const currentHotelId = currentBookings[0]?.id ?? null
+          const expected = expectedHotelId?.toLowerCase() ?? null
+          if (currentBookings.length > 1 || (currentHotelId !== expected && currentHotelId !== hotelId.toLowerCase())) {
+            throw conflict('hotel_booking_changed', 'Бронь номера изменилась. Проверьте её и повторите.')
+          }
         }
         // Смена семейной заявки освобождает прежний номер.
         await client.query(
