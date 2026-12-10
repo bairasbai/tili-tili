@@ -624,6 +624,7 @@ export const EN: Record<string, string> = {
   'Вс': 'Su',
   'Все': 'All',
   'Ссылка истекла или отозвана': 'The link has expired or been revoked',
+  'Ссылка недействительна: истекла, отозвана или уже использована': 'This link has expired, been revoked, or already been used',
   'Сначала войдите — код придёт по SMS': 'Sign in first - the code arrives by SMS',
   'Вас приглашают': 'You are invited',
   'Все заметки разобраны ✨': 'All notes sorted ✨',

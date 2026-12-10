@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { Check, ChevronRight, Copy, Crown, Heart, Link2, Shield, Users, X } from 'lucide-react'
 import { Tile, TopBar } from '@/components/chrome'
@@ -7,14 +7,15 @@ import { LeaveWedding } from '@/components/LeaveWedding'
 import { useStore } from '@/lib/store'
 import { cn, copyText } from '@/lib/utils'
 import { t, key } from '@/lib/i18n'
-import { api, ApiError, isAuthorized, url } from '@/lib/api/client'
+import { api, ApiError, isAuthorized, onSessionExpired, url } from '@/lib/api/client'
 import { getMe, JOIN_CODE_KEY } from '@/lib/api/auth'
 import { listMyWeddings } from '@/lib/api/wedding'
-import { useApi } from '@/lib/api/useApi'
+import { explainError, useApi } from '@/lib/api/useApi'
 import { useEscape } from '@/lib/useEscape'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
 import { usePersist } from '@/lib/usePersist'
+import { usePrivateRead } from '@/lib/usePrivateRead'
 
 /* «Наша команда» — единое пространство свадьбы: роли и приглашения.
  * Бэкенд-модель: Wedding 1—n Member(userId, role: couple|helper|vendor|guest, joinedAt).
@@ -419,63 +420,95 @@ const ROLE_CARD: Record<string, typeof ROLES[number]> = {
 }
 
 export function Join() {
-  const nav = useNavigate()
   const { code } = useParams()
+  const scope = useLegacySessionKey(code ?? '')
+  return <JoinInvitation key={scope} code={code ?? ''} />
+}
+
+const INACTIVE_INVITE = 'Ссылка недействительна: истекла, отозвана или уже использована'
+
+function JoinInvitation({ code }: { code: string }) {
+  const nav = useNavigate()
   const { finishOnboarding, setWeddingId } = useStore()
-  const [joined, setJoined] = useState(false)
-  const [preview, setPreview] = useState<{ role?: string; weddingTitle?: string; inviterName?: string } | null>(null)
+  const invitation = useApi(() => code && navigator.onLine
+    ? api.get(url('/invites/{code}', { code }), { auth: false }) : Promise.resolve(null), [code])
+  const { data, online, checking, region, refresh, keepFocus } = usePrivateRead(invitation, undefined, true)
+  const [joined, setJoined] = useState<{ isPartner: boolean; inviterName?: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [withdrawn, setWithdrawn] = useState(false)
+  const pendingAccept = useRef<AbortController | null>(null)
+  const restoreExitFocus = useRef(false)
+  const exit = useRef<HTMLButtonElement>(null)
   const joinedHeading = useRef<HTMLHeadingElement>(null)
+  const denied = withdrawn || invitation.failure?.status === 410
+  const closed = denied && !busy
+  const preview = denied ? null : data
+  const role = preview?.role ? ROLE_CARD[preview.role] : undefined
+  const reading = invitation.loading || checking
+  const visibleStatus = busy ? !role : reading && !closed && online
 
   useEffect(() => {
     if (joined) joinedHeading.current?.focus()
   }, [joined])
 
-  /* Что за приглашение — спрашиваем сервер. Раньше роль угадывалась по
-     подстроке в коде, а имена пары и дата были нарисованы в разметке: экран
-     показывал «Алина и Тимур · 14 июня 2027» кому угодно по любой ссылке. */
-  useEffect(() => {
-    if (!code) return
-    let alive = true
-    void api.get(url('/invites/{code}', { code }))
-      .then(p => { if (alive) setPreview(p ?? null) })
-      .catch(e => {
-        if (!alive) return
-        setErr(e instanceof ApiError
-          ? (e.status === 410 ? t('Ссылка истекла или отозвана') : e.isDown ? t('Сервер недоступен. Попробуйте позже') : e.message)
-          : t('Что-то пошло не так'))
-      })
-    return () => { alive = false }
-  }, [code])
+  const signIn = useCallback(() => {
+    try { sessionStorage.setItem(JOIN_CODE_KEY, code) } catch { /* приватный режим — вернётся по ссылке */ }
+    nav('/auth')
+  }, [code, nav])
+
+  useEffect(() => onSessionExpired(() => {
+    const attempt = pendingAccept.current
+    if (!attempt || attempt.signal.aborted || !code || isAuthorized()) return
+    // Keep the invitation when refresh expires the session before its new screen mounts.
+    attempt.abort()
+    signIn()
+  }), [code, signIn])
+  useLayoutEffect(() => () => pendingAccept.current?.abort(), [])
+
+  useLayoutEffect(() => {
+    if (!closed) return
+    if (document.activeElement === region.current || (restoreExitFocus.current && document.activeElement === document.body)) {
+      exit.current?.focus({ preventScroll: true })
+    }
+    restoreExitFocus.current = false
+  }, [closed, region])
 
   const accept = async () => {
-    if (!code || busy) return
-    setBusy(true); setErr(null)
+    if (!code || !preview || !role || !navigator.onLine || pendingAccept.current) return
+    const attempt = new AbortController()
+    pendingAccept.current = attempt
+    restoreExitFocus.current = region.current?.contains(document.activeElement) === true
+    setBusy(true)
+    setErr(null)
     try {
-      const accepted = await api.post(url('/invites/{code}/accept', { code }))
+      const accepted = await api.post(url('/invites/{code}/accept', { code }), undefined, { signal: attempt.signal })
+      if (attempt.signal.aborted) return
       /* Свадьба у приглашённого появляется только сейчас: до принятия он в
          ней не состоит, и `GET /weddings` вернул бы пусто. */
       if (!accepted?.weddingId) throw new Error(t('Свадьба не загрузилась'))
       setWeddingId(accepted.weddingId)
-      setJoined(true)
+      setJoined({ isPartner: (accepted.role ?? preview.role) === 'couple', inviterName: preview.inviterName })
     } catch (e) {
+      if (attempt.signal.aborted) return
       /* Без входа принять нельзя — ведём на вход, а код запоминаем (D1-21):
          после согласия экран входа вернёт сюда. Раньше здесь был только
          текст «Сначала войдите», без перехода и без памяти о коде. */
       if (e instanceof ApiError && e.status === 401) {
-        try { sessionStorage.setItem(JOIN_CODE_KEY, code) } catch { /* приватный режим — вернётся по ссылке */ }
-        nav('/auth')
+        signIn()
         return
       }
-      setErr(e instanceof ApiError
-        ? (e.isDown ? t('Сервер недоступен. Попробуйте позже') : e.message)
-        : t('Что-то пошло не так'))
-    } finally { setBusy(false) }
+      if (e instanceof ApiError && e.status === 410) {
+        keepFocus()
+        setWithdrawn(true)
+      } else {
+        setErr(explainError(e))
+      }
+    } finally {
+      pendingAccept.current = null
+      if (!attempt.signal.aborted) setBusy(false)
+    }
   }
-
-  const isPartner = preview?.role === 'couple'
-  const role = ROLE_CARD[preview?.role ?? 'helper'] ?? ROLES[1]
 
   if (joined) return (
     <div className="min-h-dvh flex flex-col items-center justify-center px-8 text-center fade-up">
@@ -485,38 +518,46 @@ export function Join() {
         {/* Имя приглашающего и название свадьбы приходят с сервера вместе с
             превью приглашения. Раньше здесь у всех стояли «Алина» и «Алина и
             Тимур» — и строка партнёра вдобавок не переводилась. */}
-        {isPartner
+        {joined.isPartner
           ? t('Теперь свадьба у вас общая: бюджет, команда, гости — всё синхронизировано.')
-          : `${preview?.inviterName ?? t('Пара')} ${t('добавил(а) вас в пространство свадьбы. Организуем вместе!')}`}
+          : `${joined.inviterName ?? t('Пара')} ${t('добавил(а) вас в пространство свадьбы. Организуем вместе!')}`}
       </p>
       <button onClick={() => { finishOnboarding(); nav('/home') }} className="press w-full h-[54px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px] mt-8" style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>{t('Открыть нашу свадьбу ✨')}</button>
     </div>
   )
 
+  const message = busy ? null : closed ? t(INACTIVE_INVITE) : !online ? t('Нет связи с сервером')
+    : err ?? (!reading && (invitation.error || invitation.forbiddenText))
+
   return (
-    <div className="min-h-dvh flex flex-col items-center justify-center px-8 text-center">
-      <Tile icon={role.icon} tile={role.tile} size={72} />
+    <div ref={region} role="region" tabIndex={-1} aria-label={t('Приглашение')} className="min-h-dvh flex flex-col items-center justify-center px-8 text-center">
+      {role && <Tile icon={role.icon} tile={role.tile} size={72} />}
       {/* Без ответа сервера имени свадьбы нет — не склеиваем заглушку с
           «приглашают вас», иначе выходит «Вас приглашают приглашают вас». */}
       <h1 className="font-serif-d text-[26px] mt-6">
         {preview?.weddingTitle ? <>{preview.weddingTitle}<br />{t('приглашают вас')}</> : t('Приглашение')}
       </h1>
-      {preview && <p className="text-[12.5px] text-[var(--soft)] mt-2">{t('как')} <b className="text-[var(--rose-ink)]">{t(role.name).toLowerCase()}</b></p>}
-      {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)] mt-3 leading-relaxed">{err}</p>}
-      <div className="card p-4 mt-6 w-full text-left">
+      {role && <p className="text-[12.5px] text-[var(--soft)] mt-2">{t('как')} <b className="text-[var(--rose-ink)]">{t(role.name).toLowerCase()}</b></p>}
+      {message && <p role="alert" className="text-[12px] text-[var(--rose-ink)] mt-3 leading-relaxed">{message}</p>}
+      {role && <div className="card p-4 mt-6 w-full text-left">
         <span className="text-[10px] tracking-[.16em] uppercase text-[var(--soft)] font-semibold">{t('Вам будет доступно')}</span>
         <div className="mt-2.5 space-y-1.5">
           {role.rights.map(r => <p key={r} className="text-[12px] text-[var(--ink2)] flex items-center gap-2"><Check size={12} className="text-[var(--sage-deep)]" />{t(r)}</p>)}
         </div>
-      </div>
-      <span role="status" className="sr-only">{busy ? t('Секунду…') : ''}</span>
-      <button onClick={() => void accept()} disabled={busy || !preview} className={cn('press w-full h-[54px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px] mt-5', (busy || !preview) && 'opacity-40')} style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>{busy ? t('Секунду…') : t('Принять приглашение')}</button>
+      </div>}
+      <span role="status" className={visibleStatus ? 'mt-3 text-[12px] text-[var(--soft)]' : 'sr-only'}>
+        {busy ? t('Секунду…') : reading && !closed && online ? t('Проверяем доступ…') : ''}
+      </span>
+      {role && <button onClick={() => void accept()} disabled={busy} className={cn('press w-full h-[54px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px] mt-5', busy && 'opacity-40')} style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>{busy ? t('Секунду…') : t('Принять приглашение')}</button>}
       {/* Тупика быть не должно: приглашение не открылось — человек всё равно
           должен куда-то уйти, а не остаться на экране с одной серой кнопкой. */}
-      {!preview && (
-        <button onClick={() => nav('/')} className="press w-full text-center text-[12px] text-[var(--soft)] mt-4">{t('Открыть приложение')}</button>
+      {!role && !busy && (
+        <button ref={exit} onClick={() => nav('/')} className="press w-full text-center text-[12px] text-[var(--soft)] mt-4">{t('Открыть приложение')}</button>
       )}
-      <p className="text-[10px] text-[var(--soft2)] mt-4 flex items-center gap-1.5"><Users size={11} />{t('код')} {code}{t('· одноразовый')}</p>
+      {!closed && !busy && online && !reading && invitation.failure?.isDown && (
+        <button onClick={refresh} className="press w-full p-2 text-center text-[12px] text-[var(--soft)]">{t('Повторить')}</button>
+      )}
+      {role && <p className="text-[10px] text-[var(--soft2)] mt-4 flex items-center gap-1.5"><Users size={11} />{t('код')} {code}{t('· одноразовый')}</p>}
     </div>
   )
 }
