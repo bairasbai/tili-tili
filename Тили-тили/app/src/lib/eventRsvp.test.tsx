@@ -538,8 +538,10 @@ describe('пара: экран ответов мероприятия (T012)', ()
     const nextFocus = outcome === 'accepted'
       ? await screen.findByText('Просьба принята')
       : screen.getByRole('button', { name: 'Обновить мероприятия' })
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Принять' })).toBeNull())
-    expect(document.activeElement).toBe(nextFocus)
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Принять' })).toBeNull()
+      expect(document.activeElement).toBe(nextFocus)
+    })
     expect(state.calls.filter(call => call.path.endsWith('/decision'))).toHaveLength(1)
   })
 
