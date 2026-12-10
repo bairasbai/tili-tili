@@ -5,7 +5,7 @@ import websocket from '@fastify/websocket'
 import { loadConfig, type Config } from './config.js'
 import { AppError, TooManyRequests, toErrorBody } from './errors.js'
 import { maskUrl } from './redact.js'
-import { registerDb } from './plugins/db.js'
+import { isCheckViolation, registerDb } from './plugins/db.js'
 import { registerRedis } from './plugins/redis.js'
 import { registerRateLimit } from './plugins/ratelimit.js'
 import { registerSentry } from './plugins/sentry.js'
@@ -71,6 +71,8 @@ import { coupleDecisionRoutes } from './routes/coupleDecisions.js'
 import { taskDelegationRoutes } from './routes/taskDelegations.js'
 import { attentionRoutes } from './routes/attention.js'
 import { orderRoutes } from './routes/orders.js'
+import type { SafeDealProvider } from './safe-deal/provider.js'
+import { createYooKassaSafeDealSandboxProvider } from './safe-deal/yooKassaSandbox.js'
 import { resourceRoutes } from './routes/resources.js'
 import { legacyCalendarRoutes } from './routes/legacyCalendar.js'
 import { weddingAccessHook } from './wedding/access.js'
@@ -94,6 +96,7 @@ import { tillyActionRoutes } from './tilly/actions.js'
 export interface AppServices {
   tillyModel?: TillyModel | null
   servicePayments?: ServicePaymentProvider
+  safeDealProvider?: SafeDealProvider
   /** Injected only on the local test stand until live mail delivery is configured. */
   recoverySetupSecret?: string
   recoverySms?: Pick<SmsSender, 'send'>
@@ -132,8 +135,9 @@ export async function buildApp(
   const config = { ...loadConfig(), ...overrides }
   const sberSandbox = config.servicePlanSberSandbox
   const yooKassaSandbox = config.servicePlanYooKassaSandbox
+  const safeDealSandbox = config.safeDealSandbox
   if (sberSandbox && yooKassaSandbox) throw new Error('Only one sandbox payment provider can be configured')
-  if (sberSandbox || yooKassaSandbox) {
+  if (sberSandbox || yooKassaSandbox || safeDealSandbox || services.safeDealProvider) {
     const db = config.databaseUrl ? URL.parse(config.databaseUrl) : null
     if (config.env !== 'test' || !db || !['postgres:', 'postgresql:'].includes(db.protocol) ||
       db.hostname !== '127.0.0.1' || !['15432', '55432'].includes(db.port) ||
@@ -145,6 +149,9 @@ export async function buildApp(
     ? services.servicePayments ?? (sberSandbox ? createSberSandboxProvider(sberSandbox)
       : yooKassaSandbox ? createYooKassaSandboxProvider(yooKassaSandbox) : undefined)
     : undefined
+
+  const safeDealProvider = services.safeDealProvider ??
+    (safeDealSandbox ? createYooKassaSafeDealSandboxProvider(safeDealSandbox) : undefined)
 
   const app = Fastify({
     logger:
@@ -298,6 +305,10 @@ export async function buildApp(
     ['media_scanner_unavailable', 'scanner'],
   ])
   app.setErrorHandler((error: FastifyError, request, reply) => {
+    if (isCheckViolation(error, 'vendor_safe_deal_legacy_write')) {
+      return reply.code(409).send(toErrorBody('safe_deal_in_progress',
+        'Цена, подрядчик и обычная отметка оплаты защищены до завершения безопасной сделки'))
+    }
     // Named calendar business refusals also arise from deferred COMMIT guards.
     // Unexpected CHECK/FK/proof corruption remains an internal integrity failure.
     const calendarError = calendarNativeError(error)
@@ -418,7 +429,9 @@ export async function buildApp(
   await app.register(coupleDecisionRoutes)
   await app.register(taskDelegationRoutes)
   await app.register(attentionRoutes)
-  await app.register(orderRoutes)
+  await app.register(async instance => orderRoutes(instance, safeDealProvider
+    ? { provider: safeDealProvider, returnOrigin: safeDealSandbox?.returnOrigin ?? config.publicWebOrigin }
+    : undefined))
   await app.register(resourceRoutes)
   await app.register(legacyCalendarRoutes)
   await app.register(inviteRoutes)

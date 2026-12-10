@@ -19,7 +19,10 @@ exports.up = pgm => pgm.sql(`
     checkout_url text,
     delivery_revision integer check (delivery_revision > 0),
     review_due_at timestamptz,
+    disputed_by uuid references users(id) on delete set null,
     dispute_reason text,
+    customer_statement text,
+    vendor_statement text,
     customer_refund_minor bigint check (customer_refund_minor > 0 and customer_refund_minor < amount_minor),
     vendor_refund_minor bigint check (vendor_refund_minor > 0 and vendor_refund_minor < amount_minor),
     planned_refund_minor bigint check (planned_refund_minor > 0 and planned_refund_minor <= amount_minor),
@@ -57,6 +60,51 @@ exports.up = pgm => pgm.sql(`
     check ((lease_id is null) = (lease_until is null)),
     check (result = 'unconfirmed' or provider_id is not null)
   );
+
+  -- All legacy entry points share these rows. The deal lock serializes ordinary
+  -- payment writes with sandbox enrollment, including requests arriving together.
+  create function guard_vendor_safe_deal_legacy_write() returns trigger
+  language plpgsql as $guard$
+  declare
+    target uuid;
+    protected boolean;
+    allow_completed boolean := false;
+  begin
+    if tg_table_name = 'payments' then
+      if new.status = 'cancelled' then return new; end if;
+      target := new.deal_id;
+      perform id from deals where id=target for update;
+    elsif tg_table_name = 'deal_orders' then
+      if new.agreed_terms_id is not distinct from old.agreed_terms_id then return new; end if;
+      target := new.deal_id;
+    else
+      if new.price is not distinct from old.price
+        and new.currency is not distinct from old.currency
+        and new.vendor_id is not distinct from old.vendor_id
+        and (new.state = old.state or new.state not in ('cancelled','paid_deposit','done')) then
+        return new;
+      end if;
+      target := new.id;
+      allow_completed := new.state='done' and new.price is not distinct from old.price
+        and new.currency is not distinct from old.currency and new.vendor_id is not distinct from old.vendor_id;
+    end if;
+    select true into protected from vendor_safe_deals s
+    where s.deal_id=target and phase not in ('payment_canceled','refunded')
+      and (phase<>'paid_out' or not allow_completed)
+    for share;
+    if protected then
+      raise exception using errcode='23514',constraint='vendor_safe_deal_legacy_write',
+        message='legacy deal mutation conflicts with an existing safe deal';
+    end if;
+    return new;
+  end
+  $guard$;
+  create trigger vendor_safe_deal_payment_write before insert or update of deal_id,status on payments
+    for each row execute function guard_vendor_safe_deal_legacy_write();
+  create trigger vendor_safe_deal_deal_write before update of price,currency,vendor_id,state on deals
+    for each row execute function guard_vendor_safe_deal_legacy_write();
+  create trigger vendor_safe_deal_terms_write before update of agreed_terms_id on deal_orders
+    for each row execute function guard_vendor_safe_deal_legacy_write();
 `)
 
 exports.down = pgm => pgm.sql(`
@@ -67,5 +115,9 @@ exports.down = pgm => pgm.sql(`
       raise exception 'vendor safe deals exist; use a preserving forward migration';
     end if;
   end $$;
+  drop trigger vendor_safe_deal_terms_write on deal_orders;
+  drop trigger vendor_safe_deal_deal_write on deals;
+  drop trigger vendor_safe_deal_payment_write on payments;
+  drop function guard_vendor_safe_deal_legacy_write();
   drop table vendor_safe_deal_operations, vendor_safe_deals;
 `)

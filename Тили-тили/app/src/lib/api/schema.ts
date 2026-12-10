@@ -19278,6 +19278,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/safe-deals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Очередь ручной проверки и сверки */
+        get: operations["listVendorSafeDealReview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/safe-deals/{dealId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Зафиксировать решение по тестовой сделке */
+        post: operations["resolveVendorSafeDeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/safe-deals/{dealId}/refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Исполнить согласованный тестовый возврат */
+        post: operations["refundVendorSafeDeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/complaints": {
         parameters: {
             query?: never;
@@ -21904,6 +21955,108 @@ export interface paths {
                 422: components["responses"]["Validation"];
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/order/safe-deal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Статус тестовой безопасной сделки */
+        get: operations["getVendorSafeDeal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/order/safe-deal/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Начать тестовое удержание */
+        post: operations["checkoutVendorSafeDeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/order/safe-deal/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Сверить статус тестовой операции */
+        post: operations["syncVendorSafeDeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/order/safe-deal/dispute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Открыть спор по тестовой сделке */
+        post: operations["disputeVendorSafeDeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/order/safe-deal/partial-consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Согласовать сумму частичного возврата */
+        post: operations["consentVendorSafeDealPartialRefund"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/order/safe-deal/payout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Запросить тестовую выплату */
+        post: operations["payoutVendorSafeDeal"];
         delete?: never;
         options?: never;
         head?: never;
@@ -27762,12 +27915,81 @@ export interface components {
             revision: number;
             kind: components["schemas"]["OrderDeliveryKind"];
         };
+        /** @enum {string} */
+        VendorSafeDealPhase: "unavailable" | "unpaid" | "payment_pending" | "payment_canceled" | "held" | "review" | "manual_review" | "disputed" | "release_ready" | "refund_ready" | "payout_processing" | "refund_processing" | "paid_out" | "refunded";
+        VendorSafeDealView: {
+            phase: components["schemas"]["VendorSafeDealPhase"];
+            amountMinor: number | null;
+            refundedMinor: number;
+            /** Format: date-time */
+            plannedDeliveryAt: string | null;
+            /** Format: date-time */
+            reviewDeadline: string | null;
+            /** Format: date-time */
+            processorExpiresAt: string | null;
+            /** Format: uri */
+            checkoutUrl?: string | null;
+            canCheckout: boolean;
+            canDispute: boolean;
+            canPayout: boolean;
+            canConsentToPartialRefund: boolean;
+            disputeReason?: string | null;
+            customerStatement?: string | null;
+            vendorStatement?: string | null;
+            resolutionReason?: string | null;
+        };
+        VendorSafeDealCheckout: {
+            /** Format: uuid */
+            reviewerId?: string;
+        };
+        VendorSafeDealDispute: {
+            reason: string;
+        };
+        VendorSafeDealPartialConsent: {
+            refundMinor: number;
+        };
+        VendorSafeDealPayout: {
+            payoutToken: string;
+        };
+        VendorSafeDealResolution: {
+            /** @enum {string} */
+            decision: "release" | "refund";
+            reason: string;
+            refundMinor?: number;
+        };
+        VendorSafeDealAdminReceipt: {
+            /** @enum {boolean} */
+            ok: true;
+        };
+        VendorSafeDealAdminQueue: {
+            items: {
+                /** Format: uuid */
+                dealId: string;
+                /** Format: uuid */
+                weddingId: string;
+                phase: components["schemas"]["VendorSafeDealPhase"];
+                amountMinor: string;
+                /** Format: date-time */
+                processorExpiresAt: string | null;
+                /** Format: date-time */
+                reviewDeadline: string | null;
+                disputeReason: string | null;
+                customerStatement?: string | null;
+                vendorStatement?: string | null;
+                resolutionReason: string | null;
+                customerRefundMinor: string | null;
+                vendorRefundMinor: string | null;
+                deliveryRevision: number | null;
+                requiresProcessorReview: boolean;
+            }[];
+        };
         OrderDeliveryView: {
             /** @enum {string} */
             actorRole: "couple" | "vendor";
             available: boolean;
             revision: number;
             uploadEnabled: boolean;
+            safeDealEnabled?: boolean;
             drafts: {
                 /** Format: uuid */
                 uploadId: string;
@@ -29031,6 +29253,110 @@ export interface operations {
             422: components["responses"]["Validation"];
         };
     };
+    listVendorSafeDealReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealAdminQueue"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Тестовая безопасная сделка выключена */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    resolveVendorSafeDeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorSafeDealResolution"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealAdminReceipt"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Тестовая безопасная сделка выключена */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    refundVendorSafeDeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealAdminReceipt"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Тестовая безопасная сделка выключена */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getVendorOrderNextAction: {
         parameters: {
             query?: never;
@@ -29053,6 +29379,226 @@ export interface operations {
             };
             /** @description Заказ недоступен текущему подрядчику. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getVendorSafeDeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Тестовая безопасная сделка выключена */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    checkoutVendorSafeDeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorSafeDealCheckout"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Тестовая безопасная сделка выключена */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    syncVendorSafeDeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Тестовая безопасная сделка выключена */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    disputeVendorSafeDeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorSafeDealDispute"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Тестовая безопасная сделка выключена */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    consentVendorSafeDealPartialRefund: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorSafeDealPartialConsent"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Тестовая безопасная сделка выключена */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    payoutVendorSafeDeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorSafeDealPayout"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Тестовая безопасная сделка выключена */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

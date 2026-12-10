@@ -13740,6 +13740,81 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Validation'}
+  /admin/safe-deals:
+    get:
+      tags: [admin]
+      operationId: listVendorSafeDealReview
+      summary: Очередь ручной проверки и сверки
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealAdminQueue' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: Тестовая безопасная сделка выключена
+  /admin/safe-deals/{dealId}/resolve:
+    post:
+      tags: [admin]
+      operationId: resolveVendorSafeDeal
+      summary: Зафиксировать решение по тестовой сделке
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorSafeDealResolution' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealAdminReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: Тестовая безопасная сделка выключена
+  /admin/safe-deals/{dealId}/refund:
+    post:
+      tags: [admin]
+      operationId: refundVendorSafeDeal
+      summary: Исполнить согласованный тестовый возврат
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealAdminReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: Тестовая безопасная сделка выключена
   /admin/complaints:
     get:
       tags:
@@ -15920,6 +15995,176 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
+  /deals/{dealId}/order/safe-deal:
+    get:
+      tags: [bookings]
+      operationId: getVendorSafeDeal
+      summary: Статус тестовой безопасной сделки
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: Тестовая безопасная сделка выключена
+  /deals/{dealId}/order/safe-deal/checkout:
+    post:
+      tags: [bookings]
+      operationId: checkoutVendorSafeDeal
+      summary: Начать тестовое удержание
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorSafeDealCheckout' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: Тестовая безопасная сделка выключена
+  /deals/{dealId}/order/safe-deal/sync:
+    post:
+      tags: [bookings]
+      operationId: syncVendorSafeDeal
+      summary: Сверить статус тестовой операции
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: Тестовая безопасная сделка выключена
+  /deals/{dealId}/order/safe-deal/dispute:
+    post:
+      tags: [bookings]
+      operationId: disputeVendorSafeDeal
+      summary: Открыть спор по тестовой сделке
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorSafeDealDispute' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: Тестовая безопасная сделка выключена
+  /deals/{dealId}/order/safe-deal/partial-consent:
+    post:
+      tags: [bookings]
+      operationId: consentVendorSafeDealPartialRefund
+      summary: Согласовать сумму частичного возврата
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorSafeDealPartialConsent' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: Тестовая безопасная сделка выключена
+  /deals/{dealId}/order/safe-deal/payout:
+    post:
+      tags: [bookings]
+      operationId: payoutVendorSafeDeal
+      summary: Запросить тестовую выплату
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorSafeDealPayout' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: Тестовая безопасная сделка выключена
   /deals/{dealId}/order/delivery:
     parameters:
       - name: dealId
@@ -27307,6 +27552,93 @@ components:
         revision: { type: integer, minimum: 1, maximum: 2147483647 }
         kind:
           $ref: '#/components/schemas/OrderDeliveryKind'
+    VendorSafeDealPhase:
+      type: string
+      enum: [unavailable, unpaid, payment_pending, payment_canceled, held, review, manual_review, disputed, release_ready, refund_ready, payout_processing, refund_processing, paid_out, refunded]
+    VendorSafeDealView:
+      type: object
+      additionalProperties: false
+      required: [phase, amountMinor, refundedMinor, plannedDeliveryAt, reviewDeadline, processorExpiresAt, canCheckout, canDispute, canPayout, canConsentToPartialRefund]
+      properties:
+        phase: { $ref: '#/components/schemas/VendorSafeDealPhase' }
+        amountMinor: { type: integer, minimum: 1, maximum: 9007199254740991, nullable: true }
+        refundedMinor: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        plannedDeliveryAt: { type: string, format: date-time, nullable: true }
+        reviewDeadline: { type: string, format: date-time, nullable: true }
+        processorExpiresAt: { type: string, format: date-time, nullable: true }
+        checkoutUrl: { type: string, format: uri, maxLength: 2048, nullable: true }
+        canCheckout: { type: boolean }
+        canDispute: { type: boolean }
+        canPayout: { type: boolean }
+        canConsentToPartialRefund: { type: boolean }
+        disputeReason: { type: string, maxLength: 2000, nullable: true }
+        customerStatement: { type: string, maxLength: 2000, nullable: true }
+        vendorStatement: { type: string, maxLength: 2000, nullable: true }
+        resolutionReason: { type: string, maxLength: 2000, nullable: true }
+    VendorSafeDealCheckout:
+      type: object
+      additionalProperties: false
+      properties:
+        reviewerId: { type: string, format: uuid }
+    VendorSafeDealDispute:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 2000 }
+    VendorSafeDealPartialConsent:
+      type: object
+      additionalProperties: false
+      required: [refundMinor]
+      properties:
+        refundMinor: { type: integer, minimum: 1, maximum: 9007199254740991 }
+    VendorSafeDealPayout:
+      type: object
+      additionalProperties: false
+      required: [payoutToken]
+      properties:
+        payoutToken: { type: string, minLength: 1, maxLength: 2048 }
+    VendorSafeDealResolution:
+      type: object
+      additionalProperties: false
+      required: [decision, reason]
+      properties:
+        decision: { type: string, enum: [release, refund] }
+        reason: { type: string, minLength: 1, maxLength: 2000 }
+        refundMinor: { type: integer, minimum: 1, maximum: 9007199254740991 }
+    VendorSafeDealAdminReceipt:
+      type: object
+      additionalProperties: false
+      required: [ok]
+      properties:
+        ok: { type: boolean, enum: [true] }
+    VendorSafeDealAdminQueue:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [dealId, weddingId, phase, amountMinor, processorExpiresAt, reviewDeadline, disputeReason, resolutionReason, customerRefundMinor, vendorRefundMinor, deliveryRevision, requiresProcessorReview]
+            properties:
+              dealId: { type: string, format: uuid }
+              weddingId: { type: string, format: uuid }
+              phase: { $ref: '#/components/schemas/VendorSafeDealPhase' }
+              amountMinor: { type: string }
+              processorExpiresAt: { type: string, format: date-time, nullable: true }
+              reviewDeadline: { type: string, format: date-time, nullable: true }
+              disputeReason: { type: string, nullable: true }
+              customerStatement: { type: string, nullable: true }
+              vendorStatement: { type: string, nullable: true }
+              resolutionReason: { type: string, nullable: true }
+              customerRefundMinor: { type: string, nullable: true }
+              vendorRefundMinor: { type: string, nullable: true }
+              deliveryRevision: { type: integer, nullable: true }
+              requiresProcessorReview: { type: boolean }
     OrderDeliveryView:
       type: object
       additionalProperties: false
@@ -27316,6 +27648,7 @@ components:
         available: { type: boolean }
         revision: { type: integer, minimum: 0, maximum: 2147483647 }
         uploadEnabled: { type: boolean }
+        safeDealEnabled: { type: boolean }
         drafts:
           type: array
           items:

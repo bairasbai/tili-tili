@@ -129,11 +129,15 @@ export function SafeDealPanel({ dealId }: { dealId: string }) {
             <dt>{t('Возвращено по безопасной сделке')}</dt><dd>{fmt(view.refundedMinor)}</dd>
             {view.plannedDeliveryAt && <><dt>{t('Срок сдачи')}</dt><dd><time dateTime={view.plannedDeliveryAt}>
               {displayDateTime(view.plannedDeliveryAt)}</time></dd></>}
-            {view.reviewDeadline && <><dt>{t('Срок приёмки и открытия спора')}</dt><dd><time dateTime={view.reviewDeadline}>
+            {view.reviewDeadline && <><dt>{t('Срок приёмки')}</dt><dd><time dateTime={view.reviewDeadline}>
               {displayDateTime(view.reviewDeadline)}</time></dd></>}
             {view.processorExpiresAt && <><dt>{t('Срок резерва у платёжного сервиса')}</dt><dd><time dateTime={view.processorExpiresAt}>
               {displayDateTime(view.processorExpiresAt)}</time></dd></>}
+            {view.customerStatement && <><dt>{t('Позиция пары')}</dt><dd>{view.customerStatement}</dd></>}
+            {view.vendorStatement && <><dt>{t('Позиция подрядчика')}</dt><dd>{view.vendorStatement}</dd></>}
+            {view.resolutionReason && <><dt>{t('Решение поддержки')}</dt><dd>{view.resolutionReason}</dd></>}
           </dl>
+          {view.canCheckout && <p>{t('Принять результат сможет тот, кто начнёт оплату.')}</p>}
           <div className="flex flex-wrap gap-2">
             {view.canCheckout && <button type="button" className={actionClass} disabled={busy}
               onClick={() => void run({ name: 'checkout', body: {} })}>{t('Создать ссылку для тестовой оплаты')}</button>}
@@ -144,9 +148,9 @@ export function SafeDealPanel({ dealId }: { dealId: string }) {
           </div>
           {view.canDispute && <form className="space-y-2" onSubmit={submitDispute}>
             <label className="block">{t('Причина спора')}
-              <textarea className={fieldClass} name="reason" required disabled={busy} />
+              <textarea className={fieldClass} name="reason" maxLength={2000} required disabled={busy} />
             </label>
-            <button type="submit" className={actionClass} disabled={busy}>{t('Открыть спор')}</button>
+            <button type="submit" className={actionClass} disabled={busy}>{t(view.phase === 'disputed' ? 'Добавить позицию по спору' : 'Открыть спор')}</button>
           </form>}
           {view.canConsentToPartialRefund && <form className="space-y-2" onSubmit={submitConsent}>
             <label className="block">{t('Сумма частичного возврата в рублях')}

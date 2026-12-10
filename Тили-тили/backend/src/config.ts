@@ -7,6 +7,7 @@ import { isUuid } from './ids.js'
 import { loadManualTransfer, type ManualTransfer } from './service-plans/manualTransfer.js'
 import type { SberSandboxConfig } from './service-plans/sberSandbox.js'
 import type { YooKassaSandboxConfig } from './service-plans/yooKassaSandbox.js'
+import type { YooKassaSafeDealSandboxConfig } from './safe-deal/yooKassaSandbox.js'
 import type { TelegramGuestConfig } from './telegram/bot.js'
 import type { RecoveryMailGateway } from './jobs/recovery-mail-gateway.js'
 
@@ -37,6 +38,7 @@ export interface Config {
   servicePlanManualTransfer: ManualTransfer | null
   servicePlanSberSandbox: SberSandboxConfig | null
   servicePlanYooKassaSandbox: YooKassaSandboxConfig | null
+  safeDealSandbox: YooKassaSafeDealSandboxConfig | null
   env: Env
   port: number
   host: string
@@ -311,17 +313,17 @@ function parseAccountRecovery(source: NodeJS.ProcessEnv, env: Env): Config['acco
   return { secret, mailGateway: { url: url.href, token } }
 }
 
-function parseYooKassaSandbox(source: NodeJS.ProcessEnv, env: Env): YooKassaSandboxConfig | null {
-  const enabled = envText(source.SERVICE_PLAN_YOOKASSA_SANDBOX_ENABLED)
+function parseYooKassaSandbox(source: NodeJS.ProcessEnv, env: Env, prefix: string): YooKassaSandboxConfig | null {
+  const enabled = envText(source[prefix + '_ENABLED'])
   if (enabled === null || enabled === 'false') return null
   if (enabled !== 'true' || env !== 'test') {
-    throw new ConfigError('SERVICE_PLAN_YOOKASSA_SANDBOX_ENABLED: тестовый шлюз доступен только при NODE_ENV=test')
+    throw new ConfigError(prefix + '_ENABLED: тестовый шлюз доступен только при NODE_ENV=test')
   }
-  const shopId = envText(source.SERVICE_PLAN_YOOKASSA_SANDBOX_SHOP_ID)?.trim()
-  const secretKey = envText(source.SERVICE_PLAN_YOOKASSA_SANDBOX_SECRET_KEY)?.trim()
-  const returnOrigin = envText(source.SERVICE_PLAN_YOOKASSA_SANDBOX_RETURN_ORIGIN)
+  const shopId = envText(source[prefix + '_SHOP_ID'])?.trim()
+  const secretKey = envText(source[prefix + '_SECRET_KEY'])?.trim()
+  const returnOrigin = envText(source[prefix + '_RETURN_ORIGIN'])
   if (!shopId || !/^\d{3,20}$/.test(shopId) || !secretKey || !returnOrigin) {
-    throw new ConfigError('SERVICE_PLAN_YOOKASSA_SANDBOX: нужны реквизиты тестового магазина и HTTPS-адрес возврата')
+    throw new ConfigError(prefix + ': нужны реквизиты тестового магазина и HTTPS-адрес возврата')
   }
   return { shopId, secretKey, returnOrigin: parsePublicWebOrigin(returnOrigin, true) }
 }
@@ -359,7 +361,8 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     servicePlanAccessEnforced: envText(source.SERVICE_PLAN_ACCESS_ENFORCED) === 'true',
     servicePlanManualCheckoutEnabled: envText(source.SERVICE_PLAN_MANUAL_CHECKOUT_ENABLED) === 'true',
     servicePlanSberSandbox: parseSberSandbox(source, env),
-    servicePlanYooKassaSandbox: parseYooKassaSandbox(source, env),
+    servicePlanYooKassaSandbox: parseYooKassaSandbox(source, env, 'SERVICE_PLAN_YOOKASSA_SANDBOX'),
+    safeDealSandbox: parseYooKassaSandbox(source, env, 'SAFE_DEAL_YOOKASSA_SANDBOX'),
     servicePlanManualTransfer: (() => {
       try {
         return loadManualTransfer(envText(source.SERVICE_PLAN_MANUAL_TRANSFER_FILE))

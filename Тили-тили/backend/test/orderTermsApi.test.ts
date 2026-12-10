@@ -4,6 +4,8 @@ import assert from 'node:assert/strict'
 import { isDeepStrictEqual } from 'node:util'
 import { createHash, randomInt, randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
+import { AppError } from '../src/errors.js'
+import type { SafeDealProvider } from '../src/safe-deal/provider.js'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { signAccessToken } from '../src/auth/tokens.js'
@@ -24,6 +26,28 @@ interface Actor { id: string; session: string; headers: { authorization: string 
 describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retry', () => {
   let app: FastifyInstance
   const users: string[] = [], weddings: string[] = []
+  const safeDealPaymentCommands: number[] = [], safeDealRefundCommands: number[] = []
+  const safeDealPayoutCommands: { key: string; amount: number }[] = []
+  const safeDealProvider: SafeDealProvider = {
+    async createDeal() { return { id: randomUUID(), status: 'opened', expiresAt: new Date(Date.now() + 30 * 86400000) } },
+    async readDeal() { throw new Error('Unexpected provider lookup') },
+    async createPayment(input) {
+      safeDealPaymentCommands.push(input.amountMinor)
+      return { id: randomUUID(), status: 'pending', confirmationUrl: 'https://yookassa.ru/checkout-test' }
+    },
+    async readPayment(input) { return { id: input.paymentId, status: 'succeeded', confirmationUrl: null } },
+    async createRefund(input) {
+      safeDealRefundCommands.push(input.amountMinor)
+      return { id: randomUUID(), status: 'succeeded' }
+    },
+    async readRefund() { throw new Error('Unexpected provider lookup') },
+    async createPayout(input) {
+      safeDealPayoutCommands.push({ key: input.idempotencyKey, amount: input.amountMinor })
+      if (safeDealPayoutCommands.length === 1) throw new AppError(502, 'test_lost_response', 'Тест потерянного ответа')
+      return { id: randomUUID(), status: 'pending' }
+    },
+    async readPayout(input) { return { id: input.payoutId, status: 'succeeded' } },
+  }
   beforeAll(async () => {
     assert.equal(process.env.DATABASE_URL, DB)
     const target = new URL(DB!)
@@ -31,10 +55,10 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
     assert(['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname))
     assert.equal(target.port, disposablePgPort())
     assert.equal(target.username, 'codex_test')
-    assert(['/tili_ecosystem_terms_api_20260930_test', '/tili_ecosystem_full_20260930_test'].includes(target.pathname))
+    assert(['/tili_ecosystem_terms_api_20260930_test', '/tili_ecosystem_full_20260930_test', '/tili_safe_deal_pilot_test'].includes(target.pathname))
     assert.equal(target.search, ''); assert.equal(target.hash, '')
     app = await buildApp({ env: 'test', databaseUrl: DB!, redisUrl: null, corsOrigins: [], jwtAccessSecret: SECRET,
-      jwtRefreshSecret: 'terms-api-refresh-only-'.repeat(3), policyVersion: POLICY }, [], { tillyModel: null })
+      jwtRefreshSecret: 'terms-api-refresh-only-'.repeat(3), policyVersion: POLICY }, [], { tillyModel: null, safeDealProvider })
     await app.ready()
     const live = (await app.db!.query('select host(inet_server_addr()) address,inet_server_port() port,current_database() name')).rows[0]!
     assert(['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(live.address as string))
@@ -322,6 +346,94 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
     expect(reply.statusCode, reply.body).toBe(status); expect(reply.headers['cache-control']).toBe('no-store')
     expect(reply.body).not.toContain('Private frozen package'); expect(reply.body).not.toContain('Frozen gallery')
   }
+
+  it('holds the exact price through review, a partial refund and payout recovery', async () => {
+    const f = await fixture()
+    await app.db!.query('delete from payments where deal_id=$1', [f.deal])
+    await app.db!.query('update deals set price=420001 where id=$1', [f.deal])
+    await app.db!.query('update vendors set verified_at=clock_timestamp() where id=$1', [f.vendor])
+    const reviewer = await actor('Назначенный участник пары'), staff = await actor('Сотрудник песочницы')
+    await app.db!.query("insert into wedding_members(wedding_id,user_id,role) values ($1,$2,'couple')", [f.wedding, reviewer.id])
+    await app.db!.query('update users set is_staff=true where id=$1', [staff.id])
+    const dueAt = new Date(Date.now() + 2 * 86400000).toISOString()
+    const draft = await app.inject({ method: 'POST', url: '/deals/' + f.deal + '/order/parts',
+      headers: { ...f.vendorOwner.headers, 'idempotency-key': randomUUID() },
+      payload: { expectedVersion: '1', kind: 'deliverable', title: 'Обработанные фото', details: { items: ['Галерея'], dueAt } } })
+    expect(draft.statusCode, draft.body).toBe(200)
+    ok(await proposal(f, f.vendorOwner, randomUUID(), { expectedOrderVersion: draft.json().version, expectedTermsRevision: '0' }))
+    ok(await accept(f, await view(f, f.vendorOwner), f.vendorOwner))
+    ok(await accept(f, await view(f)))
+    const path = '/deals/' + f.deal + '/order/safe-deal', admin = '/admin/safe-deals'
+    const local = (url: string, caller = f.owner, payload?: object) => app.inject({
+      method: payload === undefined ? 'GET' : 'POST', url, headers: caller.headers, ...(payload === undefined ? {} : { payload }),
+    })
+    const state = async (expected: string, caller = f.owner) => {
+      const response = await local(path, caller)
+      expect(response.statusCode, response.body).toBe(200)
+      expect(response.headers['cache-control']).toBe('no-store')
+      expect(response.json()).toMatchObject({ phase: expected, amountMinor: 420001 })
+      return response.json<components['schemas']['VendorSafeDealView']>()
+    }
+    expect((await local(path, f.helper)).statusCode).toBe(404)
+    expect((await local(admin, f.owner)).statusCode).toBe(403)
+    await state('unpaid')
+    expect((await deliveryRead(f)).json().safeDealEnabled).toBe(true)
+    const checkout = await local(path + '/checkout', f.owner, { reviewerId: reviewer.id })
+    expect(checkout.statusCode, checkout.body).toBe(200)
+    expect(checkout.json()).toMatchObject({ phase: 'payment_pending', checkoutUrl: 'https://yookassa.ru/checkout-test' })
+    expect((await state('payment_pending', f.vendorOwner)).checkoutUrl).toBeNull()
+    expect((await local(path + '/checkout', f.owner, { reviewerId: f.owner.id })).statusCode).toBe(409)
+    expect((await local(path + '/checkout', f.owner, {})).statusCode).toBe(200)
+    expect(safeDealPaymentCommands).toEqual([420001])
+    await expect(app.db!.query("update deals set price=1 where id=$1", [f.deal])).rejects.toMatchObject({ constraint: 'vendor_safe_deal_legacy_write' })
+    await expect(app.db!.query("update deals set state='cancelled' where id=$1", [f.deal])).rejects.toMatchObject({ constraint: 'vendor_safe_deal_legacy_write' })
+    await expect(app.db!.query(`insert into payments(id,deal_id,kind,amount,status,payment_method,visibility)
+      values($1,$2,'deposit',50,'recorded','cash','private')`, [randomUUID(), f.deal])).rejects.toMatchObject({ constraint: 'vendor_safe_deal_legacy_write' })
+    expect((await deliveryWrite(f, delivered, f.vendorOwner)).statusCode).toBe(409)
+    const synced = await local(path + '/sync', f.owner, {})
+    expect(synced.statusCode, synced.body).toBe(200)
+    expect(synced.json().phase).toBe('held')
+    const submission = await deliveryWrite(f, delivered, f.vendorOwner)
+    expect(submission.statusCode, submission.body).toBe(200)
+    const checking = await state('review')
+    const reviewMs = new Date(checking.reviewDeadline!).getTime() - Date.now()
+    expect(reviewMs).toBeGreaterThan(7 * 86400000 - 60000)
+    expect(reviewMs).toBeLessThanOrEqual(7 * 86400000)
+    expect((await deliveryWrite(f, { kind: 'accepted', expectedRevision: 1 })).statusCode).toBe(403)
+    await app.db!.query("update vendor_safe_deals set review_due_at=clock_timestamp()-interval '1 second' where deal_id=$1", [f.deal])
+    expect((await deliveryWrite(f, { kind: 'accepted', expectedRevision: 1 }, reviewer)).statusCode).toBe(409)
+    expect((await state('manual_review', f.vendorOwner)).canPayout).toBe(false)
+    expect((await local(admin, staff)).json().items).toEqual(expect.arrayContaining([expect.objectContaining({ dealId: f.deal, phase: 'manual_review' })]))
+    const settle = { decision: 'refund', refundMinor: 40001, reason: 'Компенсация за неполную сдачу' }
+    const validToken = { payoutToken: 'test-token-tili' }
+    expect((await local(path + '/dispute', reviewer, { reason: 'Часть материалов отсутствует' })).statusCode).toBe(200)
+    const contractor = await local(path + '/dispute', f.vendorOwner, { reason: 'Готов компенсировать' })
+    expect(contractor.json()).toMatchObject({ phase: 'disputed', customerStatement: 'Часть материалов отсутствует',
+      vendorStatement: 'Готов компенсировать' })
+    const resolution = admin + '/' + f.deal + '/resolve'
+    expect((await local(resolution, staff, settle)).statusCode).toBe(409)
+    expect((await local(path + '/partial-consent', reviewer, { refundMinor: 40001 })).statusCode).toBe(200)
+    expect((await local(path + '/partial-consent', f.vendorOwner, { refundMinor: 40001 })).statusCode).toBe(200)
+    expect((await local(resolution, staff, settle)).statusCode).toBe(200)
+    await state('refund_ready')
+    const refund = await local(admin + '/' + f.deal + '/refund', staff, {})
+    expect(refund.statusCode, refund.body).toBe(200)
+    expect((await state('release_ready', f.vendorOwner)).refundedMinor).toBe(40001)
+    expect(safeDealRefundCommands).toEqual([40001])
+    const lost = await local(path + '/payout', f.vendorOwner, validToken)
+    expect(lost.statusCode).toBe(502)
+    expect((await local(path + '/payout', f.vendorOwner, { payoutToken: 'changed-test-token' })).statusCode).toBe(409)
+    const retried = await local(path + '/payout', f.vendorOwner, validToken)
+    expect(retried.statusCode, retried.body).toBe(200)
+    expect(retried.json().phase).toBe('payout_processing')
+    const paid = await local(path + '/sync', f.vendorOwner, {})
+    expect(paid.statusCode, paid.body).toBe(200)
+    expect(paid.json().phase).toBe('paid_out')
+    expect(safeDealPayoutCommands).toHaveLength(2)
+    expect(safeDealPayoutCommands[0]).toEqual(safeDealPayoutCommands[1])
+    expect(safeDealPayoutCommands[0]?.amount).toBe(380000)
+    expect((await app.db!.query('select count(*)::int as n from payments where deal_id=$1', [f.deal])).rows[0]?.n).toBe(0)
+  })
 
   it('FR-048 reports the actual next action through terms, delivery, corrections and acceptance', async () => {
     const f = await fixture()
