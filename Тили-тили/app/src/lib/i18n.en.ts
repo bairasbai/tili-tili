@@ -3747,6 +3747,7 @@ Object.assign(EN, {
   'Остановки, по одной на строку': 'Stops, one per line',
   'Контакт для пассажиров': 'Passenger contact',
   'Пассажиры рейса': 'Trip passengers',
+  'Рейс изменился. Обновите форму, чтобы снова внести правки.': 'This trip has changed. Refresh the form to edit it again.',
   'Пассажиров пока нет': 'No passengers yet',
   'Туда': 'Outbound',
   'Обратно': 'Return',

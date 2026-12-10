@@ -18,6 +18,9 @@ import { addBus, addHotel, deleteBus, deleteHotel, notifyPickup, patchBus, type 
 import { broadcastSummary } from '@/lib/broadcastSummary'
 import { shortWeddingDate } from '@/lib/weddingDate'
 import { parseWholeRubles } from '@/lib/paymentAmount'
+import { type ApiError } from '@/lib/api/client'
+import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
+import { usePrivateRead } from '@/lib/usePrivateRead'
 
 type BusRoute = components['schemas']['BusRoute']
 
@@ -46,6 +49,9 @@ const draftOf = (b: BusRoute): BusDraft => ({
   destination: b.destination ?? '', stops: b.stops?.join('\n') ?? '', publicContact: b.publicContact ?? '',
   deadlineOn: b.deadlineOn ?? '', replacementContact: b.replacement?.contact ?? '', replacementInstructions: b.replacement?.instructions ?? '',
 })
+const routeChanged = (before: BusDraft, fresh: BusDraft) =>
+  (Object.keys(before) as (keyof BusDraft)[]).some(field => before[field] !== fresh[field])
+
 const tripChanges = (draft: BusDraft, before = EMPTY_BUS): ShuttleTripFields => ({
   ...(draft.eventId !== before.eventId ? { eventId: draft.eventId || null } : {}),
   ...(draft.direction !== before.direction ? { direction: draft.direction } : {}),
@@ -150,7 +156,14 @@ function BusFields({ draft, onChange, slots, slotsState, events, scopeLocked }: 
  * 20 мая»: по такому коду в отеле не знают ничего.
  */
 export function Logistics() {
+  const { weddingId } = useStore()
+  const scope = useLegacySessionKey(weddingId ?? '')
+  return <ScopedLogistics key={scope} scope={scope} />
+}
+
+function ScopedLogistics({ scope }: { scope: string }) {
   const { weddingId, slots, slotsState } = useStore()
+  const capture = useLegacyActionScope(scope, weddingId)
   /*
    * `?deal=` — из карточки транспортной сделки («Добавить маршрут для гостей»,
    * фича 006): форма раскрыта сразу, перевозчик предвыбран. Тот же приём, что
@@ -180,17 +193,39 @@ export function Logistics() {
 
   const showTripForm = busForm || editId !== null
   const eventsQ = useApi(() => weddingId && showTripForm ? getWeddingEvents(weddingId) : Promise.resolve([]), [weddingId, showTripForm])
-  const busesQ = useApi(() => weddingId ? getBuses(weddingId) : noWedding(), [weddingId])
+  const busesQ = useApi(async () => {
+    if (!weddingId) return noWedding()
+    return navigator.onLine ? getBuses(weddingId, capture()) : null
+  }, [weddingId, capture])
   const hotelsQ = useApi(() => weddingId ? getHotels(weddingId) : noWedding(), [weddingId])
-  const buses = busesQ.data ?? []
+  const trips = usePrivateRead(busesQ)
+  const canManageTrips = trips.data !== null
+  const buses = trips.data ?? []
   const hotels = hotelsQ.data ?? []
 
-  const write = async (fn: () => Promise<unknown>) => {
+  const write = async (fn: () => Promise<unknown>, action?: LegacyAction) => {
     if (!weddingId) { setErr(t('Сначала создайте свадьбу — логистика живёт в ней')); return }
     if (busy) return // второй запрос, пока идёт первый (Enter, двойной тап) — ревью 015
     setBusy(true)
     setErr(null)
-    try { await fn(); busesQ.reload(); hotelsQ.reload() } catch (e) { setErr(explainError(e)) } finally { setBusy(false) }
+    try {
+      await fn()
+      if (action && !action.isCurrent()) return
+      trips.refresh()
+      hotelsQ.reload()
+    } catch (cause) {
+      if (action && !action.isCurrent()) return
+      setErr(explainError(cause))
+      if (action) trips.refresh()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const writeTrip = (fn: (action: LegacyAction) => Promise<unknown>) => {
+    if (!canManageTrips || !navigator.onLine || document.visibilityState === 'hidden') return
+    const action = capture()
+    if (action.isCurrent()) void write(() => fn(action), action)
   }
 
   /* Число мест — обязательно и словами: пустое поле молча становилось «20»,
@@ -199,12 +234,17 @@ export function Logistics() {
     if (!draft.name.trim()) return
     const seats = parseInt(draft.seats, 10)
     if (!(seats >= 1)) { setErr(t('Укажите число мест в автобусе')); return }
-    void write(async () => {
-      await addBus(weddingId!, draft.name.trim(), draft.from.trim(), draft.time.trim(), seats, draft.dealId || null, tripChanges(draft))
+    writeTrip(async action => {
+      await addBus(weddingId!, draft.name.trim(), draft.from.trim(), draft.time.trim(), seats, draft.dealId || null, tripChanges(draft), action)
+      action.assertCurrent()
       setDraft({ ...EMPTY_BUS, dealId: preDeal ?? '' }); setBusForm(false)
     })
   }
-  const removeBus = (busId: string) => void write(async () => { await deleteBus(weddingId!, busId); setConfirmDel(null) })
+  const removeBus = (busId: string) => writeTrip(async action => {
+    await deleteBus(weddingId!, busId, action)
+    action.assertCurrent()
+    setConfirmDel(null)
+  })
 
   /*
    * Правка маршрута («Изменить», контракт v0.30.0, фича 006). До этого маршрут
@@ -215,29 +255,62 @@ export function Logistics() {
    * форма при этом остаётся с введённым. Снятый перевозчик уходит `null`.
    */
   const [editDraft, setEditDraft] = useState<BusDraft>(EMPTY_BUS)
+  const [editBase, setEditBase] = useState<BusDraft | null>(null)
   const [editErr, setEditErr] = useState<string | null>(null)
-  const openEdit = (b: BusRoute) => { setPickupNotified(null); setEditId(b.id ?? null); setEditDraft(draftOf(b)); setEditErr(null); setConfirmDel(null) }
+  if (trips.checking && confirmDel && busesQ.data?.some(bus => bus.id === confirmDel)) setConfirmDel(null)
+  const [clearedAt, setClearedAt] = useState<ApiError | null>(null)
+  if (busesQ.failure && [401, 403, 404].includes(busesQ.failure.status) && busesQ.failure !== clearedAt) {
+    setClearedAt(busesQ.failure)
+    setBusForm(false)
+    setDraft({ ...EMPTY_BUS, dealId: preDeal ?? '' })
+    setEditId(null)
+    setEditDraft(EMPTY_BUS)
+    setEditBase(null)
+    setEditErr(null)
+    setConfirmDel(null)
+    setNotified(null)
+    setPickupNotified(null)
+  }
+
+  const editConflict = (route: BusRoute) => editBase !== null && routeChanged(editBase, draftOf(route))
+  const openEdit = (route: BusRoute) => {
+    const current = draftOf(route)
+    setPickupNotified(null)
+    setEditId(route.id ?? null)
+    setEditDraft(current)
+    setEditBase(current)
+    setEditErr(null)
+    setConfirmDel(null)
+  }
+  const closeEdit = () => {
+    setEditId(null)
+    setEditDraft(EMPTY_BUS)
+    setEditBase(null)
+    setEditErr(null)
+  }
   const saveBus = (b: BusRoute) => {
     const name = editDraft.name.trim()
-    if (!name || !b.id) return
+    if (!name || !b.id || !editBase || editConflict(b)) return
+    const from = editDraft.from.trim()
+    const time = editDraft.time
+    const seats = parseInt(editDraft.seats, 10) || (b.seats ?? 1)
     setEditErr(null)
-    void write(async () => {
+    writeTrip(async action => {
       try {
-        /* Очищенные точка сбора и время уходят `null` — «снять» (контракт,
-           R-17): пропуск поля оставлял прежнее, и стереть их было нельзя (ревью 015). */
+        /* Очищенное поле уходит null. Неизменённое поле не входит в PATCH,
+           чтобы сохранить правки другого участника. */
         const updated = await patchBus(weddingId!, b.id!, {
-          name,
-          from: editDraft.from.trim() || null,
-          time: editDraft.time || null,
-          /* Пустое или испорченное число мест — оставить как было, а не «1»:
-             сервер ответил бы 409 на маршрут, где уже сидят гости. */
-          seats: parseInt(editDraft.seats, 10) || (b.seats ?? 1),
-          dealId: editDraft.dealId || null,
-          ...tripChanges(editDraft, draftOf(b)),
-        })
+          ...(name !== editBase.name.trim() ? { name } : {}),
+          ...(from !== editBase.from.trim() ? { from: from || null } : {}),
+          ...(time !== editBase.time ? { time: time || null } : {}),
+          ...(seats !== (b.seats ?? 1) ? { seats } : {}),
+          ...(editDraft.dealId !== editBase.dealId ? { dealId: editDraft.dealId || null } : {}),
+          ...tripChanges(editDraft, editBase),
+        }, action)
+        action.assertCurrent()
         setPickupNotified(updated?.pickupNotified ?? null)
-      } catch (e) { setEditErr(explainError(e)); return }
-      setEditId(null)
+      } catch (cause) { if (action.isCurrent()) setEditErr(explainError(cause)); return }
+      closeEdit()
     })
   }
 
@@ -271,9 +344,10 @@ export function Logistics() {
    * сервер сделал: по `notified` и `recipients` из его ответа (`BroadcastResult`,
    * контракт v0.29.0) — скольким из команды ушло и скольких гостей касается.
    */
-  const notify = () => void write(async () => {
+  const notify = () => writeTrip(async action => {
     setNotified(null)
-    const res = await notifyPickup(weddingId!)
+    const res = await notifyPickup(weddingId!, action)
+    action.assertCurrent()
     setNotified(res?.debounced
       ? t('Команде уже сообщали меньше минуты назад — повторно не пишем.')
       : `${broadcastSummary(res)} · ${t('гостям пока не доставляется — отправьте точки сбора сами')}`)
@@ -290,17 +364,19 @@ export function Logistics() {
   return (
     <div className="pb-28">
       <TopBar back title={t('Логистика гостей')} sub={t('Как все доберутся и где переночуют')} />
-      <AsyncState q={busesQ} />
       {err && <p role="alert" className="px-5 mt-3 text-[12px] text-[var(--rose-ink)]">{err}</p>}
 
       {/* АВТОБУСЫ */}
       {/* «0/0 мест занято» без ответа сервера — не «пусто», а «неизвестно». */}
-      <SectionHead title={t('Трансфер для гостей')} sub={ready(busesQ) ? `${totalTaken}/${totalSeats} ${t('мест занято')}` : undefined} />
-      <div className="px-5 mt-2 space-y-2.5 stagger">
+      <SectionHead title={t('Трансфер для гостей')} sub={canManageTrips ? `${totalTaken}/${totalSeats} ${t('мест занято')}` : undefined} />
+      <div ref={trips.region} role="region" aria-label={t('Трансфер для гостей')} tabIndex={-1} className="px-5 mt-2 space-y-2.5 stagger">
+        {!trips.online ? <p role="status" className="text-[12px] text-[var(--soft)]">{t('Нет связи с сервером')}</p>
+          : trips.checking ? <p role="status" className="text-[12px] text-[var(--soft)]">{t('Проверяем доступ…')}</p>
+            : <AsyncState q={busesQ} forbiddenText={busesQ.forbiddenText} />}
         <div className="card-s px-4 py-3 text-[11px] text-[var(--soft)] leading-relaxed">
           {t('Гость выбирает автобус в своём приглашении — места считаются сами, обзванивать никого не нужно.')}
         </div>
-        {!buses.length && ready(busesQ) && (
+        {!buses.length && canManageTrips && (
           <div className="card p-6 text-center fade-up">
             <span className="w-12 h-12 rounded-2xl bg-[var(--blue)] mx-auto flex items-center justify-center"><Bus size={20} className="text-[var(--ink2)]" /></span>
             <b className="text-[13.5px] block mt-3">{t('Маршрутов пока нет')}</b>
@@ -360,15 +436,19 @@ export function Logistics() {
               <div className="mt-3 space-y-2">
                 <BusFields draft={editDraft} onChange={setEditDraft} slots={slots} slotsState={slotsState} events={eventsQ} scopeLocked={(b.taken ?? 0) > 0} />
                 <div className="flex gap-2 pt-1">
-                  <button onClick={() => setEditId(null)} className="press flex-1 h-11 rounded-full bg-[var(--bg)] text-[12px] font-semibold">{t('Отмена')}</button>
-                  <button disabled={busy || !editDraft.name.trim()} onClick={() => saveBus(b)} className="press flex-1 h-11 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold disabled:opacity-50">{busy ? t('Сохраняем…') : t('Сохранить')}</button>
+                  <button onClick={closeEdit} className="press flex-1 h-11 rounded-full bg-[var(--bg)] text-[12px] font-semibold">{t('Отмена')}</button>
+                  <button disabled={busy || editConflict(b) || !editDraft.name.trim()} onClick={() => saveBus(b)} className="press flex-1 h-11 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold disabled:opacity-50">{busy ? t('Сохраняем…') : t('Сохранить')}</button>
                 </div>
+                {editConflict(b) && <div className="space-y-2">
+                  <p role="alert" className="text-[11.5px] text-[var(--rose-ink)]">{t('Рейс изменился. Обновите форму, чтобы снова внести правки.')}</p>
+                  <button type="button" onClick={() => openEdit(b)} className="press card-s px-3 min-h-9 text-[12px] font-semibold">{t('Обновить форму')}</button>
+                </div>}
                 {editErr && <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] px-1 leading-relaxed">{editErr}</p>}
               </div>
             )}
           </div>
         ))}
-        {busForm ? (
+        {busForm && canManageTrips ? (
           <div className="card p-4 space-y-2 fade-up">
             <BusFields draft={draft} onChange={setDraft} slots={slots} slotsState={slotsState} events={eventsQ} />
             <div className="flex gap-2 pt-1">
@@ -377,8 +457,10 @@ export function Logistics() {
             </div>
           </div>
         ) : (
-          <button onClick={() => setBusForm(true)} className="press w-full card-s py-3.5 text-[12.5px] font-semibold flex items-center justify-center gap-2"><Plus size={15} />{t('Добавить автобус')}</button>
+          <button disabled={!canManageTrips} onClick={() => setBusForm(true)} className="press w-full card-s py-3.5 text-[12.5px] font-semibold flex items-center justify-center gap-2 disabled:opacity-50"><Plus size={15} />{t('Добавить автобус')}</button>
         )}
+      </div>
+      <div className="px-5 mt-2 space-y-2.5">
         {weddingId && <button onClick={() => setShowShuttleRequests(value => !value)} aria-expanded={showShuttleRequests}
           className="press w-full card-s py-3 text-[12px] font-semibold">{t('Запросы на перенос рейса')}</button>}
         {weddingId && showShuttleRequests && <ShuttleRequestList key={weddingId} weddingId={weddingId} onChanged={busesQ.reload} />}
@@ -387,8 +469,8 @@ export function Logistics() {
         <button disabled={busy || !buses.length} onClick={notify} className="press w-full h-[46px] rounded-full bg-[var(--ink)] text-[var(--bg)] text-[12.5px] font-semibold flex items-center justify-center gap-2 disabled:opacity-50">
           <Send size={14} />{t('Сообщить команде о точках сбора')}
         </button>
-        {notified && <p className="text-[11px] text-[var(--soft)] px-1 leading-relaxed">{notified}</p>}
-        {pickupNotified !== null && <p role="status" className="text-[11px] text-[var(--soft)] px-1">
+        {canManageTrips && notified && <p className="text-[11px] text-[var(--soft)] px-1 leading-relaxed">{notified}</p>}
+        {canManageTrips && pickupNotified !== null && <p role="status" className="text-[11px] text-[var(--soft)] px-1">
           {t('Уведомлений пассажирам')} · {pickupNotified}
         </p>}
         <p className="text-[10px] text-[var(--soft2)] px-1 leading-relaxed">{t('При смене точки посадки пассажиры увидят уведомление в приглашении.')}</p>
