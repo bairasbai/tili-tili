@@ -21,6 +21,7 @@ import type { components } from '../src/contract/api.generated.js'
 const DB = process.env.TEST_DATABASE_URL
 const SECRET = 'terms-api-test-only-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 const POLICY = '2026-09-02'
+const featureOperatorId = '14a8c349-17f7-4f90-90fb-622343fce175'
 interface Actor { id: string; session: string; headers: { authorization: string } }
 
 describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retry', () => {
@@ -32,7 +33,11 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
   let reportedExpiredRefund: string | undefined
   let reportedCanceledPayment: string | undefined
   let loseCheckoutResponse = false
+  let providerProbeFails = false
   const safeDealProvider: SafeDealProvider = {
+    async checkConnection() {
+      if (providerProbeFails) throw new AppError(502, 'fixture_provider_unavailable', 'Подставной шлюз недоступен')
+    },
     async createDeal() { return { id: randomUUID(), status: 'opened', expiresAt: new Date(Date.now() + 30 * 86400000) } },
     async readDeal(input) {
       if (reportedDealClosure?.id !== input.dealId) throw new Error('Unexpected provider lookup')
@@ -72,7 +77,8 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
     assert(['/tili_ecosystem_terms_api_20260930_test', '/tili_ecosystem_full_20260930_test', '/tili_safe_deal_pilot_test'].includes(target.pathname))
     assert.equal(target.search, ''); assert.equal(target.hash, '')
     app = await buildApp({ env: 'test', databaseUrl: DB!, redisUrl: null, corsOrigins: [], jwtAccessSecret: SECRET,
-      jwtRefreshSecret: 'terms-api-refresh-only-'.repeat(3), policyVersion: POLICY }, [], { tillyModel: null, safeDealProvider })
+      jwtRefreshSecret: 'terms-api-refresh-only-'.repeat(3), policyVersion: POLICY,
+      safeDealActivationOperatorIds: [featureOperatorId] }, [], { tillyModel: null, safeDealProvider })
     await app.ready()
     const live = (await app.db!.query('select host(inet_server_addr()) address,inet_server_port() port,current_database() name')).rows[0]!
     assert(['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(live.address as string))
@@ -114,12 +120,12 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
       }
     }
   })
-  async function actor(label: string): Promise<Actor> {
+  async function actor(label: string, fixtureId?: string): Promise<Actor> {
     const session = randomUUID()
     let id: string | undefined
     // Synthetic authentication data exercises real guards, not human consent.
     for (let attempt = 0; attempt < 8; attempt++) {
-      id = (await app.db!.query<{ id: string }>('insert into users(id,phone,name) values($1,$2,$3) on conflict(phone) do nothing returning id', [randomUUID(), '+79' + randomInt(100_000_000, 999_999_999), label])).rows[0]?.id
+      id = (await app.db!.query<{ id: string }>('insert into users(id,phone,name) values($1,$2,$3) on conflict(phone) do nothing returning id', [fixtureId ?? randomUUID(), '+79' + randomInt(100_000_000, 999_999_999), label])).rows[0]?.id
       if (id) break
     }
     if (!id) throw new Error(`Synthetic terms fixture could not allocate a unique phone after 8 attempts (${label})`)
@@ -361,7 +367,30 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
     expect(reply.body).not.toContain('Private frozen package'); expect(reply.body).not.toContain('Frozen gallery')
   }
 
-  async function prepareSafeDeal(f: Fixture) {
+  const safeDealAdmin = '/admin/safe-deals/activation'
+  type Intake = components['schemas']['VendorSafeDealActivation']
+
+  const readIntake = (operator: Actor) => app.inject({ url: safeDealAdmin, headers: operator.headers })
+  const writeIntake = (operator: Actor, suffix: string, payload: object) => app.inject({
+    method: 'POST', url: safeDealAdmin + suffix, headers: operator.headers, payload,
+  })
+  async function intakeManager() {
+    const user = await actor('Управление приёмом безопасных сделок', featureOperatorId)
+    await app.db!.query('update users set is_staff=true where id=$1', [user.id])
+    return user
+  }
+  async function enableSafeDealIntake() {
+    const operator = await intakeManager()
+    const current = (await readIntake(operator)).json<Intake>()
+    if (current.acceptingNew) return
+    const checked = await writeIntake(operator, '/verify', {})
+    expect(checked.statusCode, checked.body).toBe(200)
+    const changed = await writeIntake(operator, '', { enabled: true, expectedRevision: checked.json<Intake>().revision })
+    expect(changed.statusCode, changed.body).toBe(200)
+  }
+
+  async function prepareSafeDeal(f: Fixture, enable = true) {
+    if (enable) await enableSafeDealIntake()
     await app.db!.query('delete from payments where deal_id=$1', [f.deal])
     await app.db!.query('update deals set price=420001 where id=$1', [f.deal])
     await app.db!.query('update vendors set verified_at=clock_timestamp() where id=$1', [f.vendor])
@@ -375,7 +404,54 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
     ok(await accept(f, await view(f)))
   }
 
+  it('accepts new safe deals only after an authorized verified switch and preserves an existing hold when switched off', async () => {
+    const manager = await intakeManager(), ordinaryStaff = await actor('Сотрудник без права включения')
+    await app.db!.query('update users set is_staff=true where id=$1', [ordinaryStaff.id])
+    const f = await fixture()
+    await prepareSafeDeal(f, false)
+    const path = '/deals/' + f.deal + '/order/safe-deal'
+    const memberRequest = (action: string) => app.inject({ method: 'POST', url: path + action, headers: f.owner.headers, payload: {} })
+    const current = await readIntake(manager)
+    expect(current.statusCode, current.body).toBe(200)
+    expect(current.headers['cache-control']).toBe('no-store')
+    expect(current.json()).toMatchObject({ mode: 'sandbox', status: 'configured', acceptingNew: false, canManage: true })
+    const before = current.json<Intake>()
+    expect((await readIntake(ordinaryStaff)).json()).toMatchObject({ canManage: false })
+    expect((await readIntake(f.helper)).statusCode).toBe(403)
+    expect((await memberRequest('/checkout')).statusCode).toBe(409)
+    expect((await deliveryRead(f)).json().safeDealEnabled).toBeUndefined()
+    expect((await writeIntake(ordinaryStaff, '/verify', {})).statusCode).toBe(403)
+    expect((await writeIntake(manager, '', { enabled: true, expectedRevision: before.revision })).statusCode).toBe(409)
+    providerProbeFails = true
+    try {
+      const unavailable = (await writeIntake(manager, '/verify', {})).json<Intake>()
+      expect(unavailable).toMatchObject({ status: 'unreachable', acceptingNew: false })
+      expect((await writeIntake(manager, '', { enabled: true, expectedRevision: unavailable.revision })).statusCode).toBe(409)
+    } finally {
+      providerProbeFails = false
+    }
+    const verified = (await writeIntake(manager, '/verify', {})).json<Intake>()
+    expect(verified).toMatchObject({ status: 'verified', acceptingNew: false })
+    const dropped = await writeIntake(manager, '', { enabled: true, expectedRevision: before.revision })
+    expect(dropped.statusCode).toBe(409)
+    const enabled = (await writeIntake(manager, '', { enabled: true, expectedRevision: verified.revision })).json<Intake>()
+    expect(enabled.acceptingNew).toBe(true)
+    const started = await memberRequest('/checkout')
+    expect(started.statusCode, started.body).toBe(200)
+    expect(started.json()).toMatchObject({ phase: 'payment_pending', mode: 'sandbox' })
+    const stopped = (await writeIntake(manager, '', { enabled: false, expectedRevision: enabled.revision })).json<Intake>()
+    expect(stopped.acceptingNew).toBe(false)
+    const other = await fixture()
+    await prepareSafeDeal(other, false)
+    expect((await app.inject({ method: 'POST', url: '/deals/' + other.deal + '/order/safe-deal/checkout',
+      headers: other.owner.headers, payload: {} })).statusCode).toBe(409)
+    expect((await memberRequest('/sync')).json()).toMatchObject({ phase: 'held' })
+    expect((await deliveryRead(f)).json()).toMatchObject({ safeDealEnabled: true, safeDealActions: { canSubmit: false, canReview: false } })
+    expect((await deliveryRead(f, f.vendorOwner)).json()).toMatchObject({ safeDealActions: { canSubmit: true, canReview: false } })
+  })
+
   it('holds the exact price through review, a partial refund and payout recovery', async () => {
+    const firstPaymentCommand = safeDealPaymentCommands.length
     const f = await fixture()
     await prepareSafeDeal(f)
     const reviewer = await actor('Назначенный участник пары'), staff = await actor('Сотрудник песочницы')
@@ -402,7 +478,7 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
     expect((await state('payment_pending', f.vendorOwner)).checkoutUrl).toBeNull()
     expect((await local(path + '/checkout', f.owner, { reviewerId: f.owner.id })).statusCode).toBe(409)
     expect((await local(path + '/checkout', f.owner, {})).statusCode).toBe(200)
-    expect(safeDealPaymentCommands).toEqual([420001])
+    expect(safeDealPaymentCommands.slice(firstPaymentCommand)).toEqual([420001])
     await expect(app.db!.query("update deals set price=1 where id=$1", [f.deal])).rejects.toMatchObject({ constraint: 'vendor_safe_deal_legacy_write' })
     await expect(app.db!.query("update deals set state='cancelled' where id=$1", [f.deal])).rejects.toMatchObject({ constraint: 'vendor_safe_deal_legacy_write' })
     await expect(app.db!.query(`insert into payments(id,deal_id,kind,amount,status,payment_method,visibility)

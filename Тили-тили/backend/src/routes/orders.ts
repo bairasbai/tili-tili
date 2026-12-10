@@ -29,14 +29,14 @@ import { loadOrderPriceBreakdown, quoteOrderPriceAmendment } from '../orders/pri
 import { applyVenueMenuAction, listVenueBanquetBookings, previewVenueBanquetMenu, readVenueMenuAgreement,
   readVenueMenuScope, type BanquetMenuAction } from '../orders/banquet-menu.js'
 import type { components } from '../contract/api.generated.js'
-import { applySafeDealDelivery, safeDealDeliveryActions } from '../safe-deal/model.js'
+import { applySafeDealDelivery, safeDealDeliveryControls } from '../safe-deal/model.js'
 import { createSafeDealProcessor } from '../safe-deal/operations.js'
-import type { SafeDealProvider } from '../safe-deal/provider.js'
+import type { SafeDealConnection } from '../safe-deal/activation.js'
 import { registerSafeDealRoutes } from './safeDeal.js'
 
 /** Private draft editing never changes accepted prices, payments or date holds. */
 export async function orderRoutes(app: FastifyInstance,
-  safeDeal?: { provider: SafeDealProvider; returnOrigin: string }): Promise<void> {
+  safeDeal?: SafeDealConnection): Promise<void> {
   const db = () => {
     if (!app.db) throw new AppError(503, 'db_unavailable', 'База недоступна')
     return app.db
@@ -59,8 +59,8 @@ export async function orderRoutes(app: FastifyInstance,
     if (!row.rows[0]) throw notFound('Заказ не найден')
     return { weddingId: row.rows[0].wedding_id, dealId, actor: actor(request) }
   }
-  registerSafeDealRoutes(app, { db, actor, input,
-    processor: safeDeal && app.db ? createSafeDealProcessor(app.db, safeDeal.provider, safeDeal.returnOrigin) : undefined })
+  registerSafeDealRoutes(app, { db, actor, input, connection: safeDeal,
+    processor: safeDeal && app.db ? createSafeDealProcessor(app.db, safeDeal) : undefined })
 
   app.get('/deals/:dealId/order', { preHandler: app.requireConsent, schema: { params } }, async (request, reply) => {
     const result = await db().tx(async client => loadOrder(client, await input(client, request)))
@@ -152,9 +152,9 @@ export async function orderRoutes(app: FastifyInstance,
     const scope = await input(client, request)
     const order = await lockOrderReadContext(client, scope.weddingId, scope.dealId, scope.actor)
     const result = await readDelivery(client, order, scope.actor.userId, app.managedMedia?.canUploadDelivery(app.appConfig.env) ?? false)
-    const safeDealActions = safeDeal ? await safeDealDeliveryActions(client, order, scope.actor.userId) : undefined
+    const controls = await safeDealDeliveryControls(client, order, scope.actor.userId, safeDeal?.scope)
     await assertSeatingToken(request)
-    return safeDeal ? { ...result, safeDealEnabled: true, safeDealActions } : result
+    return { ...result, ...controls }
   }))
   app.get('/deals/:dealId/order/banquet-menu-bookings', { preHandler: app.requireConsent, schema: {
     params, response: { 200: ref('VenueBanquetMenuBookings') },
@@ -209,7 +209,7 @@ export async function orderRoutes(app: FastifyInstance,
     const storageId = config && app.managedMedia ? mediaStorageIdentity(config) : null
     return mutate(request, async (client, scope, order) => {
       const delivered = await writeDelivery(client, order, scope.actor.userId, body, storageId)
-      if (safeDeal) await applySafeDealDelivery(client, order, scope.actor.userId, delivered)
+      await applySafeDealDelivery(client, order, scope.actor.userId, safeDeal?.scope, delivered)
       return delivered
     },
       async (_client, _scope, order) => assertDeliveryActor(order, body.kind), undefined, () => assertSeatingToken(request))

@@ -1,6 +1,13 @@
 /** Translations only. Applicable fields, roles and service kinds remain in
  * server metadata; wording does not grant authority or confirm readiness. */
 export const EN_ORDERS: Readonly<Record<string, string>> = {
+  'Оператор безопасных сделок': 'Safe deal operator',
+  'Очередь безопасных сделок недоступна': 'The safe deal queue is unavailable',
+  'Разрешить выплату': 'Authorize payout',
+  'ЮKassa выполнит или сверит возврат покупателю. Это операция с реальными деньгами.': 'YooKassa will issue or reconcile a refund for the customer. This action involves real money.',
+  'Подтвердить операцию с реальными деньгами': 'Confirm the live refund operation',
+  'Подготовить возврат покупателю': 'Prepare a customer refund',
+  'Сверить возврат покупателю': 'Reconcile the customer refund',
   'Приём новых безопасных сделок': 'Accepting new secure deals',
   'Провайдер не подключён': 'No payment provider connected',
   'Песочница': 'Sandbox',

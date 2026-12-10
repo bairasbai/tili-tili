@@ -1,10 +1,23 @@
 'use strict'
 
 exports.up = pgm => pgm.sql(`
+  create table vendor_safe_deal_intake (
+    singleton boolean primary key default true check (singleton),
+    scope text check (scope ~ '^[0-9a-f]{64}$'),
+    connection_status text not null default 'configured' check (connection_status in ('configured','verified','unreachable')),
+    accepting_new boolean not null default false,
+    revision integer not null default 0 check (revision >= 0),
+    changed_by uuid references users(id) on delete set null,
+    changed_at timestamptz,
+    check (not accepting_new or (scope is not null and connection_status='verified'))
+  );
+  insert into vendor_safe_deal_intake default values;
+
   create table vendor_safe_deals (
     deal_id uuid primary key references deals(id) on delete cascade,
     wedding_id uuid not null,
     terms_id uuid not null,
+    provider_scope text not null check (provider_scope ~ '^[0-9a-f]{64}$'),
     vendor_id uuid references vendors(id) on delete set null,
     buyer_id uuid references users(id) on delete set null,
     reviewer_id uuid references users(id) on delete set null,
@@ -112,10 +125,10 @@ exports.up = pgm => pgm.sql(`
 `)
 
 exports.down = pgm => pgm.sql(`
-  lock table vendor_safe_deals, vendor_safe_deal_operations in access exclusive mode;
+  lock table vendor_safe_deal_intake, vendor_safe_deals, vendor_safe_deal_operations in access exclusive mode;
   do $$
   begin
-    if exists (select from vendor_safe_deals) then
+    if exists (select from vendor_safe_deals) or exists (select from vendor_safe_deal_intake where revision>0) then
       raise exception 'vendor safe deals exist; use a preserving forward migration';
     end if;
   end $$;
@@ -123,5 +136,5 @@ exports.down = pgm => pgm.sql(`
   drop trigger vendor_safe_deal_deal_write on deals;
   drop trigger vendor_safe_deal_payment_write on payments;
   drop function guard_vendor_safe_deal_legacy_write();
-  drop table vendor_safe_deal_operations, vendor_safe_deals;
+  drop table vendor_safe_deal_operations, vendor_safe_deals, vendor_safe_deal_intake;
 `)

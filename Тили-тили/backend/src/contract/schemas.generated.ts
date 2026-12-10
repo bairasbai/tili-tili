@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 401. */
+ * Схем: 404. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -15732,6 +15732,65 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "VendorSafeDealActivation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "mode",
+              "status",
+              "acceptingNew",
+              "canManage",
+              "revision"
+          ],
+          "properties": {
+              "mode": {
+                  "type": "string",
+                  "enum": [
+                      "unconfigured",
+                      "sandbox",
+                      "live"
+                  ]
+              },
+              "status": {
+                  "type": "string",
+                  "enum": [
+                      "unconfigured",
+                      "configured",
+                      "verified",
+                      "unreachable"
+                  ]
+              },
+              "acceptingNew": {
+                  "type": "boolean"
+              },
+              "canManage": {
+                  "type": "boolean"
+              },
+              "revision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+              }
+          }
+      },
+      "VendorSafeDealActivationChange": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "enabled",
+              "expectedRevision"
+          ],
+          "properties": {
+              "enabled": {
+                  "type": "boolean"
+              },
+              "expectedRevision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+              }
+          }
+      },
       "VendorSafeDealAdminQueue": {
           "type": "object",
           "additionalProperties": false,
@@ -15739,6 +15798,13 @@ export const CONTRACT_SCHEMAS = {
               "items"
           ],
           "properties": {
+              "mode": {
+                  "type": "string",
+                  "enum": [
+                      "sandbox",
+                      "live"
+                  ]
+              },
               "items": {
                   "type": "array",
                   "maxItems": 100,
@@ -15839,6 +15905,12 @@ export const CONTRACT_SCHEMAS = {
                                   "null"
                               ],
                               "format": "date-time"
+                          },
+                          "plannedRefundMinor": {
+                              "type": [
+                                  "string",
+                                  "null"
+                              ]
                           }
                       }
                   }
@@ -15941,6 +16013,15 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "VendorSafeDealRefundCommand": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+              "confirmLive": {
+                  "type": "boolean"
+              }
+          }
+      },
       "VendorSafeDealResolution": {
           "type": "object",
           "additionalProperties": false,
@@ -15984,6 +16065,20 @@ export const CONTRACT_SCHEMAS = {
               "canConsentToPartialRefund"
           ],
           "properties": {
+              "mode": {
+                  "type": "string",
+                  "enum": [
+                      "sandbox",
+                      "live"
+                  ]
+              },
+              "payoutAccountId": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "pattern": "^[0-9]{3,20}$"
+              },
               "phase": {
                   "$ref": "contract#/definitions/VendorSafeDealPhase"
               },
@@ -19717,6 +19812,8 @@ export type ContractSchemaName =
   | "VendorResource"
   | "VendorResourceCreate"
   | "VendorResourceOptions"
+  | "VendorSafeDealActivation"
+  | "VendorSafeDealActivationChange"
   | "VendorSafeDealAdminQueue"
   | "VendorSafeDealAdminReceipt"
   | "VendorSafeDealCheckout"
@@ -19725,6 +19822,7 @@ export type ContractSchemaName =
   | "VendorSafeDealPayout"
   | "VendorSafeDealPhase"
   | "VendorSafeDealReconciliation"
+  | "VendorSafeDealRefundCommand"
   | "VendorSafeDealResolution"
   | "VendorSafeDealView"
   | "VendorStaffDutiesPage"

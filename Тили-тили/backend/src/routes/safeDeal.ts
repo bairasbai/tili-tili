@@ -7,6 +7,7 @@ import type { OrderInput } from '../orders/model.js'
 import type { Db, Queryable } from '../plugins/db.js'
 import { consentToSafeDealRefund, openSafeDealDispute, resolveSafeDeal, safeDealView } from '../safe-deal/model.js'
 import { safeDealDisabled, type SafeDealProcessor } from '../safe-deal/operations.js'
+import { createSafeDealActivation, type SafeDealConnection } from '../safe-deal/activation.js'
 import { assertSeatingToken } from '../wedding/access.js'
 import type { components } from '../contract/api.generated.js'
 
@@ -16,6 +17,7 @@ interface Services {
   actor: (request: FastifyRequest) => OrderActor
   input: (client: Queryable, request: FastifyRequest) => Promise<OrderInput>
   processor: SafeDealProcessor | undefined
+  connection: SafeDealConnection | undefined
 }
 
 export function registerSafeDealRoutes(app: FastifyInstance, services: Services) {
@@ -33,13 +35,14 @@ export function registerSafeDealRoutes(app: FastifyInstance, services: Services)
   }
 
   const processor = () => services.processor ?? safeDealDisabled()
+  const connection = () => services.connection ?? safeDealDisabled()
 
   async function read(request: FastifyRequest) {
     processor()
     return services.db().tx(async client => {
       const scope = await services.input(client, request)
       const order = await lockOrderReadContext(client, scope.weddingId, scope.dealId, scope.actor)
-      const result = await safeDealView(client, order, scope.actor.userId)
+      const result = await safeDealView(client, order, scope.actor.userId, connection())
       await assertSeatingToken(request)
       return result
     })
@@ -64,7 +67,7 @@ export function registerSafeDealRoutes(app: FastifyInstance, services: Services)
     const { reason } = request.body as Schemas['VendorSafeDealDispute']
     await services.db().tx(async client => {
       const { order, userId } = await locked(request)(client)
-      await openSafeDealDispute(client, order, userId, reason)
+      await openSafeDealDispute(client, order, userId, connection().scope, reason)
     })
     return read(request)
   })
@@ -73,7 +76,7 @@ export function registerSafeDealRoutes(app: FastifyInstance, services: Services)
     const { refundMinor } = request.body as Schemas['VendorSafeDealPartialConsent']
     await services.db().tx(async client => {
       const { order, userId } = await locked(request)(client)
-      await consentToSafeDealRefund(client, order, userId, refundMinor)
+      await consentToSafeDealRefund(client, order, userId, connection().scope, refundMinor)
     })
     return read(request)
   })
@@ -92,11 +95,36 @@ export function registerSafeDealRoutes(app: FastifyInstance, services: Services)
     return actor.userId
   }
 
+  const activation = () => createSafeDealActivation(services.db(), services.connection, app.appConfig.safeDealActivationOperatorIds)
+  const activationSchema = { response: { 200: ref('VendorSafeDealActivation') } }
+  app.get(admin + '/activation', { preHandler, schema: activationSchema }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    return activation().read(staff(request))
+  })
+  app.post(admin + '/activation/verify', { preHandler, schema: activationSchema }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    return activation().verify(staff(request))
+  })
+  app.post(admin + '/activation', { preHandler, schema: { ...activationSchema, body: ref('VendorSafeDealActivationChange') } },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store')
+      const { enabled, expectedRevision } = request.body as Schemas['VendorSafeDealActivationChange']
+      return activation().change(staff(request), enabled, expectedRevision)
+    })
+
+  const settlementStaff = (request: FastifyRequest) => async (client: Queryable) => {
+    const id = await staff(request)(client)
+    if (connection().mode === 'live' && !app.appConfig.safeDealActivationOperatorIds.includes(id)) {
+      throw forbidden('Боевые сделки доступны назначенному оператору расчётов')
+    }
+    return id
+  }
+
   app.get(admin, { preHandler, schema: { response: { 200: ref('VendorSafeDealAdminQueue') } } }, async (request, reply) => {
     processor()
     reply.header('Cache-Control', 'no-store')
     return services.db().tx(async client => {
-      await staff(request)(client)
+      await settlementStaff(request)(client)
       const { rows } = await client.query(`select s.deal_id as "dealId",s.wedding_id as "weddingId",
         case when phase='review' and review_due_at<=clock_timestamp() then 'manual_review' else phase end as phase,
         s.amount_minor::text as "amountMinor",s.provider_expires_at as "processorExpiresAt",
@@ -104,18 +132,19 @@ export function registerSafeDealRoutes(app: FastifyInstance, services: Services)
         s.customer_statement as "customerStatement",s.vendor_statement as "vendorStatement",
         s.customer_refund_minor::text as "customerRefundMinor",s.vendor_refund_minor::text as "vendorRefundMinor",
         s.delivery_revision as "deliveryRevision",s.checkout_cancel_requested_at as "checkoutCancellationRequestedAt",
+        s.planned_refund_minor::text as "plannedRefundMinor",
         review.required as "requiresProcessorReview"
         from vendor_safe_deals s
         cross join lateral (select exists(select 1 from vendor_safe_deal_operations o where o.deal_id=s.deal_id and
           (o.result='canceled' and o.kind in ('payout','refund') or
           o.result='unconfirmed' and o.first_attempt_at<=clock_timestamp()-interval '23 hours')) as required) review
-        where review.required
+        where s.provider_scope=$1 and (review.required
           or (phase in ('unpaid','payment_pending') and checkout_cancel_requested_at is not null)
           or (phase='review' and review_due_at<=clock_timestamp())
           or phase in ('disputed','refund_ready','refund_processing','payout_processing')
-          or (phase in ('unpaid','payment_pending','held','review','release_ready') and provider_expires_at<=clock_timestamp()+interval '3 days')
-        order by provider_expires_at nulls last,review_due_at nulls last,deal_id limit 100`)
-      return { items: rows }
+          or (phase in ('unpaid','payment_pending','held','review','release_ready') and provider_expires_at<=clock_timestamp()+interval '3 days'))
+        order by provider_expires_at nulls last,review_due_at nulls last,deal_id limit 100`, [connection().scope])
+      return { mode: connection().mode, items: rows }
     })
   })
   app.post(admin + '/:dealId/resolve', { preHandler, schema: { params, body: ref('VendorSafeDealResolution') } }, async (request, reply) => {
@@ -124,10 +153,10 @@ export function registerSafeDealRoutes(app: FastifyInstance, services: Services)
     const { dealId } = request.params as { dealId: string }
     const input = request.body as Schemas['VendorSafeDealResolution']
     await services.db().tx(async client => {
-      const actorId = await staff(request)(client)
+      const actorId = await settlementStaff(request)(client)
       const exists = await client.query('select id from deals where id=$1 for update', [dealId])
       if (!exists.rows[0]) throw notFound('Безопасная сделка не найдена')
-      await resolveSafeDeal(client, dealId, actorId, input)
+      await resolveSafeDeal(client, dealId, actorId, connection().scope, input)
       await client.query(`insert into audit_log(actor_id,action,entity,entity_id,diff)
         values($1,'safe_deal_resolution','deal',$2,$3::jsonb)`,
       [actorId, dealId, JSON.stringify({ decision: input.decision, refundMinor: input.refundMinor })])
@@ -139,13 +168,19 @@ export function registerSafeDealRoutes(app: FastifyInstance, services: Services)
       reply.header('Cache-Control', 'no-store')
       const { dealId } = request.params as { dealId: string }
       const { providerPaymentId } = request.body as Schemas['VendorSafeDealReconciliation']
-      await processor().reconcilePayment(dealId, providerPaymentId, async client => { await staff(request)(client) })
+      await processor().reconcilePayment(dealId, providerPaymentId, async client => { await settlementStaff(request)(client) })
       return { ok: true }
     })
-  app.post(admin + '/:dealId/refund', { preHandler, schema: { params } }, async (request, reply) => {
+  app.post(admin + '/:dealId/refund', { preHandler, schema: { params, body: ref('VendorSafeDealRefundCommand') } }, async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
     const { dealId } = request.params as { dealId: string }
-    await processor().refund(dealId, async client => { await staff(request)(client) })
+    const body = request.body as Schemas['VendorSafeDealRefundCommand']
+    await processor().refund(dealId, async client => {
+      await settlementStaff(request)(client)
+      if (connection().mode === 'live' && body.confirmLive !== true) {
+        throw forbidden('Подтвердите боевой возврат отдельным действием')
+      }
+    })
     return { ok: true }
   })
 }

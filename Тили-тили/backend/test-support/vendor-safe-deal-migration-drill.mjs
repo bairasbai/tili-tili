@@ -8,7 +8,9 @@ export async function runVendorSafeDealCycle({ db, migrate, snapshot, expectAtom
   const before = await snapshot()
   await migrate('up', VENDOR_SAFE_DEAL_LATEST)
   const installed = await snapshot()
-  const { vendor_safe_deals, vendor_safe_deal_operations, pgmigrations, ...retained } = installed.data
+  const { vendor_safe_deal_intake, vendor_safe_deals, vendor_safe_deal_operations, pgmigrations, ...retained } = installed.data
+  assert.deepEqual(vendor_safe_deal_intake, [{ singleton: true, scope: null, connection_status: 'configured',
+    accepting_new: false, revision: 0, changed_by: null, changed_at: null }])
   assert.deepEqual(vendor_safe_deals, [])
   assert.deepEqual(vendor_safe_deal_operations, [])
   assert.deepEqual({ ...retained, pgmigrations: pgmigrations.filter(row => row.name !== VENDOR_SAFE_DEAL_MIGRATION) }, before.data)
@@ -26,8 +28,8 @@ export async function runVendorSafeDealCycle({ db, migrate, snapshot, expectAtom
   const term = (await db.query(`select id from deal_terms_versions
     where wedding_id=$1 and deal_id=$2 order by id limit 1`, [fixture.wedding, fixture.deal])).rows[0]
   assert(term, 'The retained synthetic order needs a terms version for the payout state fixture')
-  await db.query(`insert into vendor_safe_deals(deal_id,wedding_id,terms_id,vendor_id,buyer_id,reviewer_id,amount_minor,planned_delivery_at)
-    values($1,$2,$3,$4,$5,$5,420001,clock_timestamp()+interval '2 days')`,
+  await db.query(`insert into vendor_safe_deals(deal_id,wedding_id,terms_id,vendor_id,buyer_id,reviewer_id,amount_minor,planned_delivery_at,provider_scope)
+    values($1,$2,$3,$4,$5,$5,420001,clock_timestamp()+interval '2 days',repeat('a',64))`,
   [fixture.deal, fixture.wedding, term.id, fixture.vendor, fixture.owner])
   await db.query("insert into vendor_safe_deal_operations(deal_id,kind,operation_id) values($1,'deal',$2)",
     [fixture.deal, randomUUID()])

@@ -1490,7 +1490,7 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765820000000_external_vendor_message_retries.cjs","kind":"migration","sha256":"e28c0a1b8fcecebadb990d7d42502e3aa0a146af762b38fe845f73357e10bfe4"},
   {"name":"1765830000000_complaint_reason_detail.cjs","kind":"migration","sha256":"d47ed582d42dc8ce44366072866fc39213376c9783a3cc273bb71d2624109796"},
   {"name":"1765840000000_vendor_verification_declarations.cjs","kind":"migration","sha256":"5b6c3cee40701da58c34e8d307b0fb964770d922b88fcc4cbfa40c3e0208316b"},
-  {"name":"1765850000000_vendor_safe_deal.cjs","kind":"migration","sha256":"b882f1f686b9baeeb59758caa5b4cc25288e3ac87679fc6067c4f7aa0bda2c93"},
+  {"name":"1765850000000_vendor_safe_deal.cjs","kind":"migration","sha256":"f754d7383717887bf265c66e55bcb1510e6069b69db390bf879e6b19b9c987dc"},
   {
     "name": "data/categories.json",
     "kind": "data",

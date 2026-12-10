@@ -13806,7 +13806,68 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '503':
-          description: Тестовая безопасная сделка выключена
+          description: Безопасная сделка недоступна
+  /admin/safe-deals/activation:
+    get:
+      tags: [admin]
+      operationId: getVendorSafeDealActivation
+      summary: Прочитать состояние подключения и приёма новых сделок
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealActivation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: Настройки активации недоступны
+    post:
+      tags: [admin]
+      operationId: setVendorSafeDealActivation
+      summary: Начать или остановить приём новых безопасных сделок
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorSafeDealActivationChange' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealActivation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: Настройки активации недоступны
+  /admin/safe-deals/activation/verify:
+    post:
+      tags: [admin]
+      operationId: verifyVendorSafeDealActivation
+      summary: Проверить подключение к ЮKassa запросами на чтение
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealActivation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: Настройки активации недоступны
   /admin/safe-deals/{dealId}/resolve:
     post:
       tags: [admin]
@@ -13836,7 +13897,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '503':
-          description: Тестовая безопасная сделка выключена
+          description: Безопасная сделка недоступна
   /admin/safe-deals/{dealId}/reconcile-payment:
     post:
       tags: [admin]
@@ -13866,12 +13927,12 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '503':
-          description: Тестовая безопасная сделка выключена
+          description: Безопасная сделка недоступна
   /admin/safe-deals/{dealId}/refund:
     post:
       tags: [admin]
       operationId: refundVendorSafeDeal
-      summary: Исполнить согласованный тестовый возврат
+      summary: Исполнить согласованный возврат
       security:
         - bearerAuth: []
       parameters:
@@ -13879,6 +13940,11 @@ paths:
           name: dealId
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorSafeDealRefundCommand' }
       responses:
         '200':
           description: OK
@@ -13891,7 +13957,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '503':
-          description: Тестовая безопасная сделка выключена
+          description: Безопасная сделка недоступна
   /admin/complaints:
     get:
       tags:
@@ -16096,7 +16162,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '503':
-          description: Тестовая безопасная сделка выключена
+          description: Безопасная сделка недоступна
   /deals/{dealId}/order/safe-deal/checkout:
     post:
       tags: [bookings]
@@ -16126,7 +16192,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '503':
-          description: Тестовая безопасная сделка выключена
+          description: Безопасная сделка недоступна
   /deals/{dealId}/order/safe-deal/cancel-checkout:
     post:
       tags: [bookings]
@@ -16151,7 +16217,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '503':
-          description: Тестовая безопасная сделка выключена
+          description: Безопасная сделка недоступна
   /deals/{dealId}/order/safe-deal/sync:
     post:
       tags: [bookings]
@@ -16176,7 +16242,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '503':
-          description: Тестовая безопасная сделка выключена
+          description: Безопасная сделка недоступна
   /deals/{dealId}/order/safe-deal/dispute:
     post:
       tags: [bookings]
@@ -16206,7 +16272,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '503':
-          description: Тестовая безопасная сделка выключена
+          description: Безопасная сделка недоступна
   /deals/{dealId}/order/safe-deal/partial-consent:
     post:
       tags: [bookings]
@@ -16236,7 +16302,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '503':
-          description: Тестовая безопасная сделка выключена
+          description: Безопасная сделка недоступна
   /deals/{dealId}/order/safe-deal/payout:
     post:
       tags: [bookings]
@@ -16266,7 +16332,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '503':
-          description: Тестовая безопасная сделка выключена
+          description: Безопасная сделка недоступна
   /deals/{dealId}/order/delivery:
     parameters:
       - name: dealId
@@ -27679,6 +27745,23 @@ components:
         revision: { type: integer, minimum: 1, maximum: 2147483647 }
         kind:
           $ref: '#/components/schemas/OrderDeliveryKind'
+    VendorSafeDealActivation:
+      type: object
+      additionalProperties: false
+      required: [mode, status, acceptingNew, canManage, revision]
+      properties:
+        mode: { type: string, enum: [unconfigured, sandbox, live] }
+        status: { type: string, enum: [unconfigured, configured, verified, unreachable] }
+        acceptingNew: { type: boolean }
+        canManage: { type: boolean }
+        revision: { type: integer, minimum: 0, maximum: 2147483647 }
+    VendorSafeDealActivationChange:
+      type: object
+      additionalProperties: false
+      required: [enabled, expectedRevision]
+      properties:
+        enabled: { type: boolean }
+        expectedRevision: { type: integer, minimum: 0, maximum: 2147483647 }
     VendorSafeDealPhase:
       type: string
       enum: [unavailable, unpaid, payment_pending, payment_canceled, held, review, manual_review, disputed, release_ready, refund_ready, payout_processing, refund_processing, paid_out, refunded]
@@ -27687,6 +27770,8 @@ components:
       additionalProperties: false
       required: [phase, amountMinor, refundedMinor, plannedDeliveryAt, reviewDeadline, processorExpiresAt, canCheckout, canDispute, canPayout, canConsentToPartialRefund]
       properties:
+        mode: { type: string, enum: [sandbox, live] }
+        payoutAccountId: { type: string, pattern: '^[0-9]{3,20}$', nullable: true }
         phase: { $ref: '#/components/schemas/VendorSafeDealPhase' }
         amountMinor: { type: integer, minimum: 1, maximum: 9007199254740991, nullable: true }
         refundedMinor: { type: integer, minimum: 0, maximum: 9007199254740991 }
@@ -27749,11 +27834,17 @@ components:
       required: [ok]
       properties:
         ok: { type: boolean, enum: [true] }
+    VendorSafeDealRefundCommand:
+      type: object
+      additionalProperties: false
+      properties:
+        confirmLive: { type: boolean }
     VendorSafeDealAdminQueue:
       type: object
       additionalProperties: false
       required: [items]
       properties:
+        mode: { type: string, enum: [sandbox, live] }
         items:
           type: array
           maxItems: 100
@@ -27777,6 +27868,7 @@ components:
               deliveryRevision: { type: integer, nullable: true }
               requiresProcessorReview: { type: boolean }
               checkoutCancellationRequestedAt: { type: string, format: date-time, nullable: true }
+              plannedRefundMinor: { type: string, nullable: true }
     OrderDeliveryView:
       type: object
       additionalProperties: false

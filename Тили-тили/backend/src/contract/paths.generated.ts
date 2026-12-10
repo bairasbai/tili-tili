@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.146.0).
- * Операций: 456. Путей: 368. */
+ * Операций: 459. Путей: 370. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -30,8 +30,11 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/admin/moderation/vendors/{vendorId}","url":"/admin/moderation/vendors/:vendorId","operationId":null,"summary":"Решение по анкете","tag":"admin"},
   {"method":"GET","openapi":"/admin/safe-deals","url":"/admin/safe-deals","operationId":"listVendorSafeDealReview","summary":"Очередь ручной проверки и сверки","tag":"admin"},
   {"method":"POST","openapi":"/admin/safe-deals/{dealId}/reconcile-payment","url":"/admin/safe-deals/:dealId/reconcile-payment","operationId":"reconcileVendorSafeDealPayment","summary":"Сверить потерянный ответ по номеру платежа или по самой сделке","tag":"admin"},
-  {"method":"POST","openapi":"/admin/safe-deals/{dealId}/refund","url":"/admin/safe-deals/:dealId/refund","operationId":"refundVendorSafeDeal","summary":"Исполнить согласованный тестовый возврат","tag":"admin"},
+  {"method":"POST","openapi":"/admin/safe-deals/{dealId}/refund","url":"/admin/safe-deals/:dealId/refund","operationId":"refundVendorSafeDeal","summary":"Исполнить согласованный возврат","tag":"admin"},
   {"method":"POST","openapi":"/admin/safe-deals/{dealId}/resolve","url":"/admin/safe-deals/:dealId/resolve","operationId":"resolveVendorSafeDeal","summary":"Зафиксировать решение по тестовой сделке","tag":"admin"},
+  {"method":"GET","openapi":"/admin/safe-deals/activation","url":"/admin/safe-deals/activation","operationId":"getVendorSafeDealActivation","summary":"Прочитать состояние подключения и приёма новых сделок","tag":"admin"},
+  {"method":"POST","openapi":"/admin/safe-deals/activation","url":"/admin/safe-deals/activation","operationId":"setVendorSafeDealActivation","summary":"Начать или остановить приём новых безопасных сделок","tag":"admin"},
+  {"method":"POST","openapi":"/admin/safe-deals/activation/verify","url":"/admin/safe-deals/activation/verify","operationId":"verifyVendorSafeDealActivation","summary":"Проверить подключение к ЮKassa запросами на чтение","tag":"admin"},
   {"method":"GET","openapi":"/admin/service-plans","url":"/admin/service-plans","operationId":null,"summary":"Посмотреть цены сервиса и их историю","tag":"admin"},
   {"method":"POST","openapi":"/admin/service-plans/{code}/prices","url":"/admin/service-plans/:code/prices","operationId":null,"summary":"Опубликовать новую версию цены сервиса","tag":"admin"},
   {"method":"GET","openapi":"/admin/service-plans/manual-orders","url":"/admin/service-plans/manual-orders","operationId":null,"summary":"Посмотреть очередь сверки переводов или один заказ","tag":"admin"},

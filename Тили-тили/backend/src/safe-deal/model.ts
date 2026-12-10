@@ -1,12 +1,14 @@
 import { conflict, forbidden, notFound, validationFailed } from '../errors.js'
 import type { OrderContext } from '../orders/context.js'
 import type { Queryable } from '../plugins/db.js'
+import { acceptsNewSafeDeals, type SafeDealConnection } from './activation.js'
 import { deliveryPaymentPhase, safeDealDisplayPhase, safeDealResolutionAmount, type SafeDealPhase } from './review.js'
 
 export interface SafeDealRow {
   deal_id: string
   wedding_id: string
   terms_id: string
+  provider_scope: string
   vendor_id: string | null
   buyer_id: string | null
   reviewer_id: string | null
@@ -57,6 +59,14 @@ export async function loadSafeDeal(client: Queryable, dealId: string, write = fa
   )).rows[0] ?? null
 }
 
+export async function loadSafeDealForProvider(client: Queryable, dealId: string, scope: string, write = false) {
+  const row = await loadSafeDeal(client, dealId, write)
+  if (row && row.provider_scope !== scope) {
+    throw conflict('safe_deal_provider_changed', 'Для этой сделки требуется её первоначальный платёжный магазин')
+  }
+  return row
+}
+
 async function eligibleTerms(client: Queryable, order: OrderContext) {
   if (!order.vendorId || order.state !== 'booked' || !['photo', 'video'].includes(order.categoryId)) return null
   const source = (await client.query<TermsSource>(`
@@ -82,10 +92,10 @@ async function eligibleTerms(client: Queryable, order: OrderContext) {
   return { termsId: source.id, amount, deadline, vendorId: source.vendor_id }
 }
 
-export async function enrollSafeDeal(client: Queryable, order: OrderContext, buyerId: string, reviewer?: string) {
+export async function enrollSafeDeal(client: Queryable, order: OrderContext, buyerId: string, scope: string, reviewer?: string) {
   if (order.actorRole !== 'couple') throw forbidden('Заказ оплачивает представитель пары')
   const reviewerId = reviewer?.toLowerCase() ?? buyerId
-  const existing = await loadSafeDeal(client, order.dealId, true)
+  const existing = await loadSafeDealForProvider(client, order.dealId, scope, true)
   if (existing) {
     if (existing.buyer_id !== buyerId) throw forbidden('Оплату начал другой представитель пары')
     if (reviewer !== undefined && existing.reviewer_id !== reviewerId) {
@@ -93,6 +103,7 @@ export async function enrollSafeDeal(client: Queryable, order: OrderContext, buy
     }
     return existing
   }
+  if (!await acceptsNewSafeDeals(client, scope, true)) throw safeDealUnavailable()
   const terms = await eligibleTerms(client, order)
   if (!terms) throw safeDealUnavailable()
   const activeReviewer = await client.query(`
@@ -102,9 +113,9 @@ export async function enrollSafeDeal(client: Queryable, order: OrderContext, buy
   if (!activeReviewer.rows[0]) throw validationFailed({ reviewerId: 'Выберите участника пары с действующим доступом' })
 
   await client.query(`insert into vendor_safe_deals
-    (deal_id,wedding_id,terms_id,vendor_id,buyer_id,reviewer_id,amount_minor,planned_delivery_at)
-    values($1,$2,$3,$4,$5,$6,$7,$8)`,
-  [order.dealId, order.weddingId, terms.termsId, terms.vendorId, buyerId, reviewerId, terms.amount, terms.deadline])
+    (deal_id,wedding_id,terms_id,vendor_id,buyer_id,reviewer_id,amount_minor,planned_delivery_at,provider_scope)
+    values($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+  [order.dealId, order.weddingId, terms.termsId, terms.vendorId, buyerId, reviewerId, terms.amount, terms.deadline, scope])
   return (await loadSafeDeal(client, order.dealId, true))!
 }
 
@@ -112,21 +123,27 @@ const disputePhases = new Set<SafeDealPhase>(['held', 'review', 'release_ready']
 export const financialParties = (order: OrderContext, row: SafeDealRow, actor: string) =>
   order.actorRole === 'vendor' ? row.vendor_id === order.vendorId : [row.buyer_id, row.reviewer_id].includes(actor)
 
-export async function safeDealDeliveryActions(client: Queryable, order: OrderContext, actorId: string) {
+export async function safeDealDeliveryControls(client: Queryable, order: OrderContext, actorId: string, scope?: string) {
   const row = await loadSafeDeal(client, order.dealId)
-  if (!row || row.phase === 'payment_canceled') return undefined
+  if (!row) {
+    const enabled = scope && await acceptsNewSafeDeals(client, scope) && !!await eligibleTerms(client, order)
+    return enabled ? { safeDealEnabled: true } : {}
+  }
+  if (row.phase === 'payment_canceled') return row.provider_scope === scope ? { safeDealEnabled: true } : {}
+  if (row.provider_scope !== scope) return { safeDealActions: { canSubmit: false, canReview: false } }
   const current = row.provider_expires_at !== null && row.provider_expires_at > row.now
   const phase = safeDealDisplayPhase({ phase: row.phase, reviewerId: row.reviewer_id, reviewDueAt: row.review_due_at }, row.now)
-  return { canSubmit: current && order.actorRole === 'vendor' && phase === 'held',
-    canReview: current && order.actorRole === 'couple' && row.reviewer_id === actorId && phase === 'review' }
+  return { safeDealEnabled: true, safeDealActions: { canSubmit: current && order.actorRole === 'vendor' && phase === 'held',
+    canReview: current && order.actorRole === 'couple' && row.reviewer_id === actorId && phase === 'review' } }
 }
 
-export async function safeDealView(client: Queryable, order: OrderContext, actorId: string) {
-  const row = await loadSafeDeal(client, order.dealId)
+export async function safeDealView(client: Queryable, order: OrderContext, actorId: string, connection: SafeDealConnection) {
+  const row = await loadSafeDealForProvider(client, order.dealId, connection.scope)
+  const accepting = await acceptsNewSafeDeals(client, connection.scope)
   if (!row || row.vendor_id !== order.vendorId) {
-    const terms = row ? null : await eligibleTerms(client, order)
+    const terms = row || !accepting ? null : await eligibleTerms(client, order)
     return {
-      phase: terms ? 'unpaid' : 'unavailable', amountMinor: terms?.amount ?? null, refundedMinor: 0,
+      mode: connection.mode, phase: terms ? 'unpaid' : 'unavailable', amountMinor: terms?.amount ?? null, refundedMinor: 0,
       plannedDeliveryAt: terms?.deadline.toISOString() ?? null, reviewDeadline: null, processorExpiresAt: null,
       canCheckout: !!terms && order.actorRole === 'couple', canDispute: false, canPayout: false, canConsentToPartialRefund: false, canSync: false,
     }
@@ -134,16 +151,18 @@ export async function safeDealView(client: Queryable, order: OrderContext, actor
   const permitted = financialParties(order, row, actorId)
   const phase = safeDealDisplayPhase({ phase: row.phase, reviewerId: row.reviewer_id, reviewDueAt: row.review_due_at }, row.now)
   return {
-    phase, amountMinor: Number(row.amount_minor), refundedMinor: Number(row.refunded_minor),
+    mode: connection.mode, phase, amountMinor: Number(row.amount_minor), refundedMinor: Number(row.refunded_minor),
     plannedDeliveryAt: row.planned_delivery_at.toISOString(), reviewDeadline: row.review_due_at?.toISOString() ?? null,
     processorExpiresAt: row.provider_expires_at?.toISOString() ?? null,
     checkoutUrl: row.buyer_id === actorId ? row.checkout_url : null,
-    canCheckout: row.buyer_id === actorId && row.phase === 'unpaid' && row.checkout_cancel_requested_at === null,
+    canCheckout: accepting && row.buyer_id === actorId && row.phase === 'unpaid' && row.checkout_cancel_requested_at === null,
     canCancelCheckout: row.buyer_id === actorId && row.checkout_cancel_requested_at === null &&
       ['unpaid', 'payment_pending'].includes(row.phase),
     checkoutCancellationPending: row.checkout_cancel_requested_at !== null && ['unpaid', 'payment_pending'].includes(row.phase),
     canDispute: permitted && (disputePhases.has(row.phase) || row.phase === 'disputed'),
     canPayout: order.actorRole === 'vendor' && ['release_ready', 'payout_processing'].includes(row.phase),
+    payoutAccountId: connection.mode === 'live' && order.actorRole === 'vendor' &&
+      ['release_ready', 'payout_processing'].includes(row.phase) ? connection.accountId : null,
     canConsentToPartialRefund: permitted && row.phase === 'disputed',
     canSync: permitted && (row.checkout_cancel_requested_at !== null && row.phase === 'unpaid' ||
       !['unpaid', 'payment_canceled', 'paid_out', 'refunded'].includes(row.phase)),
@@ -156,10 +175,11 @@ export async function safeDealView(client: Queryable, order: OrderContext, actor
   }
 }
 
-export async function applySafeDealDelivery(client: Queryable, order: OrderContext, actor: string,
+export async function applySafeDealDelivery(client: Queryable, order: OrderContext, actor: string, scope: string | undefined,
   update: { revision: number; kind: 'submitted' | 'accepted' | 'changes_requested' }) {
   const row = await loadSafeDeal(client, order.dealId, true)
   if (!row || row.phase === 'payment_canceled') return
+  if (row.provider_scope !== scope) throw safeDealUnavailable()
   if (row.provider_expires_at && row.provider_expires_at <= row.now) {
     throw conflict('safe_deal_processor_expired', 'Срок хранения истёк, обратитесь в поддержку')
   }
@@ -183,8 +203,8 @@ const reasonText = (reason: string) => {
   return clean
 }
 
-export async function openSafeDealDispute(client: Queryable, order: OrderContext, actorId: string, reason: string) {
-  const row = await loadSafeDeal(client, order.dealId, true)
+export async function openSafeDealDispute(client: Queryable, order: OrderContext, actorId: string, scope: string, reason: string) {
+  const row = await loadSafeDealForProvider(client, order.dealId, scope, true)
   if (!row || !financialParties(order, row, actorId)) throw notFound('Безопасная сделка не найдена')
   if (row.phase !== 'disputed' && !disputePhases.has(row.phase)) throw safeDealUnavailable()
   const column = order.actorRole === 'vendor' ? 'vendor_statement' : 'customer_statement'
@@ -193,8 +213,8 @@ export async function openSafeDealDispute(client: Queryable, order: OrderContext
   [row.deal_id, actorId, reasonText(reason)])
 }
 
-export async function consentToSafeDealRefund(client: Queryable, order: OrderContext, actorId: string, refundMinor: number) {
-  const row = await loadSafeDeal(client, order.dealId, true)
+export async function consentToSafeDealRefund(client: Queryable, order: OrderContext, actorId: string, scope: string, refundMinor: number) {
+  const row = await loadSafeDealForProvider(client, order.dealId, scope, true)
   if (!row || !financialParties(order, row, actorId)) throw notFound('Безопасная сделка не найдена')
   if (row.phase !== 'disputed') throw safeDealUnavailable()
   if (!Number.isSafeInteger(refundMinor) || refundMinor < 1 || refundMinor >= Number(row.amount_minor)) {
@@ -204,9 +224,9 @@ export async function consentToSafeDealRefund(client: Queryable, order: OrderCon
   await client.query('update vendor_safe_deals set ' + column + '=$2 where deal_id=$1', [row.deal_id, refundMinor])
 }
 
-export async function resolveSafeDeal(client: Queryable, dealId: string, staffId: string,
+export async function resolveSafeDeal(client: Queryable, dealId: string, staffId: string, scope: string,
   input: { decision: 'release' | 'refund'; reason: string; refundMinor?: number }) {
-  const row = await loadSafeDeal(client, dealId, true)
+  const row = await loadSafeDealForProvider(client, dealId, scope, true)
   if (!row) throw notFound('Безопасная сделка не найдена')
   const display = safeDealDisplayPhase({ phase: row.phase, reviewerId: row.reviewer_id, reviewDueAt: row.review_due_at }, row.now)
   if (display !== 'manual_review' && row.phase !== 'disputed') throw safeDealUnavailable()

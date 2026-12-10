@@ -39,6 +39,8 @@ export interface Config {
   servicePlanSberSandbox: SberSandboxConfig | null
   servicePlanYooKassaSandbox: YooKassaSandboxConfig | null
   safeDealSandbox: YooKassaSafeDealSandboxConfig | null
+  safeDealLive: YooKassaSafeDealSandboxConfig | null
+  safeDealActivationOperatorIds: readonly string[]
   env: Env
   port: number
   host: string
@@ -313,19 +315,25 @@ function parseAccountRecovery(source: NodeJS.ProcessEnv, env: Env): Config['acco
   return { secret, mailGateway: { url: url.href, token } }
 }
 
-function parseYooKassaSandbox(source: NodeJS.ProcessEnv, env: Env, prefix: string): YooKassaSandboxConfig | null {
+function parseYooKassaProfile(source: NodeJS.ProcessEnv, env: Env, prefix: string, expected: 'test' | 'production'): YooKassaSandboxConfig | null {
   const enabled = envText(source[prefix + '_ENABLED'])
   if (enabled === null || enabled === 'false') return null
-  if (enabled !== 'true' || env !== 'test') {
-    throw new ConfigError(prefix + '_ENABLED: тестовый шлюз доступен только при NODE_ENV=test')
+  if (enabled !== 'true' || env !== expected) {
+    throw new ConfigError(prefix + '_ENABLED: шлюз доступен только при NODE_ENV=' + expected)
   }
   const shopId = envText(source[prefix + '_SHOP_ID'])?.trim()
   const secretKey = envText(source[prefix + '_SECRET_KEY'])?.trim()
   const returnOrigin = envText(source[prefix + '_RETURN_ORIGIN'])
   if (!shopId || !/^\d{3,20}$/.test(shopId) || !secretKey || !returnOrigin) {
-    throw new ConfigError(prefix + ': нужны реквизиты тестового магазина и HTTPS-адрес возврата')
+    throw new ConfigError(prefix + ': нужны реквизиты магазина и HTTPS-адрес возврата')
   }
   return { shopId, secretKey, returnOrigin: parsePublicWebOrigin(returnOrigin, true) }
+}
+
+function operatorIds(source: NodeJS.ProcessEnv, key: string) {
+  const users = (source[key] ?? '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean)
+  if (!users.every(isUuid)) throw new ConfigError(key + ': укажите UUID сотрудников через запятую')
+  return users
 }
 
 export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
@@ -337,13 +345,8 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
   }
   const env = rawEnv as Env
   const production = env === 'production'
-  const servicePriceOperatorIds = (source.SERVICE_PRICE_OPERATOR_IDS ?? '')
-    .split(',')
-    .map(value => value.trim().toLowerCase())
-    .filter(Boolean)
-  if (!servicePriceOperatorIds.every(isUuid)) {
-    throw new ConfigError('SERVICE_PRICE_OPERATOR_IDS: укажите UUID сотрудников через запятую')
-  }
+  const servicePriceOperatorIds = operatorIds(source, 'SERVICE_PRICE_OPERATOR_IDS')
+  const safeDealActivationOperatorIds = operatorIds(source, 'SAFE_DEAL_ACTIVATION_OPERATOR_IDS')
 
   const corsOrigins = (source.CORS_ORIGINS ?? '')
     .split(',')
@@ -361,8 +364,10 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     servicePlanAccessEnforced: envText(source.SERVICE_PLAN_ACCESS_ENFORCED) === 'true',
     servicePlanManualCheckoutEnabled: envText(source.SERVICE_PLAN_MANUAL_CHECKOUT_ENABLED) === 'true',
     servicePlanSberSandbox: parseSberSandbox(source, env),
-    servicePlanYooKassaSandbox: parseYooKassaSandbox(source, env, 'SERVICE_PLAN_YOOKASSA_SANDBOX'),
-    safeDealSandbox: parseYooKassaSandbox(source, env, 'SAFE_DEAL_YOOKASSA_SANDBOX'),
+    servicePlanYooKassaSandbox: parseYooKassaProfile(source, env, 'SERVICE_PLAN_YOOKASSA_SANDBOX', 'test'),
+    safeDealSandbox: parseYooKassaProfile(source, env, 'SAFE_DEAL_YOOKASSA_SANDBOX', 'test'),
+    safeDealLive: parseYooKassaProfile(source, env, 'SAFE_DEAL_YOOKASSA_LIVE', 'production'),
+    safeDealActivationOperatorIds,
     servicePlanManualTransfer: (() => {
       try {
         return loadManualTransfer(envText(source.SERVICE_PLAN_MANUAL_TRANSFER_FILE))

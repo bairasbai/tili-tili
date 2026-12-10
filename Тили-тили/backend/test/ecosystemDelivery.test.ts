@@ -99,7 +99,7 @@ async function prepareDeliveryDatabase(): Promise<string> {
   assert.equal(sourcePins.find(pin => pin.file === join(migrationsDir, '1765820000000_external_vendor_message_retries.cjs'))!.sha256, 'E28C0A1B8FCECEBADB990D7D42502E3AA0A146AF762B38FE845F73357E10BFE4')
   assert.equal(sourcePins.find(pin => pin.file === join(migrationsDir, '1765830000000_complaint_reason_detail.cjs'))!.sha256, 'D47ED582D42DC8CE44366072866FC39213376C9783A3CC273BB71D2624109796')
   assert.equal(sourcePins.find(pin => pin.file === join(migrationsDir, '1765840000000_vendor_verification_declarations.cjs'))!.sha256, '5B6C3CEE40701DA58C34E8D307B0FB964770D922B88FCC4CBFA40C3E0208316B')
-  assert.equal(sourcePins.find(pin => pin.file === join(migrationsDir, '1765850000000_vendor_safe_deal.cjs'))!.sha256, 'B882F1F686B9BAEEB59758CAA5B4CC25288E3AC87679FC6067C4F7AA0BDA2C93')
+  assert.equal(sourcePins.find(pin => pin.file === join(migrationsDir, '1765850000000_vendor_safe_deal.cjs'))!.sha256, 'F754D7383717887BF265C66E55BCB1510E6069B69DB390BF879E6B19B9C987DC')
   assert.equal(sourcePins.find(p => p.file === join(migrationsDir, '1763920000000_legacy_calendar_bounds.cjs'))!.sha256, '29A7F1A69E69FE36013707DB036418159B8D69973BD626017BB5A6926CBC9A6C')
   for(const [name,pin] of [['1764800000000_invitation_designs','751F70916DA4E31284CD6D456D4DDF1BC2D0743C95613054F13CC78829E5327B'],['1764810000000_tilly_task_actions','25E3AD028D498E1C3C76C256A44B4FFFAE05F51421FC66875146F66FE6161383']]) assert.equal(sourcePins.find(p=>p.file===join(migrationsDir,name+'.cjs'))!.sha256,pin)
   assert.equal(sourcePins.find(p => p.file === join(migrationsDir, '1763930000000_legacy_calendar_adoption.cjs'))!.sha256, 'C957ECB47E8BCBD711FCCD9FA9698E161EFE01D7A9982245EE5676555AC89099')

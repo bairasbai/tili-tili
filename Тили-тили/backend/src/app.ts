@@ -72,7 +72,8 @@ import { taskDelegationRoutes } from './routes/taskDelegations.js'
 import { attentionRoutes } from './routes/attention.js'
 import { orderRoutes } from './routes/orders.js'
 import type { SafeDealProvider } from './safe-deal/provider.js'
-import { createYooKassaSafeDealSandboxProvider } from './safe-deal/yooKassaSandbox.js'
+import { createYooKassaSafeDealProvider } from './safe-deal/yooKassaSandbox.js'
+import { safeDealConnection } from './safe-deal/activation.js'
 import { resourceRoutes } from './routes/resources.js'
 import { legacyCalendarRoutes } from './routes/legacyCalendar.js'
 import { weddingAccessHook } from './wedding/access.js'
@@ -136,6 +137,7 @@ export async function buildApp(
   const sberSandbox = config.servicePlanSberSandbox
   const yooKassaSandbox = config.servicePlanYooKassaSandbox
   const safeDealSandbox = config.safeDealSandbox
+  const safeDealLive = config.safeDealLive
   if (sberSandbox && yooKassaSandbox) throw new Error('Only one sandbox payment provider can be configured')
   if (sberSandbox || yooKassaSandbox || safeDealSandbox || services.safeDealProvider) {
     const db = config.databaseUrl ? URL.parse(config.databaseUrl) : null
@@ -150,8 +152,15 @@ export async function buildApp(
       : yooKassaSandbox ? createYooKassaSandboxProvider(yooKassaSandbox) : undefined)
     : undefined
 
-  const safeDealProvider = services.safeDealProvider ??
-    (safeDealSandbox ? createYooKassaSafeDealSandboxProvider(safeDealSandbox) : undefined)
+  if (safeDealLive && (config.env !== 'production' || !config.databaseUrl || safeDealLive.returnOrigin !== config.publicWebOrigin)) {
+    throw new Error('Live Safe Deal requires production PostgreSQL and the configured public return origin')
+  }
+  const safeDealProfile = safeDealLive ? { ...safeDealLive, mode: 'live' as const }
+    : safeDealSandbox ? { ...safeDealSandbox, mode: 'sandbox' as const } : undefined
+  const safeDeal = services.safeDealProvider
+    ? safeDealConnection('sandbox', 'sandbox-test-double', config.publicWebOrigin, services.safeDealProvider)
+    : safeDealProfile ? safeDealConnection(safeDealProfile.mode, safeDealProfile.shopId, safeDealProfile.returnOrigin,
+      createYooKassaSafeDealProvider(safeDealProfile)) : undefined
 
   const app = Fastify({
     logger:
@@ -429,9 +438,7 @@ export async function buildApp(
   await app.register(coupleDecisionRoutes)
   await app.register(taskDelegationRoutes)
   await app.register(attentionRoutes)
-  await app.register(async instance => orderRoutes(instance, safeDealProvider
-    ? { provider: safeDealProvider, returnOrigin: safeDealSandbox?.returnOrigin ?? config.publicWebOrigin }
-    : undefined))
+  await app.register(async instance => orderRoutes(instance, safeDeal))
   await app.register(resourceRoutes)
   await app.register(legacyCalendarRoutes)
   await app.register(inviteRoutes)

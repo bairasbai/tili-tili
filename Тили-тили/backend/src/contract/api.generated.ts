@@ -19356,6 +19356,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/safe-deals/activation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Прочитать состояние подключения и приёма новых сделок */
+        get: operations["getVendorSafeDealActivation"];
+        put?: never;
+        /** Начать или остановить приём новых безопасных сделок */
+        post: operations["setVendorSafeDealActivation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/safe-deals/activation/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Проверить подключение к ЮKassa запросами на чтение */
+        post: operations["verifyVendorSafeDealActivation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/safe-deals/{dealId}/resolve": {
         parameters: {
             query?: never;
@@ -19399,7 +19434,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Исполнить согласованный тестовый возврат */
+        /** Исполнить согласованный возврат */
         post: operations["refundVendorSafeDeal"];
         delete?: never;
         options?: never;
@@ -28025,9 +28060,25 @@ export interface components {
             revision: number;
             kind: components["schemas"]["OrderDeliveryKind"];
         };
+        VendorSafeDealActivation: {
+            /** @enum {string} */
+            mode: "unconfigured" | "sandbox" | "live";
+            /** @enum {string} */
+            status: "unconfigured" | "configured" | "verified" | "unreachable";
+            acceptingNew: boolean;
+            canManage: boolean;
+            revision: number;
+        };
+        VendorSafeDealActivationChange: {
+            enabled: boolean;
+            expectedRevision: number;
+        };
         /** @enum {string} */
         VendorSafeDealPhase: "unavailable" | "unpaid" | "payment_pending" | "payment_canceled" | "held" | "review" | "manual_review" | "disputed" | "release_ready" | "refund_ready" | "payout_processing" | "refund_processing" | "paid_out" | "refunded";
         VendorSafeDealView: {
+            /** @enum {string} */
+            mode?: "sandbox" | "live";
+            payoutAccountId?: string | null;
             phase: components["schemas"]["VendorSafeDealPhase"];
             amountMinor: number | null;
             refundedMinor: number;
@@ -28080,7 +28131,12 @@ export interface components {
             /** @enum {boolean} */
             ok: true;
         };
+        VendorSafeDealRefundCommand: {
+            confirmLive?: boolean;
+        };
         VendorSafeDealAdminQueue: {
+            /** @enum {string} */
+            mode?: "sandbox" | "live";
             items: {
                 /** Format: uuid */
                 dealId: string;
@@ -28102,6 +28158,7 @@ export interface components {
                 requiresProcessorReview: boolean;
                 /** Format: date-time */
                 checkoutCancellationRequestedAt?: string | null;
+                plannedRefundMinor?: string | null;
             }[];
         };
         OrderDeliveryView: {
@@ -29401,7 +29458,104 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Тестовая безопасная сделка выключена */
+            /** @description Безопасная сделка недоступна */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getVendorSafeDealActivation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealActivation"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Настройки активации недоступны */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    setVendorSafeDealActivation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorSafeDealActivationChange"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealActivation"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Настройки активации недоступны */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    verifyVendorSafeDealActivation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealActivation"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Настройки активации недоступны */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29439,7 +29593,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Тестовая безопасная сделка выключена */
+            /** @description Безопасная сделка недоступна */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29477,7 +29631,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Тестовая безопасная сделка выключена */
+            /** @description Безопасная сделка недоступна */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29495,7 +29649,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorSafeDealRefundCommand"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -29511,7 +29669,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Тестовая безопасная сделка выключена */
+            /** @description Безопасная сделка недоступна */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29574,7 +29732,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Тестовая безопасная сделка выключена */
+            /** @description Безопасная сделка недоступна */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29612,7 +29770,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Тестовая безопасная сделка выключена */
+            /** @description Безопасная сделка недоступна */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29646,7 +29804,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Тестовая безопасная сделка выключена */
+            /** @description Безопасная сделка недоступна */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29680,7 +29838,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Тестовая безопасная сделка выключена */
+            /** @description Безопасная сделка недоступна */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29718,7 +29876,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Тестовая безопасная сделка выключена */
+            /** @description Безопасная сделка недоступна */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29756,7 +29914,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Тестовая безопасная сделка выключена */
+            /** @description Безопасная сделка недоступна */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29794,7 +29952,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Тестовая безопасная сделка выключена */
+            /** @description Безопасная сделка недоступна */
             503: {
                 headers: {
                     [name: string]: unknown;

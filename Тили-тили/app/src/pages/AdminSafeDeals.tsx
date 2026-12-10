@@ -38,6 +38,7 @@ function AdminSafeDealQueue() {
   const heading = useRef<HTMLHeadingElement>(null)
   const unavailable = blocked === 503 || q.failure?.status === 503
   const items = online && !blocked && ready(q) && !q.refreshing ? q.data?.items : undefined
+  const live = q.data?.mode === 'live'
   useEffect(() => () => operation.current?.abort(), [])
 
   function reload() {
@@ -80,13 +81,13 @@ function AdminSafeDealQueue() {
 
   return (
     <div className="pb-10">
-      <TopBar back fallback="/admin" title={t('Оператор безопасных сделок · песочница')} />
+      <TopBar back fallback="/admin" title={t('Оператор безопасных сделок')} />
       <div className="px-5 mt-4 space-y-3">
         <AdminSafeDealActivation />
         <h2 ref={heading} tabIndex={-1} className="font-semibold">{t('Очередь ручной проверки')}</h2>
         {!online ? <p role="status">{t('Нет связи с сервером')}</p>
           : blocked === 403 ? <p role="alert">{t('Раздел для сотрудников платформы')}</p>
-          : unavailable ? <p role="alert">{t('Песочница безопасных сделок недоступна')}</p>
+          : unavailable ? <p role="alert">{t('Очередь безопасных сделок недоступна')}</p>
           : <AsyncState q={q} forbiddenText={t('Раздел для сотрудников платформы')} />}
         {online && !blocked && q.refreshing && <p role="status">{t('Обновляем…')}</p>}
         {online && (items || unavailable) &&
@@ -94,7 +95,7 @@ function AdminSafeDealQueue() {
         {online && !blocked && <p role="status">{busy ? t('Обновляем…') : notice}</p>}
         {online && !blocked && error && <p role="alert" className="text-[var(--rose-ink)]">{error}</p>}
         {items?.length === 0 && <p>{t('В очереди безопасных сделок нет заявок')}</p>}
-        {items?.map(item => <SafeDealQueueCard key={item.dealId} item={item} busy={busy} onAction={command => void run(item.dealId, command)} />)}
+        {items?.map(item => <SafeDealQueueCard key={item.dealId} item={item} busy={busy} live={live} onAction={command => void run(item.dealId, command)} />)}
       </div>
     </div>
   )
@@ -106,13 +107,15 @@ function matchingPartialRefund(item: SafeDealQueueItem): number | null {
   return Number.isSafeInteger(amount) && amount > 0 && BigInt(amount) < BigInt(item.amountMinor) ? amount : null
 }
 
-function SafeDealQueueCard({ item, busy, onAction }: {
+function SafeDealQueueCard({ item, busy, live, onAction }: {
   item: SafeDealQueueItem
   busy: boolean
+  live: boolean
   onAction: (command: SafeDealOperatorAction) => void
 }) {
   const heading = useId()
   const [validation, setValidation] = useState('')
+  const [confirmRefund, setConfirmRefund] = useState(false)
   const partialRefund = matchingPartialRefund(item)
   const canResolve = item.phase === 'manual_review' || item.phase === 'disputed'
   const canRefund = item.phase === 'refund_ready' || item.phase === 'refund_processing'
@@ -172,7 +175,7 @@ function SafeDealQueueCard({ item, busy, onAction }: {
         <label className="block">{t('Решение по безопасной сделке')}
           <select className={fieldClass} name="decision" defaultValue="" required disabled={busy}>
             <option value="" disabled>{t('Выберите решение')}</option>
-            <option value="release">{t('Разрешить тестовую выплату')}</option>
+            <option value="release">{t(live ? 'Разрешить выплату' : 'Разрешить тестовую выплату')}</option>
             <option value="refund">{t('Разрешить полный возврат')}</option>
             {partialRefund !== null && <option value="partial">{t('Разрешить согласованный частичный возврат')} · {fmt(partialRefund)}</option>}
           </select>
@@ -182,9 +185,20 @@ function SafeDealQueueCard({ item, busy, onAction }: {
         </label>
         <button className={actionClass} type="submit" disabled={busy}>{t('Сохранить решение')}</button>
       </form>}
-      {canRefund && <button className={actionClass} type="button" disabled={busy} onClick={() => onAction({ action: 'refund' })}>
+      {canRefund && !live && <button className={actionClass} type="button" disabled={busy} onClick={() => onAction({ action: 'refund' })}>
         {t(item.phase === 'refund_ready' ? 'Запустить возврат в песочнице' : 'Сверить возврат в песочнице')}
       </button>}
+      {canRefund && live && (confirmRefund ? <div className="space-y-2">
+        <p>{t('ЮKassa выполнит или сверит возврат покупателю. Это операция с реальными деньгами.')}</p>
+        {item.plannedRefundMinor && <p>{t('Сумма возврата')} {fmt(BigInt(item.plannedRefundMinor))}</p>}
+        <button type="button" className={actionClass} disabled={busy} onClick={() => {
+          setConfirmRefund(false)
+          onAction({ action: 'refund', body: { confirmLive: true } })
+        }}>{t('Подтвердить операцию с реальными деньгами')}</button>
+        <button type="button" className={actionClass} disabled={busy} onClick={() => setConfirmRefund(false)}>{t('Отмена')}</button>
+      </div> : <button className={actionClass} type="button" disabled={busy} onClick={() => setConfirmRefund(true)}>
+        {t(item.phase === 'refund_ready' ? 'Подготовить возврат покупателю' : 'Сверить возврат покупателю')}
+      </button>)}
       {item.phase === 'unpaid' && <form className="space-y-2" onSubmit={reconcile}>
         <label className="block">{t('UUID платежа из кабинета ЮKassa')}
           <input className={fieldClass} name="paymentId" required maxLength={36} autoComplete="off" spellCheck={false} disabled={busy} />

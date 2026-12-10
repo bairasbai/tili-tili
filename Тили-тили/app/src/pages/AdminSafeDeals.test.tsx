@@ -59,6 +59,16 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); saveTokens(null); vi.unstubAllGlobals(); localStorage.clear(); setI18nLang('ru') })
 
+it('просит отдельное подтверждение боевого возврата', async () => {
+  const calls = serve(() => json({ mode: 'live', items: [{ ...row, phase: 'refund_ready', plannedRefundMinor: '10050' }] }))
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'Подготовить возврат покупателю' }))
+  expect(calls).toEqual([])
+  expect(screen.getByText(/операция с реальными деньгами/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Подтвердить операцию с реальными деньгами' }))
+  await waitFor(() => expect(calls).toEqual([{ route: path + '/' + dealId + '/refund', body: { confirmLive: true } }]))
+})
+
 it('открывает внутренний маршрут, показывает спор и отдельно запускает согласованный частичный возврат', async () => {
   let items = [row]
   const calls = serve(() => json({ items }), route => {
@@ -138,7 +148,7 @@ it.each([403, 503])('закрывает очередь при отказе чт�
   const calls = serve(() => json({ error: { code: 'closed', message: 'Тестовая безопасная сделка выключена' } }, status))
   open()
   expect((await screen.findByRole('alert')).textContent).toContain(status === 403
-    ? 'Раздел для сотрудников платформы' : 'Песочница безопасных сделок недоступна')
+    ? 'Раздел для сотрудников платформы' : 'Очередь безопасных сделок недоступна')
   expect(screen.queryByRole('combobox')).toBeNull()
   expect(screen.queryByText('В очереди безопасных сделок нет заявок')).toBeNull()
   expect(calls).toEqual([])
@@ -150,7 +160,7 @@ it.each([403, 503])('закрывает ранее полученные данн
   await screen.findByText('Позиция пары по заказу')
   decision('release', 'Подтверждено')
   expect((await screen.findByRole('alert')).textContent).toContain(status === 403
-    ? 'Раздел для сотрудников платформы' : 'Песочница безопасных сделок недоступна')
+    ? 'Раздел для сотрудников платформы' : 'Очередь безопасных сделок недоступна')
   expect(screen.queryByText('Позиция пары по заказу')).toBeNull()
   expect(screen.queryByRole('combobox')).toBeNull()
   expect(calls).toHaveLength(1)
