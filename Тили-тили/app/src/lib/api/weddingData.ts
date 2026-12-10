@@ -77,8 +77,8 @@ export const getWeddingCompletion = (weddingId: string, options?: { assertCurren
  * гостя: клиенту их взять больше неоткуда, и считать самому нельзя — два
  * человека жмут «записаться» одновременно.
  */
-export const getBuses = (weddingId: string) =>
-  api.get(url('/weddings/{weddingId}/logistics/buses', { weddingId }))
+export const getBuses = (weddingId: string, options?: { assertCurrent?: () => void }) =>
+  api.get(url('/weddings/{weddingId}/logistics/buses', { weddingId }), options)
 
 export const getHotels = (weddingId: string) =>
   api.get(url('/weddings/{weddingId}/logistics/hotels', { weddingId }))
