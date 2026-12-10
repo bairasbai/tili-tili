@@ -1,0 +1,212 @@
+import { AppError } from '../errors.js'
+import type { SafeDealAmount, SafeDealLookup, SafeDealOperation, SafeDealProvider, SafeDealReference, SafeDealRefund } from './provider.js'
+
+export interface YooKassaSafeDealSandboxConfig { shopId: string; secretKey: string; returnOrigin: string }
+type Json = Record<string, unknown>
+const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+const idPatterns = { deal: new RegExp('^dl-' + uuid + '$'), payout: new RegExp('^po-' + uuid + '$'), payment: new RegExp('^' + uuid + '$'), refund: new RegExp('^' + uuid + '$') }
+const skew = 60_000
+
+function invalid(): never {
+  throw new AppError(502, 'safe_deal_sandbox_invalid', 'Не удалось подтвердить данные тестовой безопасной сделки')
+}
+function record(value: unknown): Json {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) invalid()
+  return value as Json
+}
+function id(value: unknown, kind: keyof typeof idPatterns): string {
+  if (typeof value !== 'string' || !idPatterns[kind].test(value)) invalid()
+  return value
+}
+function money(minor: number) {
+  if (!Number.isSafeInteger(minor) || minor <= 0) invalid()
+  const n = BigInt(minor)
+  return { value: String(n / 100n) + '.' + String(n % 100n).padStart(2, '0'), currency: 'RUB' }
+}
+function checkAmount(value: unknown, expected: number) {
+  const amount = record(value)
+  if (amount.currency !== 'RUB' || amount.value !== money(expected).value) invalid()
+}
+function checkSettlement(values: unknown, expected: number) {
+  if (!Array.isArray(values) || values.length !== 1) invalid()
+  const settlement = record(values[0])
+  if (settlement.type !== 'payout') invalid()
+  checkAmount(settlement.amount, expected)
+}
+function date(value: unknown) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(value)) invalid()
+  const timestamp = new Date(value)
+  if (!Number.isFinite(timestamp.getTime())) invalid()
+  return timestamp
+}
+function checkReference(input: SafeDealReference) {
+  if (!/^[a-zA-Z0-9:_-]{1,128}$/.test(input.reference) || !(input.createdAt instanceof Date) ||
+      !Number.isFinite(input.createdAt.getTime()) || input.createdAt.getTime() > Date.now() + skew) invalid()
+}
+function checkCreation(body: Json, input: SafeDealReference) {
+  checkReference(input)
+  const created = date(body.created_at)
+  if (created.getTime() < input.createdAt.getTime() - skew || created.getTime() > Date.now() + skew) invalid()
+  return created
+}
+function testObject(body: Json, input: SafeDealReference) {
+  if (body.test !== true || record(body.metadata).reference !== input.reference) invalid()
+  return checkCreation(body, input)
+}
+function operation(body: Json, kind: 'payment' | 'payout' | 'refund', expected?: string): SafeDealOperation {
+  const objectId = id(body.id, kind)
+  if (expected !== undefined && expected !== objectId) invalid()
+  const status = body.status
+  if (status !== 'pending' && status !== 'succeeded' && status !== 'canceled') invalid()
+  return { id: objectId, status }
+}
+
+export function createYooKassaSafeDealSandboxProvider(config: YooKassaSafeDealSandboxConfig, send: typeof fetch = fetch): SafeDealProvider {
+  const { shopId, secretKey, returnOrigin } = config
+  const origin = URL.parse(returnOrigin)
+  if (process.env.NODE_ENV !== 'test' || !/^\d{3,20}$/.test(shopId) || !secretKey ||
+      !origin || origin.protocol !== 'https:' || origin.origin !== returnOrigin) invalid()
+  const authorization = 'Basic ' + Buffer.from(shopId + ':' + secretKey).toString('base64')
+
+  async function request(path: string, command?: { key: string; body: Json }): Promise<Json> {
+    if (process.env.NODE_ENV !== 'test') invalid()
+    const headers = new Headers({ Authorization: authorization, Accept: 'application/json' })
+    if (command) {
+      if (!/^[a-zA-Z0-9:_.-]{1,64}$/.test(command.key)) invalid()
+      headers.set('Idempotence-Key', command.key)
+      headers.set('Content-Type', 'application/json')
+    }
+    let body: unknown
+    try {
+      const response = await send(new URL(path, 'https://api.yookassa.ru/v3/'), {
+        method: command ? 'POST' : 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(8000),
+        ...(command ? { body: JSON.stringify(command.body) } : {}),
+      })
+      if (response.status < 200 || response.status >= 300) throw new Error()
+      body = await response.json()
+    } catch {
+      throw new AppError(502, 'safe_deal_sandbox_unavailable', 'Тестовая ЮKassa не подтвердила операцию')
+    }
+    return record(body)
+  }
+
+  async function create(path: string, key: string, body: Json) {
+    const shop = await request('me')
+    if (shop.test !== true || shop.account_id !== shopId || shop.status !== 'enabled') invalid()
+    return request(path, { key, body })
+  }
+  function dealSnapshot(body: Json, input: SafeDealReference, expected?: string) {
+    const created = testObject(body, input)
+    const dealId = id(body.id, 'deal')
+    const status = body.status
+    const expiresAt = date(body.expires_at)
+    if ((expected !== undefined && dealId !== expected) || (status !== 'opened' && status !== 'closed') ||
+        body.type !== 'safe_deal' || body.fee_moment !== 'deal_closed' || expiresAt <= created) invalid()
+    return { id: dealId, status, expiresAt } as const
+  }
+  async function readDeal(input: SafeDealLookup) {
+    return dealSnapshot(await request('deals/' + id(input.dealId, 'deal')), input, input.dealId)
+  }
+  async function openDeal(input: SafeDealLookup) {
+    const deal = await readDeal(input)
+    if (deal.status !== 'opened' || deal.expiresAt.getTime() <= Date.now()) invalid()
+  }
+
+  function paymentSnapshot(body: Json, input: SafeDealAmount, expected?: string) {
+    testObject(body, input)
+    checkAmount(body.amount, input.amountMinor)
+    const deal = record(body.deal)
+    if (record(body.recipient).account_id !== shopId || deal.id !== input.dealId) invalid()
+    checkSettlement(deal.settlements, input.amountMinor)
+    const result = operation(body, 'payment', expected)
+    if (body.paid !== (result.status === 'succeeded')) invalid()
+    let confirmationUrl: string | null = null
+    if (result.status === 'pending' && body.confirmation !== undefined) {
+      const confirmation = record(body.confirmation)
+      const url = typeof confirmation.confirmation_url === 'string' && URL.parse(confirmation.confirmation_url)
+      if (!url || url.protocol !== 'https:' || !['yoomoney.ru', 'yookassa.ru'].includes(url.hostname) ||
+          url.port || url.username || url.password || confirmation.type !== 'redirect') invalid()
+      confirmationUrl = url.href
+    }
+    return { ...result, confirmationUrl }
+  }
+  async function readPayment(input: SafeDealAmount & { paymentId: string }) {
+    id(input.dealId, 'deal')
+    return paymentSnapshot(await request('payments/' + id(input.paymentId, 'payment')), input, input.paymentId)
+  }
+  function payoutSnapshot(body: Json, input: SafeDealAmount, expected?: string) {
+    testObject(body, input)
+    checkAmount(body.amount, input.amountMinor)
+    if (record(body.deal).id !== id(input.dealId, 'deal')) invalid()
+    return operation(body, 'payout', expected)
+  }
+
+  // Refunds have no mandatory test flag or metadata. Re-read their parent payment
+  // to establish shop, reference, test mode and deal before accepting a refund.
+  async function checkRefundPayment(input: SafeDealRefund) {
+    if (input.amountMinor > input.paymentAmountMinor) invalid()
+    money(input.amountMinor)
+    const payment = await readPayment({ ...input, amountMinor: input.paymentAmountMinor })
+    if (payment.status !== 'succeeded') invalid()
+  }
+  function refundSnapshot(body: Json, input: SafeDealRefund, expected?: string) {
+    checkCreation(body, input)
+    if ((body.test !== undefined && body.test !== true) || body.payment_id !== input.paymentId) invalid()
+    const deal = record(body.deal)
+    if (deal.id !== input.dealId) invalid()
+    checkAmount(body.amount, input.amountMinor)
+    checkSettlement(deal.refund_settlements, input.amountMinor)
+    return operation(body, 'refund', expected)
+  }
+  return {
+    readDeal, readPayment,
+    async createDeal(input) {
+      checkReference(input)
+      const body = await create('deals', input.idempotencyKey, {
+        type: 'safe_deal', fee_moment: 'deal_closed', metadata: { reference: input.reference },
+      })
+      return dealSnapshot(body, input)
+    },
+    async createPayment(input) {
+      const amount = money(input.amountMinor)
+      const url = URL.parse(input.returnUrl)
+      if (!url || url.origin !== returnOrigin || url.username || url.password) invalid()
+      await openDeal(input)
+      const body = await create('payments', input.idempotencyKey, {
+        amount, capture: true, deal: { id: input.dealId, settlements: [{ type: 'payout', amount }] },
+        confirmation: { type: 'redirect', return_url: url.href }, metadata: { reference: input.reference },
+      })
+      return paymentSnapshot(body, input)
+    },
+    async createPayout(input) {
+      const amount = money(input.amountMinor)
+      if (typeof input.payoutToken !== 'string' || !/^[A-Za-z0-9_:.=+\/-]{1,2048}$/.test(input.payoutToken) ||
+          /^[\d-]+$/.test(input.payoutToken)) invalid()
+      await openDeal(input)
+      const body = await create('payouts', input.idempotencyKey, {
+        amount, deal: { id: input.dealId }, payout_token: input.payoutToken,
+        description: 'Выплата по безопасной сделке', metadata: { reference: input.reference },
+      })
+      return payoutSnapshot(body, input)
+    },
+    async readPayout(input) {
+      return payoutSnapshot(await request('payouts/' + id(input.payoutId, 'payout')), input, input.payoutId)
+    },
+    async createRefund(input) {
+      await checkRefundPayment(input)
+      const amount = money(input.amountMinor)
+      // For a full refund with fee_moment=deal_closed the provider distributes
+      // the whole refund from payment_id. A partial one specifies the allocation.
+      const body = await create('refunds', input.idempotencyKey, {
+        amount, payment_id: input.paymentId,
+        ...(input.amountMinor < input.paymentAmountMinor ? { deal: { refund_settlements: [{ type: 'payout', amount }] } } : {}),
+      })
+      return refundSnapshot(body, input)
+    },
+    async readRefund(input) {
+      const refundId = id(input.refundId, 'refund')
+      await checkRefundPayment(input)
+      return refundSnapshot(await request('refunds/' + refundId), input, refundId)
+    },
+  }
+}

@@ -1,0 +1,124 @@
+import { describe, expect, it, vi } from 'vitest'
+import { createYooKassaSafeDealSandboxProvider } from '../src/safe-deal/yooKassaSandbox.js'
+
+const uuid = '2855940e-000f-5000-9000-1ef78d597562'
+const dealId = 'dl-' + uuid
+const payoutId = 'po-' + uuid
+const refundId = '28618906-0015-5000-a000-1555d6d94c48'
+const createdAt = new Date()
+const date = createdAt.toISOString()
+const expiresAt = new Date(+createdAt + 90 * 86_400_000).toISOString()
+const config = { shopId: '11111', secretKey: 'test_secret', returnOrigin: 'https://example.invalid' }
+const base = { reference: 'wedding-1', createdAt }
+const key = { idempotencyKey: 'stable-key' }
+const metadata = { reference: base.reference }
+const input = { ...base, dealId, amountMinor: 12501 }
+const amount = { currency: 'RUB', value: '125.01' }
+const settlement = [{ type: 'payout', amount }]
+const shop = { test: true, account_id: config.shopId, status: 'enabled' }
+const deal = { id: dealId, type: 'safe_deal', fee_moment: 'deal_closed', status: 'opened', expires_at: expiresAt,
+  test: true, metadata, created_at: date }
+const payment = { id: uuid, amount, recipient: { account_id: config.shopId }, test: true, status: 'succeeded', paid: true,
+  metadata, deal: { id: dealId, settlements: settlement }, created_at: date }
+const payout = { id: payoutId, amount, test: true, status: 'pending', metadata, created_at: date, deal: { id: dealId } }
+const refund = { id: refundId, amount, payment_id: uuid, status: 'succeeded', created_at: date,
+  deal: { id: dealId, refund_settlements: settlement } }
+const refundInput = { ...input, paymentId: uuid, paymentAmountMinor: input.amountMinor }
+const returnUrl = config.returnOrigin + '/orders/1'
+
+function fixture(...responses: unknown[]) {
+  const calls: { path: string; method: string; key: string | null; body?: Record<string, unknown> }[] = []
+  const send: typeof fetch = async (url, options) => {
+    const address = new URL(String(url))
+    expect(address.origin).toBe('https://api.yookassa.ru')
+    expect(options?.redirect).toBe('error')
+    expect(options?.signal).toBeInstanceOf(AbortSignal)
+    const body = typeof options?.body === 'string' ? JSON.parse(options.body) : undefined
+    calls.push({ path: address.pathname, method: options!.method!, key: new Headers(options?.headers).get('Idempotence-Key'), body })
+    const result = responses.shift()
+    if (result instanceof Error) throw result
+    if (!result) throw new Error('Unexpected request')
+    return Response.json(result)
+  }
+  return { provider: createYooKassaSafeDealSandboxProvider(config, send), calls }
+}
+
+describe('sandbox safe deal protocol', () => {
+  it('reads the negotiated deadline and checks the test shop before creating a deal', async () => {
+    const { provider, calls } = fixture(shop, deal, deal)
+    expect(await provider.createDeal({ ...base, ...key })).toEqual({ id: dealId, status: 'opened', expiresAt: new Date(expiresAt) })
+    expect(await provider.readDeal({ ...base, dealId })).toMatchObject({ id: dealId })
+    expect(calls.map(c => c.path)).toEqual(['/v3/me', '/v3/deals', '/v3/deals/' + dealId])
+    expect(calls[1]).toMatchObject({ method: 'POST', key: key.idempotencyKey,
+      body: { type: 'safe_deal', fee_moment: 'deal_closed', metadata } })
+  })
+  it('binds a payment and its full RUB settlement, then reconciles by id without issuing a second POST', async () => {
+    const pending = { ...payment, status: 'pending', paid: false,
+      confirmation: { type: 'redirect', confirmation_url: 'https://yoomoney.ru/checkout/test' } }
+    const { provider, calls } = fixture(deal, shop, pending, payment)
+    const result = await provider.createPayment({ ...input, ...key, returnUrl })
+    expect(result).toEqual({ id: uuid, status: 'pending', confirmationUrl: pending.confirmation.confirmation_url })
+    expect(calls.map(c => c.path)).toEqual(['/v3/deals/' + dealId, '/v3/me', '/v3/payments'])
+    expect(calls[2]).toMatchObject({ key: key.idempotencyKey, body: { amount, capture: true, deal: payment.deal,
+      confirmation: { type: 'redirect', return_url: returnUrl }, metadata } })
+    expect(await provider.readPayment({ ...input, paymentId: uuid })).toEqual({ id: uuid, status: 'succeeded', confirmationUrl: null })
+    expect(calls[3]).toMatchObject({ method: 'GET', path: '/v3/payments/' + uuid })
+  })
+  it('sends an opaque payout token only in the request and reconciles the saved payout id', async () => {
+    const { provider, calls } = fixture(deal, shop, payout, { ...payout, status: 'succeeded' })
+    expect(await provider.createPayout({ ...input, ...key, payoutToken: 'opaque_test_token' })).toEqual({ id: payoutId, status: 'pending' })
+    expect(calls.map(c => c.path)).toEqual(['/v3/deals/' + dealId, '/v3/me', '/v3/payouts'])
+    expect(calls[2]).toMatchObject({ key: key.idempotencyKey, body: { deal: { id: dealId }, payout_token: 'opaque_test_token', amount, metadata } })
+    expect(calls[2]?.body).not.toHaveProperty('payout_destination_data')
+    expect(await provider.readPayout({ ...input, payoutId })).toEqual({ id: payoutId, status: 'succeeded' })
+  })
+  it.each([12501, 503])('confirms parent test payment, creates and re-reads refund of %i kopecks', async amountMinor => {
+    const partial = amountMinor !== input.amountMinor
+    const refunded = partial ? { value: '5.03', currency: 'RUB' } : amount
+    const refundDeal = { id: dealId, refund_settlements: [{ type: 'payout', amount: refunded }] }
+    const dto = { ...refund, amount: refunded, deal: refundDeal }
+    const { calls, provider } = fixture(payment, shop, dto, payment, dto)
+    expect(await provider.createRefund({ ...refundInput, ...key, amountMinor })).toEqual({ id: refundId, status: 'succeeded' })
+    expect(calls[2]?.body).toEqual({ amount: refunded, payment_id: uuid,
+      ...(partial ? { deal: { refund_settlements: refundDeal.refund_settlements } } : {}) })
+    expect(calls[2]?.key).toBe(key.idempotencyKey)
+    expect(await provider.readRefund({ ...refundInput, amountMinor, refundId })).toMatchObject({ id: refundId })
+    expect(calls.map(c => c.path)).toEqual(['/v3/payments/' + uuid, '/v3/me', '/v3/refunds', '/v3/payments/' + uuid, '/v3/refunds/' + refundId])
+  })
+  it.each([{ ...shop, test: false }, { ...shop, account_id: 'other' }, { ...shop, status: 'disabled' }])('refuses an unconfirmed test shop', async bad => {
+    const { calls, provider } = fixture(bad)
+    await expect(provider.createDeal({ ...base, ...key })).rejects.toMatchObject({ code: 'safe_deal_sandbox_invalid' })
+    expect(calls.map(c => c.method)).toEqual(['GET'])
+  })
+  it.each([{ ...payment, test: false }, { ...payment, recipient: { account_id: 'other' } }, { ...payment, metadata: {} },
+    { ...payment, id: refundId }, { ...payment, deal: { ...payment.deal, id: 'dl-' + refundId } },
+    { ...payment, deal: { ...payment.deal, settlements: [] } }, { ...payment, amount: { ...amount, currency: 'USD' } },
+    { ...payment, status: 'pending', paid: false, confirmation: { type: 'redirect', confirmation_url: 'https://evil.invalid' } },
+  ])('refuses a mismatched payment response before accepting its state', async bad => {
+    await expect(fixture(bad).provider.readPayment({ ...input, paymentId: uuid })).rejects.toMatchObject({ code: 'safe_deal_sandbox_invalid' })
+  })
+  it('rejects a foreign deal before opening checkout or payout, and mismatched child objects', async () => {
+    const { provider, calls } = fixture({ ...deal, metadata: { reference: 'other' } })
+    await expect(provider.createPayout({ ...input, ...key, payoutToken: 'opaque_token' })).rejects.toMatchObject({ code: 'safe_deal_sandbox_invalid' })
+    expect(calls.map(c => c.method)).toEqual(['GET'])
+    await expect(fixture({ ...payout, test: false }).provider.readPayout({ ...input, payoutId })).rejects.toMatchObject({ code: 'safe_deal_sandbox_invalid' })
+    await expect(fixture(payment, { ...refund, payment_id: refundId }).provider.readRefund({ ...refundInput, refundId })).rejects.toMatchObject({ code: 'safe_deal_sandbox_invalid' })
+    await expect(fixture(payment, { ...refund, deal: {} }).provider.readRefund({ ...refundInput, refundId })).rejects.toMatchObject({ code: 'safe_deal_sandbox_invalid' })
+  })
+  it('rejects card numbers, foreign return URLs and excess refunds before network I/O', async () => {
+    const { provider, calls } = fixture()
+    await expect(provider.createPayout({ ...input, ...key, payoutToken: '5555555555554444' })).rejects.toThrow()
+    await expect(provider.createPayment({ ...input, ...key, returnUrl: 'https://evil.invalid' })).rejects.toThrow()
+    await expect(provider.createRefund({ ...refundInput, ...key, amountMinor: 12502 })).rejects.toThrow()
+    expect(calls).toEqual([])
+  })
+  it('fails closed outside test and masks upstream details after a transport failure', async () => {
+    const { provider } = fixture(shop, new Error('sensitive-provider-message'))
+    await expect(provider.createDeal({ ...base, ...key })).rejects.toMatchObject({ code: 'safe_deal_sandbox_unavailable', message: 'Тестовая ЮKassa не подтвердила операцию' })
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      expect(() => fixture()).toThrow()
+      await expect(provider.readDeal({ ...base, dealId })).rejects.toMatchObject({ code: 'safe_deal_sandbox_invalid' })
+    } finally { vi.unstubAllEnvs() }
+  })
+})
