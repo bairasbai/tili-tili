@@ -3,6 +3,7 @@
 export const EN_ORDERS: Readonly<Record<string, string>> = {
   'Оператор безопасных сделок': 'Safe deal operator',
   'Очередь безопасных сделок недоступна': 'The safe deal queue is unavailable',
+  'Сумма возврата': 'Refund amount',
   'Разрешить выплату': 'Authorize payout',
   'ЮKassa выполнит или сверит возврат покупателю. Это операция с реальными деньгами.': 'YooKassa will issue or reconcile a refund for the customer. This action involves real money.',
   'Подтвердить операцию с реальными деньгами': 'Confirm the live refund operation',
@@ -50,7 +51,6 @@ export const EN_ORDERS: Readonly<Record<string, string>> = {
   'Состояние подключения обновлено': 'Connection status updated',
   'Оператор безопасных сделок · песочница': 'Secure deals operator · sandbox',
   'Очередь ручной проверки': 'Manual review queue',
-  'Песочница безопасных сделок недоступна': 'The secure deals sandbox is unavailable',
   'Обновить очередь': 'Refresh the queue',
   'В очереди безопасных сделок нет заявок': 'The secure deals queue is empty',
   'Нет подтверждения действия': 'The action has not been confirmed',

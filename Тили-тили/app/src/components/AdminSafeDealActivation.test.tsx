@@ -56,7 +56,7 @@ it('показывает состояние неподключённого пр�
   render(<MemoryRouter initialEntries={[queue]}><AdminSafeDeals /></MemoryRouter>)
   const panel = screen.getByRole('region', { name: 'Приём новых безопасных сделок' })
   await within(panel).findByText('Провайдер не подключён')
-  await screen.findByText('Песочница безопасных сделок недоступна')
+  await screen.findByText('Очередь безопасных сделок недоступна')
   expect(within(panel).queryByRole('button', { name: verify })).toBeNull()
   expect(within(panel).queryByRole('button', { name: toggle })).toBeNull()
   expect(calls).toEqual([])
