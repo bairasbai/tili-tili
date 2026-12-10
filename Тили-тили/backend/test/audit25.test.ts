@@ -265,7 +265,7 @@ describe.skipIf(!live)('верификация: очередь, решения �
     const stranger = await newUser()
     const staff = await newStaff()
     const vendor = await newVendor('Неприкосновенная заявка')
-    const requestId = await submit(vendor, { inn: '1234567890' })
+    const requestId = await submit(vendor, { inn: '1234567894' })
 
     const calls: { method: 'GET' | 'POST'; url: string; payload?: unknown }[] = [
       { method: 'GET', url: '/admin/verifications' },
@@ -301,7 +301,7 @@ describe.skipIf(!live)('верификация: очередь, решения �
     const newer = await newVendor('Подал вторым')
     const done = await newVendor('Уже разобранный')
 
-    const olderId = await submit(older, { kind: 'passport', inn: '027812345678' })
+    const olderId = await submit(older, { kind: 'passport', inn: '027812345646' })
     const newerId = await submit(newer, { kind: 'company' })
     const doneId = await submit(done)
 
@@ -332,7 +332,7 @@ describe.skipIf(!live)('верификация: очередь, решения �
     /* Список не раздаёт документы: ни ссылки, ни ИНН в нём нет, и проверяется
      * это по телу целиком, а не по полям одной записи (FR-008). */
     const raw = await app.inject({ method: 'GET', url: '/admin/verifications?limit=100', headers: auth(staff.token) })
-    expect(raw.body).not.toContain('027812345678')
+    expect(raw.body).not.toContain('027812345646')
     expect(raw.body).not.toContain('fileUrl')
     expect(raw.body).not.toContain('file_url')
   })
@@ -370,7 +370,7 @@ describe.skipIf(!live)('верификация: очередь, решения �
     const staff = await newStaff()
     const vendor = await newVendor('Открываемая')
     const fileUrl = `https://cdn.tili-tili.ru/scan-${RUN}.pdf`
-    const requestId = await submit(vendor, { kind: 'ip', fileUrl, inn: '1234567890' })
+    const requestId = await submit(vendor, { kind: 'ip', fileUrl, inn: '1234567894' })
 
     const res = await card(staff.token, requestId)
     expect(res.statusCode, res.body.slice(0, 200)).toBe(200)
@@ -380,7 +380,7 @@ describe.skipIf(!live)('верификация: очередь, решения �
     expect(body.vendorName).toBe(vendor.vendorName)
     expect(body.kind).toBe('ip')
     expect(body.fileUrl).toBe(fileUrl)
-    expect(body.inn).toBe('1234567890')
+    expect(body.inn).toBe('1234567894')
     expect(body.status).toBe('pending')
     expect(body.checkedAt).toBeNull()
     expect(typeof body.createdAt).toBe('string')
@@ -423,7 +423,7 @@ describe.skipIf(!live)('верификация: очередь, решения �
   it('подтверждение документов закрывает заявку, ставит галочку и зовёт подрядчика', async () => {
     const staff = await newStaff()
     const vendor = await newVendor('Проверяемая')
-    const requestId = await submit(vendor, { inn: '1234567890' })
+    const requestId = await submit(vendor, { inn: '1234567894' })
     await quietNow(vendor.userId)
     expect((await vendorRow(vendor.vendorId)).verified_at).toBeNull()
 
@@ -611,6 +611,33 @@ describe.skipIf(!live)('верификация: очередь, решения �
     expect(Number(rows[0]!.n)).toBe(0)
   })
 
+  it('отклоняет неверные контрольные цифры ИНН до записи заявки', async () => {
+    const vendor = await newVendor('Проверка ИНН')
+
+    for (const inn of ['1234567890', '027812345656', '027812345647', '0000000000', '000000000000', 1234567894]) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/vendor/verification',
+        headers: auth(vendor.token),
+        payload: { kind: 'ip', fileUrl: 'https://cdn.tili-tili.ru/doc.pdf', inn },
+      })
+
+      expect(res.statusCode, `ИНН ${inn}`).toBe(422)
+      expect(res.json().error).toMatchObject({
+        code: 'validation_failed',
+        fields: { inn: expect.any(String) },
+      })
+      expect(res.body).not.toContain(String(inn))
+    }
+
+    expect((await myStatus(vendor.token)).json().status).toBe('none')
+    const { rows } = await app.db!.query('select 1 from vendor_verifications where vendor_id = $1', [vendor.vendorId])
+    expect(rows).toHaveLength(0)
+
+    const requestId = await submit(vendor, { inn: '027812345646' })
+    expect((await requestRow(requestId)).inn).toBe('027812345646')
+  })
+
   /* ── FR-009: снятие анкеты заявку не закрывает ────────────────────── */
   it('снятие анкеты с публикации заявку на верификацию не трогает', async () => {
     const staff = await newStaff()
@@ -684,7 +711,7 @@ describe.skipIf(!live)('верификация: очередь, решения �
     // «не подавал» и «подал, ждём» (FR-007).
     expect(none.json()).toEqual({ status: 'none', kind: null, submittedAt: null, checkedAt: null })
 
-    const requestId = await submit(vendor, { kind: 'passport', inn: '1234567890' })
+    const requestId = await submit(vendor, { kind: 'passport', inn: '1234567894' })
     const pending = await myStatus(vendor.token)
     expect(pending.statusCode, pending.body.slice(0, 200)).toBe(200)
     const waiting = pending.json() as Record<string, unknown>
@@ -695,7 +722,7 @@ describe.skipIf(!live)('верификация: очередь, решения �
     /* Свои документы экрану не нужны, а лишний ответ с документом — это
      * документ, осевший в кэше устройства (FR-008). */
     expect(pending.body).not.toContain('fileUrl')
-    expect(pending.body).not.toContain('1234567890')
+    expect(pending.body).not.toContain('1234567894')
 
     expect((await decide(staff.token, requestId, { action: 'approve' })).statusCode).toBe(200)
     const approved = await myStatus(vendor.token)

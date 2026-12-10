@@ -139,10 +139,10 @@ function parseLine(raw: string, index: number): ParsedGuest {
 export const NAME_MAX = 120
 const GROUP_MAX = 60
 
-function csvHeader(line: string, delimiter: CsvDelimiter): CsvColumns | null {
+function csvHeader(line: string, delimiter: CsvDelimiter, source: 'file' | 'clipboard'): CsvColumns | null {
   const fields = readFields(line, delimiter) ?? []
   const column = (pattern: RegExp) => fields.findIndex(field => pattern.test(field))
-  const name = column(/^(имя|фио|name)$/i)
+  const name = column(source === 'clipboard' ? /^(имя|фио|гость|name|guest)$/i : /^(имя|фио|name)$/i)
   const phone = column(/^(телефон|номер телефона|phone)$/i)
   const plusOne = column(/^(\+\s*1|плюс один|plus one)$/i)
   const group = column(/^(группа|сторона|group|side)$/i)
@@ -150,14 +150,30 @@ function csvHeader(line: string, delimiter: CsvDelimiter): CsvColumns | null {
   return { name, phone, plusOne, ...(group !== -1 ? { group } : {}) }
 }
 
+function declaredCsvLayouts(first: string, source: 'file' | 'clipboard'): CsvLayout[] {
+  return CSV_DELIMITERS.flatMap(delimiter => {
+    const columns = csvHeader(first, delimiter, source)
+    if (!columns) return []
+    if (source === 'clipboard' && columns.phone === -1 && columns.plusOne === -1 && columns.group === undefined) return []
+    return [{ delimiter, columns }]
+  })
+}
+
+export function preparePastedGuestList(text: string, current: GuestListFormat): { text: string; format: GuestListFormat } | null {
+  const lines = guestLines(text)
+  const declared = declaredCsvLayouts(lines[0] ?? '', 'clipboard')
+  if (declared.length > 1) return null
+  const [format] = declared
+  if (format) return { text: lines.slice(1).join('\n'), format }
+  // A corrected CSV row can replace the entire remaining draft after a partial import.
+  const keepsLayout = current !== 'text' && lines.some(line => (readFields(line, current.delimiter)?.length ?? 0) > 1)
+  return { text, format: keepsLayout ? current : 'text' }
+}
+
 /** Resolve the layout once, before exposing the editable guest rows. */
 export function prepareGuestCsv(text: string): { text: string; format: CsvLayout } | null {
   const lines = guestLines(text)
-  const first = lines[0] ?? ''
-  const declared = CSV_DELIMITERS.flatMap(delimiter => {
-    const columns = csvHeader(first, delimiter)
-    return columns ? [{ delimiter, columns }] : []
-  })
+  const declared = declaredCsvLayouts(lines[0] ?? '', 'file')
   // An unused heading can contain another separator. Keep a previously
   // recognized layout ahead of new name/group-only matches.
   const established = declared.find(({ columns }) => columns.group === undefined || columns.phone >= 0 || columns.plusOne >= 0)

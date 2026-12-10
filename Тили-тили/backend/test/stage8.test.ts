@@ -878,7 +878,7 @@ describe.skipIf(!live)('этап 8: кабинет, отзывы, модерац
       method: 'POST',
       url: '/vendor/verification',
       headers: auth(vendor.token),
-      payload: { kind: 'ip', fileUrl: 'https://cdn.tili-tili.ru/doc.pdf', inn: '1234567890' },
+      payload: { kind: 'ip', fileUrl: 'https://cdn.tili-tili.ru/doc.pdf', inn: '1234567894' },
     })
     expect(sent.statusCode).toBe(201)
     // В ответе только факт подачи: ссылка на скан не должна нигде всплыть.
@@ -899,7 +899,7 @@ describe.skipIf(!live)('этап 8: кабинет, отзывы, модерац
       headers: auth(couple.token),
     })
     expect(card.body).not.toContain('doc.pdf')
-    expect(card.body).not.toContain('1234567890')
+    expect(card.body).not.toContain('1234567894')
   })
 
   /* ── антиспам ─────────────────────────────────────────────────────── */
