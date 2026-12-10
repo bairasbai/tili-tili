@@ -1602,6 +1602,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /invites/{code}/acceptance:
+    get:
+      tags:
+        - invites
+      summary: Восстановить результат принятия приглашения
+      description: |
+        Подтверждение доступно в течение суток после принятия кода
+        тому же аккаунту при действующем членстве и действующей свадьбе.
+        Ссылка должна оставаться неотозванной, а право пригласившего
+        выдавать её должно сохраняться. Сервер возвращает текущую роль.
+        Чтение не меняет членство. Ответы не кэшируются.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Приглашение принято, членство подтверждено
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [weddingId, role]
+                properties:
+                  weddingId:
+                    type: string
+                    format: uuid
+                  role:
+                    $ref: '#/components/schemas/Member/properties/role'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '410':
+          description: Подтверждение недоступно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /health:
     get:
       tags:

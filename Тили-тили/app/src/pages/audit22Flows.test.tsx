@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { Link, MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Home from './Home'
 import { Budget, Guests, Timeline } from './Wedding'
@@ -22,7 +22,7 @@ const OTHER_W = '71000000-0000-4000-8000-000000000004'
 const program = { id: EXTRA, name: 'Второй день', kind: 'second_day' as const, date: '2030-06-16', timeZone: 'Asia/Yekaterinburg', isMain: false, location: null }
 const wedding = { id: W, title: 'Синтетическая пара', date: store.weddingDate, tz: 'Europe/Moscow', city: { name: 'Уфа', region: 'Башкортостан' } }
 const money = (amount: number) => ({ amount, currency: 'RUB' })
-type Call = { path: string; method: string; body: unknown; key: string | null }
+type Call = { path: string; method: string; body: unknown; key: string | null; authorization: string | null; signal?: AbortSignal | null }
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json', ETag: '"audit22-v1"' } })
 let calls: Call[], people: unknown[], timeline: unknown[], unknown: string[]
 let handler: ((call: Call) => Response | Promise<Response> | undefined) | undefined
@@ -35,8 +35,9 @@ beforeEach(() => {
   saveTokens({ accessToken: `header.${btoa(JSON.stringify({ sub: W, sid: EXTRA }))}.signature`, refreshToken: 'synthetic-a22' })
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), 'http://localhost').pathname.replace(/^\/api/, '')
+    const headers = new Headers(init?.headers)
     const call = { path, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) as unknown : null,
-      key: new Headers(init?.headers).get('Idempotency-Key') }; calls.push(call)
+      key: headers.get('Idempotency-Key'), authorization: headers.get('Authorization'), signal: init?.signal }; calls.push(call)
     const custom = handler?.(call); if (custom) return custom
     if (call.method === 'GET') {
       if (path === '/weddings') return json([{ ...wedding, role: 'couple' }, { ...wedding, id: OTHER_W, role: 'helper' }])
@@ -190,6 +191,263 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
     const heading = await screen.findByRole('heading', { name: joined })
     expect(document.activeElement).toBe(heading)
     expect(store.setWeddingId).toHaveBeenCalledExactlyOnceWith(OTHER_W)
+  })
+  it.each([
+    { lang: 'ru', accept: 'Принять приглашение', leave: 'Открыть приложение', role: 'помощник',
+      rights: 'Вам будет доступно', warning: 'Ссылка недействительна: истекла, отозвана или уже использована' },
+    { lang: 'en', accept: 'Accept the invitation', leave: 'Open the app', role: 'helper',
+      rights: 'You’ll get access to', warning: 'This link has expired, been revoked, or already been used' },
+  ] as const)('withdraws revoked team invitation after acceptance fails in $lang', async ({ lang, accept, leave, role, rights, warning }) => {
+    setI18nLang(lang)
+    const title = 'Synthetic RSVP Family'
+    handler = call => call.path === '/invites/test-code' ? json({ role: 'helper', weddingTitle: title })
+      : call.path === '/invites/test-code/accept'
+        ? json({ error: { code: 'gone', message: 'Ссылка недействительна: истекла, отозвана или уже использована' } }, 410)
+        : undefined
+    mount(<Routes><Route path="/join/:code" element={<Join />} /><Route path="/" element={<h1>Public landing</h1>} /></Routes>, '/join/test-code')
+    const button = await screen.findByRole<HTMLButtonElement>('button', { name: accept })
+    await waitFor(() => expect(button.disabled).toBe(false))
+    expect(screen.getByRole('heading', { name: new RegExp(title) })).toBeTruthy()
+    expect(screen.getByText(role)).toBeTruthy()
+    expect(screen.getByText(rights)).toBeTruthy()
+    button.focus()
+    fireEvent.click(button)
+
+    const alert = await screen.findByRole('alert')
+    expect.soft(alert.textContent).toBe(warning)
+    expect.soft(screen.queryByRole('heading', { name: new RegExp(title) })).toBeNull()
+    expect.soft(screen.queryByText(role)).toBeNull()
+    expect.soft(screen.queryByText(rights)).toBeNull()
+    const remainingAccept = screen.queryByRole<HTMLButtonElement>('button', { name: accept })
+    expect.soft(remainingAccept === null || remainingAccept.disabled).toBe(true)
+    expect(store.setWeddingId).not.toHaveBeenCalled()
+    expect(writes('/accept')).toHaveLength(1)
+
+    const leaveButton = screen.getByRole('button', { name: leave })
+    expect(document.activeElement).toBe(leaveButton)
+    fireEvent.click(leaveButton)
+    await screen.findByRole('heading', { name: 'Public landing' })
+  })
+  it.each(['network', 'focus'])('hides team invitation during %s recovery and rejects an obsolete preview response', async mode => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+    const title = 'Synthetic private family'
+    let resolveObsolete!: (value: Response) => void
+    let resolveCurrent!: (value: Response) => void
+    const obsolete = new Promise<Response>(resolve => { resolveObsolete = resolve })
+    const current = new Promise<Response>(resolve => { resolveCurrent = resolve })
+    let reads = 0
+    handler = call => {
+      if (call.path !== '/invites/test-code' || call.method !== 'GET') return undefined
+      reads += 1
+      return reads === 1 ? json({ role: 'helper', weddingTitle: title }) : reads === 2 ? obsolete : current
+    }
+    const setActive = (active: boolean) => {
+      if (mode === 'network') online.mockReturnValue(active)
+      const event = mode === 'network' ? (active ? 'online' : 'offline') : (active ? 'focus' : 'blur')
+      act(() => window.dispatchEvent(new Event(event)))
+    }
+    const expectInvitationUnavailable = () => {
+      expect.soft(screen.queryByRole('heading', { name: new RegExp(title) })).toBeNull()
+      expect.soft(screen.queryByText('Вам будет доступно')).toBeNull()
+      const accept = screen.queryByRole<HTMLButtonElement>('button', { name: 'Принять приглашение' })
+      expect.soft(accept === null || accept.disabled).toBe(true)
+    }
+    mount(<Routes><Route path="/join/:code" element={<Join />} /></Routes>, '/join/test-code')
+    await screen.findByRole('heading', { name: new RegExp(title) })
+    setActive(false)
+    expectInvitationUnavailable()
+    setActive(true)
+    await waitFor(() => expect(reads).toBe(2))
+    expectInvitationUnavailable()
+
+    setActive(false)
+    if (mode === 'focus') {
+      act(() => window.dispatchEvent(new Event('online')))
+      expect(reads).toBe(2)
+    }
+    setActive(true)
+    await waitFor(() => expect(reads).toBe(3))
+    expectInvitationUnavailable()
+    await act(async () => {
+      resolveCurrent(json({ error: { code: 'gone', message: 'Ссылка недействительна: истекла, отозвана или уже использована' } }, 410))
+    })
+    expect((await screen.findByRole('alert')).textContent).toBe('Ссылка недействительна: истекла, отозвана или уже использована')
+    await act(async () => { resolveObsolete(json({ role: 'helper', weddingTitle: title })) })
+    expectInvitationUnavailable()
+    expect(store.setWeddingId).not.toHaveBeenCalled()
+    expect(writes('/accept')).toHaveLength(0)
+  })
+  it('waits for the acceptance receipt when rereading a just-used invitation returns 410', async () => {
+    let finish!: (response: Response) => void
+    const pending = new Promise<Response>(resolve => { finish = resolve })
+    let reads = 0
+    handler = call => {
+      if (call.path === '/invites/test-code/accept') return pending
+      if (call.path !== '/invites/test-code') return undefined
+      reads += 1
+      return reads === 1 ? json({ role: 'helper', weddingTitle: 'Synthetic pending family' })
+        : json({ error: { code: 'gone', message: 'Уже использовано' } }, 410)
+    }
+    mount(<Routes><Route path="/join/:code" element={<Join />} /></Routes>, '/join/test-code')
+    const accept = await screen.findByRole('button', { name: 'Принять приглашение' })
+    accept.focus()
+    fireEvent.click(accept)
+    await waitFor(() => expect(writes('/accept')).toHaveLength(1))
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    await waitFor(() => expect(reads).toBe(2))
+    expect(screen.queryByRole('heading', { name: /Synthetic pending family/ })).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Открыть приложение' })).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('Секунду…')
+    await act(async () => { finish(json({ weddingId: OTHER_W, role: 'helper' })) })
+    expect(document.activeElement).toBe(await screen.findByRole('heading', { name: 'Вы в команде!' }))
+    expect(store.setWeddingId).toHaveBeenCalledExactlyOnceWith(OTHER_W)
+  })
+  it.each(['lost body', 'invalid receipt', 'HTTP timeout', 'server failure'])('recovers team acceptance after %s without sending a second POST', async failure => {
+    const failedReceipt = failure === 'lost body' ? new Response(new ReadableStream({
+      start(controller) { controller.error(new Error('Synthetic network interruption')) },
+    }), { headers: { 'Content-Type': 'application/json' } })
+      : failure === 'invalid receipt' ? json({ weddingId: 'invalid', role: 'helper' })
+        : json({ error: { code: 'test_failure' } }, failure === 'HTTP timeout' ? 408 : 503)
+    handler = call => {
+      if (call.path === '/invites/test-code') return json({ role: 'helper', weddingTitle: 'Private preview', inviterName: 'Private inviter' })
+      if (call.path === '/invites/test-code/accept') return failedReceipt
+      if (call.path === '/invites/test-code/acceptance') return json({ weddingId: OTHER_W, role: 'coordinator' })
+      return undefined
+    }
+    mount(<Routes><Route path="/join/:code" element={<Join />} /></Routes>, '/join/test-code')
+    const accept = await screen.findByRole('button', { name: 'Принять приглашение' })
+    accept.focus()
+    fireEvent.click(accept)
+    const check = await screen.findByRole('button', { name: 'Проверить принятие' })
+    expect(document.activeElement).toBe(check)
+    expect(screen.queryByText(/Private preview/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Принять приглашение' })).toBeNull()
+    expect(store.setWeddingId).not.toHaveBeenCalled()
+    expect(calls.some(call => call.path.endsWith('/acceptance'))).toBe(false)
+
+    fireEvent.click(check)
+    const heading = await screen.findByRole('heading', { name: 'Вы в команде!' })
+    expect(document.activeElement).toBe(heading)
+    expect(screen.getByText('Ваша роль · Координатор')).toBeTruthy()
+    expect(screen.queryByText(/Private inviter/)).toBeNull()
+    expect(store.setWeddingId).toHaveBeenCalledExactlyOnceWith(OTHER_W)
+    const receipt = calls.find(call => call.path === '/invites/test-code/acceptance')
+    expect(receipt).toMatchObject({ method: 'GET', authorization: expect.stringMatching(/^Bearer /) })
+    expect(writes('/accept')).toHaveLength(1)
+  })
+  it('keeps a receipt check available after a 410 on a reopened team invitation', async () => {
+    let checks = 0
+    const gone = () => json({ error: { code: 'gone', message: 'Ссылка закрыта' } }, 410)
+    handler = call => call.path === '/invites/test-code' ? gone()
+      : call.path === '/invites/test-code/acceptance' ? (++checks === 1 ? gone() : json({ weddingId: OTHER_W, role: 'couple' }))
+        : undefined
+    mount(<Routes><Route path="/join/:code" element={<Join />} /></Routes>, '/join/test-code')
+    await screen.findByText('Ссылка недействительна: истекла, отозвана или уже использована')
+    const check = screen.getByRole<HTMLButtonElement>('button', { name: 'Проверить принятие' })
+    check.focus()
+    fireEvent.click(check)
+    await screen.findByText('Принятие приглашения пока не подтверждено. Проверьте результат.')
+    expect(check.disabled).toBe(false)
+    expect(document.activeElement).toBe(check)
+    expect(screen.queryByRole('button', { name: 'Принять приглашение' })).toBeNull()
+    expect(store.setWeddingId).not.toHaveBeenCalled()
+
+    fireEvent.click(check)
+    await screen.findByRole('heading', { name: 'Вы в команде!' })
+    expect(store.setWeddingId).toHaveBeenCalledExactlyOnceWith(OTHER_W)
+    expect(checks).toBe(2)
+    expect(writes('/accept')).toHaveLength(0)
+  })
+  it('requires a fresh preview and explicit retry after team acceptance times out before committing', async () => {
+    let finishPreview!: (response: Response) => void
+    const nextPreview = new Promise<Response>(resolve => { finishPreview = resolve })
+    let previews = 0
+    handler = call => {
+      if (call.path === '/invites/test-code') {
+        return ++previews === 1 ? json({ role: 'helper', weddingTitle: 'Obsolete preview' }) : nextPreview
+      }
+      if (call.path === '/invites/test-code/acceptance') return json({ error: { code: 'gone' } }, 410)
+      if (call.path === '/invites/test-code/accept') {
+        if (writes('/accept').length > 1) return json({ weddingId: OTHER_W, role: 'helper' })
+        return new Promise<Response>((_, reject) => {
+          call.signal?.addEventListener('abort', () => reject(call.signal?.reason), { once: true })
+        })
+      }
+      return undefined
+    }
+    mount(<Routes><Route path="/join/:code" element={<Join />} /></Routes>, '/join/test-code')
+    const accept = await screen.findByRole('button', { name: 'Принять приглашение' })
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(accept)
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    } finally {
+      vi.useRealTimers()
+    }
+    fireEvent.click(await screen.findByRole('button', { name: 'Проверить принятие' }))
+    await waitFor(() => expect(previews).toBe(2))
+    expect(screen.queryByText(/Obsolete preview/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Принять приглашение' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Проверить принятие' })).toBeTruthy()
+    expect(writes('/accept')).toHaveLength(1)
+
+    await act(async () => { finishPreview(json({ role: 'helper', weddingTitle: 'Fresh preview' })) })
+    await screen.findByRole('heading', { name: /Fresh preview/ })
+    expect(writes('/accept')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Принять приглашение' }))
+    await screen.findByRole('heading', { name: 'Вы в команде!' })
+    expect(writes('/accept')).toHaveLength(2)
+    expect(store.setWeddingId).toHaveBeenCalledExactlyOnceWith(OTHER_W)
+  })
+  it.each(['account change', 'code change', 'unmount'])('ignores a late team acceptance check after %s', async change => {
+    let finish!: (response: Response) => void
+    const receipt = new Promise<Response>(resolve => { finish = resolve })
+    handler = call => call.path === '/invites/test-code/acceptance' ? receipt
+      : ['/invites/test-code', '/invites/other-code'].includes(call.path) ? json({ error: { code: 'gone' } }, 410)
+        : undefined
+    const view = mount(<><Link to="/join/other-code">Другая ссылка</Link>
+      <Routes><Route path="/join/:code" element={<Join />} /></Routes></>, '/join/test-code')
+    fireEvent.click(await screen.findByRole('button', { name: 'Проверить принятие' }))
+    await waitFor(() => expect(calls.some(call => call.path.endsWith('/acceptance'))).toBe(true))
+    if (change === 'account change') {
+      act(() => saveTokens({ accessToken: `header.${btoa(JSON.stringify({ sub: OTHER_W, sid: DEAL }))}.signature`,
+        refreshToken: 'synthetic-second-account' }))
+    } else if (change === 'code change') {
+      fireEvent.click(screen.getByRole('link', { name: 'Другая ссылка' }))
+    } else {
+      view.unmount()
+    }
+    await act(async () => { finish(json({ weddingId: OTHER_W, role: 'couple' })) })
+    expect(store.setWeddingId).not.toHaveBeenCalled()
+    expect(screen.queryByRole('heading', { name: 'Вы в команде!' })).toBeNull()
+    expect(writes('/accept')).toHaveLength(0)
+  })
+  it('discards a completed team invitation receipt when the session changes', async () => {
+    handler = call => call.path === '/invites/test-code' ? json({
+      role: 'helper', weddingTitle: 'Synthetic wedding', inviterName: 'Synthetic private inviter',
+    }) : call.path === '/invites/test-code/accept' ? json({ weddingId: OTHER_W, role: 'helper' }) : undefined
+    mount(<Routes><Route path="/join/:code" element={<Join />} /></Routes>, '/join/test-code')
+    fireEvent.click(await screen.findByRole('button', { name: 'Принять приглашение' }))
+    await screen.findByRole('heading', { name: 'Вы в команде!' })
+    expect(screen.getByText(/Synthetic private inviter/)).toBeTruthy()
+    act(() => saveTokens({ accessToken: `header.${btoa(JSON.stringify({ sub: OTHER_W, sid: DEAL }))}.signature`,
+      refreshToken: 'synthetic-second-account' }))
+    expect(screen.queryByRole('heading', { name: 'Вы в команде!' })).toBeNull()
+    expect(screen.queryByText(/Synthetic private inviter/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /Открыть нашу свадьбу/ })).toBeNull()
+  })
+  it('keeps the team invitation code when refresh expires the session during acceptance', async () => {
+    handler = call => call.path === '/invites/test-code' ? json({ role: 'helper', weddingTitle: 'Synthetic wedding' })
+      : call.path === '/invites/test-code/accept' || call.path === '/auth/refresh'
+        ? json({ error: { code: 'unauthorized', message: 'Войдите снова' } }, 401) : undefined
+    mount(<Routes><Route path="/join/:code" element={<Join />} /><Route path="/auth" element={<h1>Sign in again</h1>} /></Routes>,
+      '/join/test-code')
+    fireEvent.click(await screen.findByRole('button', { name: 'Принять приглашение' }))
+    await screen.findByRole('heading', { name: 'Sign in again' })
+    expect(sessionStorage.getItem('tt_join_code')).toBe('test-code')
+    expect(writes('/auth/refresh')).toHaveLength(1)
+    expect(store.setWeddingId).not.toHaveBeenCalled()
   })
   it.each(['gift', 'fund', 'gift-remount', 'fund-remount', 'gift-closed-remount'])('FE10 an unknown %s contribution outcome retries the same idempotency key and body', async mode => {
     const kind = mode.startsWith('gift') ? 'gift' : 'fund'

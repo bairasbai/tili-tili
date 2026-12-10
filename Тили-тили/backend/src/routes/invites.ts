@@ -7,6 +7,7 @@ import { prepareLegacyCalendarScope } from '../resources/legacy-calendar-scope.j
 import { revokePendingTeamInvites } from '../wedding/team-invites.js'
 
 const INVITE_TTL_DAYS = 7
+const inactiveInvite = () => gone('Ссылка недействительна: истекла, отозвана или уже использована')
 const LIVE_ISSUER = `exists (
   select 1 from wedding_members issuer join users account on account.id = issuer.user_id
     where issuer.wedding_id = i.wedding_id and issuer.user_id = i.created_by
@@ -133,7 +134,7 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
     // коды существовали. Приглашение в архивную свадьбу до 2026-09-11 звало
     // «в команду», а после приёма человек получал 404 на всём (D1-26).
     if (!invite || invite.revoked_at || invite.accepted_at || invite.expires_at.getTime() < Date.now()) {
-      throw gone('Ссылка недействительна: истекла, отозвана или уже использована')
+      throw inactiveInvite()
     }
     return {
       code: invite.code,
@@ -159,6 +160,51 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(204).send()
   })
 
+  // Восстановить результат POST после потери ответа. Публичная ссылка остаётся одноразовой.
+  app.get('/invites/:code/acceptance', { preHandler: app.requireConsent }, async (request) => {
+    const code = normalizeCode((request.params as { code: string }).code)
+    const actor = { ...request.caller!, policyVersion: app.appConfig.policyVersion }
+
+    return db().tx(async client => {
+      const target = (await client.query<{ wedding_id: string; created_by: string }>(
+        `select wedding_id, created_by from invites
+          where code = $1 and accepted_by = $2 and accepted_at is not null and created_by is not null`,
+        [code, actor.userId],
+      )).rows[0]
+      if (!target) throw inactiveInvite()
+
+      const wedding = await client.query(
+        'select id from weddings where id = $1 and archived_at is null and cancelled_at is null for share',
+        [target.wedding_id],
+      )
+      if (!wedding.rowCount) throw inactiveInvite()
+
+      // Порядок записи команды: свадьба, аккаунты, сессия и согласие, членство, приглашение.
+      const participants = [actor.userId, target.created_by]
+      await client.query('select id from users where id = any($1::uuid[]) order by id for share', [participants])
+      await lockOrderPrincipal(client, actor)
+      const memberships = await client.query<{ user_id: string; role: Role }>(
+        `select user_id, role from wedding_members where wedding_id = $1 and user_id = any($2::uuid[])
+          order by user_id for share`,
+        [target.wedding_id, participants],
+      )
+      const member = memberships.rows.find(row => row.user_id === actor.userId)
+      if (!member) throw inactiveInvite()
+
+      await client.query('select code from invites where code = $1 for share', [code])
+      const receipt = await client.query(
+        `select 1 from invites i where i.code = $1 and i.accepted_by = $2 and i.wedding_id = $3
+          and i.created_by = $4 and i.revoked_at is null
+          and i.accepted_at > statement_timestamp() - interval '1 day'
+          and ${LIVE_ISSUER}`,
+        [code, actor.userId, target.wedding_id, target.created_by],
+      )
+      if (!receipt.rowCount) throw inactiveInvite()
+      await assertSeatingToken(request)
+      return { weddingId: target.wedding_id, role: member.role }
+    })
+  })
+
   /* ── принять приглашение ──────────────────────────────────────────── */
   app.post('/invites/:code/accept', { preHandler: app.requireConsent }, async (request) => {
     const code = normalizeCode((request.params as { code: string }).code)
@@ -173,7 +219,7 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
         join weddings w on w.id = i.wedding_id and w.archived_at is null
         where i.code=$1 and i.accepted_at is null and i.revoked_at is null and i.expires_at>now()
           and ${LIVE_ISSUER}`, [code])).rows[0]
-      if (!located) throw gone('Ссылка недействительна: истекла, отозвана или уже использована')
+      if (!located) throw inactiveInvite()
       const actor = { ...request.caller!, policyVersion: app.appConfig.policyVersion }
       const calendar = await prepareLegacyCalendarScope(client, { weddingIds: [located.wedding_id], actor })
       await lockOrderPrincipal(client, actor)
@@ -190,7 +236,7 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
         [code, userId],
       )
       const invite = claimed.rows[0]
-      if (!invite) throw gone('Ссылка недействительна: истекла, отозвана или уже использована')
+      if (!invite) throw inactiveInvite()
       if (invite.wedding_id !== located.wedding_id) throw conflict('calendar_scope_changed', 'Состав приглашения изменился — откройте ссылку заново')
 
       /* Уже в команде — роль меняется на роль приглашения, если она другая и

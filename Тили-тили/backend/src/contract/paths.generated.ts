@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.146.0).
- * Операций: 455. Путей: 367. */
+ * Операций: 456. Путей: 368. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -149,6 +149,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"DELETE","openapi":"/invites/{code}","url":"/invites/:code","operationId":null,"summary":"Отозвать приглашение","tag":"invites"},
   {"method":"GET","openapi":"/invites/{code}","url":"/invites/:code","operationId":null,"summary":"Просмотр приглашения (экран /join/:code)","tag":"invites"},
   {"method":"POST","openapi":"/invites/{code}/accept","url":"/invites/:code/accept","operationId":null,"summary":"Принять приглашение (после регистрации/входа)","tag":"invites"},
+  {"method":"GET","openapi":"/invites/{code}/acceptance","url":"/invites/:code/acceptance","operationId":null,"summary":"Восстановить результат принятия приглашения","tag":"invites"},
   {"method":"GET","openapi":"/join/{guestToken}/album","url":"/join/:guestToken/album","operationId":null,"summary":"Список одобренных кадров по приглашению","tag":"album"},
   {"method":"GET","openapi":"/join/{guestToken}/album/{photoId}/content","url":"/join/:guestToken/album/:photoId/content","operationId":null,"summary":"Получить проверенный одобренный кадр по приглашению","tag":"album"},
   {"method":"POST","openapi":"/join/{guestToken}/album/uploads","url":"/join/:guestToken/album/uploads","operationId":null,"summary":"Подготовить загрузку фотографии по приглашению","tag":"album"},
