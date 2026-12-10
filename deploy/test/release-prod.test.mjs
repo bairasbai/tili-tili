@@ -17,10 +17,12 @@ const pull = ['pull', '--policy', 'missing', 'redis']
 
 function composeModel(database = productionDb) {
   return { name: 'tili-release-fixture', services: {
+    web: { build: { args: { VITE_PUBLIC_WEB_ORIGIN: origin } } },
     api: { env_file: [{ path: 'synthetic.env' }], environment: {
       DATABASE_URL: database,
       REDIS_URL: 'redis://redis:6379',
       CORS_ORIGINS: `${origin}, https://app.example.test`,
+      PUBLIC_WEB_ORIGIN: origin,
       JWT_ACCESS_SECRET: 'access-fixture-0123456789-abcdefgh',
       JWT_REFRESH_SECRET: 'refresh-fixture-0123456789-abcdef',
       SMS_PROVIDER: 'smsaero',
@@ -67,10 +69,11 @@ function fixture({ model = composeModel(), failure, ready = true, onStep } = {})
 }
 
 function assertApiConfig(command, profile = []) {
-  assert.deepEqual(command.slice(0, -2), [...profile, ...oneOff, 'api', 'node', '--input-type=module', '-e'])
-  assert.match(command.at(-2), /loadConfig\(\)/)
-  assert.match(command.at(-2), /select current_schema\(\) as schema/)
-  assert.equal(command.at(-1), policy)
+  assert.deepEqual(command.slice(0, -3), [...profile, ...oneOff, 'api', 'node', '--input-type=module', '-e'])
+  assert.match(command.at(-3), /loadConfig\(\)/)
+  assert.match(command.at(-3), /config.publicWebOrigin !== process.argv\[2\]/)
+  assert.match(command.at(-3), /select current_schema\(\) as schema/)
+  assert.deepEqual(command.slice(-2), [policy, origin])
 }
 
 test('по умолчанию показывает план и только читает конфигурацию', async () => {
@@ -138,6 +141,12 @@ test('останавливается до сборки и миграций пр�
   const scenarios = [
     ['редакция политики', composeModel(), ({ api }) => { api.environment.POLICY_VERSION = policy + ' ' }, false, /POLICY_VERSION/],
     ['адрес стенда', composeModel(), ({ api }) => { api.environment.CORS_ORIGINS = 'https://other.example.test' }, false, /CORS_ORIGINS/],
+    ['адрес API отличается', composeModel(), ({ api }) => { api.environment.PUBLIC_WEB_ORIGIN = 'https://other.example.test' }, false, /PUBLIC_WEB_ORIGIN.*API/],
+    ['адрес API не задан', composeModel(), ({ api }) => { delete api.environment.PUBLIC_WEB_ORIGIN }, false, /PUBLIC_WEB_ORIGIN.*API/],
+    ['адрес веб-сборки отличается', composeModel(), ({ web }) => { web.build.args.VITE_PUBLIC_WEB_ORIGIN = 'https://other.example.test' }, false, /VITE_PUBLIC_WEB_ORIGIN/],
+    ['адрес веб-сборки пуст', composeModel(), ({ web }) => { web.build.args.VITE_PUBLIC_WEB_ORIGIN = '' }, false, /VITE_PUBLIC_WEB_ORIGIN/],
+    ['адрес веб-сборки с путём', composeModel(), ({ web }) => { web.build.args.VITE_PUBLIC_WEB_ORIGIN = origin + '/path' }, false, /VITE_PUBLIC_WEB_ORIGIN/],
+    ['адрес API с реквизитами', composeModel(), ({ api }) => { api.environment.PUBLIC_WEB_ORIGIN = origin.replace('://', '://user:private@') }, false, /PUBLIC_WEB_ORIGIN.*API/],
     ['SMS', composeModel(), ({ api }) => { delete api.environment.SMSAERO_KEY }, false, /SMSAERO_KEY/],
     ['JWT', composeModel(), ({ api }) => { api.environment.JWT_REFRESH_SECRET = api.environment.JWT_ACCESS_SECRET }, false, /JWT_ACCESS_SECRET/],
     ['другая БД мигратора', composeModel(), ({ migrate: service }) => { service.environment.DATABASE_URL = localDb }, false, /DATABASE_URL/],
@@ -153,7 +162,31 @@ test('останавливается до сборки и миграций пр�
     assert.equal(await release.run([...target, '--apply', ...(localdb ? ['--localdb'] : [])]), 2, name)
     assert.equal(release.calls.length, 1, name)
     assert.match(release.errors.join('\n'), error, name)
+    assert.doesNotMatch(release.errors.join('\n'), /user:private/)
   }
+})
+
+test('сверяет публичные адреса по HTTPS origin при просмотре плана', async () => {
+  const model = composeModel()
+  model.services.api.environment.PUBLIC_WEB_ORIGIN = origin.toUpperCase() + ':443/'
+  const release = fixture({ model })
+  assert.equal(await release.run(target), 0)
+  model.services.web.build.args.VITE_PUBLIC_WEB_ORIGIN = 'http://beta.example.test'
+  assert.equal(await release.run(target), 2)
+  assert.match(release.errors.join('\n'), /VITE_PUBLIC_WEB_ORIGIN/)
+  assert.deepEqual(release.calls, [resolveExternal, resolveExternal])
+})
+
+test('отклоняет имя хоста, которое веб-сборка не примет', async () => {
+  const invalidOrigin = 'https://stage_beta.example.test'
+  const model = composeModel()
+  model.services.api.environment.CORS_ORIGINS = invalidOrigin
+  model.services.api.environment.PUBLIC_WEB_ORIGIN = invalidOrigin
+  model.services.web.build.args.VITE_PUBLIC_WEB_ORIGIN = invalidOrigin
+  const release = fixture({ model })
+  assert.equal(await release.run(['--base-url', invalidOrigin, '--policy-version', policy, '--apply']), 2)
+  assert.deepEqual(release.calls, [resolveExternal])
+  assert.match(release.errors.join('\n'), /PUBLIC_WEB_ORIGIN/)
 })
 
 test('совпадающая редакция API всё равно должна совпасть с текстами в текущей сборке', async () => {
@@ -168,7 +201,7 @@ test('совпадающая редакция API всё равно должна
 test('отказ обязательного шага блокирует последующие команды', async () => {
   for (const [failure, last, message] of [
     ['config', 'json', /конфигурацию/], ['build', 'migrate', /Сборка образов/],
-    ['pull', 'db', /Подготовка образов/], ['api-config', policy, /конфигурации собранного API/],
+    ['pull', 'db', /Подготовка образов/], ['api-config', origin, /конфигурации собранного API/],
     ['db', 'db', /проверка PostgreSQL/], ['run', 'migrate', /Миграции PostgreSQL/],
     [undefined, policy, /HTTP-проверка не пройдена/],
   ]) {

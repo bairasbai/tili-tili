@@ -168,7 +168,10 @@ docker compose -f docker-compose.prod.yml logs api --tail=50
 ### План и запуск одной командой
 
 Из корня репозитория проверьте конфигурацию и порядок запуска для выбранного
-стенда. Адрес должен входить в `CORS_ORIGINS` API. Редакция должна совпадать
+стенда. HTTPS-адрес из `--base-url` должен входить в `CORS_ORIGINS` API.
+Задайте тот же `PUBLIC_WEB_ORIGIN` в окружении API и для Compose. Compose
+передаёт его в веб-сборку как `VITE_PUBLIC_WEB_ORIGIN`. Команда сверяет
+оба эффективных значения до сборки и миграций. Редакция должна совпадать
 с `POLICY_VERSION` API и [редакцией текстов клиента](Тили-тили/app/src/lib/legal.ts).
 Для базы в Compose добавьте `--localdb`.
 
