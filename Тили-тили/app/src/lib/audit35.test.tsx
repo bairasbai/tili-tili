@@ -189,6 +189,32 @@ describe('T1: «Добавить списком» — предпросмотр, 
     expect(posts(calls, IMPORT)).toEqual([])
   })
 
+  it.each(['csv', 'txt'] as const)('импортирует весь файл %s с длинным оформлением корректного телефона', async extension => {
+    const formatted = '+7     (917)     000     -     11     -     22'
+    expect(formatted.length).toBeGreaterThan(32)
+    const guests = created('Марина', 'Лев')
+    let saved = false
+    const calls = serve(base({
+      '/weddings/w1/guests': () => saved ? guests : [],
+      [IMPORT]: ({ body }: Call) => {
+        const rows = (body as { guests: { phone?: string }[] }).guests
+        if (rows.some(row => (row.phone?.length ?? 0) > 32)) {
+          return withStatus(422, 'validation_failed', 'Запрос не прошёл проверку')
+        }
+        saved = true
+        return { created: guests, skipped: [] }
+      },
+    }))
+    const r = openGuests()
+    await openPanel(r, 'Список пуст')
+    chooseGuestFile(extension === 'csv' ? `Имя;Телефон\nМарина;${formatted}\nЛев;` : `Марина, ${formatted}\nЛев`, `list.${extension}`)
+    await screen.findByText(`Марина · ${formatted}`, { normalizer: value => value.trim() })
+    fireEvent.click(button('Добавить 2 гостей'))
+    await waitFor(() => expect(posts(calls, IMPORT)).toHaveLength(1))
+    expect(posts(calls, IMPORT)[0]?.body).toEqual({ guests: [{ name: 'Марина', phone: '+79170001122' }, { name: 'Лев' }] })
+    expect(await screen.findByText('Добавлено 2 · пропущено 0')).toBeTruthy()
+  })
+
   it('сохраняет прежний черновик при повреждённых кавычках или недопустимой кодировке', async () => {
     const calls = serve(base({ '/weddings/w1/guests': [] }))
     const area = await openPanel(openGuests(), 'Список пуст')
