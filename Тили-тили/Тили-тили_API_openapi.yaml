@@ -9138,11 +9138,14 @@ paths:
         - logistics-guest
       summary: Подать семейную заявку на номер
       description: |
-        Заявка относится к семье. Повтор сохраняет заявку в том же блоке.
-        При переносе предыдущий блок освобождается. При текущем или будущем
-        размещении перенос делает организатор.
+        Заявка относится к семье. При переносе предыдущий блок освобождается.
+        При текущем или будущем размещении перенос делает организатор.
         409 `deadline_passed` — срок подачи истёк, `hotel_full` — свободных
-        номеров нет, `lodging_managed` — перенос доступен организатору.
+        номеров нет, `lodging_managed` — перенос доступен организатору,
+        `hotel_booking_changed` — состояние семейной заявки изменилось.
+        При таком конфликте заявка не меняется. Если семья уже забронировала
+        целевой блок, несовпадение `expectedHotelId` не вызывает
+        `hotel_booking_changed`. Дедлайн и правила размещения действуют и при повторе.
       parameters:
         - $ref: '#/components/parameters/GuestToken'
       requestBody:
@@ -9151,12 +9154,21 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required:
                 - hotelId
               properties:
                 hotelId:
                   type: string
                   format: uuid
+                expectedHotelId:
+                  type: string
+                  format: uuid
+                  nullable: true
+                  description: |
+                    ID прежнего блока, который гость подтвердил при переносе,
+                    или null, если при проверке заявки не было.
+                    Без поля действует прежний порядок подачи заявки.
       security: []
       responses:
         '200':

@@ -2031,6 +2031,8 @@ Object.assign(EN, {
   'мест нет': 'no seats left',
   'номеров нет': 'no rooms left',
   'Бронь номера сохранена': 'Room booking saved',
+  'Проверяем бронь…': 'Checking your booking…',
+  'Бронь номера изменилась. Проверьте её и повторите.': 'Your room booking changed. Review it and try again.',
   'Свободных номеров в этом блоке не осталось': 'No rooms are left in this block',
   'Мест в этом автобусе не осталось': 'No seats are left on this bus',
   'мест': 'seats',
