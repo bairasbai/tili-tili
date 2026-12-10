@@ -601,6 +601,9 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
   const [online, setOnline] = useState(() => navigator.onLine)
   const [connectionLost, setConnectionLost] = useState(() => !navigator.onLine)
   const [checkingAccess, setCheckingAccess] = useState(false)
+  const [checkingBriefAccess, setCheckingBriefAccess] = useState(false)
+  const briefConnectionVersion = useRef(0)
+  const [briefConnection, setBriefConnection] = useState(0)
   const generation = useSyncExternalStore(subscribeOfflineChanges, offlineGeneration)
 
   // Check live connectivity at each read/retry; online events already reload these same queries.
@@ -656,11 +659,17 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
 
   useEffect(() => {
     const reloadDay = () => { reloadTimeline(); reloadPlanB(); reloadContexts(); reloadWedding(); reloadCrew() }
-    const off = () => { setOnline(false); setConnectionLost(true) }
-    const on = () => { setOnline(true); reloadDay() }
+    const off = () => {
+      briefConnectionVersion.current++
+      setBriefConnection(briefConnectionVersion.current)
+      setOnline(false)
+      setConnectionLost(true)
+    }
+    const on = () => { setOnline(true); setCheckingBriefAccess(true); reloadDay() }
     const focus = () => {
       if (!navigator.onLine) return
       setCheckingAccess(true)
+      setCheckingBriefAccess(true)
       reloadDay()
     }
     const visible = () => { if (document.visibilityState === 'visible') focus() }
@@ -677,6 +686,9 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
   useEffect(() => {
     if (checkingAccess && !reading) setCheckingAccess(false)
   }, [checkingAccess, reading])
+  useEffect(() => {
+    if (checkingBriefAccess && !w.loading && !w.refreshing) setCheckingBriefAccess(false)
+  }, [checkingBriefAccess, w.loading, w.refreshing])
   const revalidated = ready(w) && ready(q) && ready(contexts) && ready(pb) && ready(crewRead)
     && !w.refreshing && !q.refreshing && !contexts.refreshing && !pb.refreshing && !crewRead.refreshing && sameContextVersion
   useEffect(() => {
@@ -721,15 +733,15 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
     .map(s => ({ id: s.id ?? '', label: s.label ?? '', vendor: s.deal?.vendor?.name ?? s.deal?.externalName ?? undefined,
       vendorId: s.deal?.vendor?.id, phone: s.deal?.externalPhone ?? undefined })), [crewRead.data])
   const team = offlineMode ? offline?.team ?? [] : checkingAccess || accessDenied ? [] : liveTeam
-  const briefSession = useLegacySessionKey(JSON.stringify([weddingId, scope?.userId, role]))
+  const briefSession = useLegacySessionKey(JSON.stringify([weddingId, scope?.userId, role, briefConnection]))
   const captureBriefAccess = useLegacyActionScope(briefSession, weddingId)
-  const showBrief = !offlineMode && !checkingAccess && !w.failure && isDayXContactRole(role)
-  const briefAccessReadable = showBrief && ready(w)
+  // Plan B and unselected sections are not required to export a brief.
+  const showBrief = online && !checkingBriefAccess && ready(w) && isDayXContactRole(role)
   // Periodic re-reads block new exports. Active exports keep their snapshot and
   // still verify the selected data with the server before generating and saving.
   const briefReadable = {
-    timeline: briefAccessReadable && ready(q) && ready(contexts) && sameContextVersion,
-    contacts: briefAccessReadable && ready(crewRead),
+    timeline: showBrief && ready(q) && ready(contexts) && sameContextVersion,
+    contacts: showBrief && ready(crewRead),
   }
   const briefReady = {
     timeline: briefReadable.timeline && !w.refreshing && !q.refreshing && !contexts.refreshing,
@@ -748,7 +760,9 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
     const action = captureBriefAccess()
     const assertCurrent = () => {
       action.assertCurrent()
-      if (!navigator.onLine || offlineGeneration() !== generation) throw new Error('Day X access changed')
+      if (!navigator.onLine || briefConnectionVersion.current !== briefConnection || offlineGeneration() !== generation) {
+        throw new Error('Day X access changed')
+      }
     }
     return readDayXBriefParts(parts, {
       authorizedWedding: async () => {
