@@ -1,4 +1,4 @@
-import { createElement, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createElement, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { Wallet, ListChecks, Clock3, Users, FileText, Plus, Send, Download, Armchair, Heart, NotebookPen, Wine, Gift, Camera, Bus, UtensilsCrossed, ShieldCheck, ListPlus, RefreshCw, Pencil, LockKeyhole } from 'lucide-react'
 import { contractTemplates } from '@/lib/contractTemplates'
@@ -18,7 +18,7 @@ import { AlbumPhotoImage } from '@/components/AlbumPhotoImage'
 import { ContractAttachments } from '@/components/ContractAttachments'
 import { VenueCostAudit } from '@/components/VenueCostAudit'
 import { addBudgetItem, addGuest, addGuestMember, addTask as addTaskApi, autogenTimeline, deleteBudgetItem, deleteGuest, deleteTask, importGuests, patchGuest, patchTask, putTimeline, remindGuests, renameTask, resetBudgetCategoryLimit, setBudgetCategoryLimit, setBudgetItemDealLink, setBudgetReserve, setTaskApplicability, setTaskDone, toTimelineDraft, type GuestImportRow, type TimelineDraft } from '@/lib/api/weddingWrite'
-import { decodeGuestFile, GUEST_FILE_MAX_BYTES, guestNameKey, normalizeRuPhone, parseGuestList, prepareGuestCsv, type GuestListFormat } from '@/lib/guestsImport'
+import { decodeGuestFile, GUEST_FILE_MAX_BYTES, guestNameKey, normalizeRuPhone, parseGuestList, prepareGuestCsv, preparePastedGuestList, type GuestListFormat } from '@/lib/guestsImport'
 import { listMyWeddings, setBudgetTotal } from '@/lib/api/wedding'
 import { getShortlist, removeShortlistCandidate } from '@/lib/api/shortlist'
 import { rub } from '@/lib/money'
@@ -2009,6 +2009,20 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
     setBulkErr(null)
     setBulkResult(null)
   }
+  function pasteBulkList(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const { selectionStart, selectionEnd, value } = event.currentTarget
+    if (selectionStart !== 0 || selectionEnd !== value.length) return
+    const text = event.clipboardData.getData('text/plain')
+    if (!text) return
+    const draft = preparePastedGuestList(text, bulkFormat)
+    if (draft?.format === 'text' && bulkFormat === 'text') return
+    event.preventDefault()
+    if (!draft) {
+      setBulkErr(t('В заголовке смешаны разделители. Используйте один для всех столбцов.'))
+      return
+    }
+    setBulkDraft(draft.text, draft.format)
+  }
   function closeBulk() {
     fileRead.current++
     setReadingFile(false)
@@ -2197,9 +2211,10 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
             <p className="text-[10.5px] text-[var(--soft2)]">
               {t('CSV или TXT в UTF-8. Файл заменит текст в поле списка.')}{' '}
               {t('Для групп гостей добавьте в CSV колонку «Группа» или «Сторона».')}
+              {' '}{t('Таблицу с заголовками можно вставить из буфера.')}
             </p>
             {readingFile && <p role="status" className="text-[11px] text-[var(--soft)]">{t('Читаем список гостей…')}</p>}
-            <textarea autoFocus value={bulkText} disabled={readingFile || busyId === 'import'}
+            <textarea autoFocus value={bulkText} disabled={readingFile || busyId === 'import'} onPaste={pasteBulkList}
               onChange={e => setBulkDraft(e.target.value, e.target.value ? bulkFormat : 'text')} rows={5} aria-label={t('Список гостей')}
               placeholder={t('Каждый гость — с новой строки. В строке через запятую: имя, телефон, +1')}
               className="w-full rounded-2xl bg-[var(--bg)] px-4 py-3 text-[13px] outline-none placeholder:text-[var(--soft2)] resize-y" />

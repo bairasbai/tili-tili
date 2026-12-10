@@ -168,6 +168,68 @@ describe('T1: «Добавить списком» — предпросмотр, 
     expect(await screen.findByText('Группа · Друзья; семья')).toBeTruthy()
   })
 
+  it('вставляет подписанную таблицу, сохраняет группу и повторяет исправленную строку без заголовка', async () => {
+    let imported = false
+    const calls = serve(base({
+      '/weddings/w1/guests': [MARK],
+      [IMPORT]: () => {
+        const response = { created: created(imported ? 'Борис' : 'Анна, Петрова'), skipped: [] }
+        imported = true
+        return response
+      },
+    }))
+    const area = await openPanel(openGuests(), 'Марк')
+    const csv = 'Гость;Телефон;Сторона;+1\r\n"Анна, Петрова";+79170001111;Друзья;да\r\nБорис;12;Жених;нет'
+    expect(fireEvent.paste(area, { clipboardData: { getData: () => csv } })).toBe(false)
+
+    expect(area.value).toBe('"Анна, Петрова";+79170001111;Друзья;да\nБорис;12;Жених;нет')
+    expect(screen.getByText('Группа · Друзья')).toBeTruthy()
+    expect(posts(calls, IMPORT)).toEqual([])
+    fireEvent.click(button('Добавить 1 гостя'))
+    await waitFor(() => expect(area.value).toBe('Борис;12;Жених;нет'))
+    expect(posts(calls, IMPORT)[0]!.body).toEqual({
+      guests: [{ name: 'Анна, Петрова', phone: '+79170001111', group: 'Друзья', plusOne: true }],
+    })
+
+    area.select()
+    expect(fireEvent.paste(area, { clipboardData: { getData: () => '' } })).toBe(true)
+    expect(area.value).toBe('Борис;12;Жених;нет')
+    fireEvent.paste(area, { clipboardData: { getData: () => 'Борис;+79170002222;Жених;да' } })
+    fireEvent.click(button('Добавить 1 гостя'))
+    await waitFor(() => expect(area.value).toBe(''))
+    expect(posts(calls, IMPORT)[1]!.body).toEqual({
+      guests: [{ name: 'Борис', phone: '+79170002222', group: 'Жених', plusOne: true }],
+    })
+  })
+
+  it('возвращается к построчному формату при замене всей таблицы обычным списком', async () => {
+    const calls = serve(base({
+      '/weddings/w1/guests': [MARK],
+      [IMPORT]: { created: created('Борис'), skipped: [] },
+    }))
+    const area = await openPanel(openGuests(), 'Марк')
+    fireEvent.paste(area, { clipboardData: { getData: () => '+1;Сторона;Имя;Телефон\nда;Друзья;Анна;+79170001111' } })
+    area.select()
+    fireEvent.paste(area, { clipboardData: { getData: () => 'Борис, +79170002222, +1' } })
+    fireEvent.click(button('Добавить 1 гостя'))
+    await waitFor(() => expect(posts(calls, IMPORT)).toHaveLength(1))
+    expect(posts(calls, IMPORT)[0]!.body).toEqual({
+      guests: [{ name: 'Борис', phone: '+79170002222', plusOne: true }],
+    })
+  })
+
+  it('сохраняет черновик при вставке таблицы с неоднозначным заголовком', async () => {
+    const calls = serve(base({ '/weddings/w1/guests': [MARK] }))
+    const area = await openPanel(openGuests(), 'Марк')
+    fireEvent.change(area, { target: { value: 'Борис' } })
+    area.select()
+    const csv = 'Заметки;Имя;Телефон;Источник,Имя,Телефон,+1\nзаметка,Анна,+79170001111,да'
+    expect(fireEvent.paste(area, { clipboardData: { getData: () => csv } })).toBe(false)
+    expect(area.value).toBe('Борис')
+    expect(alerts()).toContain('В заголовке смешаны разделители')
+    expect(posts(calls, IMPORT)).toEqual([])
+  })
+
   it('сообщает состояние раскрытия импорта и возвращает фокус после закрытия', async () => {
     const calls = serve(base({ '/weddings/w1/guests': [MARK] }))
     openGuests()
