@@ -955,6 +955,104 @@ describe('T7: кабинет подрядчика — blocked без кнопк�
     })
   })
 
+  it('после потери ответа мастер повторяет исходную запись и сохраняет дальнейшие правки с полученным ID пакета', async () => {
+    signedIn()
+    const first = { ...PROFILE, profileRevision: '1'.repeat(64) }
+    const confirmed = { ...PROFILE, profileRevision: '2'.repeat(64) }
+    const pack = { id: 'saved-package', name: 'Полный день', price: { amount: 1500000, currency: 'RUB' }, includes: [] }
+    const saved = { ...PROFILE, profileRevision: '3'.repeat(64), packages: [pack] }
+    let attempt = 0
+    const calls = serve(cabinet(first, {
+      '/vendor/profile': (call: Call) => {
+        if (call.method === 'GET') return first
+        attempt += 1
+        if (attempt <= 2) return confirmed
+        if (attempt === 3) return DOWN
+        return saved
+      },
+    }))
+    const writes = () => calls.filter(call => call.method === 'PUT' && call.path === '/vendor/profile')
+    const next = () => fireEvent.click(screen.getByRole('button', { name: 'Далее' }))
+    renderAt('/vendor-app/profile', <Route path="/vendor-app/profile" element={<VendorProfileWizard />} />)
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Далее' }).disabled).toBe(false))
+    next()
+    await screen.findByPlaceholderText('Как вас искать парам')
+    next()
+    fireEvent.click(await screen.findByRole('button', { name: 'Добавить пакет' }))
+    fireEvent.change(screen.getByPlaceholderText('Название пакета'), { target: { value: pack.name } })
+    fireEvent.change(screen.getByPlaceholderText('Цена, ₽'), { target: { value: '15000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить' }))
+    next()
+    expect((await screen.findByRole('alert')).textContent).toContain('Сервер недоступен')
+    fireEvent.click(screen.getByRole('button', { name: /Изменить пакет/ }))
+    fireEvent.change(screen.getByPlaceholderText('Название пакета'), { target: { value: 'Полный день и вечер' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    next()
+    expect((await screen.findByRole('alert')).textContent).toContain('Предыдущее сохранение подтверждено')
+    expect(writes()[3]?.body).toEqual(writes()[2]?.body)
+    expect(writes()[2]?.body).toMatchObject({ expectedRevision: confirmed.profileRevision, packages: [{ name: pack.name }] })
+    next()
+    expect(await screen.findByText('Шаг 4 из 5 · Портфолио')).toBeTruthy()
+    expect(writes()[4]?.body).toMatchObject({ expectedRevision: saved.profileRevision, packages: [{ id: pack.id, name: 'Полный день и вечер' }] })
+  })
+
+  it('при конфликте мастер отдельно загружает сохранённую анкету без повторной записи', async () => {
+    signedIn()
+    const first = { ...PROFILE, profileRevision: '1'.repeat(64) }
+    const newer = { ...PROFILE, profileRevision: '2'.repeat(64), name: 'Сохранено в другой вкладке' }
+    let reads = 0
+    let saves = 0
+    const calls = serve(cabinet(first, {
+      '/vendor/profile': (call: Call) => call.method === 'GET'
+        ? (++reads === 1 ? first : reads === 2 ? DOWN : newer)
+        : (++saves === 1 ? withStatus(409, 'vendor_profile_revision_conflict', 'Анкета изменилась') : newer),
+    }))
+    renderAt('/vendor-app/profile', <Route path="/vendor-app/profile" element={<VendorProfileWizard />} />)
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Далее' }).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Далее' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('несохранённые правки будут сброшены')
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить сохранённую анкету' }))
+    expect(await screen.findByText('Сервер недоступен. Попробуйте позже')).toBeTruthy()
+    expect(screen.getByText(/несохранённые правки будут сброшены/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить сохранённую анкету' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(reads).toBe(3)
+    expect(calls.filter(call => call.method === 'PUT' && call.path === '/vendor/profile')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Далее' }))
+    expect(await screen.findByDisplayValue(newer.name)).toBeTruthy()
+    expect(calls.filter(call => call.method === 'PUT' && call.path === '/vendor/profile')[1]?.body)
+      .toMatchObject({ expectedRevision: newer.profileRevision, name: newer.name })
+  })
+
+  it('после отказа на повторе мастер отправляет исправленный черновик', async () => {
+    signedIn()
+    const first = { ...PROFILE, profileRevision: '1'.repeat(64) }
+    let saves = 0
+    const calls = serve(cabinet(first, {
+      '/catalog/categories': [{ id: 'photo', title: 'Фотограф' }, { id: 'venue', title: 'Площадка' }],
+      '/vendor/profile': (call: Call) => {
+        if (call.method === 'GET') return first
+        saves += 1
+        if (saves === 1) return DOWN
+        if (saves === 2) return withStatus(422, 'city_ambiguous', 'Укажите регион')
+        return { ...first, categoryId: 'venue', profileRevision: '2'.repeat(64) }
+      },
+    }))
+    const next = () => fireEvent.click(screen.getByRole('button', { name: 'Далее' }))
+    renderAt('/vendor-app/profile', <Route path="/vendor-app/profile" element={<VendorProfileWizard />} />)
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Далее' }).disabled).toBe(false))
+    next()
+    expect(await screen.findByText('Сервер недоступен. Попробуйте позже')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Площадка' }))
+    next()
+    expect(await screen.findByText('Укажите регион')).toBeTruthy()
+    next()
+    expect(await screen.findByPlaceholderText('Как вас искать парам')).toBeTruthy()
+    const writes = calls.filter(call => call.method === 'PUT' && call.path === '/vendor/profile')
+    expect(writes[1]?.body).toEqual(writes[0]?.body)
+    expect(writes[2]?.body).toMatchObject({ categoryId: 'venue', expectedRevision: first.profileRevision })
+  })
+
   it('мастер, шаг 5: blocked — кнопки «Опубликовать» нет, «Сохранить изменения» не шлёт publish', async () => {
     signedIn()
     const calls = serve(cabinet({ ...PROFILE, blocked: true, moderationReason: 'Старая причина' }, { '/vendor/profile/publish': withStatus(409, 'vendor_blocked', 'Анкета заблокирована') }))
