@@ -10,7 +10,8 @@ const exec = promisify(execFile)
 const cli = fileURLToPath(new URL('../preflight-release.mjs', import.meta.url))
 const version = '2026-09-02'
 const shellScript = '<script>/* SHELL_ENTRY_ASSETS: parser-inserted v1 */</script>'
-const appShell = [200, 'text/html', `<html><head>${shellScript}</head><body><div id="root"></div></body></html>`]
+const policyTag = (policyVersion) => `<meta name="tili-legal-text-version" content="${policyVersion}">`
+const appShell = [200, 'text/html', `<html><head>${shellScript}${policyTag(version)}</head><body><div id="root"></div></body></html>`]
 const json = (body, status = 200) => [status, 'application/json', JSON.stringify(body)]
 const healthy = {
   '/api/health': json({ status: 'ok' }),
@@ -97,6 +98,81 @@ test('HTTP 200 сам по себе не подтверждает готовно
     assert.equal(error.code, 1)
     assert.match(error.stderr, /\[FAIL\] \/api\/health\/ready/)
     assert.match(error.stderr, /\[FAIL\] \/manifest\.webmanifest/)
+    assert.match(error.stderr, /\[FAIL\] \/legal\/privacy/)
+    assert.match(error.stderr, /\[FAIL\] \/legal\/offer/)
+    return true
+  })
+})
+
+test('отклоняет старую и отсутствующую редакцию выданной страницы при готовом API', async (t) => {
+  const stale = appShell[2].replace(version, '2026-08-31')
+  const missing = appShell[2].replace(policyTag(version), '')
+  await assert.rejects(runAgainst(t, {
+    '/legal/privacy': [200, 'text/html', stale],
+    '/legal/offer': [200, 'text/html', missing],
+  }), (error) => {
+    assert.equal(error.code, 1)
+    assert.match(error.stdout, /\[OK\] \/api\/legal\/policy/)
+    assert.match(error.stderr, /\[FAIL\] \/legal\/privacy/)
+    assert.match(error.stderr, /\[FAIL\] \/legal\/offer/)
+    assert.doesNotMatch(error.stderr, /2026-08-31/)
+    return true
+  })
+})
+
+test('отклоняет повтор и метатег внутри разметки скрипта или комментария', async (t) => {
+  const repeated = appShell[2].replace('</head>', policyTag('2026-08-31') + '</head>')
+  const hidden = appShell[2].replace(policyTag(version),
+    '<!-- ' + policyTag(version) + ' --><script type="text/plain">' + policyTag(version) + '</script>')
+  await assert.rejects(runAgainst(t, {
+    '/legal/privacy': [200, 'text/html', repeated],
+    '/legal/offer': [200, 'text/html', hidden],
+  }), (error) => {
+    assert.equal(error.code, 1)
+    assert.match(error.stderr, /\[FAIL\] \/legal\/privacy/)
+    assert.match(error.stderr, /\[FAIL\] \/legal\/offer/)
+    return true
+  })
+})
+
+test('отличает метаданные страницы от текста и учитывает теги без кавычек', async (t) => {
+  const textOnly = appShell[2].replace(policyTag(version), '<title>' + policyTag(version) + '</title>')
+  const unquotedDuplicate = appShell[2].replace('</head>',
+    '<meta name=tili-legal-text-version content=2026-08-31></head>')
+  await assert.rejects(runAgainst(t, {
+    '/legal/privacy': [200, 'text/html', textOnly],
+    '/legal/offer': [200, 'text/html', unquotedDuplicate],
+  }), (error) => {
+    assert.equal(error.code, 1)
+    assert.match(error.stderr, /\[FAIL\] \/legal\/privacy/)
+    assert.match(error.stderr, /\[FAIL\] \/legal\/offer/)
+    return true
+  })
+})
+
+test('не принимает название и редакцию из значения постороннего атрибута', async (t) => {
+  const fake = appShell[2].replace(policyTag(version),
+    '<meta data-note=\' name="tili-legal-text-version" content="' + version + '"\'>')
+  await assert.rejects(runAgainst(t, {
+    '/legal/privacy': [200, 'text/html', fake],
+  }), (error) => {
+    assert.equal(error.code, 1)
+    assert.match(error.stderr, /\[FAIL\] \/legal\/privacy/)
+    assert.match(error.stdout, /\[OK\] \/legal\/offer/)
+    return true
+  })
+})
+
+test('не принимает метку из вложенного шаблона и из текста в теге html', async (t) => {
+  const virtual = appShell[2].replace(policyTag(version),
+    '<template><template></template>' + policyTag(version) + '</template>')
+  const forgedHead = appShell[2].replace(policyTag(version), '').replace('<html>',
+    '<html data-note=\'<head>' + policyTag(version) + '</head>\'>')
+  await assert.rejects(runAgainst(t, {
+    '/legal/privacy': [200, 'text/html', virtual],
+    '/legal/offer': [200, 'text/html', forgedHead],
+  }), (error) => {
+    assert.equal(error.code, 1)
     assert.match(error.stderr, /\[FAIL\] \/legal\/privacy/)
     assert.match(error.stderr, /\[FAIL\] \/legal\/offer/)
     return true

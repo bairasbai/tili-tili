@@ -35,11 +35,39 @@ function readHtml(response, type) {
   return response.body?.cancel().then(() => '')
 }
 
-function isAppShell(html) {
+function isCurrentLegalShell(html, policyVersion) {
   const markup = html?.replace(/<!--[\s\S]*?-->/g, '') ?? ''
   // The Vite build inserts the module and preload tags from its compiled shell script.
-  return /<div\s+id=["']root["']\s*>/.test(markup) &&
-    markup.includes('/* SHELL_ENTRY_ASSETS: parser-inserted v1 */')
+  if (!/<div\s+id=["']root["']\s*>/.test(markup) ||
+      !markup.includes('/* SHELL_ENTRY_ASSETS: parser-inserted v1 */')) return false
+
+  const versions = []
+  let inHead = false
+  let templateDepth = 0
+  // Match complete tags so text inside a quoted attribute cannot open a head or a meta element.
+  const tags = /<(script|style|title|noscript)\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/\1\s*>|<(\/?)([a-z][\w:-]*)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi
+  for (const [, , closing, tagName, attributes] of markup.matchAll(tags)) {
+    if (!tagName) continue
+    const tag = tagName.toLowerCase()
+    if (tag === 'template') {
+      templateDepth = closing ? Math.max(0, templateDepth - 1) : templateDepth + 1
+      continue
+    }
+    if (templateDepth) continue
+    if (tag === 'body' || (tag === 'head' && closing)) break
+    if (tag === 'head') inHead = true
+    if (!inHead || closing || tag !== 'meta') continue
+    const pairs = Array.from(
+      attributes.matchAll(/\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/g),
+      ([, name, doubleQuoted, singleQuoted, unquoted]) => [name.toLowerCase(), doubleQuoted ?? singleQuoted ?? unquoted],
+    )
+    const names = pairs.filter(([name]) => name === 'name')
+    if (!names.some(([, value]) => value?.toLowerCase() === 'tili-legal-text-version')) continue
+    const content = pairs.filter(([name]) => name === 'content')
+    if (names.length !== 1 || content.length !== 1) return false
+    versions.push(content[0][1])
+  }
+  return versions.length === 1 && versions[0] === policyVersion
 }
 
 export function parsePreflightTarget(baseUrl, expectedPolicy) {
@@ -62,8 +90,8 @@ export async function checkReleaseEndpoints({ base, policyVersion }) {
     ['/api/legal/policy', readJson, (body) => body?.policyVersion === policyVersion],
     // A server without a MIME mapping for .webmanifest can still serve valid JSON here.
     ['/manifest.webmanifest', (response) => response.json(), isManifest],
-    ['/legal/privacy', readHtml, isAppShell],
-    ['/legal/offer', readHtml, isAppShell],
+    ['/legal/privacy', readHtml, (html) => isCurrentLegalShell(html, policyVersion)],
+    ['/legal/offer', readHtml, (html) => isCurrentLegalShell(html, policyVersion)],
   ]
 
   let ok = true

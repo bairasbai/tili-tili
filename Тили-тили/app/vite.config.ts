@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { criticalAssets } from './build/criticalAssets'
 import { COMPILED_SHELL_MARKER, SHELL_ENTRY_MARKER, shellEntryAssets } from './build/shellEntryAssets'
 import { sharePreviewImageTags } from './build/sharePreviewImage'
+import { LEGAL_TEXT_VERSION } from './src/lib/legal'
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
@@ -15,6 +16,14 @@ export default defineConfig(({ mode }) => ({
      каждом элементе — лишний вес и лишние сведения о структуре кода
      (аудит 2026-09-07, блок 9). */
   plugins: [mode === 'development' && inspectAttr(), react(), {
+    name: 'legal-text-version',
+    apply: 'build',
+    transformIndexHtml: () => [{
+      tag: 'meta',
+      attrs: { name: 'tili-legal-text-version', content: LEGAL_TEXT_VERSION },
+      injectTo: 'head',
+    }],
+  } satisfies Plugin, {
     name: 'shell-entry-assets',
     apply: 'build',
     enforce: 'post',
