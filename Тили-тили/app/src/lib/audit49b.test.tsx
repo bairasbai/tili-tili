@@ -110,7 +110,7 @@ describe('FL-02 · /guest-vendor/:token — кабинет гостя-подря
       },
     })
     await open('/guest-vendor/tok1', 'Церемония')
-    const input = screen.getByPlaceholderText(/Сообщение/i)
+    const input = await screen.findByPlaceholderText<HTMLInputElement>('Сообщение…')
     fireEvent.change(input, { target: { value: 'Уже еду, буду в 12' } })
     fireEvent.click(screen.getByLabelText('Отправить'))
     await waitFor(() => expect(posts(calls, '/guest-vendor/tok1/messages')).toHaveLength(1))
