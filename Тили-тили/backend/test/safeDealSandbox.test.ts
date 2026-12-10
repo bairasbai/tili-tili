@@ -64,6 +64,21 @@ describe('sandbox safe deal protocol', () => {
     expect(await provider.readPayment({ ...input, paymentId: uuid })).toEqual({ id: uuid, status: 'succeeded', confirmationUrl: null })
     expect(calls[3]).toMatchObject({ method: 'GET', path: '/v3/payments/' + uuid })
   })
+  it('looks for the unique scoped checkout before resolving a lost payment response', async () => {
+    const operation = { ...input, firstAttemptAt: createdAt }
+    const absent = fixture(shop, deal, { type: 'list', items: [] })
+    expect(await absent.provider.findCheckoutPayment(operation)).toBeNull()
+    expect(absent.calls[2]?.path).toMatch(/^\/v3\/payments\?created_at\.gte=/)
+    const first = { type: 'list', items: [{ amount }], next_cursor: 'other-page' }
+    const second = { type: 'list', items: [payment] }
+    const present = fixture(shop, deal, first, second, payment)
+    expect(await present.provider.findCheckoutPayment(operation)).toMatchObject({ id: uuid, status: 'succeeded' })
+    expect(present.calls[3]?.path).toContain('&cursor=other-page')
+    expect(present.calls[4]?.path).toBe('/v3/payments/' + uuid)
+    await expect(fixture(shop, deal, first, first).provider.findCheckoutPayment(operation)).rejects.toThrow()
+    const wrongDeal = { ...payment, deal: { ...payment.deal, id: 'dl-' + refundId } }
+    await expect(fixture(shop, deal, { ...second, items: [wrongDeal] }).provider.findCheckoutPayment(operation)).rejects.toThrow()
+  })
   it('sends an opaque payout token only in the request and reconciles the saved payout id', async () => {
     const { provider, calls } = fixture(deal, shop, payout, { ...payout, status: 'succeeded' })
     expect(await provider.createPayout({ ...input, ...key, payoutToken: 'opaque_test_token' })).toEqual({ id: payoutId, status: 'pending' })

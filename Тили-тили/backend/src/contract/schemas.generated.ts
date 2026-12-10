@@ -15934,9 +15934,6 @@ export const CONTRACT_SCHEMAS = {
       "VendorSafeDealReconciliation": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-              "providerPaymentId"
-          ],
           "properties": {
               "providerPaymentId": {
                   "type": "string",

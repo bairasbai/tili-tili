@@ -17,6 +17,7 @@ export interface SafeDealProvider {
   readDeal(input: SafeDealLookup): Promise<SafeDealSnapshot>
   createPayment(input: SafeDealAmount & SafeDealCommand & { returnUrl: string }): Promise<SafeDealPayment>
   readPayment(input: SafeDealAmount & { paymentId: string }): Promise<SafeDealPayment>
+  findCheckoutPayment(input: SafeDealAmount & { firstAttemptAt: Date }): Promise<SafeDealPayment | null>
   createPayout(input: SafeDealAmount & SafeDealCommand & { payoutToken: string }): Promise<SafeDealOperation>
   readPayout(input: SafeDealAmount & { payoutId: string }): Promise<SafeDealOperation>
   createRefund(input: SafeDealRefund & SafeDealCommand): Promise<SafeDealOperation>

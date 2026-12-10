@@ -29,7 +29,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/admin/moderation/vendors","url":"/admin/moderation/vendors","operationId":null,"summary":"Очередь пост-модерации анкет","tag":"admin"},
   {"method":"POST","openapi":"/admin/moderation/vendors/{vendorId}","url":"/admin/moderation/vendors/:vendorId","operationId":null,"summary":"Решение по анкете","tag":"admin"},
   {"method":"GET","openapi":"/admin/safe-deals","url":"/admin/safe-deals","operationId":"listVendorSafeDealReview","summary":"Очередь ручной проверки и сверки","tag":"admin"},
-  {"method":"POST","openapi":"/admin/safe-deals/{dealId}/reconcile-payment","url":"/admin/safe-deals/:dealId/reconcile-payment","operationId":"reconcileVendorSafeDealPayment","summary":"Сверить платёж с потерянным ответом","tag":"admin"},
+  {"method":"POST","openapi":"/admin/safe-deals/{dealId}/reconcile-payment","url":"/admin/safe-deals/:dealId/reconcile-payment","operationId":"reconcileVendorSafeDealPayment","summary":"Сверить потерянный ответ по номеру платежа или по самой сделке","tag":"admin"},
   {"method":"POST","openapi":"/admin/safe-deals/{dealId}/refund","url":"/admin/safe-deals/:dealId/refund","operationId":"refundVendorSafeDeal","summary":"Исполнить согласованный тестовый возврат","tag":"admin"},
   {"method":"POST","openapi":"/admin/safe-deals/{dealId}/resolve","url":"/admin/safe-deals/:dealId/resolve","operationId":"resolveVendorSafeDeal","summary":"Зафиксировать решение по тестовой сделке","tag":"admin"},
   {"method":"GET","openapi":"/admin/service-plans","url":"/admin/service-plans","operationId":null,"summary":"Посмотреть цены сервиса и их историю","tag":"admin"},

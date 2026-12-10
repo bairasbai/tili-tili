@@ -46,6 +46,7 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
     async readPayment(input) {
       return { id: input.paymentId, status: input.paymentId === reportedCanceledPayment ? 'canceled' : 'succeeded', confirmationUrl: null }
     },
+    async findCheckoutPayment() { return null },
     async createRefund(input) {
       safeDealRefundCommands.push(input.amountMinor)
       return { id: randomUUID(), status: 'succeeded' }
@@ -485,7 +486,7 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
     }
   })
 
-  it('queues an uncertain checkout for staff and unlocks ordinary edits only on confirmed cancellation', async () => {
+  it.each([true, false])('queues an uncertain checkout and resolves it with provider payment ID supplied = %s', async hasId => {
     const f = await fixture(), staff = await actor('Оператор сверки')
     await prepareSafeDeal(f)
     await app.db!.query('update users set is_staff=true where id=$1', [staff.id])
@@ -495,7 +496,7 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
     })
     const first = await app.inject({ url: path, headers: f.owner.headers })
     expect(first.json().phase).toBe('unpaid')
-    reportedCanceledPayment = randomUUID()
+    reportedCanceledPayment = hasId ? randomUUID() : undefined
     loseCheckoutResponse = true
     try {
       expect((await request(path + '/checkout', {})).statusCode).toBe(502)
@@ -512,14 +513,18 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
       expect(cancel.statusCode, cancel.body).toBe(200)
       expect(cancel.json()).toMatchObject({ phase: 'unpaid', canCheckout: false, checkoutCancellationPending: true, checkoutUrl: null })
       const attach = admin + '/' + f.deal + '/reconcile-payment'
-      expect((await request(attach, { providerPaymentId: reportedCanceledPayment })).statusCode).toBe(403)
+      const reconciliation = reportedCanceledPayment ? { providerPaymentId: reportedCanceledPayment } : {}
+      expect((await request(attach, reconciliation)).statusCode).toBe(403)
       await expect(app.db!.query('update deals set price=700000 where id=$1', [f.deal])).rejects.toMatchObject({
         constraint: 'vendor_safe_deal_legacy_write',
       })
-      const reconciled = await request(attach, { providerPaymentId: reportedCanceledPayment }, staff)
+      const reconciled = await request(attach, reconciliation, staff)
       expect(reconciled.statusCode, reconciled.body).toBe(200)
       const status = await request(path + '/sync', {})
       expect(status.json()).toMatchObject({ phase: 'payment_canceled', checkoutCancellationPending: false })
+      const result = await app.db!.query("select result from vendor_safe_deal_operations where deal_id=$1 and kind='payment'", [f.deal])
+      expect(result.rows[0]?.result).toBe(hasId ? 'canceled' : 'not_created')
+      expect((await request(attach, reconciliation, staff)).statusCode).toBe(200)
       await app.db!.query('update deals set price=700000 where id=$1', [f.deal])
     } finally {
       loseCheckoutResponse = false

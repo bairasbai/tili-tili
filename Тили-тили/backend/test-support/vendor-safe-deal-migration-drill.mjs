@@ -17,6 +17,11 @@ export async function runVendorSafeDealCycle({ db, migrate, snapshot, expectAtom
   await migrate('down', VENDOR_SAFE_DEAL_MIGRATION, undefined, true)
   assert.deepEqual(await snapshot(), before)
   await migrate('up', VENDOR_SAFE_DEAL_LATEST)
+  const reinstalled = await snapshot()
+  const withoutNewReceipt = frame => ({ ...frame, data: { ...frame.data,
+    pgmigrations: frame.data.pgmigrations.filter(row => row.name !== VENDOR_SAFE_DEAL_MIGRATION),
+  } })
+  assert.deepEqual(withoutNewReceipt(reinstalled), withoutNewReceipt(installed))
 
   const term = (await db.query(`select id from deal_terms_versions
     where wedding_id=$1 and deal_id=$2 order by id limit 1`, [fixture.wedding, fixture.deal])).rows[0]
@@ -28,5 +33,5 @@ export async function runVendorSafeDealCycle({ db, migrate, snapshot, expectAtom
     [fixture.deal, randomUUID()])
   await expectAtomicRefusal('vendor safe deals exist; use a preserving forward migration', VENDOR_SAFE_DEAL_MIGRATION, true)
   await db.query('delete from vendor_safe_deals where deal_id=$1', [fixture.deal])
-  assert.deepEqual(await snapshot(), installed)
+  assert.deepEqual(await snapshot(), reinstalled)
 }

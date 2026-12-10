@@ -11,12 +11,13 @@ interface OperationRow {
   operation_id: string
   amount_minor: string | null
   destination_digest: string | null
-  result: 'unconfirmed' | SafeDealOperation['status']
+  result: 'unconfirmed' | 'not_created' | SafeDealOperation['status']
   provider_id: string | null
   first_attempt_at: Date
   lease_until: Date | null
 }
 type Permit = (client: Queryable) => Promise<{ order: OrderContext; userId: string }>
+const uncertainWindowMs = 23 * 60 * 60 * 1000
 
 const digest = (token: string) => createHash('sha256').update(token).digest('hex')
 const reconcile = () => conflict('safe_deal_needs_reconciliation', 'Операция требует сверки сотрудником поддержки')
@@ -29,9 +30,9 @@ async function existingOperation(client: Queryable, dealId: string, kind: Kind) 
 
 async function acquire(client: Queryable, row: SafeDealRow, kind: Kind, amount: number | null, token?: string) {
   let op = await existingOperation(client, row.deal_id, kind)
-  if (op?.result === 'succeeded' || op?.result === 'canceled') return null
+  if (op?.result === 'succeeded' || op?.result === 'canceled' || op?.result === 'not_created') return null
   if (op?.lease_until && op.lease_until > row.now) throw inProgress()
-  if (op && !op.provider_id && row.now.getTime() - op.first_attempt_at.getTime() >= 23 * 60 * 60 * 1000) throw reconcile()
+  if (op && !op.provider_id && row.now.getTime() - op.first_attempt_at.getTime() >= uncertainWindowMs) throw reconcile()
   if (op && !op.provider_id && op.destination_digest && (!token || digest(token) !== op.destination_digest)) {
     throw conflict('safe_deal_payout_token_changed', 'Для повтора используйте исходный тестовый токен выплаты')
   }
@@ -251,27 +252,38 @@ export function createSafeDealProcessor(db: Db, provider: SafeDealProvider, retu
     await execute(work)
   }
 
-  async function reconcilePayment(dealId: string, paymentId: string, permit: (client: Queryable) => Promise<void>) {
+  async function reconcilePayment(dealId: string, paymentId: string | undefined, permit: (client: Queryable) => Promise<void>) {
     async function eligiblePayment(client: Queryable) {
       await permit(client)
       const row = await loadSafeDeal(client, dealId, true)
       if (!row) throw notFound('Безопасная сделка не найдена')
       const op = await existingOperation(client, dealId, 'payment')
-      if (row.provider_payment_id === paymentId && op?.provider_id === paymentId) return null
+      if (paymentId && row.provider_payment_id === paymentId && op?.provider_id === paymentId) return null
+      if (!paymentId && row.phase === 'payment_canceled' && op?.result === 'not_created') return null
       if (row.phase !== 'unpaid' || !row.provider_deal_id || !op || op.result !== 'unconfirmed' || op.provider_id) {
         throw safeDealUnavailable()
       }
       if (op.lease_until && op.lease_until > row.now) throw inProgress()
+      if (!paymentId && (!row.checkout_cancel_requested_at || row.now.getTime() - op.first_attempt_at.getTime() < uncertainWindowMs)) {
+        throw conflict('safe_deal_checkout_review_too_early', 'Поиск без номера доступен после запроса отмены и окончания срока повтора')
+      }
       return { row, op }
     }
 
     const snapshot = await db.tx(eligiblePayment)
     if (!snapshot) return
-    const checked = await provider.readPayment({ ...paymentReference(snapshot.row, Number(snapshot.op.amount_minor)), paymentId })
+    const input = paymentReference(snapshot.row, Number(snapshot.op.amount_minor))
+    const checked = paymentId ? await provider.readPayment({ ...input, paymentId })
+      : await provider.findCheckoutPayment({ ...input, firstAttemptAt: snapshot.op.first_attempt_at })
     await db.tx(async client => {
       const current = await eligiblePayment(client)
       if (!current) return
       if (current.op.operation_id !== snapshot.op.operation_id || current.row.provider_deal_id !== snapshot.row.provider_deal_id) throw reconcile()
+      if (!checked) {
+        await client.query("update vendor_safe_deal_operations set result='not_created' where operation_id=$1", [current.op.operation_id])
+        await client.query("update vendor_safe_deals set phase='payment_canceled',checkout_url=null where deal_id=$1", [dealId])
+        return
+      }
       const lease = randomUUID()
       await client.query(`update vendor_safe_deal_operations set lease_id=$2,lease_until=clock_timestamp()+interval '90 seconds'
         where operation_id=$1`, [current.op.operation_id, lease])

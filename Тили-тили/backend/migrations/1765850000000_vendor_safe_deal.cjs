@@ -51,7 +51,7 @@ exports.up = pgm => pgm.sql(`
     amount_minor bigint check (amount_minor between 1 and 9007199254740991),
     destination_digest text check (destination_digest ~ '^[0-9a-f]{64}$'),
     result text not null default 'unconfirmed'
-      check (result in ('unconfirmed', 'pending', 'succeeded', 'canceled')),
+      check (result in ('unconfirmed', 'pending', 'succeeded', 'canceled', 'not_created')),
     provider_id text,
     first_attempt_at timestamptz not null default clock_timestamp(),
     lease_id uuid,
@@ -61,7 +61,8 @@ exports.up = pgm => pgm.sql(`
     check ((kind = 'deal') = (amount_minor is null)),
     check ((kind = 'payout') = (destination_digest is not null)),
     check ((lease_id is null) = (lease_until is null)),
-    check (result = 'unconfirmed' or provider_id is not null)
+    check (result not in ('pending', 'succeeded', 'canceled') or provider_id is not null),
+    check (result <> 'not_created' or (kind='payment' and provider_id is null))
   );
 
   -- All legacy entry points share these rows. The deal lock serializes ordinary

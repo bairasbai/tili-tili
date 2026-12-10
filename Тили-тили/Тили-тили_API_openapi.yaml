@@ -13841,7 +13841,7 @@ paths:
     post:
       tags: [admin]
       operationId: reconcileVendorSafeDealPayment
-      summary: Сверить платёж с потерянным ответом
+      summary: Сверить потерянный ответ по номеру платежа или по самой сделке
       security:
         - bearerAuth: []
       parameters:
@@ -27741,7 +27741,6 @@ components:
     VendorSafeDealReconciliation:
       type: object
       additionalProperties: false
-      required: [providerPaymentId]
       properties:
         providerPaymentId: { type: string, format: uuid }
     VendorSafeDealAdminReceipt:

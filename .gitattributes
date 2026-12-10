@@ -170,3 +170,4 @@
 Тили-тили/backend/migrations/1765820000000_external_vendor_message_retries.cjs text eol=lf
 Тили-тили/backend/migrations/1765830000000_complaint_reason_detail.cjs text eol=lf
 Тили-тили/backend/migrations/1765840000000_vendor_verification_declarations.cjs text eol=lf
+Тили-тили/backend/migrations/1765850000000_vendor_safe_deal.cjs text eol=lf

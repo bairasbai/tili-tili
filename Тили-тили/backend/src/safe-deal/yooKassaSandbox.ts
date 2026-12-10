@@ -90,9 +90,12 @@ export function createYooKassaSafeDealSandboxProvider(config: YooKassaSafeDealSa
     return record(body)
   }
 
-  async function create(path: string, key: string, body: Json) {
+  async function ensureTestShop() {
     const shop = await request('me')
     if (shop.test !== true || shop.account_id !== shopId || shop.status !== 'enabled') invalid()
+  }
+  async function create(path: string, key: string, body: Json) {
+    await ensureTestShop()
     return request(path, { key, body })
   }
   function dealSnapshot(body: Json, input: SafeDealReference, expected?: string) {
@@ -177,6 +180,39 @@ export function createYooKassaSafeDealSandboxProvider(config: YooKassaSafeDealSa
         confirmation: { type: 'redirect', return_url: url.href }, metadata: { reference: input.reference },
       })
       return paymentSnapshot(body, input)
+    },
+    async findCheckoutPayment(input) {
+      await ensureTestShop()
+      await readDeal(input)
+      const earliest = input.firstAttemptAt.getTime() - skew
+      if (!Number.isFinite(earliest) || earliest < Date.now() - 365 * 86400000 || earliest < input.createdAt.getTime() - 2 * skew) invalid()
+      const query = new URLSearchParams({ 'created_at.gte': new Date(earliest).toISOString(), limit: '100' })
+      const matches: string[] = []
+      const cursors = new Set<string>()
+      // Incomplete listings are never evidence of an uncreated payment.
+      for (let page = 0; page < 10; page++) {
+        const list = await request('payments?' + query)
+        if (list.type !== 'list' || !Array.isArray(list.items) || list.items.length > 100) invalid()
+        for (const entry of list.items) {
+          const payment = record(entry)
+          const metadata = payment.metadata == null ? null : record(payment.metadata)
+          const deal = payment.deal == null ? null : record(payment.deal)
+          if (metadata?.reference === input.reference || deal?.id === input.dealId) {
+            const scoped = paymentSnapshot(payment, input)
+            if (date(payment.created_at).getTime() < earliest || matches.includes(scoped.id)) invalid()
+            matches.push(scoped.id)
+          }
+        }
+        if (list.next_cursor == null) {
+          if (matches.length > 1) invalid()
+          return matches[0] ? readPayment({ ...input, paymentId: matches[0] }) : null
+        }
+        if (typeof list.next_cursor !== 'string' || !list.next_cursor || list.next_cursor.length > 256 ||
+            cursors.has(list.next_cursor) || list.items.length === 0) invalid()
+        cursors.add(list.next_cursor)
+        query.set('cursor', list.next_cursor)
+      }
+      invalid()
     },
     async createPayout(input) {
       const amount = money(input.amountMinor)

@@ -19382,7 +19382,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Сверить платёж с потерянным ответом */
+        /** Сверить потерянный ответ по номеру платежа или по самой сделке */
         post: operations["reconcileVendorSafeDealPayment"];
         delete?: never;
         options?: never;
@@ -28074,7 +28074,7 @@ export interface components {
         };
         VendorSafeDealReconciliation: {
             /** Format: uuid */
-            providerPaymentId: string;
+            providerPaymentId?: string;
         };
         VendorSafeDealAdminReceipt: {
             /** @enum {boolean} */
