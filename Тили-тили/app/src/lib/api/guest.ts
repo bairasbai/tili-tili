@@ -43,12 +43,15 @@ export interface GuestWedding {
  * Обменять код из ссылки на постоянный токен гостя.
  *
  * Сервер допускает повтор после потери ответа в пределах окна обмена.
- * Сохраняем выданный токен перед переходом на страницу приглашения.
+ * Экран сохраняет токен после проверки, что попытка всё ещё актуальна.
  */
-export async function redeemInvite(shareCode: string): Promise<{ guestName?: string; wedding?: GuestWedding }> {
+export async function redeemInvite(shareCode: string): Promise<string> {
   const res = await api.get(url('/invite/{shareCode}', { shareCode }), { auth: false })
-  if (res?.guestToken) saveGuestToken(res.guestToken)
-  return { guestName: res?.guestName, wedding: res?.wedding }
+  const token = res?.guestToken
+  if (typeof token !== 'string' || !token || token.trim() !== token) {
+    throw new ApiError('http', 503, 'guest_token_missing', 'Сервер недоступен. Попробуйте позже')
+  }
+  return token
 }
 
 /** Страница гостя: имя, свадьба и его текущий ответ. */
