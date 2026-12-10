@@ -31,6 +31,8 @@ type RetryKeys = { current: Map<string, string> }
 type AgreementProps = Owner & { requestKeys: RetryKeys; requireCurrentSelection?: boolean }
 type MenuOptions = Awaited<ReturnType<typeof getEventBanquetMenu>>
 type DishesDraft = { booking: string; revision: MenuOptions['revision']; text: string }
+type AttemptedConfirmation = { versionId: string; action: string }
+type UpdateFailure = { message: string; confirmation?: AttemptedConfirmation }
 const bookingKey = (booking: BanquetBooking) => booking.dealId + '/' + booking.event.id
 const press = 'press card-s min-h-11 px-3 py-2 text-xs font-semibold disabled:opacity-50'
 
@@ -125,10 +127,19 @@ function BanquetBookingMenu({ booking, weddingId, requestKeys, requireCurrentSel
   const online = useLiveAccess(q.reload, true)
   const inFlight = useRef(false)
   const [busy, setBusy] = useState(false)
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useState<UpdateFailure | null>(null)
   const [late, setLate] = useState(false)
+  const confirmation = failure?.confirmation
+  const recovered = confirmation && online && ready(q) && !q.refreshing
+    && q.data?.agreement.confirmed?.id === confirmation.versionId
 
-  async function update(write: (access: ReturnType<typeof capture>) => Promise<unknown>) {
+  useEffect(() => {
+    if (!recovered) return
+    requestKeys.current.delete(confirmation.action)
+    setFailure(current => current?.confirmation === confirmation ? null : current)
+  }, [confirmation, recovered, requestKeys])
+
+  async function update(write: (access: ReturnType<typeof capture>) => Promise<unknown>, attempted?: AttemptedConfirmation) {
     if (!online || q.refreshing || inFlight.current || !navigator.onLine) return
     const access = capture()
     inFlight.current = true
@@ -139,30 +150,35 @@ function BanquetBookingMenu({ booking, weddingId, requestKeys, requireCurrentSel
       if (access.isCurrent()) setLate(false)
     } catch (error) {
       clearOnRefusal(error, access)
-      if (access.isCurrent()) setFailure(explainError(error))
+      if (access.isCurrent()) setFailure({
+        message: explainError(error),
+        confirmation: !(error instanceof ApiError) || error.isDown || error.status === 408 ? attempted : undefined,
+      })
     } finally {
       inFlight.current = false
       if (access.isCurrent()) { q.reload(); setBusy(false) }
     }
   }
 
-  const act = (body: BanquetAction) => void update(async access => {
+  const act = (body: BanquetAction) => {
     const action = JSON.stringify([dealId, eventId, body])
-    const key = requestKeys.current.get(action) ?? crypto.randomUUID()
-    requestKeys.current.set(action, key)
-    try {
-      await changeBanquetAgreement(dealId, eventId, body, key, access)
-      requestKeys.current.delete(action)
-    } catch (error) {
-      if (error instanceof ApiError && error.kind === 'http' && error.status >= 400 && error.status < 500 && error.status !== 408) {
+    void update(async access => {
+      const key = requestKeys.current.get(action) ?? crypto.randomUUID()
+      requestKeys.current.set(action, key)
+      try {
+        await changeBanquetAgreement(dealId, eventId, body, key, access)
         requestKeys.current.delete(action)
+      } catch (error) {
+        if (error instanceof ApiError && error.kind === 'http' && error.status >= 400 && error.status < 500 && error.status !== 408) {
+          requestKeys.current.delete(action)
+        }
+        throw error
       }
-      throw error
-    }
-  })
+    }, body.action === 'confirm' && body.versionId ? { versionId: body.versionId, action } : undefined)
+  }
 
   if (!online) return <p role="status" className="text-xs text-[var(--soft)]">{t('Нет связи с сервером')}</p>
-  if (q.refreshing || busy) return <div>{failure && <p role="alert">{failure}</p>}
+  if (q.refreshing || busy) return <div>{failure && !confirmation && <p role="alert">{failure.message}</p>}
     <p role="status" className="text-xs text-[var(--soft)]">{t(busy ? 'Отправляем…' : 'Проверяем доступ…')}</p>
   </div>
   if (!ready(q) || !q.data) return <AsyncState q={q} />
@@ -174,7 +190,7 @@ function BanquetBookingMenu({ booking, weddingId, requestKeys, requireCurrentSel
   return <div className="space-y-3">
     <p className="text-xs text-[var(--soft)]">{[agreement.event.name, agreement.recipient.name,
       agreement.event.date && formatWeddingDate(agreement.event.date), agreement.event.timeZone].filter(Boolean).join(' · ')}</p>
-    {failure && <p role="alert">{failure}</p>}
+    {failure && !recovered && <p role="alert">{failure.message}</p>}
     {preview && <>
       {weddingId && menu && <AdditionalDishes menu={menu} draft={draftText}
         onChange={text => setDraft({ booking: key, revision: menu.revision, text })}
