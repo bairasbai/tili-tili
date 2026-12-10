@@ -429,6 +429,103 @@ describe.skipIf(!DB)('WP10/A13: actual PostgreSQL Plan B initialization and curr
     expect(historical.rows).toEqual([{ scope_key: expected.scopeKey }])
   })
 
+  it('A09 preserves Day X observations across editorial saves and starts a fresh scope for every schedule change', async () => {
+    const f = await fixture('coordinator')
+    const owner = auth(f.owner.token)
+    const root = `/weddings/${f.weddingId}`
+    const slot = randomUUID()
+    await rawDb.query("insert into slots(id,wedding_id,category_id,label) values($1,$2,'photo','Synthetic photo slot')", [slot, f.weddingId])
+    const booked = await app.inject({
+      method: 'POST', url: `${root}/slots/${slot}/external`, headers: owner,
+      payload: { vendorName: 'Synthetic photographer', phone: '+79170000000', price: { amount: 500_000, currency: 'RUB' } },
+    })
+    expect(booked.statusCode, booked.body).toBe(200)
+    const deal = booked.json<{ deal: { id: string } }>().deal.id
+
+    type Observation = { at: string; by: string | null }
+    type Performer = {
+      dealId: string; event: { name: string; date: string | null; timeZone: string | null }
+      scopeKey: string; revision: string | null; plannedArrivalAt: string | null
+      arrival: Observation | null; readiness: Observation | null
+    }
+    type WeddingEvent = {
+      id: string; isMain: boolean; name: string; date: string | null; timeZone: string | null; location: string | null
+    }
+    const coordination = `${root}/dayx/coordination`
+    async function readPerformer() {
+      const response = await app.inject({ url: coordination, headers: auth(f.requester.token) })
+      expect(response.statusCode, response.body).toBe(200)
+      const performer = response.json<{ performers: Performer[] }>().performers.find(row => row.dealId === deal)
+      assert(performer, 'The coordinator must see the booked performer')
+      return performer
+    }
+    const mark = (payload: object) => app.inject({ method: 'PATCH', url: `${coordination}/${deal}`, headers: owner, payload })
+    const before = await readPerformer()
+    const plannedArrivalAt = '2027-06-14T09:30:00.000Z'
+    const marked = await mark({ scopeKey: before.scopeKey, expectedRevision: null, plannedArrivalAt, arrived: true, ready: true })
+    expect(marked.statusCode, marked.body).toBe(200)
+    const recorded = marked.json<Performer>()
+    expect(recorded).toMatchObject({
+      scopeKey: before.scopeKey, revision: expect.any(String), plannedArrivalAt,
+      arrival: { at: expect.any(String), by: 'Synthetic Plan B fixture' },
+      readiness: { at: expect.any(String), by: 'Synthetic Plan B fixture' },
+    })
+    expect(await readPerformer()).toEqual(recorded)
+
+    const events = await app.inject({ url: `${root}/events`, headers: owner })
+    expect(events.statusCode, events.body).toBe(200)
+    const original = events.json<WeddingEvent[]>().find(event => event.isMain)
+    assert(original, 'The wedding must have a main event')
+    const eventId = original.id
+    const originalEtag = events.headers.etag
+    assert(typeof originalEtag === 'string', 'The main event response must include its timeline ETag')
+    let etag = originalEtag
+    async function editEvent(payload: object) {
+      const response = await app.inject({
+        method: 'PATCH', url: `${root}/events/${eventId}`, headers: { ...owner, 'if-match': etag }, payload,
+      })
+      expect(response.statusCode, response.body).toBe(200)
+      const next = response.headers.etag
+      assert(typeof next === 'string', 'The edit response must include its timeline ETag')
+      etag = next
+      return response.json<WeddingEvent>()
+    }
+    await editEvent({ name: `${original.name} `, date: original.date, timeZone: original.timeZone, location: original.location })
+    expect(etag).toBe(originalEtag)
+    expect(await readPerformer()).toEqual(recorded)
+
+    const name = 'Synthetic ceremony title revised'
+    await editEvent({ name })
+    expect(etag).not.toBe(originalEtag)
+    expect(await readPerformer()).toEqual({ ...recorded, event: { ...recorded.event, name } })
+
+    const previousScopes = new Set([recorded.scopeKey])
+    for (const payload of [
+      { date: '2027-06-15' }, { date: original.date },
+      { timeZone: 'Europe/Berlin' }, { timeZone: original.timeZone },
+      { location: 'Synthetic relocated venue' }, { location: original.location },
+    ]) {
+      expect(await editEvent(payload)).toMatchObject(payload)
+      const performer = await readPerformer()
+      expect(performer.scopeKey).toMatch(/^[0-9a-f]{64}$/)
+      expect(previousScopes.has(performer.scopeKey)).toBe(false)
+      expect(performer).toMatchObject({ revision: null, plannedArrivalAt: null, arrival: null, readiness: null })
+      previousScopes.add(performer.scopeKey)
+    }
+
+    const stale = await mark({ scopeKey: recorded.scopeKey, expectedRevision: recorded.revision, ready: false })
+    expect(stale.statusCode, stale.body).toBe(409)
+    expect(stale.json()).toMatchObject({ error: { code: 'dayx_coordination_changed' } })
+    const history = await rawDb.query(`
+      select scope_key,revision,planned_arrival_at,arrived_at,arrived_by,ready_at,ready_by
+        from dayx_vendor_status where wedding_id=$1 and deal_id=$2`, [f.weddingId, deal])
+    expect(history.rows).toEqual([{
+      scope_key: recorded.scopeKey, revision: recorded.revision, planned_arrival_at: new Date(plannedArrivalAt),
+      arrived_at: new Date(recorded.arrival!.at), arrived_by: f.owner.userId,
+      ready_at: new Date(recorded.readiness!.at), ready_by: f.owner.userId,
+    }])
+  })
+
   it('concurrent commands with distinct keys create one active batch and show exact delivery facts to command roles', async () => {
     const f = await fixture('coordinator')
     const helper = await actor()
