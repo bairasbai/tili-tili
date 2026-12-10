@@ -809,6 +809,140 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
     expect(accept.json().error.code).toBe('gone')
   }
 
+  const readAcceptance = (code: string, token?: string) => app.inject({
+    method: 'GET',
+    url: `/invites/${code}/acceptance`,
+    ...(token ? { headers: auth(token) } : {}),
+  })
+
+  it('восстанавливает подтверждение только принявшему нужное приглашение без второй записи', async () => {
+    const couple = await newUser()
+    const weddingId = await newWedding(couple.token)
+    const anotherCouple = await newUser()
+    const anotherWedding = await newWedding(anotherCouple.token)
+    const coordinator = await newUser()
+    const outsider = await newUser()
+    const code = await invite(couple, weddingId, 'coordinator')
+    const anotherCode = await invite(anotherCouple, anotherWedding, 'coordinator')
+    expect((await readAcceptance(code, coordinator.token)).statusCode).toBe(410)
+
+    const accept = (inviteCode: string) => app.inject({
+      method: 'POST', url: `/invites/${inviteCode}/accept`, headers: auth(coordinator.token),
+    })
+    // Клиент не получил тело первой успешной записи.
+    expect((await accept(code)).statusCode).toBe(200)
+    expect((await accept(anotherCode)).statusCode).toBe(200)
+    expect((await accept(code)).statusCode).toBe(410)
+    expect((await app.inject({ method: 'GET', url: `/invites/${code}` })).statusCode).toBe(410)
+    const denied = await readAcceptance(code, outsider.token)
+    expect(denied.statusCode).toBe(410)
+    expect(denied.headers['cache-control']).toBe('no-store')
+    expect(denied.body).not.toContain(weddingId)
+    expect((await readAcceptance(code)).statusCode).toBe(401)
+
+    for (const [inviteCode, id] of [[code, weddingId], [anotherCode, anotherWedding]] as const) {
+      const receipt = await readAcceptance(inviteCode, coordinator.token)
+      expect(receipt.statusCode, receipt.body.slice(0, 180)).toBe(200)
+      expect(receipt.headers['cache-control']).toBe('no-store')
+      expect(receipt.json()).toEqual({ weddingId: id, role: 'coordinator' })
+    }
+    const audit = await app.db!.query(
+      "select 1 from audit_log where actor_id=$1 and entity_id=$2 and action='invite.accepted'",
+      [coordinator.userId, weddingId],
+    )
+    expect(audit.rowCount).toBe(1)
+  })
+
+  it('при проверке принятия использует текущую роль и закрывает подтверждение после удаления участника', async () => {
+    const couple = await newUser()
+    const weddingId = await newWedding(couple.token)
+    const participant = await newUser()
+    const code = await invite(couple, weddingId, 'coordinator')
+    expect((await app.inject({
+      method: 'POST', url: `/invites/${code}/accept`, headers: auth(participant.token),
+    })).statusCode).toBe(200)
+
+    const memberUrl = `/weddings/${weddingId}/members/${participant.userId}`
+    expect((await app.inject({
+      method: 'PATCH', url: memberUrl, headers: auth(couple.token), payload: { role: 'helper' },
+    })).statusCode).toBe(200)
+    const current = await readAcceptance(code, participant.token)
+    expect(current.statusCode).toBe(200)
+    expect(current.json()).toEqual({ weddingId, role: 'helper' })
+
+    expect((await app.inject({ method: 'DELETE', url: memberUrl, headers: auth(couple.token) })).statusCode).toBe(204)
+    expect((await readAcceptance(code, participant.token)).statusCode).toBe(410)
+  })
+
+  it.each(['overdue', 'revoked', 'issuer', 'session'] as const)(
+    'не раскрывает результат принятия после потери основания %s',
+    async (failure) => {
+      const owner = await newUser()
+      const weddingId = await newWedding(owner.token)
+      const issuer = await join(owner, weddingId, 'couple')
+      const participant = await newUser()
+      const code = await invite(issuer, weddingId, 'coordinator')
+      expect((await app.inject({
+        method: 'POST', url: `/invites/${code}/accept`, headers: auth(participant.token),
+      })).statusCode).toBe(200)
+      expect((await readAcceptance(code, participant.token)).statusCode).toBe(200)
+
+      if (failure === 'overdue') {
+        await app.db!.query("update invites set accepted_at=now()-interval '1 day 1 minute' where code=$1", [code])
+      } else if (failure === 'revoked') {
+        expect((await app.inject({
+          method: 'DELETE', url: `/invites/${code}`, headers: auth(issuer.token),
+        })).statusCode).toBe(204)
+      } else if (failure === 'issuer') {
+        expect((await app.inject({
+          method: 'PATCH', url: `/weddings/${weddingId}/members/${issuer.userId}`,
+          headers: auth(owner.token), payload: { role: 'helper' },
+        })).statusCode).toBe(200)
+      } else {
+        await app.db!.query('update sessions set revoked_at=now() where user_id=$1', [participant.userId])
+      }
+
+      const result = await readAcceptance(code, participant.token)
+      expect(result.statusCode).toBe(failure === 'session' ? 401 : 410)
+      expect(result.headers['cache-control']).toBe('no-store')
+      expect(result.body).not.toContain(weddingId)
+    },
+  )
+
+  it('повторно проверяет отзыв приглашения после ожидания блокировки', async () => {
+    const couple = await newUser()
+    const weddingId = await newWedding(couple.token)
+    const participant = await newUser()
+    const code = await invite(couple, weddingId, 'coordinator')
+    expect((await app.inject({
+      method: 'POST', url: `/invites/${code}/accept`, headers: auth(participant.token),
+    })).statusCode).toBe(200)
+    const db = app.db!
+    let waiting: PromiseLike<{ statusCode: number }> | undefined
+    try {
+      await db.tx(async client => {
+        const { rows: [blocker] } = await client.query<{ pid: number }>(
+          'select pg_backend_pid() as pid from invites where code=$1 for update', [code],
+        )
+        expect(blocker).toBeDefined()
+        await client.query('update invites set revoked_at=statement_timestamp() where code=$1', [code])
+        waiting = readAcceptance(code, participant.token).then(res => res)
+        await vi.waitFor(async () => {
+          const { rows } = await db.query(
+            `select 1 from pg_stat_activity where datname=current_database()
+              and wait_event_type='Lock' and $1=any(pg_blocking_pids(pid))
+              and query like 'select code from invites where code = $1%'`,
+            [blocker!.pid],
+          )
+          expect(rows).toHaveLength(1)
+        }, { timeout: 3000 })
+      })
+      expect((await waiting)?.statusCode).toBe(410)
+    } finally {
+      await waiting
+    }
+  })
+
   it('понижение участника пары отзывает его свободные приглашения даже после повышения', async () => {
     const owner = await newUser()
     const weddingId = await newWedding(owner.token)

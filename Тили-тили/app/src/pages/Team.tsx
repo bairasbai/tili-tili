@@ -426,6 +426,8 @@ export function Join() {
 }
 
 const INACTIVE_INVITE = 'Ссылка недействительна: истекла, отозвана или уже использована'
+const ACCEPTANCE_UNCONFIRMED = 'Принятие приглашения пока не подтверждено. Проверьте результат.'
+const INVITE_WEDDING_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 function JoinInvitation({ code }: { code: string }) {
   const nav = useNavigate()
@@ -433,20 +435,26 @@ function JoinInvitation({ code }: { code: string }) {
   const invitation = useApi(() => code && navigator.onLine
     ? api.get(url('/invites/{code}', { code }), { auth: false }) : Promise.resolve(null), [code])
   const { data, online, checking, region, refresh, keepFocus } = usePrivateRead(invitation, undefined, true)
-  const [joined, setJoined] = useState<{ isPartner: boolean; inviterName?: string } | null>(null)
-  const [busy, setBusy] = useState(false)
+  const getAction = useLegacyActionScope(code)
+  const [joined, setJoined] = useState<{ role: string; inviterName?: string } | null>(null)
+  const [busy, setBusy] = useState<'accept' | 'check' | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [withdrawn, setWithdrawn] = useState(false)
-  const pendingAccept = useRef<AbortController | null>(null)
-  const restoreExitFocus = useRef(false)
+  const [confirmation, setConfirmation] = useState<'needed' | 'rechecking' | null>(null)
+  const pending = useRef<AbortController | null>(null)
+  const restoreFocus = useRef(false)
   const exit = useRef<HTMLButtonElement>(null)
+  const checkButton = useRef<HTMLButtonElement>(null)
   const joinedHeading = useRef<HTMLHeadingElement>(null)
   const denied = withdrawn || invitation.failure?.status === 410
-  const closed = denied && !busy
-  const preview = denied ? null : data
+  const needsConfirmation = confirmation !== null
+  const canCheck = Boolean(code && online && (needsConfirmation || (denied && isAuthorized())))
+  const preview = denied || confirmation === 'needed' ? null : data
   const role = preview?.role ? ROLE_CARD[preview.role] : undefined
   const reading = invitation.loading || checking
-  const visibleStatus = busy ? !role : reading && !closed && online
+  const closed = (denied || (needsConfirmation && !role)) && !busy
+  const readingStatus = reading && online && (!closed || confirmation === 'rechecking')
+  const visibleStatus = busy ? !role : readingStatus
 
   useEffect(() => {
     if (joined) joinedHeading.current?.focus()
@@ -458,39 +466,49 @@ function JoinInvitation({ code }: { code: string }) {
   }, [code, nav])
 
   useEffect(() => onSessionExpired(() => {
-    const attempt = pendingAccept.current
+    const attempt = pending.current
     if (!attempt || attempt.signal.aborted || !code || isAuthorized()) return
     // Keep the invitation when refresh expires the session before its new screen mounts.
     attempt.abort()
     signIn()
   }), [code, signIn])
-  useLayoutEffect(() => () => pendingAccept.current?.abort(), [])
+  useLayoutEffect(() => () => pending.current?.abort(), [])
 
   useLayoutEffect(() => {
-    if (!closed) return
-    if (document.activeElement === region.current || (restoreExitFocus.current && document.activeElement === document.body)) {
-      exit.current?.focus({ preventScroll: true })
+    if (busy || (!denied && !needsConfirmation)) return
+    if (document.activeElement === region.current || (restoreFocus.current && document.activeElement === document.body)) {
+      const target = needsConfirmation && canCheck ? checkButton : exit
+      target.current?.focus({ preventScroll: true })
     }
-    restoreExitFocus.current = false
-  }, [closed, region])
+    restoreFocus.current = false
+  }, [busy, canCheck, denied, needsConfirmation, region])
 
-  const accept = async () => {
-    if (!code || !preview || !role || !navigator.onLine || pendingAccept.current) return
+  const resolveInvitation = async (mode: 'accept' | 'check') => {
+    if (!code || !navigator.onLine || pending.current) return
+    if (mode === 'accept' ? !preview || !role : !canCheck) return
+    if (mode === 'check' && !isAuthorized()) { signIn(); return }
+
+    const action = getAction()
     const attempt = new AbortController()
-    pendingAccept.current = attempt
-    restoreExitFocus.current = region.current?.contains(document.activeElement) === true
-    setBusy(true)
+    const options = { signal: attempt.signal, assertCurrent: action.assertCurrent }
+    pending.current = attempt
+    restoreFocus.current = region.current?.contains(document.activeElement) === true
+    setBusy(mode)
     setErr(null)
+    if (mode === 'check') setConfirmation('needed')
     try {
-      const accepted = await api.post(url('/invites/{code}/accept', { code }), undefined, { signal: attempt.signal })
-      if (attempt.signal.aborted) return
-      /* Свадьба у приглашённого появляется только сейчас: до принятия он в
-         ней не состоит, и `GET /weddings` вернул бы пусто. */
-      if (!accepted?.weddingId) throw new Error(t('Свадьба не загрузилась'))
+      const accepted = mode === 'accept'
+        ? await api.post(url('/invites/{code}/accept', { code }), undefined, options)
+        : await api.get(url('/invites/{code}/acceptance', { code }), options)
+      if (attempt.signal.aborted || !action.isCurrent()) return
+      if (typeof accepted?.weddingId !== 'string' || !INVITE_WEDDING_ID.test(accepted.weddingId)
+        || typeof accepted.role !== 'string' || !Object.hasOwn(ROLE_CARD, accepted.role)) {
+        throw new Error(t(ACCEPTANCE_UNCONFIRMED))
+      }
       setWeddingId(accepted.weddingId)
-      setJoined({ isPartner: (accepted.role ?? preview.role) === 'couple', inviterName: preview.inviterName })
+      setJoined({ role: accepted.role, inviterName: mode === 'accept' ? preview?.inviterName : undefined })
     } catch (e) {
-      if (attempt.signal.aborted) return
+      if (attempt.signal.aborted || !action.isCurrent()) return
       /* Без входа принять нельзя — ведём на вход, а код запоминаем (D1-21):
          после согласия экран входа вернёт сюда. Раньше здесь был только
          текст «Сначала войдите», без перехода и без памяти о коде. */
@@ -499,14 +517,21 @@ function JoinInvitation({ code }: { code: string }) {
         return
       }
       if (e instanceof ApiError && e.status === 410) {
+        if (mode === 'accept') { keepFocus(); setConfirmation(null); setWithdrawn(true) }
+        else if (!withdrawn) {
+          // A 410 can precede the original commit. Invalidate the old preview before allowing a fresh one.
+          refresh()
+          setConfirmation('rechecking')
+        }
+      } else if (mode === 'accept' && (!(e instanceof ApiError) || e.isDown || e.status === 408)) {
         keepFocus()
-        setWithdrawn(true)
+        setConfirmation('needed')
       } else {
         setErr(explainError(e))
       }
     } finally {
-      pendingAccept.current = null
-      if (!attempt.signal.aborted) setBusy(false)
+      pending.current = null
+      if (!attempt.signal.aborted && action.isCurrent()) setBusy(null)
     }
   }
 
@@ -515,18 +540,19 @@ function JoinInvitation({ code }: { code: string }) {
       <div className="w-[92px] h-[92px] rounded-full grad flex items-center justify-center text-[var(--on-grad)] pop" style={{ boxShadow: '0 20px 44px -14px rgba(201,138,138,.6)' }}><Heart size={36} fill="#fff" /></div>
       <h1 ref={joinedHeading} tabIndex={-1} className="font-serif-d text-[28px] mt-7">{t('Вы в команде!')}</h1>
       <p className="text-[13px] text-[var(--soft)] mt-3 font-light leading-relaxed">
-        {/* Имя приглашающего и название свадьбы приходят с сервера вместе с
-            превью приглашения. Раньше здесь у всех стояли «Алина» и «Алина и
-            Тимур» — и строка партнёра вдобавок не переводилась. */}
-        {joined.isPartner
+        {/* В восстановленном подтверждении есть текущая роль, имя приглашающего берётся только из прямого сценария. */}
+        {joined.role === 'couple'
           ? t('Теперь свадьба у вас общая: бюджет, команда, гости — всё синхронизировано.')
-          : `${joined.inviterName ?? t('Пара')} ${t('добавил(а) вас в пространство свадьбы. Организуем вместе!')}`}
+          : joined.inviterName
+            ? `${joined.inviterName} ${t('добавил(а) вас в пространство свадьбы. Организуем вместе!')}`
+            : `${t('Ваша роль')} · ${t(ROLE_CARD[joined.role]!.name)}`}
       </p>
       <button onClick={() => { finishOnboarding(); nav('/home') }} className="press w-full h-[54px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px] mt-8" style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>{t('Открыть нашу свадьбу ✨')}</button>
     </div>
   )
 
-  const message = busy ? null : closed ? t(INACTIVE_INVITE) : !online ? t('Нет связи с сервером')
+  const message = busy ? null : closed && !needsConfirmation ? t(INACTIVE_INVITE)
+    : !online ? t('Нет связи с сервером') : needsConfirmation ? err ?? t(ACCEPTANCE_UNCONFIRMED)
     : err ?? (!reading && (invitation.error || invitation.forbiddenText))
 
   return (
@@ -546,12 +572,15 @@ function JoinInvitation({ code }: { code: string }) {
         </div>
       </div>}
       <span role="status" className={visibleStatus ? 'mt-3 text-[12px] text-[var(--soft)]' : 'sr-only'}>
-        {busy ? t('Секунду…') : reading && !closed && online ? t('Проверяем доступ…') : ''}
+        {busy ? t('Секунду…') : readingStatus ? t('Проверяем доступ…') : ''}
       </span>
-      {role && <button onClick={() => void accept()} disabled={busy} className={cn('press w-full h-[54px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px] mt-5', busy && 'opacity-40')} style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>{busy ? t('Секунду…') : t('Принять приглашение')}</button>}
+      {role && <button onClick={() => void resolveInvitation('accept')} disabled={busy !== null} className={cn('press w-full h-[54px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px] mt-5', busy && 'opacity-40')} style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>{busy ? t('Секунду…') : t('Принять приглашение')}</button>}
+      {canCheck && busy !== 'accept' && (
+        <button ref={checkButton} onClick={() => void resolveInvitation('check')} disabled={busy === 'check'} className="press w-full p-2 text-center text-[12px] text-[var(--soft)] mt-4">{t('Проверить принятие')}</button>
+      )}
       {/* Тупика быть не должно: приглашение не открылось — человек всё равно
           должен куда-то уйти, а не остаться на экране с одной серой кнопкой. */}
-      {!role && !busy && (
+      {!role && busy !== 'accept' && (
         <button ref={exit} onClick={() => nav('/')} className="press w-full text-center text-[12px] text-[var(--soft)] mt-4">{t('Открыть приложение')}</button>
       )}
       {!closed && !busy && online && !reading && invitation.failure?.isDown && (
