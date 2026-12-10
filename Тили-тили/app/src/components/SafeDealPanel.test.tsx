@@ -1,0 +1,151 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { OrderDelivery } from './OrderDelivery'
+import { SafeDealPanel } from './SafeDealPanel'
+import { saveTokens } from '@/lib/api/client'
+import type { SafeDealView } from '@/lib/api/safeDeal'
+import { setI18nLang } from '@/lib/i18n'
+
+const path = '/deals/d1/order/safe-deal'
+const initial: SafeDealView = {
+  phase: 'unpaid',
+  amountMinor: 200_050,
+  refundedMinor: 0,
+  plannedDeliveryAt: null,
+  reviewDeadline: null,
+  processorExpiresAt: null,
+  canCheckout: false,
+  canDispute: false,
+  canPayout: false,
+  canConsentToPartialRefund: false,
+}
+
+function json(value: unknown, status = 200) {
+  return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
+}
+
+function serve(handler: (route: string, init?: RequestInit) => Response) {
+  const fetcher = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+    Promise.resolve(handler(String(input).replace(/^\/api/, ''), init)))
+  vi.stubGlobal('fetch', fetcher)
+  return fetcher
+}
+
+beforeEach(() => {
+  setI18nLang('ru')
+  saveTokens({ accessToken: 'a', refreshToken: 'r' })
+})
+
+afterEach(() => {
+  cleanup()
+  saveTokens(null)
+  setI18nLang('ru')
+  vi.unstubAllGlobals()
+})
+
+it.each([undefined, false, true])('монтирует пилот только по флагу API %s', async safeDealEnabled => {
+  const fetcher = serve(route => {
+    if (route === path) return json(initial)
+    if (route !== '/deals/d1/order/delivery') return json({}, 404)
+    return json({ safeDealEnabled, available: true, actorRole: 'couple', revision: 0,
+      uploadEnabled: false, drafts: [], steps: [] })
+  })
+  render(<OrderDelivery dealId="d1" />)
+  fireEvent.click(screen.getByRole('button', { name: 'Материалы по сделке' }))
+  await screen.findByText('Результат ещё не сдан.')
+  if (safeDealEnabled) await screen.findByText('Оплата ещё не начата')
+  else expect(screen.queryByRole('region', { name: 'Безопасная сделка · песочница' })).toBeNull()
+  expect(fetcher.mock.calls.filter(([input]) => String(input).endsWith(path))).toHaveLength(safeDealEnabled ? 1 : 0)
+})
+
+it.each([
+  ['https://yoomoney.ru/checkout', true],
+  ['https://yookassa.ru/checkout', true],
+  ['https://yookassa.ru.example.invalid/checkout', false],
+  ['http://yookassa.ru/checkout', false],
+  ['https://user@YooKassa.ru/checkout', false],
+] as const)('открывает оплату только явной ссылкой для разрешённого HTTPS адреса %s', async (checkoutUrl, allowed) => {
+  const fetcher = serve(route => json(route === path
+    ? { ...initial, canCheckout: true }
+    : { ...initial, phase: 'payment_pending', checkoutUrl }))
+  render(<SafeDealPanel dealId="d1" />)
+  const checkout = await screen.findByRole('button', { name: 'Создать ссылку для тестовой оплаты' })
+  expect(screen.queryByRole('link')).toBeNull()
+  fireEvent.click(checkout)
+  await screen.findByText('Ожидается подтверждение оплаты')
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(fetcher.mock.calls[1]?.[1]).toMatchObject({ method: 'POST', body: '{}' })
+  if (allowed) {
+    const link = screen.getByRole('link', { name: 'Открыть тестовую оплату в новой вкладке' })
+    expect(link.getAttribute('href')).toBe(checkoutUrl)
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')).toContain('noopener')
+  } else {
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toBe('Ссылка для тестовой оплаты недоступна')
+  }
+})
+
+it('показывает срок приёмки, выдаёт действия по флагам и отправляет сумму возврата в копейках', async () => {
+  setI18nLang('en')
+  const deadline = '2027-06-21T12:00:00Z'
+  const fetcher = serve(route => json(route === path
+    ? { ...initial, phase: 'review', reviewDeadline: deadline, canDispute: true, canConsentToPartialRefund: true }
+    : { ...initial, phase: 'manual_review' }))
+  render(<SafeDealPanel dealId="d1" />)
+  await screen.findByText('Work is in the seven-day review period')
+  expect(screen.getByText('2,000.50 ₽')).toBeTruthy()
+  expect(screen.getByText('Review and dispute deadline').nextElementSibling?.querySelector('time')?.dateTime).toBe(deadline)
+  expect(screen.getByRole('button', { name: 'Open a dispute' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Send a test payout' })).toBeNull()
+  fireEvent.change(screen.getByLabelText('Partial refund amount in rubles'), { target: { value: '125.50' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Agree to a partial refund' }))
+  await screen.findByText('The review period ended. A manual review has started')
+  expect(String(fetcher.mock.calls[1]?.[0])).toMatch(/\/partial-consent$/)
+  expect(fetcher.mock.calls[1]?.[1]).toMatchObject({ method: 'POST', body: '{"refundMinor":12550}' })
+})
+
+it('отправляет причину спора и отдельно сверяет его состояние', async () => {
+  const disputed = { ...initial, phase: 'disputed' }
+  const fetcher = serve(route => {
+    if (route === path) return json({ ...initial, phase: 'review', canDispute: true })
+    if (route === path + '/dispute') return json(disputed)
+    return json({ ...initial, phase: 'refund_ready' })
+  })
+  render(<SafeDealPanel dealId="d1" />)
+  const reason = await screen.findByLabelText('Причина спора')
+  fireEvent.change(reason, { target: { value: '  Результат не соответствует договорённости  ' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Открыть спор' }))
+  await screen.findByText('Спор рассматривается')
+  expect(screen.queryByRole('button', { name: 'Открыть спор' })).toBeNull()
+  expect(String(fetcher.mock.calls[1]?.[0])).toMatch(/\/dispute$/)
+  expect(fetcher.mock.calls[1]?.[1]).toMatchObject({
+    method: 'POST', body: JSON.stringify({ reason: 'Результат не соответствует договорённости' }),
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Сверить статус безопасной сделки' }))
+  await screen.findByText('Средства готовы к возврату')
+  expect(String(fetcher.mock.calls[2]?.[0])).toMatch(/\/sync$/)
+  expect(fetcher.mock.calls[2]?.[1]).toMatchObject({ method: 'POST', body: '{}' })
+})
+
+it('сразу очищает токен песочницы и скрывает возможные реквизиты из ошибки сервера', async () => {
+  const payoutToken = 'synthetic:sandbox-token'
+  const fetcher = serve(route => route === path
+    ? json({ ...initial, phase: 'release_ready', canPayout: true })
+    : json({ error: { code: 'invalid', message: payoutToken } }, 422))
+  render(<SafeDealPanel dealId="d1" />)
+  const field = (await screen.findByLabelText('Токен выплаты из песочницы')) as HTMLInputElement
+  expect(field.type).toBe('password')
+  fireEvent.change(field, { target: { value: '4111111111111111' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Отправить тестовую выплату' }))
+  expect(field.value).toBe('')
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  fireEvent.change(field, { target: { value: payoutToken } })
+  fireEvent.click(screen.getByRole('button', { name: 'Отправить тестовую выплату' }))
+  expect(field.value).toBe('')
+  await screen.findByText('Действие не подтверждено. Сверьте статус безопасной сделки.')
+  expect(screen.queryByText(payoutToken)).toBeNull()
+  expect(String(fetcher.mock.calls[1]?.[0])).toMatch(/\/payout$/)
+  expect(fetcher.mock.calls[1]?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify({ payoutToken }) })
+  await waitFor(() => expect(fetcher.mock.calls).toHaveLength(3))
+})

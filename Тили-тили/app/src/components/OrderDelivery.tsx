@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { AsyncState, ready } from '@/components/AsyncState'
+import { SafeDealPanel } from '@/components/SafeDealPanel'
 import { ApiError, newIdempotencyKey } from '@/lib/api/client'
 import { appendOrderDelivery, getOrderDelivery, type OrderDeliveryWrite } from '@/lib/api/orders'
 import { checkDeliveryFile, downloadDeliveryFile, removeDeliveryFile, uploadDeliveryFile } from '@/lib/api/orderDeliveryFiles'
@@ -74,7 +75,8 @@ function OrderDeliveryDetails({ dealId, onChanged }: DeliveryProps) {
   }, [refresh, stopDownload])
   const online = useLiveAccess(recheck)
   const intent = useRef<{ payload: string; key: string } | null>(null)
-  const delivery = online && ready(q) && !q.refreshing ? q.data : null
+  const delivery: (NonNullable<typeof q.data> & { safeDealEnabled?: boolean }) | null =
+    online && ready(q) && !q.refreshing ? q.data : null
   const head = delivery?.steps[0]
   const disabled = busy || delivery === null
 
@@ -129,6 +131,7 @@ function OrderDeliveryDetails({ dealId, onChanged }: DeliveryProps) {
       {online && q.refreshing && <p role="status">{t('Обновляем…')}</p>}
       <p role="status" className="sr-only">{busy && !progress ? t('Обновляем…') : head && t(labels[head.kind])}</p>
       {delivery && <div ref={details} className="space-y-3">
+        {delivery.safeDealEnabled === true && <SafeDealPanel dealId={dealId} />}
         {delivery.steps.length === 0 && <p>{t('Результат ещё не сдан.')}</p>}
         {delivery.steps.length > 0 && <ol className="space-y-2">
           {delivery.steps.map(step => <li key={step.revision} className="rounded-xl border border-[var(--line)] p-3">
