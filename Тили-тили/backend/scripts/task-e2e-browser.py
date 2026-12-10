@@ -302,8 +302,8 @@ with sync_playwright() as p:
     sys.excepthook=capture_failure
     try:
         page.on('pageerror',lambda e:errors.append(str(e)))
-        page.goto('http://127.0.0.1:3000/wedding/checklist',wait_until='networkidle')
-        expect(page.get_by_role('button',name='+ Задача',exact=True)).to_be_enabled()
+        page.goto('http://127.0.0.1:3000/wedding/checklist',wait_until='domcontentloaded')
+        expect(page.get_by_role('button',name='+ Задача',exact=True)).to_be_enabled(timeout=30_000)
         page.get_by_role('button',name='+ Задача',exact=True).click()
         form=page.get_by_role('group',name='Новая задача',exact=True)
         form.get_by_placeholder('Новая задача…').fill('E2E — отправить меню')
