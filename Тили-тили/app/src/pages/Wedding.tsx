@@ -2064,7 +2064,7 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
       const phone = row.phone ? normalizeRuPhone(row.phone) : null
       const dup = !row.error && (names.has(guestNameKey(row.name)) || (!!phone && phones.has(phone)))
       if (!row.error && !dup) { names.add(guestNameKey(row.name)); if (phone) phones.add(phone) }
-      return { ...row, dup }
+      return { ...row, dup, normalizedPhone: phone }
     })
   }, [bulkText, bulkFormat, list])
   const clean = preview.filter(r => !r.error && !r.dup)
@@ -2083,7 +2083,7 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
     try {
       const rows: GuestImportRow[] = clean.map(r => ({
         name: r.name,
-        ...(r.phone ? { phone: r.phone } : {}),
+        ...(r.normalizedPhone ? { phone: r.normalizedPhone } : {}),
         ...(r.plusOne ? { plusOne: true } : {}),
         ...(r.group ? { group: r.group } : {}),
       }))
