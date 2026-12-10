@@ -644,7 +644,9 @@ async function runEventCoordinationScopeCycle({ wedding, deal, owner }) {
     values($1,$2,$3,$4,'2027-06-14T10:00:00Z',now(),$5,now(),$5)`, [wedding, deal, legacy.key, randomUUID(), owner])
   const before = await snapshot()
   const priorRows = data => {
-    const { pgmigrations, [table]: scopeRows, ...previous } = data
+    const previous = { ...data }
+    delete previous.pgmigrations
+    delete previous[table]
     return previous
   }
   await migrate('up', EVENT_COORDINATION_LATEST)
