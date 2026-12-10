@@ -2,74 +2,82 @@ import { AppError } from '../errors.js'
 import type { SafeDealAmount, SafeDealLookup, SafeDealOperation, SafeDealProvider, SafeDealReference, SafeDealRefund } from './provider.js'
 
 export interface YooKassaSafeDealSandboxConfig { shopId: string; secretKey: string; returnOrigin: string }
+export interface YooKassaSafeDealConfig extends YooKassaSafeDealSandboxConfig { mode: 'sandbox' | 'live' }
+type ConnectedProvider = SafeDealProvider & { checkConnection(): Promise<void> }
 type Json = Record<string, unknown>
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const idPatterns = { deal: new RegExp('^dl-' + uuid + '$'), payout: new RegExp('^po-' + uuid + '$'), payment: new RegExp('^' + uuid + '$'), refund: new RegExp('^' + uuid + '$') }
 const skew = 60_000
 
-function invalid(): never {
-  throw new AppError(502, 'safe_deal_sandbox_invalid', 'Не удалось подтвердить данные тестовой безопасной сделки')
-}
-function record(value: unknown): Json {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) invalid()
-  return value as Json
-}
-function id(value: unknown, kind: keyof typeof idPatterns): string {
-  if (typeof value !== 'string' || !idPatterns[kind].test(value)) invalid()
-  return value
-}
-function money(minor: number) {
-  if (!Number.isSafeInteger(minor) || minor <= 0) invalid()
-  const n = BigInt(minor)
-  return { value: String(n / 100n) + '.' + String(n % 100n).padStart(2, '0'), currency: 'RUB' }
-}
-function checkAmount(value: unknown, expected: number) {
-  const amount = record(value)
-  if (amount.currency !== 'RUB' || amount.value !== money(expected).value) invalid()
-}
-function checkSettlement(values: unknown, expected: number) {
-  if (!Array.isArray(values) || values.length !== 1) invalid()
-  const settlement = record(values[0])
-  if (settlement.type !== 'payout') invalid()
-  checkAmount(settlement.amount, expected)
-}
-function date(value: unknown) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(value)) invalid()
-  const timestamp = new Date(value)
-  if (!Number.isFinite(timestamp.getTime())) invalid()
-  return timestamp
-}
-function checkReference(input: SafeDealReference) {
-  if (!/^[a-zA-Z0-9:_-]{1,128}$/.test(input.reference) || !(input.createdAt instanceof Date) ||
-      !Number.isFinite(input.createdAt.getTime()) || input.createdAt.getTime() > Date.now() + skew) invalid()
-}
-function checkCreation(body: Json, input: SafeDealReference) {
-  checkReference(input)
-  const created = date(body.created_at)
-  if (created.getTime() < input.createdAt.getTime() - skew || created.getTime() > Date.now() + skew) invalid()
-  return created
-}
-function testObject(body: Json, input: SafeDealReference) {
-  if (body.test !== true || record(body.metadata).reference !== input.reference) invalid()
-  return checkCreation(body, input)
-}
-function operation(body: Json, kind: 'payment' | 'payout' | 'refund', expected?: string): SafeDealOperation {
-  const objectId = id(body.id, kind)
-  if (expected !== undefined && expected !== objectId) invalid()
-  const status = body.status
-  if (status !== 'pending' && status !== 'succeeded' && status !== 'canceled') invalid()
-  return { id: objectId, status }
+export function createYooKassaSafeDealSandboxProvider(config: YooKassaSafeDealSandboxConfig, send: typeof fetch = fetch): ConnectedProvider {
+  return createYooKassaSafeDealProvider({ ...config, mode: 'sandbox' }, send)
 }
 
-export function createYooKassaSafeDealSandboxProvider(config: YooKassaSafeDealSandboxConfig, send: typeof fetch = fetch): SafeDealProvider {
-  const { shopId, secretKey, returnOrigin } = config
+export function createYooKassaSafeDealProvider(config: YooKassaSafeDealConfig, send: typeof fetch = fetch): ConnectedProvider {
+  const { mode, shopId, secretKey, returnOrigin } = config
+  const isSandbox = mode === 'sandbox'
+  const requiredEnvironment = isSandbox ? 'test' : 'production'
+  function invalid(): never {
+    throw new AppError(502, isSandbox ? 'safe_deal_sandbox_invalid' : 'safe_deal_provider_invalid', 'Не удалось подтвердить данные безопасной сделки')
+  }
+  function record(value: unknown): Json {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) invalid()
+    return value as Json
+  }
+  function id(value: unknown, kind: keyof typeof idPatterns): string {
+    if (typeof value !== 'string' || !idPatterns[kind].test(value)) invalid()
+    return value
+  }
+  function money(minor: number) {
+    if (!Number.isSafeInteger(minor) || minor <= 0) invalid()
+    const n = BigInt(minor)
+    return { value: String(n / 100n) + '.' + String(n % 100n).padStart(2, '0'), currency: 'RUB' }
+  }
+  function checkAmount(value: unknown, expected: number) {
+    const amount = record(value)
+    if (amount.currency !== 'RUB' || amount.value !== money(expected).value) invalid()
+  }
+  function checkSettlement(values: unknown, expected: number) {
+    if (!Array.isArray(values) || values.length !== 1) invalid()
+    const settlement = record(values[0])
+    if (settlement.type !== 'payout') invalid()
+    checkAmount(settlement.amount, expected)
+  }
+  function date(value: unknown) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(value)) invalid()
+    const timestamp = new Date(value)
+    if (!Number.isFinite(timestamp.getTime())) invalid()
+    return timestamp
+  }
+  function checkReference(input: SafeDealReference) {
+    if (!/^[a-zA-Z0-9:_-]{1,128}$/.test(input.reference) || !(input.createdAt instanceof Date) ||
+        !Number.isFinite(input.createdAt.getTime()) || input.createdAt.getTime() > Date.now() + skew) invalid()
+  }
+  function checkCreation(body: Json, input: SafeDealReference) {
+    checkReference(input)
+    const created = date(body.created_at)
+    if (created.getTime() < input.createdAt.getTime() - skew || created.getTime() > Date.now() + skew) invalid()
+    return created
+  }
+  function verifyObject(body: Json, input: SafeDealReference) {
+    if (body.test !== isSandbox || record(body.metadata).reference !== input.reference) invalid()
+    return checkCreation(body, input)
+  }
+  function operation(body: Json, kind: 'payment' | 'payout' | 'refund', expected?: string): SafeDealOperation {
+    const objectId = id(body.id, kind)
+    if (expected !== undefined && expected !== objectId) invalid()
+    const status = body.status
+    if (status !== 'pending' && status !== 'succeeded' && status !== 'canceled') invalid()
+    return { id: objectId, status }
+  }
+
   const origin = URL.parse(returnOrigin)
-  if (process.env.NODE_ENV !== 'test' || !/^\d{3,20}$/.test(shopId) || !secretKey ||
+  if ((mode !== 'live' && !isSandbox) || process.env.NODE_ENV !== requiredEnvironment || !/^\d{3,20}$/.test(shopId) || !secretKey ||
       !origin || origin.protocol !== 'https:' || origin.origin !== returnOrigin) invalid()
   const authorization = 'Basic ' + Buffer.from(shopId + ':' + secretKey).toString('base64')
 
   async function request(path: string, command?: { key: string; body: Json }): Promise<Json> {
-    if (process.env.NODE_ENV !== 'test') invalid()
+    if (process.env.NODE_ENV !== requiredEnvironment) invalid()
     const headers = new Headers({ Authorization: authorization, Accept: 'application/json' })
     if (command) {
       if (!/^[a-zA-Z0-9:_.-]{1,64}$/.test(command.key)) invalid()
@@ -85,21 +93,22 @@ export function createYooKassaSafeDealSandboxProvider(config: YooKassaSafeDealSa
       if (response.status < 200 || response.status >= 300) throw new Error()
       body = await response.json()
     } catch {
-      throw new AppError(502, 'safe_deal_sandbox_unavailable', 'Тестовая ЮKassa не подтвердила операцию')
+      throw new AppError(502, isSandbox ? 'safe_deal_sandbox_unavailable' : 'safe_deal_provider_unavailable',
+        isSandbox ? 'Тестовая ЮKassa не подтвердила операцию' : 'ЮKassa не подтвердила операцию')
     }
     return record(body)
   }
 
-  async function ensureTestShop() {
+  async function ensureShop() {
     const shop = await request('me')
-    if (shop.test !== true || shop.account_id !== shopId || shop.status !== 'enabled') invalid()
+    if (shop.test !== isSandbox || shop.account_id !== shopId || shop.status !== 'enabled') invalid()
   }
   async function create(path: string, key: string, body: Json) {
-    await ensureTestShop()
+    await ensureShop()
     return request(path, { key, body })
   }
   function dealSnapshot(body: Json, input: SafeDealReference, expected?: string) {
-    const created = testObject(body, input)
+    const created = verifyObject(body, input)
     const dealId = id(body.id, 'deal')
     const status = body.status
     const expiresAt = date(body.expires_at)
@@ -116,7 +125,7 @@ export function createYooKassaSafeDealSandboxProvider(config: YooKassaSafeDealSa
   }
 
   function paymentSnapshot(body: Json, input: SafeDealAmount, expected?: string) {
-    testObject(body, input)
+    verifyObject(body, input)
     checkAmount(body.amount, input.amountMinor)
     const deal = record(body.deal)
     if (record(body.recipient).account_id !== shopId || deal.id !== input.dealId) invalid()
@@ -138,7 +147,7 @@ export function createYooKassaSafeDealSandboxProvider(config: YooKassaSafeDealSa
     return paymentSnapshot(await request('payments/' + id(input.paymentId, 'payment')), input, input.paymentId)
   }
   function payoutSnapshot(body: Json, input: SafeDealAmount, expected?: string) {
-    testObject(body, input)
+    verifyObject(body, input)
     checkAmount(body.amount, input.amountMinor)
     if (record(body.deal).id !== id(input.dealId, 'deal')) invalid()
     return operation(body, 'payout', expected)
@@ -154,7 +163,7 @@ export function createYooKassaSafeDealSandboxProvider(config: YooKassaSafeDealSa
   }
   function refundSnapshot(body: Json, input: SafeDealRefund, expected?: string) {
     checkCreation(body, input)
-    if ((body.test !== undefined && body.test !== true) || body.payment_id !== input.paymentId) invalid()
+    if ((body.test !== undefined && body.test !== isSandbox) || body.payment_id !== input.paymentId) invalid()
     const deal = record(body.deal)
     if (deal.id !== input.dealId) invalid()
     checkAmount(body.amount, input.amountMinor)
@@ -162,6 +171,16 @@ export function createYooKassaSafeDealSandboxProvider(config: YooKassaSafeDealSa
     return operation(body, 'refund', expected)
   }
   return {
+    async checkConnection() {
+      await ensureShop()
+      const list = await request('deals?limit=1')
+      if (list.type !== 'list' || !Array.isArray(list.items) || list.items.length > 1) invalid()
+      for (const item of list.items) {
+        const deal = record(item)
+        if (deal.type !== 'safe_deal' || deal.test !== isSandbox) invalid()
+        id(deal.id, 'deal')
+      }
+    },
     readDeal, readPayment,
     async createDeal(input) {
       checkReference(input)
@@ -182,7 +201,7 @@ export function createYooKassaSafeDealSandboxProvider(config: YooKassaSafeDealSa
       return paymentSnapshot(body, input)
     },
     async findCheckoutPayment(input) {
-      await ensureTestShop()
+      await ensureShop()
       await readDeal(input)
       const earliest = input.firstAttemptAt.getTime() - skew
       if (!Number.isFinite(earliest) || earliest < Date.now() - 365 * 86400000 || earliest < input.createdAt.getTime() - 2 * skew) invalid()

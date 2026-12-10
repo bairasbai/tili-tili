@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createYooKassaSafeDealSandboxProvider } from '../src/safe-deal/yooKassaSandbox.js'
+import { createYooKassaSafeDealProvider, createYooKassaSafeDealSandboxProvider } from '../src/safe-deal/yooKassaSandbox.js'
 
 const uuid = '2855940e-000f-5000-9000-1ef78d597562'
 const dealId = 'dl-' + uuid
@@ -26,7 +26,7 @@ const refund = { id: refundId, amount, payment_id: uuid, status: 'succeeded', cr
 const refundInput = { ...input, paymentId: uuid, paymentAmountMinor: input.amountMinor }
 const returnUrl = config.returnOrigin + '/orders/1'
 
-function fixture(...responses: unknown[]) {
+function transport(...responses: unknown[]) {
   const calls: { path: string; method: string; key: string | null; body?: Record<string, unknown> }[] = []
   const send: typeof fetch = async (url, options) => {
     const address = new URL(String(url))
@@ -40,6 +40,11 @@ function fixture(...responses: unknown[]) {
     if (!result) throw new Error('Unexpected request')
     return Response.json(result)
   }
+  return { send, calls }
+}
+
+function fixture(...responses: unknown[]) {
+  const { send, calls } = transport(...responses)
   return { provider: createYooKassaSafeDealSandboxProvider(config, send), calls }
 }
 
@@ -150,6 +155,96 @@ describe('sandbox safe deal protocol', () => {
     try {
       expect(() => fixture()).toThrow()
       await expect(provider.readDeal({ ...base, dealId })).rejects.toMatchObject({ code: 'safe_deal_sandbox_invalid' })
+    } finally { vi.unstubAllEnvs() }
+  })
+})
+
+describe('read-only connection and live object isolation', () => {
+  it.each(['sandbox', 'live'] as const)('probes an enabled %s shop with two GETs and returns no merchant data', async mode => {
+    const sandbox = mode === 'sandbox'
+    vi.stubEnv('NODE_ENV', sandbox ? 'test' : 'production')
+    try {
+      for (const items of [[], [{ ...deal, test: sandbox }]]) {
+        const { send, calls } = transport({ ...shop, test: sandbox }, { type: 'list', items })
+        const provider = createYooKassaSafeDealProvider({ ...config, mode }, send)
+        await expect(provider.checkConnection()).resolves.toBeUndefined()
+        expect(calls).toEqual([
+          { path: '/v3/me', method: 'GET', key: null, body: undefined },
+          { path: '/v3/deals?limit=1', method: 'GET', key: null, body: undefined },
+        ])
+      }
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('requires production at construction and request time, and rejects a wrong shop before POST', async () => {
+    const { send, calls } = transport(shop)
+    const build = () => createYooKassaSafeDealProvider({ ...config, mode: 'live' }, send)
+    expect(build).toThrow()
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      const provider = build()
+      await expect(provider.createDeal({ ...base, ...key })).rejects.toMatchObject({ code: 'safe_deal_provider_invalid' })
+      vi.stubEnv('NODE_ENV', 'test')
+      await expect(provider.checkConnection()).rejects.toThrow()
+      expect(calls.map(c => [c.path, c.method])).toEqual([['/v3/me', 'GET']])
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('rejects a missing mode flag, mismatched account, suspended shop, wrong deal or malformed deal list', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      const liveShop = { ...shop, test: false }
+      for (const responses of [
+        [{ ...liveShop, test: undefined }], [{ ...liveShop, account_id: '22222' }], [{ ...liveShop, status: 'disabled' }],
+        [liveShop, { items: [] }], [liveShop, { type: 'list', items: [deal] }],
+        [liveShop, { type: 'list', items: [{ ...deal, test: false, type: 'other' }] }],
+      ]) {
+        const { send, calls } = transport(...responses)
+        await expect(createYooKassaSafeDealProvider({ ...config, mode: 'live' }, send).checkConnection()).rejects.toThrow()
+        expect(calls.every(c => c.method === 'GET')).toBe(true)
+      }
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('uses the matching shop before each live-profile command with a mocked transport', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      const merchant = { ...shop, test: false }, registered = { ...deal, test: false }, paid = { ...payment, test: false }
+      const { send, calls } = transport(merchant, registered, registered, merchant, paid,
+        registered, merchant, { ...payout, test: false }, paid, merchant, refund)
+      const provider = createYooKassaSafeDealProvider({ ...config, mode: 'live' }, send)
+      await provider.createDeal({ ...base, idempotencyKey: 'deal-key' })
+      await provider.createPayment({ ...input, returnUrl, idempotencyKey: 'payment-key' })
+      await provider.createPayout({ ...input, payoutToken: 'synthetic_token', idempotencyKey: 'payout-key' })
+      await provider.createRefund({ ...refundInput, idempotencyKey: 'refund-key' })
+      expect(calls.filter(c => c.method === 'POST').map(c => [c.path, c.key])).toEqual([
+        ['/v3/deals', 'deal-key'], ['/v3/payments', 'payment-key'], ['/v3/payouts', 'payout-key'], ['/v3/refunds', 'refund-key'],
+      ])
+      for (const [index, call] of calls.entries()) {
+        if (call.method === 'POST') expect(calls[index - 1]).toMatchObject({ path: '/v3/me', method: 'GET' })
+      }
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('binds every read to the requested mode and confirms a flagless refund through its live parent', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      const livePayment = { ...payment, test: false }
+      const { send, calls } = transport(
+        { ...deal, test: false }, deal, livePayment, payment, { ...payout, test: false }, payout,
+        livePayment, refund, livePayment, { ...refund, test: true }, payment,
+      )
+      const provider = createYooKassaSafeDealProvider({ ...config, mode: 'live' }, send)
+      await expect(provider.readDeal({ ...base, dealId })).resolves.toMatchObject({ id: dealId })
+      await expect(provider.readDeal({ ...base, dealId })).rejects.toThrow()
+      await expect(provider.readPayment({ ...input, paymentId: uuid })).resolves.toMatchObject({ id: uuid })
+      await expect(provider.readPayment({ ...input, paymentId: uuid })).rejects.toThrow()
+      await expect(provider.readPayout({ ...input, payoutId })).resolves.toMatchObject({ id: payoutId })
+      await expect(provider.readPayout({ ...input, payoutId })).rejects.toThrow()
+      await expect(provider.readRefund({ ...refundInput, refundId })).resolves.toMatchObject({ id: refundId })
+      await expect(provider.readRefund({ ...refundInput, refundId })).rejects.toThrow()
+      await expect(provider.readRefund({ ...refundInput, refundId })).rejects.toThrow()
+      expect(calls.every(c => c.method === 'GET')).toBe(true)
     } finally { vi.unstubAllEnvs() }
   })
 })

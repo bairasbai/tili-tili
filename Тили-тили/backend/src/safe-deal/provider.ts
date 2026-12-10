@@ -13,6 +13,7 @@ export interface SafeDealOperation { id: string; status: 'pending' | 'succeeded'
 export interface SafeDealPayment extends SafeDealOperation { confirmationUrl: string | null }
 
 export interface SafeDealProvider {
+  checkConnection?(): Promise<void>
   createDeal(input: SafeDealReference & SafeDealCommand): Promise<SafeDealSnapshot>
   readDeal(input: SafeDealLookup): Promise<SafeDealSnapshot>
   createPayment(input: SafeDealAmount & SafeDealCommand & { returnUrl: string }): Promise<SafeDealPayment>
