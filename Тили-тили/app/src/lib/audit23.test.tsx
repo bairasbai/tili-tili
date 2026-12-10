@@ -356,7 +356,7 @@ describe('жалобы: экран предлагает только то, чт�
       '/admin/complaints': {
         items: [
           complaint({}),
-          complaint({ id: 'c2', targetKind: 'review', targetId: 'r1', category: 'content', text: 'Мат в отзыве' }),
+          complaint({ id: 'c2', targetKind: 'review', targetId: 'r1', category: 'content', reasonDetail: 'inappropriate_content', text: 'Мат в отзыве' }),
           complaint({ id: 'c3', targetKind: 'message', targetId: 'm1', category: 'spam', text: 'Реклама в переписке' }),
         ],
         nextCursor: null,
@@ -364,6 +364,7 @@ describe('жалобы: экран предлагает только то, чт�
     })
     const { container } = await open('/admin/complaints', 'Взял аванс и пропал')
     const text = container.textContent ?? ''
+    expect(screen.getByText('Неприемлемые материалы')).toBeTruthy()
 
     /* Подрядчик — все четыре санкции. */
     expect(screen.getAllByText('Отклонить')).toHaveLength(3)

@@ -18832,6 +18832,7 @@ export interface paths {
                         targetId: string;
                         /** @enum {string} */
                         category: "fraud" | "content" | "no_show" | "spam";
+                        reasonDetail?: components["schemas"]["ComplaintReasonDetail"];
                         text?: string;
                     };
                 };
@@ -18846,6 +18847,7 @@ export interface paths {
                 };
                 403: components["responses"]["Forbidden"];
                 404: components["responses"]["NotFound"];
+                422: components["responses"]["Validation"];
             };
         };
         delete?: never;
@@ -26494,6 +26496,11 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        /**
+         * @description Уточнение категории жалобы. Поддельная анкета допустима для анкеты, поддельный отзыв — для отзыва. Неприемлемые материалы относятся к категории content, мошенническая предоплата — к fraud.
+         * @enum {string}
+         */
+        ComplaintReasonDetail: "fake_profile" | "fake_review" | "inappropriate_content" | "scam_prepayment";
         Complaint: {
             id?: string;
             /** @enum {string} */
@@ -26501,6 +26508,7 @@ export interface components {
             targetId?: string;
             /** @enum {string} */
             category?: "fraud" | "content" | "no_show" | "spam";
+            reasonDetail?: components["schemas"]["ComplaintReasonDetail"];
             text?: string;
             /** @enum {string} */
             status?: "new" | "resolved";
@@ -26716,6 +26724,7 @@ export interface components {
             targetKind: "vendor" | "review" | "message" | "deal";
             /** @enum {string} */
             category: "fraud" | "content" | "no_show" | "spam";
+            reasonDetail?: components["schemas"]["ComplaintReasonDetail"];
             text: string | null;
             /** @enum {string} */
             status: "new" | "resolved";

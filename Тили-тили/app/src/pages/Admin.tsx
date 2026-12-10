@@ -6,6 +6,7 @@ import { AsyncState, num, ready } from '@/components/AsyncState'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { ApiError } from '@/lib/api/client'
 import { getI18nLang, t } from '@/lib/i18n'
+import { complaintReasonDetailLabels } from '@/lib/complaintReasonDetails'
 import { fmt } from '@/lib/money'
 import { plural } from '@/lib/utils'
 import { useEscape } from '@/lib/useEscape'
@@ -876,6 +877,7 @@ function AdminComplaintQueue() {
               <span className="text-[10.5px] text-[var(--soft)] block mt-0.5">
                 {[targetLabel(c.targetKind), fmtDateTime(c.createdAt)].filter(Boolean).join(' · ')}
               </span>
+              {c.reasonDetail && <p className="mt-2 text-[12.5px] font-medium">{t(complaintReasonDetailLabels[c.reasonDetail])}</p>}
               {c.text && <p className="text-[12.5px] text-[var(--ink2)] leading-relaxed mt-2">{c.text}</p>}
 
               {/* Жалоба на подрядчика разбирается по его анкете: без неё

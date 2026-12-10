@@ -101,11 +101,16 @@ const base = (over: Routes = {}): Routes => ({
 })
 
 /** Открыть шторку, выбрать причину, отправить; вернуть тело жалобы. */
-async function complain(calls: Call[], opener: string, reason = 'Обман или вымогательство') {
+async function complain(calls: Call[], opener: string, reason = 'Обман или вымогательство', detail?: string) {
   fireEvent.click(screen.getByText(opener))
   await waitFor(() => expect(screen.getByRole('dialog', { name: 'Пожаловаться' })).toBeTruthy(), { timeout: 4000 })
   expect(screen.getByText('Отправить жалобу').closest('button')!.hasAttribute('disabled'), 'без причины отправка открыта').toBe(true)
   fireEvent.click(screen.getByText(reason))
+  if (detail) {
+    const details = screen.getByLabelText('Уточнение причины (необязательно)')
+    expect(screen.queryByRole('option', { name: 'Поддельная анкета' })).toBeNull()
+    fireEvent.change(details, { target: { value: detail } })
+  }
   fireEvent.change(screen.getByPlaceholderText('Что случилось — по желанию'), { target: { value: 'Просят перевод на карту' } })
   fireEvent.click(screen.getByText('Отправить жалобу'))
   await waitFor(() => expect(posts(calls, '/complaints')).toHaveLength(1), { timeout: 4000 })
@@ -122,6 +127,7 @@ describe('хвосты планов: жалобы (§18.2)', () => {
     await open('/vendor/v1', 'Добавить в свадьбу')
     const body = await complain(calls, 'Пожаловаться на анкету')
     expect(body).toMatchObject({ targetKind: 'vendor', targetId: 'v1', category: 'fraud', text: 'Просят перевод на карту' })
+    expect(body).not.toHaveProperty('reasonDetail')
   })
 
   it('Ж2: «Открыть спор» на сделке → POST /complaints {deal}; ссылки на почту поддержки нет', async () => {
@@ -143,8 +149,8 @@ describe('хвосты планов: жалобы (§18.2)', () => {
       '/vendor/reviews': [{ id: 'r1', authorName: 'Марк', rating: 1, text: 'Чужие фото в анкете', source: 'couple', createdAt: '2026-09-01T10:00:00.000Z', reply: null }],
     }))
     await open('/vendor-app/reviews', 'Чужие фото в анкете')
-    const body = await complain(calls, 'Пожаловаться на отзыв', 'Неприемлемое содержание')
-    expect(body).toMatchObject({ targetKind: 'review', targetId: 'r1', category: 'content' })
+    const body = await complain(calls, 'Пожаловаться на отзыв', 'Неприемлемое содержание', 'fake_review')
+    expect(body).toMatchObject({ targetKind: 'review', targetId: 'r1', category: 'content', reasonDetail: 'fake_review' })
   })
 
   it('Ж4: чат — жалоба по последней реплике собеседника; в чате Тиля кнопки нет', async () => {

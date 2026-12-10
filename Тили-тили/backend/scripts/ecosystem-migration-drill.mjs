@@ -14,7 +14,8 @@ import { runOrderDeliveryCycle } from '../test-support/order-delivery-migration-
 import { runOrderDeliveryFilesCycle } from '../test-support/order-delivery-files-migration-drill.mjs'
 import { runGuestThanksCycle } from '../test-support/guest-thanks-migration-drill.mjs'
 import { runSupportCasesCycle } from '../test-support/support-cases-migration-drill.mjs'
-import { runComplaintReasonCycle } from '../test-support/complaint-public-reason-migration-drill.mjs'
+import { COMPLAINT_REASON_DETAIL_LATEST, COMPLAINT_REASON_DETAIL_MIGRATION,
+  runComplaintReasonCycle, runComplaintReasonDetailCycle } from '../test-support/complaint-public-reason-migration-drill.mjs'
 import { runComplaintAppealCycle } from '../test-support/complaint-appeals-migration-drill.mjs'
 import { HOME_TIP_DECISIONS_MIGRATION, runHomeTipDecisionsCycle } from '../test-support/home-tip-decisions-migration-drill.mjs'
 import { TASK_APPLICABILITY_MIGRATION, runTaskApplicabilityCycle } from '../test-support/task-applicability-migration-drill.mjs'
@@ -756,7 +757,7 @@ async function runExternalChatRetryCycle({ wedding, vendor }) {
   assert.deepEqual({ ...installed.data, messages: await rows('messages', previousColumns),
     pgmigrations: installed.data.pgmigrations.filter(row => row.name !== EXTERNAL_CHAT_RETRY_MIGRATION) }, before.data)
   assert(installed.data.messages.every(row => row.external_send_digest === null), 'Inherited messages must have no retry digest')
-  await assertJournal(manifest.map(row => row.name))
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= EXTERNAL_CHAT_RETRY_LATEST).map(row => row.name))
   await migrate('up', EXTERNAL_CHAT_RETRY_LATEST)
   assert.deepEqual(await snapshot(), installed)
 
@@ -913,6 +914,7 @@ const expectedOwn = [
   VENDOR_PROFILE_REVISION_MIGRATION,
   EVENT_COORDINATION_MIGRATION,
   EXTERNAL_CHAT_RETRY_MIGRATION,
+  COMPLAINT_REASON_DETAIL_MIGRATION,
 ]
 function validateUrl(raw) {
   assert(raw, 'Both explicit database URLs are required')
@@ -1480,6 +1482,7 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765800000000_vendor_profile_revision.cjs","kind":"migration","sha256":"3785a59d7ef730d75842d7f5b363248096699a3df1d3e7a3a5f19d258d5106ef"},
   {"name":"1765810000000_event_coordination_scope.cjs","kind":"migration","sha256":"5447fcbce43ba579078a225266d0e59e1ce6e2a9b08c218e054dfa735dfd8d19"},
   {"name":"1765820000000_external_vendor_message_retries.cjs","kind":"migration","sha256":"e28c0a1b8fcecebadb990d7d42502e3aa0a146af762b38fe845f73357e10bfe4"},
+  {"name":"1765830000000_complaint_reason_detail.cjs","kind":"migration","sha256":"d47ed582d42dc8ce44366072866fc39213376c9783a3cc273bb71d2624109796"},
   {
     "name": "data/categories.json",
     "kind": "data",
@@ -1492,12 +1495,12 @@ const APPROVED_MIGRATION_INPUTS = [
   }
 ]
 function assertMigrationInventory(entries, approved) {
-  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 156 regular CJS files and data/ with exactly two pinned regular JSON inputs')
-  assert.equal(entries.filter(row => row.kind === 'migration').length, 156)
+  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 157 regular CJS files and data/ with exactly two pinned regular JSON inputs')
+  assert.equal(entries.filter(row => row.kind === 'migration').length, 157)
   assert.equal(entries.filter(row => row.kind === 'data').length, 2)
   const files = entries.filter(row => row.kind === 'migration')
-  assert.equal(files.at(-1).name, `${EXTERNAL_CHAT_RETRY_MIGRATION}.cjs`)
-  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= EXTERNAL_CHAT_RETRY_LATEST))
+  assert.equal(files.at(-1).name, `${COMPLAINT_REASON_DETAIL_MIGRATION}.cjs`)
+  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= COMPLAINT_REASON_DETAIL_LATEST))
 }
 function migrationManifest() {
   assert(lstatSync(migrationsDir).isDirectory() && !lstatSync(migrationsDir).isSymbolicLink())
@@ -4476,6 +4479,7 @@ try {
   await runVendorProfileRevisionCycle()
   await runEventCoordinationScopeCycle(f)
   await runExternalChatRetryCycle(f)
+  await runComplaintReasonDetailCycle({ db, migrate, snapshot, expectAtomicRefusal }, f.owner)
   // Current application erasure requires the complete schema.
   await eraseCurrentVendorFixture()
   assert.equal((await db.query(`${totalSql} and deal_id=$1`, [f.deal])).rows[0].paid, '24000000', 'Original 20m + 7m - 3m remains intact after the additional erasure fixture')
@@ -4488,7 +4492,7 @@ try {
   console.log(`Resource-plan checks passed: ${planNegativeCount} actual SQL refusals including deferred orphan COMMIT; immutable bytes, safe projection, scoped heads/schema2 terms, no inferred/reserved capacity and rollback-contained whole-wedding cascade`)
   console.log(`Resource-commitment checks passed: ${commitmentNegativeCount} actual SQL refusals; distinct synthetic historical proof, immutable origin/replacement/member/allocation facts, inherited baseline/shared whole-window counters, one-way matching release, foreign conflict and rollback-contained complete wedding cascade; no real human or public booking acceptance claim`)
   console.log(`Guarded-down checks passed: ${atomicDownCount} actual CLI failures with exact guard messages and complete row/journal/schema preservation`)
-  console.log(`Verified ${expectedOwn.length} own migrations through ${EXTERNAL_CHAT_RETRY_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
+  console.log(`Verified ${expectedOwn.length} own migrations through ${COMPLAINT_REASON_DETAIL_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
   console.log(`Evidence source SHA-256: ${createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex')}; migration manifest SHA-256: ${createHash('sha256').update(JSON.stringify(manifest)).digest('hex')}`)
   console.log('Snapshot covers public rows/journal and relation/column/type/constraint/index/trigger/function/sequence-definition metadata, extension ownership/members/operator classes/families/operators, ACLs and comments; runtime sequence counters are nontransactional and excluded')
   console.log('ECOSYSTEM_MIGRATION_DRILL_PASSED')

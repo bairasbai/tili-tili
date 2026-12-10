@@ -191,7 +191,7 @@ describe('апелляции в интерфейсе', () => {
 
   it('убирает ссылку на апелляцию перед сохранением истории и ждёт нового ответа', async () => {
     const text = 'Закрытый текст жалобы'
-    const item = { id: complaintId, targetKind: 'vendor', createdAt: when, text, canAppeal: true }
+    const item = { id: complaintId, targetKind: 'vendor', createdAt: when, text, reasonDetail: 'fake_profile', canAppeal: true }
     let finishReview!: (value: Response) => void
     const recheck = new Promise<Response>(done => { finishReview = done })
     const fetcher = vi.fn()
@@ -200,10 +200,12 @@ describe('апелляции в интерфейсе', () => {
     vi.stubGlobal('fetch', fetcher)
     mount('/support/complaints')
     const link = await screen.findByRole('link', { name: 'Открыть апелляцию' })
+    expect(screen.getByText('Поддельная анкета')).toBeTruthy()
     link.focus()
 
     fireEvent(window, new PageTransitionEvent('pagehide', { persisted: true }))
     expect(screen.queryByText(text)).toBeNull()
+    expect(screen.queryByText('Поддельная анкета')).toBeNull()
     expect(screen.queryByRole('link', { name: 'Открыть апелляцию' })).toBeNull()
     expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Мои жалобы' }))
 
