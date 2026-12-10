@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 389. */
+ * Схем: 390. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -1129,6 +1129,9 @@ export const CONTRACT_SCHEMAS = {
                       "spam"
                   ]
               },
+              "reasonDetail": {
+                  "$ref": "contract#/definitions/ComplaintReasonDetail"
+              },
               "text": {
                   "type": "string"
               },
@@ -1520,6 +1523,16 @@ export const CONTRACT_SCHEMAS = {
                   ]
               }
           }
+      },
+      "ComplaintReasonDetail": {
+          "type": "string",
+          "description": "Уточнение категории жалобы. Поддельная анкета допустима для анкеты, поддельный отзыв — для отзыва. Неприемлемые материалы относятся к категории content, мошенническая предоплата — к fraud.",
+          "enum": [
+              "fake_profile",
+              "fake_review",
+              "inappropriate_content",
+              "scam_prepayment"
+          ]
       },
       "ConciergeDecision": {
           "type": "object",
@@ -8975,6 +8988,9 @@ export const CONTRACT_SCHEMAS = {
                       "no_show",
                       "spam"
                   ]
+              },
+              "reasonDetail": {
+                  "$ref": "contract#/definitions/ComplaintReasonDetail"
               },
               "text": {
                   "type": [
@@ -18999,6 +19015,7 @@ export type ContractSchemaName =
   | "ComplaintAppealStaffDetail"
   | "ComplaintAppealView"
   | "ComplaintDecision"
+  | "ComplaintReasonDetail"
   | "ConciergeDecision"
   | "ConciergePage"
   | "ConciergeRequest"

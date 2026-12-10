@@ -4,6 +4,7 @@ import { AsyncState } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
 import { isAuthorized } from '@/lib/api/client'
 import { getOwnComplaints } from '@/lib/api/reviews'
+import { complaintReasonDetailLabels } from '@/lib/complaintReasonDetails'
 import { useApi } from '@/lib/api/useApi'
 import { getI18nLang, t } from '@/lib/i18n'
 import { usePrivateRead, usePrivateReadSession } from '@/lib/usePrivateRead'
@@ -47,6 +48,7 @@ function ComplaintHistory() {
               {date.format(new Date(complaint.createdAt))}
             </time>
           </div>
+          {complaint.reasonDetail && <p>{t(complaintReasonDetailLabels[complaint.reasonDetail])}</p>}
           {complaint.text && <p className="whitespace-pre-wrap break-words">{complaint.text}</p>}
           <p className="font-semibold">{complaint.decision ? t(outcomes[complaint.decision.outcome]) : t('На рассмотрении')}</p>
           {complaint.decision && <>

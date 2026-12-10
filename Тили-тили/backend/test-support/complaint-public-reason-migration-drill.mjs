@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto'
 
 export const COMPLAINT_REASON_MIGRATION = '1764950000000_complaint_public_reason'
 export const COMPLAINT_REASON_LATEST = 1764950000000
+export const COMPLAINT_REASON_DETAIL_MIGRATION = '1765830000000_complaint_reason_detail'
+export const COMPLAINT_REASON_DETAIL_LATEST = 1765830000000
 const column = 'public_reason'
 const constraint = 'complaints_public_reason_valid'
 const index = 'complaints_reporter_history'
@@ -47,4 +49,31 @@ export async function runComplaintReasonCycle({ db, migrate, snapshot }, owner) 
   assert.deepEqual(await snapshot(), populated)
   await db.query('delete from complaints where id=$1', [id])
   process.stdout.write('FR-069 complaint reasons: legacy rows preserved, repeat up stable, empty down reversible, populated down refused\n')
+}
+
+export async function runComplaintReasonDetailCycle({ db, migrate, snapshot, expectAtomicRefusal }, owner) {
+  const complaint = randomUUID()
+  await db.query(`insert into complaints(id,reporter_id,target_kind,target_id,category,status,note)
+    values($1,$2,'vendor',$3,'content','new','Synthetic complaint detail check')`, [complaint, owner, randomUUID()])
+  const before = await snapshot()
+  await migrate('up', COMPLAINT_REASON_DETAIL_LATEST)
+  const installed = await snapshot()
+  assert.deepEqual({
+    ...installed.data,
+    pgmigrations: installed.data.pgmigrations.filter(row => row.name !== COMPLAINT_REASON_DETAIL_MIGRATION),
+    complaints: installed.data.complaints.map(({ reason_detail, ...previous }) => {
+      assert.equal(reason_detail, null)
+      return previous
+    }),
+  }, before.data)
+  await migrate('up', COMPLAINT_REASON_DETAIL_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', COMPLAINT_REASON_DETAIL_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', COMPLAINT_REASON_DETAIL_LATEST)
+  await assert.rejects(() => db.query("update complaints set reason_detail='fake_review' where id=$1", [complaint]),
+    { code: '23514', constraint: 'complaints_reason_detail_matches_target' })
+  await db.query("update complaints set reason_detail='fake_profile' where id=$1", [complaint])
+  await expectAtomicRefusal('complaint reason details exist; use a preserving forward migration', COMPLAINT_REASON_DETAIL_MIGRATION, true)
+  await db.query('delete from complaints where id=$1', [complaint])
 }

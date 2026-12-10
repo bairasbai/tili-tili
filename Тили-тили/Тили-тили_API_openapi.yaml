@@ -13386,6 +13386,8 @@ paths:
                     - content
                     - no_show
                     - spam
+                reasonDetail:
+                  $ref: '#/components/schemas/ComplaintReasonDetail'
                 text:
                   type: string
       responses:
@@ -13395,6 +13397,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
   /vendor/verification:
     get:
       tags:
@@ -24321,6 +24325,10 @@ components:
         createdAt:
           type: string
           format: date-time
+    ComplaintReasonDetail:
+      type: string
+      description: Уточнение категории жалобы. Поддельная анкета допустима для анкеты, поддельный отзыв — для отзыва. Неприемлемые материалы относятся к категории content, мошенническая предоплата — к fraud.
+      enum: [fake_profile, fake_review, inappropriate_content, scam_prepayment]
     Complaint:
       type: object
       properties:
@@ -24342,6 +24350,7 @@ components:
             - content
             - no_show
             - spam
+        reasonDetail: {$ref: '#/components/schemas/ComplaintReasonDetail'}
         text:
           type: string
         status:
@@ -24651,6 +24660,7 @@ components:
         id: {type: string, format: uuid}
         targetKind: {type: string, enum: [vendor, review, message, deal]}
         category: {type: string, enum: [fraud, content, no_show, spam]}
+        reasonDetail: {$ref: '#/components/schemas/ComplaintReasonDetail'}
         text: {type: string, nullable: true}
         status: {type: string, enum: [new, resolved]}
         createdAt: {type: string, format: date-time}

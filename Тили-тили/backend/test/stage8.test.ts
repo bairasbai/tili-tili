@@ -971,6 +971,97 @@ describe.skipIf(!live)('этап 8: кабинет, отзывы, модерац
     expect(rows[0]!.status).toBe('new')
   })
 
+  it('уточнение видно автору и сотруднику, а повтор сохраняет исходную жалобу', async () => {
+    const author = await newUser()
+    const staff = await newStaff()
+    const vendor = await newVendor()
+    const legacyVendor = await newVendor()
+    const post = (payload: object) => app.inject({ method: 'POST', url: '/complaints', headers: auth(author.token), payload })
+    const original = { targetKind: 'vendor', targetId: vendor.vendorId, category: 'content', reasonDetail: 'fake_profile' }
+    const created = await post(original)
+    expect(created.statusCode, created.body).toBe(201)
+    expect(created.json()).toEqual({ status: 'new', duplicate: false })
+    const duplicate = await post({ ...original, category: 'fraud', reasonDetail: 'scam_prepayment' })
+    expect(duplicate.statusCode, duplicate.body).toBe(201)
+    expect(duplicate.json()).toEqual({ status: 'new', duplicate: true })
+    expect((await post({ targetKind: 'vendor', targetId: legacyVendor.vendorId, category: 'spam' })).statusCode).toBe(201)
+
+    const owned = await app.inject({ url: '/complaints', headers: auth(author.token) })
+    expect(owned.statusCode, owned.body).toBe(200)
+    const ownItems = owned.json().items as { id: string; category: string; reasonDetail?: string }[]
+    expect(ownItems).toHaveLength(2)
+    const current = ownItems.find(item => item.category === 'content')!
+    const legacy = ownItems.find(item => item.category === 'spam')!
+    expect(current).toHaveProperty('reasonDetail', 'fake_profile')
+    expect(legacy).not.toHaveProperty('reasonDetail')
+
+    const ids = [current.id, legacy.id]
+    const { rows: timestamps } = await app.db!.query<{ id: string; created_at: string }>(
+      'select id, created_at::text from complaints where id = any($1::uuid[])', [ids],
+    )
+    // Put only the new rows first, even when previous test runs left other complaints.
+    try {
+      await app.db!.query(`update complaints set created_at = (select min(created_at) - interval '1 hour' from complaints)
+        where id = any($1::uuid[])`, [ids])
+      const queue = await app.inject({ url: '/admin/complaints?limit=2', headers: auth(staff.token) })
+      expect(queue.statusCode, queue.body).toBe(200)
+      const queued = queue.json().items as { id: string; reasonDetail?: string }[]
+      expect(queued.find(item => item.id === current.id)).toHaveProperty('reasonDetail', 'fake_profile')
+      const queuedLegacy = queued.find(item => item.id === legacy.id)
+      expect(queuedLegacy).toBeDefined()
+      expect(queuedLegacy).not.toHaveProperty('reasonDetail')
+    } finally {
+      for (const row of timestamps) {
+        await app.db!.query('update complaints set created_at=$2 where id=$1', [row.id, row.created_at])
+      }
+    }
+
+    const exported = await app.inject({ url: '/users/me/export', headers: auth(author.token) })
+    expect(exported.statusCode, exported.body.slice(0, 200)).toBe(200)
+    const complaints = exported.json().complaints as { target_id: string; reason_detail?: string }[]
+    expect(complaints.find(item => item.target_id === vendor.vendorId)).toHaveProperty('reason_detail', 'fake_profile')
+    const exportedLegacy = complaints.find(item => item.target_id === legacyVendor.vendorId)
+    expect(exportedLegacy).toBeDefined()
+    expect(exportedLegacy).not.toHaveProperty('reason_detail')
+
+    await expect(app.db!.query("update complaints set reason_detail='fake_review' where id=$1", [current.id]))
+      .rejects.toMatchObject({ code: '23514', constraint: 'complaints_reason_detail_matches_target' })
+  })
+
+  it('принимает только допустимые сочетания уточнения, категории и цели жалобы', async () => {
+    const wedding = await newWedding()
+    const vendor = await newVendor()
+    const reviewId = randomUUID()
+    await app.db!.query("insert into reviews(id,vendor_id,wedding_id,source,stars) values($1,$2,$3,'couple',4)",
+      [reviewId, vendor.vendorId, wedding.weddingId])
+    const post = (payload: object) => app.inject({ method: 'POST', url: '/complaints', headers: auth(wedding.token), payload })
+    const profile = { targetKind: 'vendor', targetId: vendor.vendorId }
+    const review = { targetKind: 'review', targetId: reviewId }
+    const invalid = [
+      { ...profile, category: 'content', reasonDetail: 'fake_review' },
+      { ...review, category: 'content', reasonDetail: 'fake_profile' },
+      { ...review, category: 'fraud', reasonDetail: 'inappropriate_content' },
+      { ...profile, category: 'content', reasonDetail: 'scam_prepayment' },
+      { ...profile, category: 'content', reasonDetail: 'unknown_reason' },
+    ]
+    for (const payload of invalid) {
+      const response = await post(payload)
+      expect(response.statusCode, response.body).toBe(422)
+      expect(response.json().error.fields).toHaveProperty('reasonDetail')
+    }
+    const valid = [
+      { ...review, category: 'content', reasonDetail: 'fake_review' },
+      { ...profile, category: 'content', reasonDetail: 'inappropriate_content' },
+      { ...review, category: 'content', reasonDetail: 'inappropriate_content' },
+      { ...review, category: 'fraud', reasonDetail: 'scam_prepayment' },
+    ]
+    for (const payload of valid) {
+      const response = await post(payload)
+      expect(response.statusCode, response.body).toBe(201)
+    }
+    expect((await post({ ...profile, targetId: randomUUID(), category: 'content', reasonDetail: 'fake_profile' })).statusCode).toBe(404)
+  })
+
   it('обычный пользователь в админку не входит', async () => {
     const user = await newUser()
     for (const url of ['/admin/complaints', '/admin/metrics', '/admin/moderation/vendors']) {

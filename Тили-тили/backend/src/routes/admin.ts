@@ -617,12 +617,13 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       target_kind: string
       target_id: string
       category: string
+      reason_detail: string | null
       text: string | null
       status: string
       created_at: Date
       key: string
     }>(
-      `select id, target_kind, target_id, category, text, status, created_at, ${timestampKey('created_at')} as key
+      `select id, target_kind, target_id, category, reason_detail, text, status, created_at, ${timestampKey('created_at')} as key
          from complaints
         where status = 'new'
           and ($1::text is null or (created_at, id) > ($1::timestamptz, $2::uuid))
@@ -638,6 +639,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
         targetKind: r.target_kind,
         targetId: r.target_id,
         category: r.category,
+        ...(r.reason_detail === null ? {} : { reasonDetail: r.reason_detail }),
         text: r.text ?? '',
         status: r.status,
         createdAt: r.created_at.toISOString(),
