@@ -13,7 +13,8 @@ const checkApiConfig = [
   'import { createDb } from "./dist/plugins/db.js"',
   'try {',
   '  const config = loadConfig()',
-  '  if (config.env !== "production" || config.policyVersion !== process.argv[1]) throw new Error()',
+  '  if (config.env !== "production" || config.policyVersion !== process.argv[1] ||',
+  '      config.publicWebOrigin !== process.argv[2]) throw new Error()',
   '  const db = createDb(config.databaseUrl, { error() {} })',
   '  try {',
   '    const result = await db.query("select current_schema() as schema")',
@@ -72,6 +73,18 @@ function checkResolvedConfig(model, { base, policyVersion }, localdb) {
   if (api.SMS_PROVIDER !== 'smsaero') throw new Error('Для API требуется SMS_PROVIDER=smsaero')
   if (!api.CORS_ORIGINS.split(',').some(origin => origin.trim() === base.origin)) {
     throw new Error('Адрес проверки должен присутствовать в CORS_ORIGINS')
+  }
+  const publicOrigins = [
+    ['PUBLIC_WEB_ORIGIN API', api.PUBLIC_WEB_ORIGIN],
+    ['VITE_PUBLIC_WEB_ORIGIN веб-сборки', model.services?.web?.build?.args?.VITE_PUBLIC_WEB_ORIGIN],
+  ]
+  for (const [name, value] of publicOrigins) {
+    const raw = typeof value === 'string' ? value.trim() : ''
+    const origin = URL.parse(raw)
+    if (!origin || !/^https:\/\/[^:/\\?#@\s]+(?::\d+)?\/?$/i.test(raw) ||
+        !/^[a-z0-9.-]+$/i.test(origin.hostname) || origin.href !== base.origin + '/') {
+      throw new Error(`Укажите ${name} как HTTPS-адрес стенда из --base-url без пути и реквизитов доступа`)
+    }
   }
   const legalVersion = readFileSync(legalSource, 'utf8')
     .match(/^export const LEGAL_TEXT_VERSION = ['"]([^'"\r\n]+)['"]/m)?.[1]
@@ -156,7 +169,7 @@ export async function runRelease(argv, { docker = compose, check = checkReleaseE
   steps.push(
     ['Проверка конфигурации собранного API и подключения к PostgreSQL в схеме public',
       [...runtime, 'run', '--rm', '--interactive=false', '-T', '--no-deps', '--pull', 'never',
-        'api', 'node', '--input-type=module', '-e', checkApiConfig, target.policyVersion]],
+        'api', 'node', '--input-type=module', '-e', checkApiConfig, target.policyVersion, target.base.origin]],
     ['Миграции PostgreSQL', [...migration, 'run', '--rm', '--interactive=false', '-T', '--no-deps', '--pull', 'never', 'migrate']],
     ['Запуск и проверка web, api и redis', [...runtime, 'up', '-d', '--wait', '--wait-timeout', '240', '--no-build', '--pull', 'never',
       'web', 'api', 'redis']],

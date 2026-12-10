@@ -22,10 +22,11 @@ export function usePrivateReadSession(scope: string) {
 }
 
 /** Keep a private response out of the restored document until the server confirms access. */
-export function usePrivateRead<T>(query: AsyncData<T>, reloadRelated?: () => void) {
+export function usePrivateRead<T>(query: AsyncData<T>, reloadRelated?: () => void, suspendOnBlur = false) {
   const { reload } = query
   const region = useRef<HTMLDivElement>(null)
   const inHistory = useRef(false)
+  const blurred = useRef(false)
   const rechecking = useRef(false)
   const [suspended, setSuspended] = useState(() => document.visibilityState === 'hidden')
   const keepFocus = useCallback(() => {
@@ -42,7 +43,7 @@ export function usePrivateRead<T>(query: AsyncData<T>, reloadRelated?: () => voi
   }, [keepFocus, reload, reloadRelated])
 
   const recheck = useCallback(() => {
-    if (inHistory.current || rechecking.current || document.visibilityState === 'hidden') return
+    if (inHistory.current || blurred.current || rechecking.current || document.visibilityState === 'hidden') return
     rechecking.current = true
     refresh()
     setSuspended(false)
@@ -70,17 +71,34 @@ export function usePrivateRead<T>(query: AsyncData<T>, reloadRelated?: () => voi
       if (navigator.onLine) recheck()
     }
     const visibility = () => { if (document.visibilityState === 'hidden') suspend() }
+    const blur = () => {
+      blurred.current = true
+      suspend()
+    }
+    const focus = () => {
+      if (!blurred.current) return
+      blurred.current = false
+      if (navigator.onLine) recheck()
+    }
     window.addEventListener('pagehide', hide)
     window.addEventListener('pageshow', restore)
     window.addEventListener('offline', suspend)
+    if (suspendOnBlur) {
+      window.addEventListener('blur', blur)
+      window.addEventListener('focus', focus)
+    }
     document.addEventListener('visibilitychange', visibility)
     return () => {
       window.removeEventListener('pagehide', hide)
       window.removeEventListener('pageshow', restore)
       window.removeEventListener('offline', suspend)
+      if (suspendOnBlur) {
+        window.removeEventListener('blur', blur)
+        window.removeEventListener('focus', focus)
+      }
       document.removeEventListener('visibilitychange', visibility)
     }
-  }, [keepFocus, recheck])
+  }, [keepFocus, recheck, suspendOnBlur])
 
   const checking = suspended || query.refreshing
   return { region, online, checking, keepFocus, refresh, data: online && !checking && ready(query) ? query.data : null }

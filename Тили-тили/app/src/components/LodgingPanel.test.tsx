@@ -30,8 +30,9 @@ function holdRead() {
   let resolve!: (value: Plan) => void
   let reject!: (cause: ApiError) => void
   const promise = new Promise<Plan>((accept, refuse) => { resolve = accept; reject = refuse })
-  vi.mocked(getLodging).mockReturnValueOnce(promise)
-  return { resolve, reject }
+  const read = vi.fn(() => promise)
+  vi.mocked(getLodging).mockImplementationOnce(read)
+  return { resolve, reject, read }
 }
 
 async function openEditor() {
@@ -90,6 +91,7 @@ describe('доступ к плану размещения', () => {
     const fresh = holdRead()
     fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }))
     expectHidden()
+    await waitFor(() => expect(fresh.read).toHaveBeenCalledOnce())
     await act(async () => fresh.reject(new ApiError('http', 404, 'not_found', 'Свадьба не найдена')))
     expect(screen.getByRole('alert').textContent).toContain('Свадьба не найдена')
     expectHidden()
@@ -106,6 +108,7 @@ describe('доступ к плану размещения', () => {
     vi.mocked(putLodgingPlacement).mockRejectedValueOnce(new ApiError('http', 403, 'forbidden', 'Нет доступа'))
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить размещение' }))
     await waitFor(expectHidden)
+    await waitFor(() => expect(fresh.read).toHaveBeenCalledOnce())
     await act(async () => fresh.reject(new ApiError('http', 403, 'forbidden', 'Нет доступа')))
     expect(screen.getByRole('alert').textContent).toContain('Нет доступа')
     expectHidden()

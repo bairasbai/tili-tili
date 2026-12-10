@@ -2354,6 +2354,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/invites/{code}/acceptance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Восстановить результат принятия приглашения
+         * @description Подтверждение доступно в течение суток после принятия кода
+         *     тому же аккаунту при действующем членстве и действующей свадьбе.
+         *     Ссылка должна оставаться неотозванной, а право пригласившего
+         *     выдавать её должно сохраняться. Сервер возвращает текущую роль.
+         *     Чтение не меняет членство. Ответы не кэшируются.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    code: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Приглашение принято, членство подтверждено */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            weddingId: string;
+                            role: components["schemas"]["Member"]["role"];
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                /** @description Подтверждение недоступно */
+                410: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
