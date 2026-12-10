@@ -211,7 +211,7 @@ describe.skipIf(!DB)('017-B: task reminders, delivery guards and transactional a
     await app.db!.query('update notifications set deliver_after=now() where task_id=$1',[id])
     await app.db!.query('update notification_prefs set tasks=false where user_id=$1',[w.helper.id])
     await app.db!.query('insert into push_subscriptions(id,user_id,endpoint,keys) values($1,$2,$3,$4)',
-      [randomUUID(),w.helper.id,'https://push.example/'+randomUUID(),JSON.stringify({p256dh:'test',auth:'test'})])
+      [randomUUID(),w.helper.id,'https://fcm.googleapis.com/wp/'+randomUUID(),JSON.stringify({p256dh:'test',auth:'test'})])
     const send=vi.spyOn(webpush,'sendNotification').mockResolvedValue({statusCode:201,body:'',headers:{}})
     const keys=webpush.generateVAPIDKeys()
     const pushConfig={...app.appConfig,vapidPublicKey:keys.publicKey,vapidPrivateKey:keys.privateKey}
@@ -266,7 +266,7 @@ describe.skipIf(!DB)('017-B: task reminders, delivery guards and transactional a
     const id=await make(w,{assigneeId:w.helper.id,title:taskTitle})
     const notice = (await notices(id))[0]!
     await app.db!.query("insert into push_subscriptions(id,user_id,endpoint,keys) values($1,$2,$3,$4)",
-      [randomUUID(),w.helper.id,'https://push.example/'+randomUUID(),JSON.stringify({p256dh:'test',auth:'test'})])
+      [randomUUID(),w.helper.id,'https://fcm.googleapis.com/wp/'+randomUUID(),JSON.stringify({p256dh:'test',auth:'test'})])
     const send=vi.spyOn(webpush,'sendNotification').mockResolvedValue({statusCode:201,body:'',headers:{}})
     const keys=webpush.generateVAPIDKeys();const config={...app.appConfig,vapidPublicKey:keys.publicKey,vapidPrivateKey:keys.privateKey}
     await sendDuePushes(app.db!,config);await sendDuePushes(app.db!,config)

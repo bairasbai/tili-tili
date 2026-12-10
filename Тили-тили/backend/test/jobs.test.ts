@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { randomInt } from 'node:crypto'
 import webpush from 'web-push'
 import type { FastifyInstance } from 'fastify'
@@ -151,7 +151,10 @@ describe.skipIf(!live)('фоновые задачи', () => {
     const due = await addNotification(user.userId, -1)
     const later = await addNotification(user.userId, 5)
 
-    await sendDuePushes(app.db!, withKeys())
+    const provider = vi.spyOn(webpush, 'sendNotification').mockResolvedValue({ statusCode: 201, body: '', headers: {} })
+    try {
+      await sendDuePushes(app.db!, withKeys())
+    } finally { provider.mockRestore() }
 
     const { rows } = await app.db!.query<{ id: string; pushed_at: Date | null }>(
       'select id, pushed_at from notifications where id = any($1)',
@@ -163,30 +166,32 @@ describe.skipIf(!live)('фоновые задачи', () => {
     expect(state).toEqual({ созрело: true, ждёт: false })
   })
 
-  it('мёртвая подписка удаляется, а не долбится вечно', async () => {
+  it('временный сбой доставки оставляет подписку и планирует повтор', async () => {
     const user = await newUser()
-    await addNotification(user.userId, -1)
-    await app.db!.query(
-      `insert into push_subscriptions (id, user_id, endpoint, keys)
-       values ($1,$2,$3,$4)`,
-      [
-        uuidv7(),
-        user.userId,
-        // Порт 9 — discard: соединение отвергается сразу, сеть не ждём.
-        `https://127.0.0.1:9/${uuidv7()}`,
-        JSON.stringify({ p256dh: 'BP'.padEnd(87, 'A'), auth: 'AAAAAAAAAAAAAAAAAAAAAA' }),
-      ],
-    )
-
-    const result = await sendDuePushes(app.db!, withKeys())
-    // Отказ соединения — временная беда, а не «получателя нет»:
-    // подписку в этом случае оставляем.
-    expect(result.dropped).toBe(0)
-    const { rows } = await app.db!.query<{ n: string }>(
-      'select count(*)::text as n from push_subscriptions where user_id = $1',
-      [user.userId],
-    )
-    expect(Number(rows[0]!.n)).toBe(1)
+    const noticeId = await addNotification(user.userId, 0)
+    const subscriptionId = uuidv7()
+    const endpoint = `https://fcm.googleapis.com/wp/${subscriptionId}`
+    const db = app.db!
+    // Уведомление ближе к началу общей очереди, но внутри окна доставки.
+    await db.query("update notifications set deliver_after=now()-interval '23 hours 55 minutes' where id=$1", [noticeId])
+    const provider = vi.spyOn(webpush, 'sendNotification').mockRejectedValue(new Error('Synthetic transport failure'))
+    try {
+      await db.query(
+        'insert into push_subscriptions (id,user_id,endpoint,keys) values ($1,$2,$3,$4)',
+        [subscriptionId, user.userId, endpoint, JSON.stringify({ p256dh: KEYS.publicKey, auth: 'AAAAAAAAAAAAAAAAAAAAAA' })],
+      )
+      await sendDuePushes(db, withKeys())
+      expect(provider).toHaveBeenCalledWith(expect.objectContaining({ endpoint }), expect.any(String), expect.any(Object))
+      expect((await db.query(
+        'select status,attempts,last_error from notification_push_deliveries where notification_id=$1 and subscription_id=$2',
+        [noticeId, subscriptionId],
+      )).rows).toEqual([{ status: 'retry_wait', attempts: 1, last_error: 'transport_failure' }])
+      expect((await db.query('select id from push_subscriptions where id=$1', [subscriptionId])).rows).toEqual([{ id: subscriptionId }])
+    } finally {
+      provider.mockRestore()
+      await db.query('delete from notifications where id=$1', [noticeId])
+      await db.query('delete from push_subscriptions where id=$1', [subscriptionId])
+    }
   })
 
   it('подписка принимается, когда ключи есть', async () => {
@@ -228,12 +233,13 @@ describe.skipIf(!live)('фоновые задачи', () => {
         payload: { policyVersion: '2026-09-02' },
       })
 
+      const endpoint = `https://fcm.googleapis.com/wp/${uuidv7()}`
       const res = await app2.inject({
         method: 'POST',
         url: '/users/me/push-subscriptions',
         headers: { authorization: `Bearer ${token}` },
         payload: {
-          endpoint: `https://fcm.googleapis.com/fcm/send/${uuidv7()}`,
+          endpoint,
           keys: { p256dh: 'k', auth: 'a' },
         },
       })
@@ -245,7 +251,7 @@ describe.skipIf(!live)('фоновые задачи', () => {
         url: '/users/me/push-subscriptions',
         headers: { authorization: `Bearer ${token}` },
         payload: {
-          endpoint: (res.raw as unknown as { endpoint?: string }).endpoint ?? `https://fcm.googleapis.com/fcm/send/x`,
+          endpoint,
           keys: { p256dh: 'k2', auth: 'a2' },
         },
       })

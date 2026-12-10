@@ -1510,6 +1510,7 @@ export const EN: Record<string, string> = {
   'Что если подрядчик отменит бронь?': 'What if a vendor cancels the booking?',
   'Что уже забронировано?': 'What’s already booked?',
   'Что уже сделано, что впереди': 'What’s done and what’s ahead',
+  'Этот сервис push-уведомлений не поддерживается. Уведомления доступны в приложении.': 'This push service is unsupported. Notifications are available in the app.',
   'Что-то пошло не так': 'Something went wrong',
   'Не удалось выключить push на этом устройстве — попробуйте ещё раз': 'Could not turn off push on this device — please try again',
   'Аккаунт или сессия изменились — повторите действие': 'Your account or session changed — please try again',

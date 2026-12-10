@@ -527,7 +527,7 @@ describe.skipIf(!live)('блок 2: транзакции, гонки, рассы
     )
     await app.db!.query(
       `insert into push_subscriptions (id, user_id, endpoint, keys) values ($1, $2, $3, $4)`,
-      [uuidv7(), user.userId, `https://127.0.0.1:9/${uuidv7()}`, JSON.stringify({ p256dh: 'BP'.padEnd(87, 'A'), auth: 'AAAAAAAAAAAAAAAAAAAAAA' })],
+      [uuidv7(), user.userId, `https://fcm.googleapis.com/wp/${uuidv7()}`, JSON.stringify({ p256dh: 'BP'.padEnd(87, 'A'), auth: 'AAAAAAAAAAAAAAAAAAAAAA' })],
     )
     const sent = vi.spyOn(webpush, 'sendNotification').mockResolvedValue({ statusCode: 201, body: '', headers: {} })
     try {

@@ -94,6 +94,8 @@ describe('отправка ошибок', () => {
     expect(maskUrl('/chats/c1/ws?token=eyJhbGciOi')).toBe('/chats/c1/ws?token=***')
     expect(maskUrl('/admin/weddings/w1/deals?caseId=c1&reason=synthetic-private')).toBe('/admin/weddings/w1/deals?caseId=***&reason=***')
     expect(maskUrl('https://example.test/api/admin/weddings/w1?%72eason=synthetic-private&caseId=c1')).toBe('https://example.test/api/admin/weddings/w1?%72eason=***&caseId=***')
+    expect(maskUrl('https://example.test/api/users/me/push-subscriptions?%65ndpoint=synthetic&limit=1'))
+      .toBe('https://example.test/api/users/me/push-subscriptions?%65ndpoint=***&limit=1')
   })
 
   it('не включает телеграм-секреты в исходящие телеметрические события', async () => {
