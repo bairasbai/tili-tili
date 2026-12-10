@@ -13590,9 +13590,8 @@ paths:
         - admin
       summary: Карточка заявки на верификацию
       description: |
-        Вид документа, ИНН и ссылка на сам документ — единственное место, где
-        они выходят наружу, и только сотруднику. Ссылка ведёт в хранилище и
-        открывается отдельно от приложения.
+        Сотрудник видит вид документа, ИНН и заявленные подрядчиком сведения.
+        Ссылка на документ доступна в карточке сотрудника и ведёт в хранилище.
 
         Каждое чтение пишется в журнал действий (`verification.view`): кто,
         когда и какую заявку открыл. Запись делается ДО ответа — просмотр,
@@ -24414,6 +24413,13 @@ components:
             Меняется от ЛЮБОЙ правки категорий или словаря, в том числе сделанной
             мимо панели: он считается по самим строкам, а не по времени сохранения.
             Возвращается в теле PUT, чтобы сохранение не затёрло чужую правку.
+    VerificationDeclaredEntityType:
+      type: string
+      description: Форма деятельности, указанная подрядчиком в заявке.
+      enum:
+        - self_employed
+        - ip
+        - ooo
     VerificationSubmit:
       type: object
       description: 'Тело подачи документов на верификацию (фича 014: одна схема — и контракту, и обработчику).'
@@ -24444,6 +24450,14 @@ components:
             проверяет контрольные цифры и отклоняет номера из одних нулей.
             Ошибка возвращается в `error.fields.inn` с HTTP 422. Проверку
             принадлежности ИНН выполняют отдельно при рассмотрении документов.
+        declaredEntityType:
+          $ref: '#/components/schemas/VerificationDeclaredEntityType'
+        declaredLegalName:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: '^(?=.*\S)[^\u0000-\u001f\u007f-\u009f]+$'
+          description: Юридическое имя, указанное подрядчиком для сверки с документом.
     AdminCategoriesUpdate:
       type: object
       description: 'Тело правки справочника категорий (фича 014: одна схема — и контракту, и обработчику).'
@@ -24796,8 +24810,7 @@ components:
     VerificationRequest:
       type: object
       description: |
-        Карточка заявки: то, по чему принимается решение. Единственный ответ,
-        где ссылка на документ и ИНН выходят наружу, — и только сотруднику.
+        Карточка сотрудника со ссылкой на документ, ИНН и заявленными данными.
       properties:
         id:
           type: string
@@ -24824,6 +24837,11 @@ components:
         inn:
           type: string
           nullable: true
+        declaredEntityType:
+          $ref: '#/components/schemas/VerificationDeclaredEntityType'
+        declaredLegalName:
+          type: string
+          description: Заявленное подрядчиком юридическое имя.
         status:
           type: string
           enum:

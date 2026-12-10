@@ -581,7 +581,8 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       return rows
     }
     const vendorVerifications = await byVendor(
-      'select kind, inn, status, checked_at, created_at from vendor_verifications where vendor_id = $1 order by created_at',
+      `select kind, inn, declared_entity_type, declared_legal_name, status, checked_at, created_at
+         from vendor_verifications where vendor_id = $1 order by created_at`,
     )
     const vendorPackages = await byVendor(
       'select name, price::text as price, currency, items from vendor_packages where vendor_id = $1 order by sort',
