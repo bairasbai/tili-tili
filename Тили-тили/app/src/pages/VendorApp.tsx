@@ -701,11 +701,20 @@ function ScopedVendorProfileWizard() {
   const steps = [t('Категория'), t('О себе'), t('Услуги и цены'), t('Портфолио'), t('Публикация')]
   const set = (patch: Partial<WizardDraft>) => setForm(f => (f ? { ...f, ...patch } : f))
 
-  /* Сохранение — на каждом переходе: мастер длинный, и потерять введённое на
-     пятом шаге из-за закрытой вкладки нельзя. */
+  /* После заполнения основных полей сохраняем данные при каждом переходе,
+     чтобы черновик пережил закрытие вкладки. */
   const saveAnd = (next: () => void | Promise<void>, confirmRights = false) => void (async () => {
     if (!form || sessionChanged || busy) return
     try { assertCurrent() } catch { return }
+    if (step === 0 && !videoProfile) {
+      if (!form.categoryId) {
+        setErr(t('Выберите категорию'))
+        return
+      }
+      setErr(null)
+      setStep(1)
+      return
+    }
     if (!form.name.trim() || !form.categoryId || !form.city.name) {
       setErr(t('Имя, категория и город обязательны — без них анкету не показать паре'))
       setStep(form.categoryId ? 1 : 0)
