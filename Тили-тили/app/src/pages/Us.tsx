@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { acceptTillyAction } from '@/lib/api/tillyActions'
 const TillyActionCards = lazy(() => import('@/components/TillyActionCards').then(module => ({ default: module.TillyActionCards })))
 import { useNavigate, useParams } from 'react-router'
-import { ChevronLeft, Send, Settings, Globe, Bell, Shield, ShieldCheck, LogOut, FileText, LifeBuoy, Store, PartyPopper, GitCompareArrows, Flag } from 'lucide-react'
+import { ChevronLeft, Send, Settings, Globe, Bell, Shield, ShieldCheck, LogOut, FileText, LifeBuoy, Store, PartyPopper, GitCompareArrows, Flag, Mic } from 'lucide-react'
 import { Tile, TopBar } from '@/components/chrome'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { useStore } from '@/lib/store'
@@ -16,6 +16,7 @@ import { getWedding } from '@/lib/api/weddingData'
 import { applyReferralCode, getMe, getReferral, signOutEverywhere } from '@/lib/api/auth'
 import { DatePicker } from '@/components/DatePicker'
 import { WeddingDateChange } from '@/components/WeddingDateChange'
+import { OrganizerSeasonBoard } from '@/components/OrganizerSeasonBoard'
 import { formatWeddingDate } from '@/lib/weddingDate'
 
 /* «Мы» — профиль пары */
@@ -134,6 +135,8 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
           </button>
         </div>
 
+        <OrganizerSeasonBoard assertOrigin={assertOrigin} />
+
         {/* Код выдаёт сервер. Здесь стояло «ТИЛИ-АЛИНА · приглашено: 2» —
             код выдуманной пары, который кнопка «Копировать» клала человеку в
             буфер обмена. Своего кода он при этом не узнавал никогда. */}
@@ -205,6 +208,7 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
             { icon: GitCompareArrows, label: t('Сравнение подрядчиков'), tile: 'bg-[var(--lav)]', to: '/compare' },
             { icon: Bell, label: t('Избранное'), tile: 'bg-[var(--rose-soft)]', to: '/favorites' },
             { icon: FileText, label: t('Заметки и идеи'), tile: 'bg-[var(--peach)]', to: '/notes' },
+            { icon: Mic, label: t('Клятвы и тосты'), tile: 'bg-[var(--lav)]', to: '/tools/speech' },
             { icon: PartyPopper, label: t('После свадьбы'), tile: 'bg-[var(--honey)]', to: '/after' },
             /* Плашка «демо» снята: кабинет настоящий, и всё, что там нажимается,
                меняет данные. Пара, у которой анкеты нет, увидит там честное

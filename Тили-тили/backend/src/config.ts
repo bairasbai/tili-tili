@@ -6,6 +6,9 @@ import { parseServicePlans, type ServicePlan } from './service-plans/catalog.js'
 import { isUuid } from './ids.js'
 import { loadManualTransfer, type ManualTransfer } from './service-plans/manualTransfer.js'
 import type { SberSandboxConfig } from './service-plans/sberSandbox.js'
+import type { YooKassaSandboxConfig } from './service-plans/yooKassaSandbox.js'
+import type { TelegramGuestConfig } from './telegram/bot.js'
+import type { RecoveryMailGateway } from './jobs/recovery-mail-gateway.js'
 
 export const ENVS = ['development', 'test', 'production'] as const
 export type Env = (typeof ENVS)[number]
@@ -33,10 +36,14 @@ export interface Config {
   servicePlanManualCheckoutEnabled: boolean
   servicePlanManualTransfer: ManualTransfer | null
   servicePlanSberSandbox: SberSandboxConfig | null
+  servicePlanYooKassaSandbox: YooKassaSandboxConfig | null
   env: Env
   port: number
   host: string
   corsOrigins: string[]
+  publicWebOrigin: string
+  accountRecovery: { secret: string; mailGateway: RecoveryMailGateway } | null
+  vendorLinkPreviewEnabled: boolean
   databaseUrl: string | null
   redisUrl: string | null
   jwtAccessSecret: string | null
@@ -98,6 +105,7 @@ export interface Config {
   vapidPrivateKey: string | null
   /** Контакт отправителя: спецификация Web Push требует mailto: или адрес сайта. */
   vapidSubject: string
+  telegramGuest: TelegramGuestConfig | null
   smsProvider: string | null
   smsAeroEmail: string | null
   smsAeroKey: string | null
@@ -166,6 +174,32 @@ function envNumber(raw: string | undefined, fallback: number): number {
 /** Строка из окружения: пустая тоже значит «не задано». */
 function envText(raw: string | undefined): string | null {
   return raw === undefined || raw.trim() === '' ? null : raw
+}
+
+function parseTelegramGuestConfig(source: NodeJS.ProcessEnv): TelegramGuestConfig | null {
+  if (source.TELEGRAM_GUEST_ENABLED !== 'true') return null
+  const username = source.TELEGRAM_BOT_USERNAME?.trim()
+  const botToken = source.TELEGRAM_BOT_TOKEN?.trim()
+  const webhookSecret = source.TELEGRAM_WEBHOOK_SECRET?.trim()
+  const linkSecret = source.TELEGRAM_LINK_SECRET?.trim()
+  if (!username || !/^[a-z0-9_]{2,29}bot$/i.test(username)
+    || !botToken || !/^\d+:[a-z0-9_-]{20,64}$/i.test(botToken)
+    || !webhookSecret || !/^[a-z0-9_-]{32,128}$/i.test(webhookSecret)
+    || !linkSecret || linkSecret.length < 32 || linkSecret === webhookSecret) {
+    throw new ConfigError('Для гостевого Telegram нужны имя бота, токен и два разных секрета')
+  }
+  return { username, botToken, webhookSecret, linkSecret }
+}
+
+function parsePublicWebOrigin(raw: string | undefined, production: boolean): string {
+  const value = envText(raw)?.trim() ?? 'https://tili-tili.ru'
+  const url = URL.parse(value)
+  const loopback = url && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  if (!url || (url.protocol !== 'https:' && (production || !loopback || url.protocol !== 'http:')) ||
+      url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+    throw new ConfigError('PUBLIC_WEB_ORIGIN должен содержать HTTPS-origin без пути, параметров и учётных данных')
+  }
+  return url.origin
 }
 
 /**
@@ -254,6 +288,44 @@ function parseSberSandbox(source: NodeJS.ProcessEnv, env: Env): SberSandboxConfi
   return { userName, password, returnOrigin }
 }
 
+function parseAccountRecovery(source: NodeJS.ProcessEnv, env: Env): Config['accountRecovery'] {
+  const enabled = envText(source.ACCOUNT_RECOVERY_ENABLED)
+  if (enabled === null || enabled === 'false') return null
+  if (enabled !== 'true') throw new ConfigError('ACCOUNT_RECOVERY_ENABLED: ожидается true или false')
+  const secret = envText(source.ACCOUNT_RECOVERY_SECRET)
+  const token = envText(source.ACCOUNT_RECOVERY_MAIL_TOKEN)
+  const rawUrl = envText(source.ACCOUNT_RECOVERY_MAIL_URL)
+  const url = rawUrl ? URL.parse(rawUrl) : null
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new ConfigError('ACCOUNT_RECOVERY_MAIL_URL: нужен HTTPS-адрес шлюза без реквизитов, параметров и фрагмента')
+  }
+  const authSecrets = [source.JWT_ACCESS_SECRET, source.JWT_REFRESH_SECRET]
+  if (!token || !/^[A-Za-z0-9._~+/=-]{32,}$/.test(token) || !secret || secret.length < 32 ||
+      token === secret || authSecrets.includes(secret) || authSecrets.includes(token)) {
+    throw new ConfigError('ACCOUNT_RECOVERY: нужны отдельный ключ восстановления и токен шлюза')
+  }
+  if (env === 'test' || !envText(source.DATABASE_URL) || !envText(source.REDIS_URL) ||
+      envText(source.SMS_PROVIDER) !== 'smsaero') {
+    throw new ConfigError('ACCOUNT_RECOVERY: нужны PostgreSQL, Redis и рабочий SMS-провайдер')
+  }
+  return { secret, mailGateway: { url: url.href, token } }
+}
+
+function parseYooKassaSandbox(source: NodeJS.ProcessEnv, env: Env): YooKassaSandboxConfig | null {
+  const enabled = envText(source.SERVICE_PLAN_YOOKASSA_SANDBOX_ENABLED)
+  if (enabled === null || enabled === 'false') return null
+  if (enabled !== 'true' || env !== 'test') {
+    throw new ConfigError('SERVICE_PLAN_YOOKASSA_SANDBOX_ENABLED: тестовый шлюз доступен только при NODE_ENV=test')
+  }
+  const shopId = envText(source.SERVICE_PLAN_YOOKASSA_SANDBOX_SHOP_ID)?.trim()
+  const secretKey = envText(source.SERVICE_PLAN_YOOKASSA_SANDBOX_SECRET_KEY)?.trim()
+  const returnOrigin = envText(source.SERVICE_PLAN_YOOKASSA_SANDBOX_RETURN_ORIGIN)
+  if (!shopId || !/^\d{3,20}$/.test(shopId) || !secretKey || !returnOrigin) {
+    throw new ConfigError('SERVICE_PLAN_YOOKASSA_SANDBOX: нужны реквизиты тестового магазина и HTTPS-адрес возврата')
+  }
+  return { shopId, secretKey, returnOrigin: parsePublicWebOrigin(returnOrigin, true) }
+}
+
 export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
   const rawEnv = source.NODE_ENV ?? 'development'
   // Опечатка вроде NODE_ENV=prod тихо переводит сервер в режим разработки:
@@ -287,6 +359,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     servicePlanAccessEnforced: envText(source.SERVICE_PLAN_ACCESS_ENFORCED) === 'true',
     servicePlanManualCheckoutEnabled: envText(source.SERVICE_PLAN_MANUAL_CHECKOUT_ENABLED) === 'true',
     servicePlanSberSandbox: parseSberSandbox(source, env),
+    servicePlanYooKassaSandbox: parseYooKassaSandbox(source, env),
     servicePlanManualTransfer: (() => {
       try {
         return loadManualTransfer(envText(source.SERVICE_PLAN_MANUAL_TRANSFER_FILE))
@@ -306,6 +379,9 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     port: parsePort(source.PORT),
     host: envText(source.HOST) ?? '0.0.0.0',
     corsOrigins,
+    publicWebOrigin: parsePublicWebOrigin(source.PUBLIC_WEB_ORIGIN, production),
+    accountRecovery: parseAccountRecovery(source, env),
+    vendorLinkPreviewEnabled: envText(source.VENDOR_LINK_PREVIEW_ENABLED) === 'true',
     // В production подключения обязательны: сервер без базы поднимется и будет
     // отдавать 200 на /health, притворяясь живым. Лучше не стартовать вовсе.
     databaseUrl: production ? required('DATABASE_URL', source.DATABASE_URL) : envText(source.DATABASE_URL),
@@ -344,6 +420,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     vapidPublicKey: envText(source.VAPID_PUBLIC_KEY),
     vapidPrivateKey: envText(source.VAPID_PRIVATE_KEY),
     vapidSubject: envText(source.VAPID_SUBJECT) ?? 'mailto:support@tili-tili.ru',
+    telegramGuest: parseTelegramGuestConfig(source),
     smsProvider: envText(source.SMS_PROVIDER),
     smsAeroEmail: envText(source.SMSAERO_EMAIL),
     smsAeroKey: envText(source.SMSAERO_KEY),

@@ -6,6 +6,7 @@ import { explainError } from '@/lib/api/useApi'
 import { parseWholeRubles, rub } from '@/lib/money'
 import { t } from '@/lib/i18n'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { formatWeddingDate } from '@/lib/weddingDate'
 
 function resultFromError(error: unknown): OfferRequestResult[] | null {
   if (!(error instanceof ApiError) || error.code !== 'no_request_sent') return null
@@ -44,13 +45,14 @@ type ComposerProps = {
   weddingTz?: string | null
   eventContextKey?: string
   programEventContext?: ProgramEventPrecondition
+  forArtist?: boolean
   canRequest?: boolean
   disabled?: boolean
   onChanged: () => void
 }
 
 export function OfferRequestComposer(props: ComposerProps) {
-  const scope = JSON.stringify([props.weddingId, props.slotId, props.entries, props.currentWeddingDate, props.weddingTz, props.canRequest ?? true, props.eventContextKey, props.programEventContext])
+  const scope = JSON.stringify([props.weddingId, props.slotId, props.entries, props.currentWeddingDate, props.weddingTz, props.canRequest ?? true, props.eventContextKey, props.programEventContext, props.forArtist])
   const key = useLegacySessionKey(scope)
   return <OfferRequestForm key={key} {...props} scope={scope} />
 }
@@ -59,6 +61,8 @@ function OfferRequestForm({
   weddingId,
   slotId,
   entries,
+  currentWeddingDate,
+  forArtist = false,
   onChanged,
   canRequest = true,
   disabled = false,
@@ -80,6 +84,7 @@ function OfferRequestForm({
   }, [draftFingerprint])
   const capture = useLegacyActionScope(JSON.stringify([scope, wishes, budget]), weddingId)
   const names = Object.fromEntries(entries.map(entry => [entry.id, entry.vendor?.name ?? t('Анкета недоступна')]))
+  const invitationDate = forArtist ? formatWeddingDate(currentWeddingDate ?? null) : ''
 
   const submit = async () => {
     if (!canRequest || disabled || busyRef.current || entries.length < 1 || entries.length > 3) return
@@ -125,10 +130,11 @@ function OfferRequestForm({
           disabled={disabled || !canRequest || entries.length < 1 || entries.length > 3}
           onClick={() => { setOpen(true); setError(null); setResults([]) }}
           className="press w-full py-3 rounded-[16px] grad text-[var(--on-grad)] text-[12px] font-semibold disabled:opacity-50"
-        >{entries.length > 1 ? `${t('Запросить предложение')} (${entries.length})` : t('Запросить предложение')}</button>
+        >{forArtist ? t('Пригласить артиста') : entries.length > 1 ? `${t('Запросить предложение')} (${entries.length})` : t('Запросить предложение')}</button>
       )}
       {open && (
         <div className="card-s rounded-[16px] p-3 space-y-2.5">
+          {invitationDate && <p className="text-[12px] font-semibold">{t('Дата выступления')} · {invitationDate}</p>}
           <p className="text-[11px] text-[var(--soft)] leading-relaxed">{t('Пожелания и ориентир увидят только выбранные кандидаты')}</p>
           <textarea
             value={wishes}

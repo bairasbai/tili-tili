@@ -12,16 +12,24 @@ import { registerSentry } from './plugins/sentry.js'
 import { CONTRACT_SCHEMAS } from './contract/schemas.generated.js'
 import { registerAuth } from './plugins/auth.js'
 import { authRoutes } from './routes/auth.js'
+import { recoverySetupRoutes } from './routes/recoverySetup.js'
+import { recoveryRequestRoutes } from './routes/recoveryRequest.js'
+import { recoveryRestoreRoutes } from './routes/recoveryRestore.js'
+import type { SmsSender } from './auth/sms.js'
 import { paymentScheduleRoutes } from './routes/paymentSchedule.js'
 import { budgetRoutes } from './routes/budget.js'
 import { weddingItemSetRoutes } from './routes/weddingItemSets.js'
 import { weddingPurchaseRoutes } from './routes/weddingPurchases.js'
+import { prePartyRoutes } from './routes/preParty.js'
 import { catalogRoutes } from './routes/catalog.js'
 import { dayRoutes } from './routes/day.js'
 import { dealRoutes } from './routes/deals.js'
 import { documentRoutes } from './routes/documents.js'
 import { guestRoutes } from './routes/guests.js'
+import { seatingHallImportRoutes } from './routes/seatingHallImport.js'
 import { guestThanksRoutes } from './routes/thanks.js'
+import { receivedGiftRoutes } from './routes/receivedGifts.js'
+import { guestTelegramRoutes } from './routes/guestTelegram.js'
 import { invitationDesignRoutes } from './routes/invitationDesign.js'
 import { slotRoutes } from './routes/slots.js'
 import { shortlistRoutes } from './routes/shortlist.js'
@@ -55,6 +63,10 @@ import { inspirationRoutes } from './routes/inspiration.js'
 import { inviteRoutes } from './routes/invites.js'
 import { vendorRoutes } from './routes/vendor.js'
 import { weddingRoutes } from './routes/weddings.js'
+import { weddingMicrositeRoutes } from './routes/weddingMicrosite.js'
+import { vendorLinkPreviewRoutes } from './routes/vendorLinkPreview.js'
+import { vendorHallPlanRoutes } from './routes/vendorHallPlans.js'
+import { micrositeContentSecurityPolicy } from './wedding/micrositeHtml.js'
 import { coupleDecisionRoutes } from './routes/coupleDecisions.js'
 import { taskDelegationRoutes } from './routes/taskDelegations.js'
 import { attentionRoutes } from './routes/attention.js'
@@ -68,6 +80,7 @@ import { servicePlanRoutes } from './routes/servicePlans.js'
 import { servicePlanBillingRoutes } from './routes/servicePlanBilling.js'
 import type { ServicePaymentProvider } from './service-plans/provider.js'
 import { createSberSandboxProvider } from './service-plans/sberSandbox.js'
+import { createYooKassaSandboxProvider } from './service-plans/yooKassaSandbox.js'
 import { makeNotImplementedRoutes, routeKey } from './routes/not-implemented.js'
 import { createTillyModel, type TillyModel } from './tilly/model.js'
 import { TillyService } from './tilly/service.js'
@@ -81,6 +94,9 @@ import { tillyActionRoutes } from './tilly/actions.js'
 export interface AppServices {
   tillyModel?: TillyModel | null
   servicePayments?: ServicePaymentProvider
+  /** Injected only on the local test stand until live mail delivery is configured. */
+  recoverySetupSecret?: string
+  recoverySms?: Pick<SmsSender, 'send'>
 }
 
 /**
@@ -114,17 +130,20 @@ export async function buildApp(
   services: AppServices = {},
 ): Promise<FastifyInstance> {
   const config = { ...loadConfig(), ...overrides }
-  const sandbox = config.servicePlanSberSandbox
-  if (sandbox) {
+  const sberSandbox = config.servicePlanSberSandbox
+  const yooKassaSandbox = config.servicePlanYooKassaSandbox
+  if (sberSandbox && yooKassaSandbox) throw new Error('Only one sandbox payment provider can be configured')
+  if (sberSandbox || yooKassaSandbox) {
     const db = config.databaseUrl ? URL.parse(config.databaseUrl) : null
     if (config.env !== 'test' || !db || !['postgres:', 'postgresql:'].includes(db.protocol) ||
       db.hostname !== '127.0.0.1' || !['15432', '55432'].includes(db.port) ||
       !/^\/[a-zA-Z0-9_]+_test$/.test(db.pathname) || db.search || db.hash) {
-      throw new Error('Sber sandbox requires an isolated local test database')
+      throw new Error(`${sberSandbox ? 'Sber' : 'YooKassa'} sandbox requires an isolated local test database`)
     }
   }
   const servicePayments = config.env === 'test'
-    ? services.servicePayments ?? (sandbox ? createSberSandboxProvider(sandbox) : undefined)
+    ? services.servicePayments ?? (sberSandbox ? createSberSandboxProvider(sberSandbox)
+      : yooKassaSandbox ? createYooKassaSandboxProvider(yooKassaSandbox) : undefined)
     : undefined
 
   const app = Fastify({
@@ -215,7 +234,9 @@ export async function buildApp(
       || route === '/weddings/:weddingId/album/:photoId/content' || route === '/join/:guestToken/album/:photoId/content'
       || route === '/deals/:dealId/documents/:documentId/attachments/:uploadId/content'
       || route === '/deals/:dealId/order/delivery/files/:uploadId/content')
-    reply.header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'" + (privateFile ? '; sandbox' : ''))
+    const csp = route === '/w/:pageToken' ? micrositeContentSecurityPolicy
+      : "default-src 'none'; frame-ancestors 'none'" + (privateFile ? '; sandbox' : '')
+    reply.header('Content-Security-Policy', csp)
     reply.header('Cache-Control', privateFile ? 'private, no-store' : 'no-store')
     if (config.env === 'production' && request.protocol === 'https') {
       reply.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
@@ -360,7 +381,7 @@ export async function buildApp(
   })
 
   app.setNotFoundHandler((request, reply) =>
-    reply.code(404).send(toErrorBody('not_found', `Нет такого адреса: ${request.method} ${request.url}`)),
+    reply.code(404).send(toErrorBody('not_found', `Нет такого адреса: ${request.method} ${maskUrl(request.url)}`)),
   )
 
   // Занятые маршруты собираются хуком, а не списком в коде: список пришлось бы
@@ -381,11 +402,19 @@ export async function buildApp(
   // Редакция политики — до входа: галочку согласия человек видит раньше токенов.
   await app.register(legalRoutes)
   await app.register(authRoutes)
+  const recoverySms = config.env === 'test' ? services.recoverySms : config.accountRecovery ? app.sms : undefined
+  const recoverySecret = recoverySms
+    ? (config.env === 'test' ? services.recoverySetupSecret : config.accountRecovery?.secret)
+    : undefined
+  await app.register(recoverySetupRoutes, { secret: recoverySecret, sms: recoverySms })
+  await app.register(recoveryRequestRoutes, { secret: recoverySecret })
+  await app.register(recoveryRestoreRoutes, { secret: recoverySecret, sms: recoverySms })
   await app.register(userRoutes)
   await app.register(servicePlanRoutes)
   await app.register(servicePlanBillingRoutes, { provider: servicePayments })
   await app.register(geoRoutes)
   await app.register(weddingRoutes)
+  await app.register(weddingMicrositeRoutes)
   await app.register(coupleDecisionRoutes)
   await app.register(taskDelegationRoutes)
   await app.register(attentionRoutes)
@@ -395,6 +424,8 @@ export async function buildApp(
   await app.register(inviteRoutes)
   await app.register(inspirationRoutes)
   await app.register(catalogRoutes)
+  await app.register(vendorLinkPreviewRoutes)
+  await app.register(vendorHallPlanRoutes)
   await app.register(vendorRoutes)
   await app.register(mediaRoutes)
   await app.register(slotRoutes)
@@ -404,11 +435,15 @@ export async function buildApp(
   await app.register(budgetRoutes)
   await app.register(weddingItemSetRoutes)
   await app.register(weddingPurchaseRoutes)
+  await app.register(prePartyRoutes)
   await app.register(paymentScheduleRoutes)
   await app.register(documentRoutes)
   await app.register(weddingLifecycleRoutes)
   await app.register(guestRoutes)
+  await app.register(seatingHallImportRoutes)
   await app.register(guestThanksRoutes)
+  await app.register(receivedGiftRoutes)
+  await app.register(guestTelegramRoutes)
   await app.register(invitationDesignRoutes)
   await app.register(dayRoutes)
   await app.register(giftRoutes)

@@ -10,6 +10,7 @@ import { fmt, parsePaymentRubles, paymentRubles } from '@/lib/money'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { useStore } from '@/lib/store'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { formatWeddingDate } from '@/lib/weddingDate'
 
 const statusLabels: Record<PurchaseStatus, string> = {
   needed: key('Нужно купить'), ordered: key('Заказано'), received: key('Получено'),
@@ -25,10 +26,12 @@ const isInactivePurchase = (status: PurchaseStatus) => status === 'cancelled' ||
 
 type RentalDraft = Record<keyof RentalDetails, string>
 const emptyRental: RentalDraft = {
-  pickupOn: '', returnOn: '', depositAmount: '0', paidAmount: '0', refundedAmount: '0', disputedAmount: '0',
+  pickupOn: '', returnOn: '', returnTime: '', returnAddress: '',
+  depositAmount: '0', paidAmount: '0', refundedAmount: '0', disputedAmount: '0',
 }
 const rentalDraftOf = (rental: RentalDetails): RentalDraft => ({
-  pickupOn: rental.pickupOn, returnOn: rental.returnOn, depositAmount: paymentRubles(rental.depositAmount),
+  pickupOn: rental.pickupOn, returnOn: rental.returnOn, returnTime: rental.returnTime ?? '',
+  returnAddress: rental.returnAddress ?? '', depositAmount: paymentRubles(rental.depositAmount),
   paidAmount: paymentRubles(rental.paidAmount), refundedAmount: paymentRubles(rental.refundedAmount),
   disputedAmount: paymentRubles(rental.disputedAmount),
 })
@@ -36,7 +39,8 @@ const rentalInput = (draft: RentalDraft): RentalDetails | null => {
   const depositAmount = parsePaymentRubles(draft.depositAmount, true), paidAmount = parsePaymentRubles(draft.paidAmount, true)
   const refundedAmount = parsePaymentRubles(draft.refundedAmount, true), disputedAmount = parsePaymentRubles(draft.disputedAmount, true)
   if (depositAmount === null || paidAmount === null || refundedAmount === null || disputedAmount === null) return null
-  return { pickupOn: draft.pickupOn, returnOn: draft.returnOn, depositAmount, paidAmount, refundedAmount, disputedAmount }
+  return { pickupOn: draft.pickupOn, returnOn: draft.returnOn, depositAmount, paidAmount, refundedAmount, disputedAmount,
+    returnTime: draft.returnTime || null, returnAddress: draft.returnAddress.trim() || null }
 }
 type Draft = {
   id: string; version: number; title: string; quantity: string; unit: string; categoryId: string
@@ -55,11 +59,15 @@ const draftOf = (purchase: Purchase): Draft => ({
 export default function WeddingPurchases() {
   const { weddingId } = useStore()
   const session = useLegacySessionKey(weddingId ?? '')
-  return <PurchaseScreen key={session} weddingId={weddingId} />
+  const [params] = useSearchParams()
+  const focused = params.get('purchase')
+  const returnsView = params.get('view') === 'returns' && !focused
+  return <PurchaseScreen key={JSON.stringify([session, returnsView])} weddingId={weddingId} focused={focused} returnsView={returnsView} />
 }
 
-function PurchaseScreen({ weddingId }: { weddingId: string | null }) {
-  const [params] = useSearchParams()
+function PurchaseScreen({ weddingId, focused, returnsView }: {
+  weddingId: string | null; focused: string | null; returnsView: boolean
+}) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [history, setHistory] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -73,10 +81,15 @@ function PurchaseScreen({ weddingId }: { weddingId: string | null }) {
   const q = useApi(() => weddingId ? getPurchases(weddingId) : noWedding(), [weddingId])
   const online = useLiveAccess(q.reload)
   const list = online && ready(q) && !q.refreshing ? q.data : null
-  const focused = params.get('purchase')
   const items = list?.items ?? []
-  const focusItem = items.find(purchase => purchase.id === focused)
-  const visible = focusItem ? [focusItem, ...items.filter(purchase => purchase.id !== focused)] : items
+  const rentals = returnsView
+    ? items.flatMap(purchase => purchase.rental ? [{ ...purchase, rental: purchase.rental }] : [])
+      .sort((a, b) => Number(isInactivePurchase(a.status)) - Number(isInactivePurchase(b.status))
+        || a.rental.returnOn.localeCompare(b.rental.returnOn)
+        || (a.rental.returnTime ?? '24:00').localeCompare(b.rental.returnTime ?? '24:00'))
+    : items
+  const focusItem = rentals.find(purchase => purchase.id === focused)
+  const visible = focusItem ? [focusItem, ...rentals.filter(purchase => purchase.id !== focused)] : rentals
 
   useLayoutEffect(() => {
     const request = nextFocus.current
@@ -102,6 +115,14 @@ function PurchaseScreen({ weddingId }: { weddingId: string | null }) {
       assigneeId: '', eventId: '', linkedDealId: '', status: 'needed', statusOptions: ['needed'], rental: rental ? { ...emptyRental } : null })
   }
 
+  const edit = (purchase: Purchase, markReturned = false) => {
+    if (busy || draft || !list || list.readOnly) return
+    setError(null)
+    focusAfterChange('editor')
+    const next = draftOf(purchase)
+    setDraft(markReturned && next.statusOptions.includes('returned') ? { ...next, status: 'returned' } : next)
+  }
+
   const save = async (event: FormEvent) => {
     event.preventDefault()
     if (!weddingId || !draft || busy || conflict || q.refreshing || !list || list.readOnly) return
@@ -110,6 +131,10 @@ function PurchaseScreen({ weddingId }: { weddingId: string | null }) {
     const rental = draft.rental ? rentalInput(draft.rental) : null
     if ((draft.estimated.trim() && estimated === null) || (draft.agreed.trim() && agreed === null) || (draft.rental && !rental)) {
       setError(t('Укажите стоимость в рублях, до двух знаков после запятой'))
+      return
+    }
+    if (rental?.returnAddress && Array.from(rental.returnAddress).length > 240) {
+      setError(t('Адрес возврата должен содержать не более 240 символов'))
       return
     }
     const body: PurchaseWrite = {
@@ -174,10 +199,14 @@ function PurchaseScreen({ weddingId }: { weddingId: string | null }) {
       {!online ? <p role="status">{t('Нет связи с сервером')}</p>
         : q.refreshing ? <p role="status">{t('Проверяем доступ…')}</p>
         : <AsyncState q={q} forbiddenText={t('Бюджет ведёт пара — у вашей роли к нему доступа нет.')} />}
-      {list && <Link to="/wedding/item-sets" className="press card-s block rounded-xl px-4 py-2.5 font-semibold">{t('Наборы вещей')} →</Link>}
+      {list && <nav aria-label={t('Виды списка покупок и аренды')} className="flex flex-wrap gap-2">
+        {!draft && <Link to="/wedding/purchases" aria-current={returnsView ? undefined : 'page'} className={`press card-s rounded-xl px-4 py-2.5 font-semibold aria-[current=page]:underline ${focus}`}>{t('Все записи')}</Link>}
+        {!draft && <Link to="/wedding/purchases?view=returns" aria-current={returnsView ? 'page' : undefined} className={`press card-s rounded-xl px-4 py-2.5 font-semibold aria-[current=page]:underline ${focus}`}>{t('Возвраты аренды')}</Link>}
+        {!returnsView && <Link to="/wedding/item-sets" className={`press card-s rounded-xl px-4 py-2.5 font-semibold ${focus}`}>{t('Наборы вещей')} →</Link>}
+      </nav>}
       {list && error && <p role="alert" className="text-sm text-[var(--rose-ink)]">{error}</p>}
       {list && !list.readOnly && !draft && <div className="flex flex-wrap gap-2">
-        <button onClick={() => create(false)} className="press grad rounded-xl px-4 py-2.5 font-semibold text-[var(--on-grad)]">{t('Добавить покупку')}</button>
+        {!returnsView && <button onClick={() => create(false)} className="press grad rounded-xl px-4 py-2.5 font-semibold text-[var(--on-grad)]">{t('Добавить покупку')}</button>}
         <button onClick={() => create(true)} className={`press card-s rounded-xl px-4 py-2.5 font-semibold ${focus}`}>{t('Добавить аренду')}</button>
       </div>}
       {draft && list && !list.readOnly && <>
@@ -196,7 +225,7 @@ function PurchaseScreen({ weddingId }: { weddingId: string | null }) {
         }} busy={busy} saveBlocked={conflict || q.refreshing} save={save} />
       </>}
       {list?.readOnly && <p className="text-sm text-[var(--soft)]">{t('Свадьба отменена — история доступна только для чтения')}</p>}
-      {list && !items.length && !draft && <p className="text-sm text-[var(--soft)]">{t('Покупок пока нет')}</p>}
+      {list && !visible.length && !draft && <p className="text-sm text-[var(--soft)]">{t(returnsView ? 'Записей об аренде пока нет' : 'Покупок пока нет')}</p>}
       {visible.map(purchase => <article key={purchase.id} id={'purchase-' + purchase.id} tabIndex={-1}
         className={`card p-4 space-y-2 ${focus}`}>
         <div className="flex flex-wrap justify-between items-start gap-2">
@@ -205,7 +234,7 @@ function PurchaseScreen({ weddingId }: { weddingId: string | null }) {
         </div>
         <p className="text-sm">{purchase.quantity} {purchase.unit}{purchase.dueOn && <> · {t('Срок')} {purchase.dueOn}</>}</p>
         <PurchaseCosts estimated={purchase.estimatedAmount} agreed={purchase.agreedAmount} rental={!!purchase.rental} />
-        {purchase.rental && <RentalDepositDetails rental={purchase.rental} />}
+        {purchase.rental && <RentalDepositDetails rental={purchase.rental} returnsView={returnsView} />}
         {list && <p className="text-xs text-[var(--soft)]">
           {list.categories.find(category => category.id === purchase.categoryId)?.label}
           {purchase.assigneeId && <> · {list.members.find(member => member.id === purchase.assigneeId)?.label ?? t('Ответственный недоступен')}</>}
@@ -215,9 +244,13 @@ function PurchaseScreen({ weddingId }: { weddingId: string | null }) {
         {purchase.sellerUrl && <a href={purchase.sellerUrl} target="_blank" rel="noopener noreferrer" className="text-sm underline">{t('Открыть ссылку продавца')}</a>}
         {purchase.linkedDealId && <p className="text-xs"><Link to={'/deal/' + purchase.linkedDealId} className="underline">{t('Связано со сделкой')}</Link></p>}
         <div className="flex flex-wrap gap-2 text-sm">
-          {!list?.readOnly && <button disabled={busy || !!draft} onClick={() => { setError(null); focusAfterChange('editor'); setDraft(draftOf(purchase)) }}
+          {!list?.readOnly && <button disabled={busy || !!draft} onClick={() => edit(purchase)}
             aria-label={`${t(purchase.rental ? 'Изменить аренду' : 'Изменить покупку')} · ${purchase.title}`}
             className={`press rounded-lg bg-[var(--bg)] px-3 py-2 ${focus}`}>{t(purchase.rental ? 'Изменить аренду' : 'Изменить покупку')}</button>}
+          {returnsView && !list?.readOnly && purchase.nextStatuses.includes('returned') && <button
+            disabled={busy || !!draft} onClick={() => edit(purchase, true)}
+            aria-label={`${t('Отметить возврат аренды')} · ${purchase.title}`}
+            className={`press rounded-lg bg-[var(--bg)] px-3 py-2 ${focus}`}>{t('Отметить возврат аренды')}</button>}
           <button aria-expanded={history === purchase.id} onClick={() => setHistory(history === purchase.id ? null : purchase.id)}
             className={`press rounded-lg bg-[var(--bg)] px-3 py-2 ${focus}`}>{t(purchase.rental ? 'История аренды' : 'История покупки')}</button>
         </div>
@@ -301,6 +334,14 @@ function RentalEditor({ rental, onChange }: { rental: RentalDraft; onChange: (va
       {t(label)}<input className={inputClass} type={type} inputMode={type === 'text' ? 'decimal' : undefined} required
         value={rental[field]} onChange={event => onChange({ ...rental, [field]: event.target.value })} />
     </label>)}
+    <label className="text-sm">{t('Время возврата по местному времени')}
+      <input type="time" className={inputClass} value={rental.returnTime}
+        onChange={event => onChange({ ...rental, returnTime: event.target.value })} />
+    </label>
+    <label className="text-sm">{t('Адрес возврата')}
+      <input type="text" className={inputClass} value={rental.returnAddress}
+        onChange={event => onChange({ ...rental, returnAddress: event.target.value })} />
+    </label>
   </fieldset>
 }
 
@@ -313,9 +354,13 @@ function PurchaseCosts({ estimated, agreed, rental }: {
   </dl>
 }
 
-function RentalDepositDetails({ rental }: { rental: RentalDetails }) {
+function RentalDepositDetails({ rental, returnsView = false }: { rental: RentalDetails; returnsView?: boolean }) {
+  const time = rental.returnTime && <> · <time dateTime={rental.returnTime}>{rental.returnTime}</time></>
   return <div className="text-xs text-[var(--soft)] space-y-1">
-    <p>{t('Получение аренды')} {rental.pickupOn} · {t('Возврат аренды')} {rental.returnOn}</p>
+    {returnsView
+      ? <p className="font-semibold text-[var(--ink)]">{t('Дата возврата')} · <time dateTime={rental.returnOn}>{formatWeddingDate(rental.returnOn)}</time>{time}</p>
+      : <p>{t('Получение аренды')} {rental.pickupOn} · {t('Возврат аренды')} {rental.returnOn}{time}</p>}
+    {rental.returnAddress && <p className="break-words">{t('Адрес возврата')} · {rental.returnAddress}</p>}
     <dl className="grid grid-cols-2 sm:grid-cols-3 gap-2">
       <div><dt>{t('Согласованный залог')}</dt><dd>{fmt(rental.depositAmount)}</dd></div>
       <div><dt>{t('Внесено залога')}</dt><dd>{fmt(rental.paidAmount)}</dd></div>

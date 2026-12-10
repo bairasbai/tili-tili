@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { useStore } from '@/lib/store'
 import { t, key } from '@/lib/i18n'
 import { reviewsPendingRating, type Vendor as ServerVendor } from '@/lib/api/catalog'
+import { artistGenreLabel } from '@/lib/artistProfile'
 import { getChats } from '@/lib/api/chats'
 import { useServerHealth } from '@/lib/api/health'
 import { useApi } from '@/lib/api/useApi'
@@ -67,7 +68,7 @@ export function TabBar() {
         {tabs.map(tb => {
           if (tb.icon === null)
             return (
-              <button key="w" onClick={() => nav('/wedding')} className="press halo relative -mt-8 w-[58px] h-[58px] rounded-full grad flex items-center justify-center text-[var(--on-grad)] text-[22px] border-4 border-[var(--bg)]" style={{ boxShadow: '0 12px 28px -8px rgba(201,138,138,.7)' }} aria-label={t('Свадьба')}>
+              <button key="w" onClick={() => nav('/wedding')} aria-current={activeTo === tb.to ? 'page' : undefined} className="press halo relative -mt-8 w-[58px] h-[58px] shrink-0 rounded-full grad flex items-center justify-center text-[var(--on-grad)] text-[22px] border-4 border-[var(--bg)]" style={{ boxShadow: '0 12px 28px -8px rgba(201,138,138,.7)' }} aria-label={t('Свадьба')}>
                 💍
                 <span className="halo-label">{t('Свадьба')}</span>
               </button>
@@ -75,7 +76,7 @@ export function TabBar() {
           const Icon = tb.icon
           const on = tb.to === activeTo
           return (
-            <button key={tb.to} onClick={() => nav(tb.to)} className={cn('press flex flex-col items-center gap-1 w-16 py-1', on ? 'text-[var(--rose-deep)]' : 'text-[var(--soft)]')}>
+            <button key={tb.to} onClick={() => nav(tb.to)} aria-current={on ? 'page' : undefined} className={cn('press flex min-h-11 min-w-11 w-16 flex-col items-center justify-center gap-1 py-1', on ? 'text-[var(--rose-deep)]' : 'text-[var(--soft)]')}>
               <Icon size={21} strokeWidth={on ? 2.4 : 1.8} />
               <span className="text-[9.5px] font-medium tracking-wide">{tt(tb.label)}</span>
               {on && <span className="tab-dot" />}
@@ -141,7 +142,7 @@ export function VendorTabBar() {
           const Icon = tb.icon
           const on = tb.to === activeTo
           return (
-            <button key={tb.to} onClick={() => nav(tb.to)} className={cn('press flex flex-col items-center gap-1 w-16 py-1', on ? 'text-[var(--rose-deep)]' : 'text-[var(--soft)]')}>
+            <button key={tb.to} onClick={() => nav(tb.to)} aria-current={on ? 'page' : undefined} className={cn('press flex min-h-11 min-w-11 w-16 flex-col items-center justify-center gap-1 py-1', on ? 'text-[var(--rose-deep)]' : 'text-[var(--soft)]')}>
               <span className="relative">
                 <Icon size={21} strokeWidth={on ? 2.4 : 1.8} />
                 {tb.to === '/vendor-app/chats' && unread > 0 && (
@@ -203,6 +204,7 @@ export function VendorCard({ v, categoryTitle, categoryIcon, tile, freeOnDate, c
           <b className="font-serif-d text-[15px] block truncate">{v.name}</b>
           <span className="text-[10.5px] text-[var(--soft)] block mt-0.5">
             {categoryTitle}
+            {v.artistGenre && <span> · {artistGenreLabel(v.artistGenre)}</span>}
             {v.rating != null
               ? ` · ★ ${v.rating}${v.reviewsCount != null ? ` (${v.reviewsCount})` : ''}`
               : (v.reviewsCount ?? 0) > 0

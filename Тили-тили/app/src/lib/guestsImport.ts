@@ -21,9 +21,10 @@ export interface ParsedGuest {
   name: string
   /** Телефон как написан: к `+7XXXXXXXXXX` приводит сервер. */
   phone?: string
+  /** Группа из подписанной колонки CSV. */
+  group?: string
   plusOne: boolean
-  /** `name` — имени нет или оно короче двух знаков; `phone` — цифры есть, но это не российский номер. */
-  error?: 'name' | 'phone'
+  error?: 'name' | 'phone' | 'format' | 'group'
 }
 
 /* Разделители полей внутри строки: запятая, точка с запятой, таб. Пробел
@@ -38,6 +39,51 @@ const PLUS_ONE_TAIL = /\s+(?:(?:с\s*)?\+\s*1|плюс\s+один|plus\s+one)$/i
    попытка написать номер, даже если цифр мало: «12345» помечается ошибкой
    телефона, а не становится гостем. */
 const PHONE_CHARS = /^[\d\s+\-().]+$/
+
+export const GUEST_FILE_MAX_BYTES = 1024 * 1024
+const CSV_DELIMITERS = [';', ',', '\t'] as const
+type CsvDelimiter = typeof CSV_DELIMITERS[number]
+type CsvColumns = { name: number; phone: number; plusOne: number; group?: number }
+type CsvLayout = { delimiter: CsvDelimiter; columns: CsvColumns }
+export type GuestListFormat = 'text' | CsvLayout
+const guestLines = (text: string) => text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/).filter(line => line.trim())
+
+/** Declared input format, with a single guest per line. */
+export function decodeGuestFile(bytes: ArrayBuffer): string {
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  if (/[^\P{Cc}\t\r\n]/u.test(text)) throw new Error('Invalid guest file text')
+  return text
+}
+
+function readFields(line: string, delimiter: CsvDelimiter): string[] | null {
+  if (!line.includes('"')) return line.split(delimiter).map(field => field.trim())
+  const fields: string[] = []
+  let field = ''
+  let quoted = false
+  let closed = false
+  for (let index = 0; index < line.length; index++) {
+    const char = line[index]!
+    if (quoted) {
+      if (char !== '"') field += char
+      else if (line[index + 1] === '"') { field += '"'; index++ }
+      else { quoted = false; closed = true }
+    } else if (char === delimiter) {
+      fields.push(field.trim())
+      field = ''
+      closed = false
+    } else if (closed) {
+      if (char.trim()) return null
+    } else if (char === '"') {
+      if (field.trim()) return null
+      quoted = true
+    } else {
+      field += char
+    }
+  }
+  if (quoted) return null
+  fields.push(field.trim())
+  return fields
+}
 
 /** Ключ имени для поиска дубликата: без регистра и лишних пробелов — как на сервере. */
 export function guestNameKey(name: string): string {
@@ -64,7 +110,7 @@ function looksLikePhone(field: string): boolean {
 
 function parseLine(raw: string, index: number): ParsedGuest {
   const row: ParsedGuest = { index, raw, name: '', plusOne: false }
-  const fields = raw.replace(LIST_MARK, '').split(FIELD_SEP).map(f => f.trim()).filter(Boolean)
+  const fields = raw.replace(LIST_MARK, '').split(FIELD_SEP).map(field => field.trim()).filter(Boolean)
   for (const field of fields) {
     if (PLUS_ONE.test(field)) { row.plusOne = true; continue }
     if (looksLikePhone(field)) {
@@ -91,17 +137,68 @@ function parseLine(raw: string, index: number): ParsedGuest {
 
 /** Предел имени гостя — как у сервера (`maxLength: 120` в схеме импорта). */
 export const NAME_MAX = 120
+const GROUP_MAX = 60
+
+function csvHeader(line: string, delimiter: CsvDelimiter): CsvColumns | null {
+  const fields = readFields(line, delimiter) ?? []
+  const column = (pattern: RegExp) => fields.findIndex(field => pattern.test(field))
+  const name = column(/^(имя|фио|name)$/i)
+  const phone = column(/^(телефон|номер телефона|phone)$/i)
+  const plusOne = column(/^(\+\s*1|плюс один|plus one)$/i)
+  const group = column(/^(группа|сторона|group|side)$/i)
+  if (name === -1 || (fields.length > 1 && phone === -1 && plusOne === -1 && group === -1)) return null
+  return { name, phone, plusOne, ...(group !== -1 ? { group } : {}) }
+}
+
+/** Resolve the layout once, before exposing the editable guest rows. */
+export function prepareGuestCsv(text: string): { text: string; format: CsvLayout } | null {
+  const lines = guestLines(text)
+  const first = lines[0] ?? ''
+  const declared = CSV_DELIMITERS.flatMap(delimiter => {
+    const columns = csvHeader(first, delimiter)
+    return columns ? [{ delimiter, columns }] : []
+  })
+  // An unused heading can contain another separator. Keep a previously
+  // recognized layout ahead of new name/group-only matches.
+  const established = declared.find(({ columns }) => columns.group === undefined || columns.phone >= 0 || columns.plusOne >= 0)
+  if (established || declared.length === 1) {
+    return { text: lines.slice(1).join('\n'), format: established ?? declared[0]! }
+  }
+  if (declared.length > 1) return null
+  const candidates = CSV_DELIMITERS.map(delimiter => ({
+    delimiter,
+    rows: lines.filter(line => (readFields(line, delimiter)?.length ?? 0) > 1).length,
+  })).sort((a, b) => b.rows - a.rows)
+  const best = candidates[0]!
+  if (best.rows > 0 && best.rows === candidates[1]!.rows) return null
+  return { text, format: { delimiter: best.rows ? best.delimiter : ',', columns: { name: 0, phone: 1, plusOne: 2 } } }
+}
+
+function parseCsv(lines: string[], { delimiter, columns }: CsvLayout): ParsedGuest[] {
+  return lines.map((raw, index) => {
+    const cells = readFields(raw, delimiter)
+    const row: ParsedGuest = { index, raw, name: '', plusOne: false }
+    if (!cells) return { ...row, error: 'format' }
+    row.name = cells[columns.name] ?? ''
+    const phone = cells[columns.phone]
+    const plusOne = cells[columns.plusOne] ?? ''
+    const group = columns.group === undefined ? undefined : cells[columns.group]
+    row.plusOne = PLUS_ONE.test(plusOne) || /^(да|yes|true|1)$/i.test(plusOne)
+    if (guestNameKey(row.name).length < 2 || row.name.length > NAME_MAX) row.error = 'name'
+    else if (phone && !normalizeRuPhone(phone)) row.error = 'phone'
+    else if (group && [...group].length > GROUP_MAX) row.error = 'group'
+    else if (phone) row.phone = phone
+    if (!row.error && group) row.group = group
+    return row
+  })
+}
 
 /**
  * Текст → строки гостей. Строка = гость; пустые строки и строки из пробелов
  * не считаются; границы строк — `\n`, `\r\n` и одинокий `\r` (вставка из
  * Windows и старых таблиц).
  */
-export function parseGuestList(text: string): ParsedGuest[] {
-  return text
-    .replace(/^\uFEFF/, '')
-    .split(/\r\n|\r|\n/)
-    .map(line => line.trim())
-    .filter(Boolean)
-    .map(parseLine)
+export function parseGuestList(text: string, format: GuestListFormat = 'text'): ParsedGuest[] {
+  const lines = guestLines(text)
+  return format === 'text' ? lines.map((line, index) => parseLine(line.trim(), index)) : parseCsv(lines, format)
 }

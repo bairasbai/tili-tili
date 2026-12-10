@@ -2,6 +2,7 @@ import { prepareLegacyCalendarScope } from '../resources/legacy-calendar-scope.j
 import { Queue, Worker, type Job } from 'bullmq'
 import type { FastifyInstance } from 'fastify'
 import type { Queryable } from '../plugins/db.js'
+import { lockOtpPhone, RESTORE_WINDOW_DAYS } from '../auth/otp.js'
 import { sendDuePushes } from '../notify/push.js'
 import { sendTaskReminders } from '../notify/task-notifications.js'
 import { notify, notifyWedding } from '../notify/notify.js'
@@ -9,10 +10,17 @@ import { recomputeAllRatings } from '../reviews/rating.js'
 import { reportJobFailure } from '../plugins/sentry.js'
 import { uuidv7 } from '../ids.js'
 import { plural } from '../text/plural.js'
-import { personCount } from '../routes/guests.js'
 import { prepareUserResourceErasure, prepareWeddingResourceErasure } from '../resources/erasure.js'
 import { releasePreparedDealResources } from '../resources/commitments.js'
 import { readCompletionReminderCandidates } from '../wedding/completion.js'
+import { readMenuPoll } from '../wedding/menu.js'
+import type { Role } from '../wedding/access.js'
+import { createTelegramSender } from '../telegram/bot.js'
+import { cleanupTelegramGuestNotices, sendDueTelegramGuestNotices } from '../telegram/guest-notices.js'
+import { DELETE_OLD_SMS_RESERVATIONS } from '../auth/sms-budget.js'
+import { processRecoveryRequests } from './recovery-requests.js'
+import { sendDueRecoveryMail } from './recovery-mail.js'
+import { createRecoveryMailGateway } from './recovery-mail-gateway.js'
 
 /**
  * Фоновые задачи — BullMQ на том же Redis (раздел 5 плана).
@@ -40,14 +48,32 @@ export async function cleanup(app: FastifyInstance): Promise<Record<string, numb
     const res = await db.query(sql)
     out[name] = res.rowCount ?? 0
   }
-  await drop('otp_codes', 'delete from otp_codes where expires_at < now()')
+  await drop('otp_codes', DELETE_OLD_SMS_RESERVATIONS)
   await drop('idempotency_keys', "delete from idempotency_keys where created_at < now() - interval '1 day'")
-  /* Сессия без обновления дольше срока refresh (30 дней) мертва — гасим,
-   * чтобы она не жила в списке устройств вечно (ревью 015); погашенные
-   * старше 90 дней удаляются. */
+  // Account withdrawal and delivery can hold these rows. Expiry can wait for
+  // the next pass. Use the tuple IDs only within the statement that locks them.
+  for (const table of ['account_recovery_challenges', 'account_recovery_mail', 'account_recovery_limits', 'account_recovery_requests']) {
+    await drop(table, `with expired as (
+      select ctid from ${table} where expires_at <= statement_timestamp() for update skip locked
+    )
+    delete from ${table} as item using expired where item.ctid = expired.ctid`)
+  }
+  if (app.appConfig.telegramGuest) await cleanupTelegramGuestNotices(db)
+  /* Срок refresh — 30 дней (ревью 015). Аккаунты, на которых сейчас
+   * меняется доступ, оставляем следующему проходу. */
   await drop(
     'sessions_expired',
-    "update sessions set revoked_at = now() where revoked_at is null and last_used_at < now() - interval '30 days'",
+    `with accounts as (
+       select u.id from users u
+       where exists (
+         select 1 from sessions s where s.user_id = u.id and s.revoked_at is null
+           and s.last_used_at < statement_timestamp() - interval '30 days'
+       )
+       order by u.id for update of u skip locked
+     )
+     update sessions s set revoked_at = statement_timestamp()
+       from accounts a where s.user_id = a.id and s.revoked_at is null
+         and s.last_used_at < statement_timestamp() - interval '30 days'`,
   )
   await drop(
     'sessions',
@@ -219,14 +245,28 @@ export async function purgeArchivedWeddings(app: FastifyInstance): Promise<numbe
  */
 export async function eraseDeletedUsers(app: FastifyInstance): Promise<number> {
   const db = app.db!
-  const { rows } = await db.query<{ id: string }>(
-    "select id from users where deleted_at is not null and deleted_at < now() - interval '30 days' order by deleted_at limit 100",
+  const { rows } = await db.query<{ id: string; phone: string }>(
+    `select id, phone from users
+      where deleted_at <= statement_timestamp() - make_interval(days => $1::int)
+      order by deleted_at limit 100`,
+    [RESTORE_WINDOW_DAYS],
   )
   let erased = 0
-  for (const { id } of rows) {
+  for (const { id, phone } of rows) {
     try {
-      await db.tx((client) => eraseUser(client, id))
-      erased += 1
+      const removed = await db.tx(async (client) => {
+        await lockOtpPhone(client, phone)
+        // Аккаунт мог восстановиться, пока уборка ждала завершения входа.
+        const current = await client.query(
+          `select 1 from users where id = $1 and phone = $2
+            and deleted_at <= clock_timestamp() - make_interval(days => $3::int)`,
+          [id, phone, RESTORE_WINDOW_DAYS],
+        )
+        if (!current.rowCount) return false
+        await eraseUser(client, id)
+        return true
+      })
+      if (removed) erased += 1
     } catch (err) {
       app.log.error({ err, userId: id }, 'не удалось стереть аккаунт')
     }
@@ -287,7 +327,9 @@ export async function eraseUser(client: Queryable, id: string, preserveOtpCodeId
       or exists(select 1 from legacy_day_groups g where g.day_id=b.id and g.wedding_id=w.id))
     where w.owner_id=$1 and not exists(select 1 from legacy_day_groups g
       where g.day_id=b.id and g.wedding_id is distinct from w.id) order by b.id,w.id`, [id])).rows
-  await client.query('update invites set created_by = null where created_by = $1', [id])
+  await client.query(`update invites set created_by = null,
+    revoked_at = case when accepted_at is null and expires_at > now() then coalesce(revoked_at, now()) else revoked_at end
+    where created_by = $1`, [id])
   await client.query('update invites set accepted_by = null where accepted_by = $1', [id])
   await client.query(
     'update weddings set cancel_requested_by = null, cancel_requested_at = null where cancel_requested_by = $1',
@@ -673,6 +715,22 @@ async function claimJobKey(db: Queryable, key: string): Promise<boolean> {
   return (res.rowCount ?? 0) > 0
 }
 
+/** The caller holds the wedding lock. Lock recipient rows before taking sorted push quota locks. */
+async function lockJobWeddingRecipients(client: Queryable, weddingId: string, roles: readonly Role[]) {
+  const { rows: recipients } = await client.query<{ id: string; tz: string | null; quota_key: number }>(`
+    select u.id,w.tz,hashtext(u.id::text) as quota_key
+      from wedding_members m join users u on u.id=m.user_id and u.deleted_at is null
+      join weddings w on w.id=m.wedding_id
+     where m.wedding_id=$1 and m.role=any($2::text[])
+     order by u.id for share of u,m`, [weddingId, roles])
+  if (recipients.length > 0) {
+    await client.query(`
+      select user_id from notification_prefs where user_id=any($1::uuid[])
+      order by user_id for share`, [recipients.map(recipient => recipient.id)])
+  }
+  return recipients.sort((a,b) => a.quota_key-b.quota_key)
+}
+
 /**
  * «После свадьбы» (раздел 5, План §18.5): отзывы на +1…+7, альбом на +3…+7
  * (только когда гости что-то прислали — напоминать о пустом альбоме нечем),
@@ -743,17 +801,8 @@ export async function afterWedding(app: FastifyInstance): Promise<number> {
           })
         }
         if (steps.length === 0) return 0
-        const { rows: recipients } = await client.query<{ id: string; tz: string | null; quota_key: number }>(`
-          select u.id,w.tz,hashtext(u.id::text) as quota_key
-            from wedding_members m join users u on u.id=m.user_id and u.deleted_at is null
-            join weddings w on w.id=m.wedding_id
-           where m.wedding_id=$1 and m.role='couple'
-           order by u.id for share of u,m`, [w.id])
+        const recipients = await lockJobWeddingRecipients(client, w.id, ['couple'])
         if (recipients.length === 0) return 0
-        await client.query(`
-          select user_id from notification_prefs where user_id=any($1::uuid[])
-          order by user_id for share`, [recipients.map(recipient => recipient.id)])
-        recipients.sort((a,b) => a.quota_key-b.quota_key)
         const now = new Date()
         let placed = 0
         for (const { step, item } of steps) {
@@ -780,67 +829,81 @@ export async function afterWedding(app: FastifyInstance): Promise<number> {
  */
 export async function cateringSummary(app: FastifyInstance): Promise<number> {
   const db = app.db!
-  const { rows } = await db.query<{ id: string; date: string; days: number }>(
-    `select w.id, to_char(w.date, 'YYYY-MM-DD') as date, (w.date - current_date)::int as days
-       from weddings w
-      where w.date in (current_date + 14, current_date + 7)
-        and w.archived_at is null and w.cancelled_at is null`,
+  const { rows } = await db.query<{ id: string }>(
+    `select id from weddings
+      where date in (current_date + 14, current_date + 7)
+        and archived_at is null and cancelled_at is null`,
   )
   const pass = startPass('catering')
   let sent = 0
-  for (const w of rows) {
-    const ok = await isolated(app, pass, { weddingId: w.id }, 'не удалось отправить сводку кейтерингу', async () => {
-      if (!(await claimJobKey(db, `catering:${w.id}:${w.date}:${w.days}`))) return false
-      const { rows: guests } = await db.query<{
-        status: string
-        plus_one: boolean
-        diet: string | null
-        transfer: string | null
-      }>('select rsvp as status, plus_one, diet, transfer from guests where wedding_id = $1', [w.id])
-      const portions = personCount(guests.map((g) => ({ status: g.status, plusOne: g.plus_one })))
-      const { rows: options } = await db.query<{ name: string; votes: string }>(
-        `select o.name, (select count(*)::text from menu_votes v where v.option_id = o.id) as votes
-           from menu_options o where o.wedding_id = $1 order by o.sort, o.name`,
-        [w.id],
-      )
-      const coming = guests.filter((g) => g.status === 'yes')
-      const diets = coming.filter((g) => g.diet).length
-      const transfer = coming.filter((g) => g.transfer === 'need').length
-      const dishes = options
-        .filter((o) => Number(o.votes) > 0)
-        .map((o) => `${o.name} — ${o.votes}`)
-        .join(', ')
-      const parts = [
-        `Порций: ${portions}`,
-        dishes ? `по опросу: ${dishes}` : 'опрос меню без ответов',
-        `особое питание: ${diets}`,
-        `трансфер нужен: ${transfer}`,
-      ]
-      await notifyWedding(
-        db,
-        w.id,
-        null,
-        {
+  for (const { id } of rows) {
+    await isolated(app, pass, { weddingId: id }, 'не удалось отправить сводку кейтерингу', async () => {
+      const placed = await db.tx(async client => {
+        const { rows: [w] } = await client.query<{ date: string; days: number }>(
+          `select to_char(date,'YYYY-MM-DD') as date,date-current_date as days from weddings
+            where id=$1 and date in (current_date + 14, current_date + 7)
+              and archived_at is null and cancelled_at is null for update`,
+          [id],
+        )
+        if (!w) return false
+        const recipients = await lockJobWeddingRecipients(client, id, ['couple', 'coordinator'])
+        if (recipients.length === 0 || !await claimJobKey(client, `catering:${id}:${w.date}:${w.days}`)) return false
+
+        const { expectedPortions, options } = await readMenuPoll(client, id)
+        const { rows: [counts] } = await client.query<{ dietary: number; transfer: number }>(
+          `select count(*) filter (where diet is not null or coalesce(diet_note ~ '[^[:space:]]',false))::int as dietary,
+                  count(*) filter (where transfer='need')::int as transfer
+             from guests where wedding_id=$1 and rsvp='yes'`,
+          [id],
+        )
+        const dishes = options.filter(option => option.confirmedVotes > 0)
+          .map(option => `${option.name} — ${option.confirmedVotes}`).join(', ')
+        const parts = [
+          `Порций: ${expectedPortions}`,
+          dishes ? `по опросу: ${dishes}` : 'опрос меню без ответов',
+          `особое питание: ${counts!.dietary}`,
+          `трансфер нужен: ${counts!.transfer}`,
+        ]
+        const item = {
           kind: 'system',
           title: w.days === 14 ? 'Сводка для кейтеринга' : 'Сводка для кейтеринга — свежая версия',
           body: `${parts.join(' · ')}. Передайте кейтерингу с экрана меню`,
-          link: '/catering',
-        },
-        new Date(),
-        false,
-        ['couple', 'coordinator'],
-      )
-      return true
+          link: `/wedding/catering?wedding=${id}`,
+        } as const
+        const now = new Date()
+        for (const recipient of recipients) await notify(client, { ...item, userId: recipient.id }, now, recipient.tz)
+        return true
+      })
+      if (placed) sent += 1
     })
-    if (ok) sent += 1
   }
-  reportPass(app, pass)
+  if (pass.failed > 0) throw new Error(`Не обработана сводка кейтеринга для ${pass.failed} из ${pass.total} свадеб`)
   return sent
 }
 
 async function runTick(app: FastifyInstance, name: string): Promise<unknown> {
   if (!app.db) return { skipped: 'нет базы' }
+  if (name === 'account-recovery') {
+    const recovery = app.appConfig.accountRecovery
+    if (!recovery) return { skipped: 'Резервное восстановление отключено' }
+    try {
+      const requests = await processRecoveryRequests(app.db, recovery.secret)
+      const mail = await sendDueRecoveryMail(app.db, {
+        secret: recovery.secret,
+        publicWebOrigin: app.appConfig.publicWebOrigin,
+        send: createRecoveryMailGateway(recovery.mailGateway),
+      })
+      if (mail.retry > 0) {
+        app.log.warn({ opsEvent: 'account_recovery_mail_retry', count: mail.retry }, 'Почтовый шлюз не принял часть писем восстановления')
+      }
+      return { requests, mail }
+    } catch {
+      throw new Error('Не удалось обработать очередь восстановления')
+    }
+  }
   if (name === 'push') return sendDuePushes(app.db, app.appConfig)
+  if (name === 'telegram-guest-notices') return app.appConfig.telegramGuest
+    ? sendDueTelegramGuestNotices(app.db, createTelegramSender(app.appConfig.telegramGuest)) : { skipped: 'Telegram не настроен' }
   if (name === 'cleanup') return cleanup(app)
   if (name === 'media-cleanup') return app.appConfig.mediaStorage && app.managedMedia
     ? app.managedMedia.collect() : { skipped: 'media disabled' }
@@ -922,7 +985,15 @@ export async function registerJobs(app: FastifyInstance): Promise<void> {
   /* Планировщик именованный: повторный вызов при рестарте обновляет
    * расписание, а не заводит вторую такую же задачу. Иначе после десяти
    * деплоев уборка шла бы десять раз в час. */
-  for (const item of SCHEDULE) {
+  const schedule = [...SCHEDULE]
+  for (const [name, enabled] of [
+    ['telegram-guest-notices', config.telegramGuest !== null],
+    ['account-recovery', config.accountRecovery !== null],
+  ] as const) {
+    if (enabled) schedule.push({ name, every: 60_000 })
+    else await queue.removeJobScheduler(`repeat:${name}`)
+  }
+  for (const item of schedule) {
     await queue.upsertJobScheduler(
       `repeat:${item.name}`,
       item.pattern ? { pattern: item.pattern } : { every: item.every! },

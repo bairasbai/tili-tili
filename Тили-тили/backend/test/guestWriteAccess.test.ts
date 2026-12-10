@@ -18,10 +18,21 @@ describe.skipIf(!DB)('guest writes: live PostgreSQL access and committed respons
   })
   afterAll(async () => { await app?.close() })
 
-  async function setup() {
+  async function setup(firstPhone?: string) {
     const userId = randomUUID(), sessionId = randomUUID(), weddingId = randomUUID(), consentId = randomUUID()
-    const phone = '+79' + randomInt(100000000, 999999999)
-    await app.db!.query('insert into users(id,phone,name) values($1,$2,$3)', [userId, phone, 'Guest write access test'])
+    let phone: string | undefined
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const candidate = (attempt === 0 ? firstPhone : undefined) ?? `+79${randomInt(100_000_000, 999_999_999)}`
+      const user = await app.db!.query(
+        'insert into users(id,phone,name) values($1,$2,$3) on conflict(phone) do nothing returning id',
+        [userId, candidate, 'Guest write access test'],
+      )
+      if (user.rowCount === 1) {
+        phone = candidate
+        break
+      }
+    }
+    if (phone === undefined) throw new Error('Could not reserve a synthetic phone for guest write access tests')
     await app.db!.query('insert into sessions(id,user_id,refresh_hash) values($1,$2,$3)', [sessionId, userId, randomUUID()])
     await app.db!.query('insert into consents(id,user_id,policy_version,adult) values($1,$2,$3,true)', [consentId, userId, POLICY])
     await app.db!.query(`insert into weddings(id,owner_id,title,date,tz,budget_total,invite_code)
@@ -36,6 +47,20 @@ describe.skipIf(!DB)('guest writes: live PostgreSQL access and committed respons
     expect(invite.statusCode, invite.body).toBe(200)
     return { userId, sessionId, weddingId, consentId, phone, headers, base, guestId }
   }
+  it('reserves a different fixture phone when the first candidate is occupied', async () => {
+    const existing = await setup()
+    const next = await setup(existing.phone)
+
+    expect(next.phone).not.toBe(existing.phone)
+    const owners = await app.db!.query<{ id: string; phone: string }>(
+      'select id,phone from users where id=any($1::uuid[])', [[existing.userId, next.userId]],
+    )
+    expect(owners.rows).toHaveLength(2)
+    expect(owners.rows).toEqual(expect.arrayContaining([
+      { id: existing.userId, phone: existing.phone },
+      { id: next.userId, phone: next.phone },
+    ]))
+  })
   type Fixture = Awaited<ReturnType<typeof setup>>
   type Response = Awaited<ReturnType<FastifyInstance['inject']>>
   const doors = ['create', 'import', 'member', 'invite'] as const

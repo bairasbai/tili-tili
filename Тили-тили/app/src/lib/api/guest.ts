@@ -42,9 +42,8 @@ export interface GuestWedding {
 /**
  * Обменять код из ссылки на постоянный токен гостя.
  *
- * Код одноразовый: сервер гасит его в этот же момент. Токен возвращается
- * ровно один раз, поэтому сохраняем его сразу — иначе гость, закрывший
- * вкладку, потеряет доступ к своей странице навсегда.
+ * Сервер допускает повтор после потери ответа в пределах окна обмена.
+ * Сохраняем выданный токен перед переходом на страницу приглашения.
  */
 export async function redeemInvite(shareCode: string): Promise<{ guestName?: string; wedding?: GuestWedding }> {
   const res = await api.get(url('/invite/{shareCode}', { shareCode }), { auth: false })
@@ -261,8 +260,8 @@ export async function getGuestEventDaySnapshot(token: string, selector: GuestEve
  * `chat_closed_for_guests`, и его текст годится на экран как есть.
  */
 export const getGuestDayMessages = (token: string, limit = 50) =>
-  api.get(`${url('/join/{guestToken}/day-chat/messages', { guestToken: token })}?limit=${limit}` as '/join/{guestToken}/day-chat/messages')
+  api.get(`${url('/join/{guestToken}/day-chat/messages', { guestToken: token })}?limit=${limit}` as '/join/{guestToken}/day-chat/messages', { auth: false })
 
 /** Реплика гостя в общий чат дня: сервер подписывает её именем гостя (`guestName`). */
 export const postGuestDayMessage = (token: string, text: string) =>
-  api.post(url('/join/{guestToken}/day-chat/messages', { guestToken: token }), { text })
+  api.post(url('/join/{guestToken}/day-chat/messages', { guestToken: token }), { text }, { auth: false })

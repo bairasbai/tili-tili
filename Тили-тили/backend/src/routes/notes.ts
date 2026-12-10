@@ -25,9 +25,8 @@ const toNote = (r: NoteRow) => ({
  * значит, хранится у свадьбы. Кому видно и кто пишет — матрица доступа
  * (`wedding/access.ts`): вся команда, как чат команды.
  *
- * Имя автора — из профиля на момент чтения, а не копией при записи: смена
- * имени в настройках меняет подпись везде, стёртый аккаунт оставляет `null`
- * (`author_id` — `SET NULL`), и экран пишет «без имени», а не выдумывает.
+ * Подпись берётся из текущего профиля. После удаления аккаунта и до его
+ * возможного восстановления экран показывает «без имени».
  */
 export async function noteRoutes(app: FastifyInstance): Promise<void> {
   const db = () => {
@@ -38,7 +37,7 @@ export async function noteRoutes(app: FastifyInstance): Promise<void> {
   app.get('/weddings/:weddingId/notes', async (request) => {
     const { rows } = await db().query<NoteRow>(
       `select n.id, n.text, u.name as author_name, n.created_at
-         from notes n left join users u on u.id = n.author_id
+         from notes n left join users u on u.id = n.author_id and u.deleted_at is null
         where n.wedding_id = $1
         order by n.created_at desc, n.id desc`,
       [request.member!.weddingId],
@@ -72,7 +71,7 @@ export async function noteRoutes(app: FastifyInstance): Promise<void> {
       ])
       const { rows } = await db().query<NoteRow>(
         `select n.id, n.text, u.name as author_name, n.created_at
-           from notes n left join users u on u.id = n.author_id
+           from notes n left join users u on u.id = n.author_id and u.deleted_at is null
           where n.id = $1`,
         [id],
       )

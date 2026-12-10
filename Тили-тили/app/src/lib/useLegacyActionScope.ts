@@ -5,11 +5,14 @@ import { safeGet } from './usePersist'
 export type LegacyAction = { assertCurrent: () => void; isCurrent: () => boolean }
 
 /** Retire private forms, including an observed cross-tab A→B→A transition. */
-export function useLegacySessionKey(scope: string): string {
+export function useLegacySessionKey(scope: string, beforeInvalidate?: () => void): string {
   const [revision, setRevision] = useState(0)
   useLayoutEffect(() => {
     const monitor = beginLocalSessionAction()
-    const invalidate = () => setRevision(value => value + 1)
+    const invalidate = () => {
+      beforeInvalidate?.()
+      setRevision(value => value + 1)
+    }
     const changed = onSessionChanged(invalidate), expired = onSessionExpired(invalidate)
     const storage = (event: StorageEvent) => {
       if (event.storageArea !== localStorage || (event.key !== null && event.key !== 'tt_auth')) return
@@ -17,7 +20,7 @@ export function useLegacySessionKey(scope: string): string {
     }
     window.addEventListener('storage', storage)
     return () => { monitor.close(); changed(); expired(); window.removeEventListener('storage', storage) }
-  }, [revision])
+  }, [beforeInvalidate, revision])
   return JSON.stringify([scope, revision])
 }
 

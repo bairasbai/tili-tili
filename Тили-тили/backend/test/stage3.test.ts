@@ -258,6 +258,48 @@ describe.skipIf(!live)('этап 3: каталог и анкета подряд�
     expect(res.json().hasVideo).toBe(true)
   })
 
+  it('исключает ролики с ключами доступа из карточки и фильтра каталога, сохраняя их в кабинете', async () => {
+    const marker = `Сценарий роликов ${randomInt(100000000, 999999999)}`
+    const clip = '1234567890abcdef1234567890abcdef'
+    const restricted = [
+      `https://rutube.ru/play/embed/${clip}/?p=fixture-key`,
+      `https://rutube.ru/video/private/${clip}/`,
+      `https://rutube.ru/play/embed/${clip}/?%70=fixture-encoded`,
+      'https://vk.com/video_ext.php?oid=-12&id=45&hash=fixture-hash',
+      'https://media.example.test/clip.mp4?X-Amz-Signature=fixture-signature',
+      'https://fixture-user@media.example.test/clip.mp4',
+      'https://media.example.test/%70rivate/clip.mp4',
+      'https://media.example.test/clip.mp4?apiKey=fixture-api',
+      'https://media.example.test/clip.mp4?authToken=fixture-auth',
+      'https://media.example.test/clip.mp4?sessionToken=fixture-session',
+      'https://media.example.test/clip.mp4?jwt=fixture-jwt',
+    ].map(url => ({ kind: 'video', url, durationS: 90 }))
+    const publicVideo = { kind: 'video', url: 'https://example.test/show%20reel.mp4?quality=hd', durationS: 110 }
+    const photo = 'https://example.test/portrait.webp'
+    const hidden = await newVendor({ name: `${marker} А`, media: restricted, portfolioUrls: [photo] })
+    const listed = await newVendor({ name: `${marker} Б`, media: [publicVideo] })
+    await app.db!.query('update vendors set rating = 5 where id = $1', [hidden.vendorId])
+
+    const publicRead = await app.inject({ url: `/catalog/vendors/${hidden.vendorId}`, headers: auth(reader) })
+    expect(publicRead.statusCode, publicRead.body).toBe(200)
+    expect(publicRead.json()).toMatchObject({ hasVideo: false, gallery: [photo], media: [{ kind: 'photo', url: photo }] })
+    expect(publicRead.json().media).toHaveLength(1)
+    expect(publicRead.body).not.toContain('fixture-')
+    const owner = await app.inject({ url: '/vendor/profile', headers: auth(hidden.token) })
+    expect(owner.json().media.filter((item: { kind: string }) => item.kind === 'video')).toEqual(restricted)
+
+    const query = new URLSearchParams({ q: marker, categoryId: 'photo', hasVideo: 'true', limit: '1' })
+    const unfiltered = new URLSearchParams(query)
+    unfiltered.delete('hasVideo')
+    const firstPage = await app.inject({ url: '/catalog/vendors?' + unfiltered.toString(), headers: auth(reader) })
+    expect(firstPage.json().items[0].id).toBe(hidden.vendorId)
+    const filtered = await app.inject({ url: '/catalog/vendors?' + query.toString(), headers: auth(reader) })
+    expect(filtered.statusCode, filtered.body).toBe(200)
+    expect(filtered.json()).toMatchObject({ items: [{ id: listed.vendorId, hasVideo: true }], nextCursor: null })
+    const ordinaryRead = await app.inject({ url: `/catalog/vendors/${listed.vendorId}`, headers: auth(reader) })
+    expect(ordinaryRead.json()).toMatchObject({ hasVideo: true, media: [publicVideo] })
+  })
+
   it('ограничение длительности стоит и в базе, а не только в схеме', async () => {
     const vendor = await newVendor()
     await expect(
@@ -313,6 +355,83 @@ describe.skipIf(!live)('этап 3: каталог и анкета подряд�
   })
 
   /* ── анкета и публикация ──────────────────────────────────────────── */
+  it('lets only the confirmed owner add and remove an exact public video without touching photos', async () => {
+    const photo = 'https://example.com/portfolio-photo.jpg'
+    const owner = await newVendor({ mediaRights: true, portfolioUrls: [photo] })
+    const foreign = await newVendor({ mediaRights: true })
+    const before = (await app.inject({ method: 'GET', url: '/vendor/profile', headers: auth(owner.token) })).json()
+    const endpoint = '/vendor/profile/videos'
+    const payload = { url: 'https://www.youtube.com/watch?v=AbcDef01234', durationS: 24 }
+    expect((await app.inject({ method: 'GET', url: endpoint, headers: auth(reader) })).statusCode).toBe(403)
+    for (const url of [`${payload.url}&token=fixture`, `${payload.url}\n`, 'http://youtu.be/AbcDef01234', 'https://rutube.ru/video/invalid/']) {
+      const invalid = await app.inject({ method: 'POST', url: endpoint, headers: auth(owner.token), payload: { ...payload, url } })
+      expect(invalid.statusCode).toBe(422)
+    }
+    const add = () => app.inject({ method: 'POST', url: endpoint, headers: auth(owner.token), payload })
+    const [first, repeated] = await Promise.all([add(), add()])
+    expect(first.statusCode).toBe(200)
+    expect(repeated.statusCode).toBe(200)
+    const video = first.json() as { id: string; url: string; durationS: number }
+    expect(repeated.json()).toEqual(video)
+    expect(video).toMatchObject(payload)
+    const mismatch = await app.inject({ method: 'POST', url: endpoint, headers: auth(owner.token), payload: { ...payload, durationS: 26 } })
+    expect(mismatch.statusCode).toBe(409)
+    const stored = await app.inject({ method: 'GET', url: endpoint, headers: auth(owner.token) })
+    expect(stored.json()).toEqual([video])
+    const publicProfile = (await app.inject({ method: 'GET', url: `/catalog/vendors/${owner.vendorId}`, headers: auth(reader) })).json()
+    expect(publicProfile.media).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'video', ...payload })]))
+    const photoId = (await app.db!.query<{ id: string }>('select id from vendor_media where vendor_id=$1 and kind=$2', [owner.vendorId, 'photo'])).rows[0]!.id
+    expect((await app.inject({ method: 'DELETE', url: `${endpoint}/${photoId}`, headers: auth(owner.token) })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'DELETE', url: `${endpoint}/${video.id}`, headers: auth(foreign.token) })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'DELETE', url: `${endpoint}/${video.id}`, headers: auth(owner.token) })).statusCode).toBe(204)
+    const after = (await app.inject({ method: 'GET', url: '/vendor/profile', headers: auth(owner.token) })).json()
+    expect(after.gallery).toEqual(before.gallery)
+    expect(after.media).toEqual(before.media)
+  })
+
+  it('requires portfolio rights to add video and retains the portfolio size limit', async () => {
+    const owner = await newVendor({}, false)
+    const endpoint = '/vendor/profile/videos'
+    const payload = { url: 'https://vkvideo.ru/video-5522_8899', durationS: 9 }
+    expect((await app.inject({ method: 'POST', url: endpoint, headers: auth(owner.token), payload })).statusCode).toBe(403)
+    await app.db!.query('update vendors set media_rights_at=now() where id=$1', [owner.vendorId])
+    await app.db!.query(`insert into vendor_media(id,vendor_id,kind,url,duration_s,sort)
+      select gen_random_uuid(),$1,'video','https://example.com/fixture/'||n,12,n from generate_series(1,60) as n`, [owner.vendorId])
+    const full = await app.inject({ method: 'POST', url: endpoint, headers: auth(owner.token), payload })
+    expect(full.statusCode).toBe(409)
+    expect(full.json().error.code).toBe('portfolio_limit')
+  })
+
+  it('aliases older share links and rejects new videos while a profile is blocked', async () => {
+    const original = 'https://youtu.be/AbcDef01234?si=fixture'
+    const owner = await newVendor({ mediaRights: true, media: [{ kind: 'video', url: original, durationS: 24 }] })
+    const endpoint = '/vendor/profile/videos'
+    const payload = { url: 'https://www.youtube.com/watch?v=AbcDef01234', durationS: 24 }
+    const alias = await app.inject({ method: 'POST', url: endpoint, headers: auth(owner.token), payload })
+    expect(alias.statusCode).toBe(200)
+    expect(alias.json().url).toBe(original)
+    expect((await app.inject({ method: 'GET', url: endpoint, headers: auth(owner.token) })).json()).toHaveLength(1)
+    await app.db!.query('update vendors set blocked_at=now() where id=$1', [owner.vendorId])
+    const blocked = await app.inject({ method: 'POST', url: endpoint, headers: auth(owner.token), payload: { ...payload, url: 'https://vkvideo.ru/video-12_34' } })
+    expect(blocked.statusCode).toBe(409)
+    expect(blocked.json().error.code).toBe('vendor_blocked')
+    expect((await app.inject({ method: 'DELETE', url: `${endpoint}/${alias.json().id}`, headers: auth(owner.token) })).statusCode).toBe(204)
+  })
+
+  it('allows a public link even when the same video has a hidden legacy link', async () => {
+    const legacy = 'https://youtu.be/AbcDef01234?authorization=fixture'
+    const owner = await newVendor({ mediaRights: true, media: [{ kind: 'video', url: legacy, durationS: 24 }] })
+    const endpoint = '/vendor/profile/videos'
+    const publicUrl = 'https://www.youtube.com/watch?v=AbcDef01234'
+    const old = await app.inject({ method: 'GET', url: endpoint, headers: auth(owner.token) })
+    expect(old.json()).toEqual([expect.objectContaining({ url: legacy })])
+    const added = await app.inject({ method: 'POST', url: endpoint, headers: auth(owner.token), payload: { url: publicUrl, durationS: 24 } })
+    expect(added.statusCode).toBe(200)
+    expect(added.json().id).not.toBe(old.json()[0].id)
+    const publicProfile = await app.inject({ method: 'GET', url: `/catalog/vendors/${owner.vendorId}`, headers: auth(reader) })
+    expect(publicProfile.json().media).toEqual([{ kind: 'video', url: publicUrl, durationS: 24 }])
+  })
+
   it('неопубликованная анкета не видна в каталоге, но видна владельцу', async () => {
     const vendor = await newVendor({}, false)
     const list = await app.inject({ method: 'GET', url: `/catalog/vendors?q=${RUN}&categoryId=photo&limit=100`, headers: auth(reader) })

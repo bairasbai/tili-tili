@@ -31,9 +31,9 @@ export const setHomeTipDecision = (weddingId: string, tipId: string, decision: H
 export const getWeddingWeek = (weddingId: string, assertCurrent: () => void) =>
   api.get(url('/weddings/{weddingId}/week', { weddingId }), { assertCurrent })
 
-export function getTasks(weddingId: string, includeExcluded = false) {
+export function getTasks(weddingId: string, includeExcluded = false, options?: { assertCurrent?: () => void }) {
   const path = url('/weddings/{weddingId}/tasks', { weddingId })
-  return api.get(includeExcluded ? `${path}?includeExcluded=true` as typeof path : path)
+  return api.get(includeExcluded ? `${path}?includeExcluded=true` as typeof path : path, options)
 }
 
 export const getMembers = (weddingId: string, options?: { assertCurrent?: () => void }) =>
@@ -77,11 +77,14 @@ export const getWeddingCompletion = (weddingId: string, options?: { assertCurren
  * гостя: клиенту их взять больше неоткуда, и считать самому нельзя — два
  * человека жмут «записаться» одновременно.
  */
-export const getBuses = (weddingId: string) =>
-  api.get(url('/weddings/{weddingId}/logistics/buses', { weddingId }))
+export const getBuses = (weddingId: string, options?: { assertCurrent?: () => void }) =>
+  api.get(url('/weddings/{weddingId}/logistics/buses', { weddingId }), options)
 
 export const getHotels = (weddingId: string) =>
   api.get(url('/weddings/{weddingId}/logistics/hotels', { weddingId }))
 
-export const getMenuPoll = (weddingId: string) =>
-  api.get(url('/weddings/{weddingId}/menu-poll', { weddingId }))
+export const getMenuPoll = (weddingId: string, options?: { assertCurrent?: () => void }) =>
+  api.get(url('/weddings/{weddingId}/menu-poll', { weddingId }), options)
+
+export const getBanquetMenuSummary = (weddingId: string, options: { assertCurrent: () => void }) =>
+  api.get(url('/weddings/{weddingId}/banquet-menu-summary', { weddingId }), options)

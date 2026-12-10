@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { ChevronLeft, CloudRain, Zap, Heart, RefreshCw } from 'lucide-react'
 
@@ -7,7 +7,12 @@ import { TopBar, AiTip, Bar } from '@/components/chrome'
 import { explainError, noWedding, useApi } from '@/lib/api/useApi'
 import { AsyncState, num, ready } from '@/components/AsyncState'
 import { GuestThanks } from '@/components/GuestThanks'
+import { HoneymoonPlanner } from '@/components/HoneymoonPlanner'
+import { PostWeddingDocsChecklist } from '@/components/PostWeddingDocsChecklist'
+import { ReceivedGifts } from '@/components/ReceivedGifts'
+import { TimeCapsule } from '@/components/TimeCapsule'
 import { AccountDataExport } from '@/components/AccountDataExport'
+import { MorningPreparation } from '@/components/MorningPreparation'
 import { getGuests, getPlanB, getSlots, getTimelineSnapshot, getWedding, getWeddingCompletion, getWeddingEvents, getWeddingEventsSnapshot } from '@/lib/api/weddingData'
 import { instant, programTime, programZone, timelineNow } from '@/lib/timelineClock'
 import { getAlbum } from '@/lib/api/gifts'
@@ -15,16 +20,21 @@ import { getGuestReviews, sendCoupleReview } from '@/lib/api/reviews'
 import { activatePlanB, previewPlanB, setPlanBGuestAddress, setTaskDone, type DayXBroadcast, type PlanBPreview, type PlanBScenario } from '@/lib/api/weddingWrite'
 import { TimelineShiftControl } from '@/components/TimelineShift'
 import { PlanBScenarioEditor } from '@/components/PlanBScenarioEditor'
+import { UrgentReplacementSearch } from '@/components/UrgentReplacementSearch'
 import { PlanBPreviewDetails, PlanBPushStatus } from '@/components/PlanBPreviewDetails'
 import { DayXCoordination } from '@/components/DayXCoordination'
+import { GuestArrivalsBoard } from '@/components/GuestArrivalsBoard'
+import { HostNotes } from '@/components/HostNotes'
+import { GoldenHourCalculator } from '@/components/GoldenHourCalculator'
+import { ToolTabs } from '@/components/ToolTabs'
 import { recallDay, rememberDay } from '@/lib/offlineDay'
 import { AUTH_CHANGED_EVENT, forgetOfflineDay, offlineGeneration, offlineScope, subscribeOfflineChanges, type OfflineScope } from '@/lib/offlineAccess'
 import { safeGet } from '@/lib/usePersist'
-import { formatWeddingDate } from '@/lib/weddingDate'
+import { formatWeddingDate, isRealIso } from '@/lib/weddingDate'
 import { getCategories, getFavorites, getVendor } from '@/lib/api/catalog'
 import { getShortlist, type ShortlistEntry } from '@/lib/api/shortlist'
 import type { components } from '@/lib/api/schema'
-import { accessTokenForWs, ApiError, isAuthorized, newIdempotencyKey, type ProgramEventPrecondition } from '@/lib/api/client'
+import { accessTokenForWs, api, ApiError, isAuthorized, newIdempotencyKey, url, type ProgramEventPrecondition } from '@/lib/api/client'
 import { cn, goBack, plural } from '@/lib/utils'
 import { chatRouteForVendor, dayChatRoute, teamChatRoute, tillyChatRoute } from '@/lib/api/chats'
 import { getI18nLang, t, key } from '@/lib/i18n'
@@ -34,9 +44,14 @@ import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyAction
 import { listMyWeddings } from '@/lib/api/wedding'
 import { OfferSummary } from '@/components/OfferSummary'
 import { OfferAvailabilityObservation } from '@/components/OfferComparisonTerms'
+import { DayXKit } from '@/components/DayXKit'
 import { OFFER_COMPARISON_FIELDS } from '@/lib/offerComparisonTerms'
 import { readSeating } from '@/lib/useSeating'
 import { slotEventContext, type ProgramEventMaterial } from '@/lib/slotEventContext'
+import { DayXContactDownload } from '@/components/DayXContactDownload'
+import { DayXMasterPdfCard } from '@/components/DayXMasterPdfCard'
+import { canPrepareDayXBrief, readDayXBriefParts, type BriefMaterial, type BriefParts } from '@/lib/dayXBrief'
+import { dayXContacts, isDayXContactRole, isDayXTeamSlot } from '@/lib/dayXContacts'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
 
 const PLAN_B_SCENARIOS = new Map([
@@ -180,6 +195,7 @@ function PlanBActivationAction({ weddingId, scenario, disabled, active, onAccept
         <section aria-label={t('Предпросмотр Плана Б')} className="space-y-2 rounded-2xl border border-[var(--line)] p-3 text-[12px]">
           <p className="font-semibold">{t(alreadyActive ? 'Эта версия уже включена' : 'Сценарий к включению')} · {t(PLAN_B_SCENARIOS.get(preview.scenario) ?? 'План Б')}</p>
           {current && !alreadyActive && <p>{t('Текущий сценарий')} · {t(PLAN_B_SCENARIOS.get(current) ?? current)}</p>}
+          {!alreadyActive && preview.telegramGuestNotices && <p>{t('После активации уведомления для гостей с подпиской попадут в очередь Telegram.')}</p>}
           <PlanBPreviewDetails preview={preview} selection={draft.selectedIds} urgent={draft.urgent} disabled={!!disabled || busy || draft.attempted}
             updateSelection={selectedIds => {
               if (!inFlight.current) setDraft(current => current && !current.attempted
@@ -203,7 +219,9 @@ function PlanBActivationAction({ weddingId, scenario, disabled, active, onAccept
       <div className="flex flex-wrap gap-2">
         {!alreadyActive && <button ref={actionButton} type="button" disabled={disabled || accepted} aria-disabled={busy || undefined} onClick={() => void submit()} className={actionClass}>
           {busy ? t(preview ? 'Включаем…' : 'Загружаем…')
-            : t(preview ? draft?.selectedIds?.length === 0 ? 'Включить без уведомлений' : 'Подтвердить'
+            : t(preview ? draft?.selectedIds?.length === 0
+              ? preview.telegramGuestNotices ? 'Включить без уведомлений команде' : 'Включить без уведомлений'
+              : 'Подтвердить'
               : active ? 'Проверить версию сценария' : 'Предпросмотр Плана Б')}
         </button>}
         {preview && <button type="button" disabled={busy} className={actionClass}
@@ -568,6 +586,9 @@ async function readDaySnapshot<T>(fetcher: () => Promise<T>): Promise<{ snapshot
 
 function DayXContent({ scope }: { scope: OfflineScope | null }) {
   const nav = useNavigate()
+  const dayTitle = useRef<HTMLElement>(null)
+  const hostNotesFocused = useRef(false)
+  const [hostNotesRevision, setHostNotesRevision] = useState(0)
   const { weddingId } = useStore()
   /* Отказ открыть чат — под той кнопкой, которую нажали: экран длинный, и
      строка у верхней карточки для нижней кнопки не видна (RF-04). */
@@ -601,7 +622,19 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
   const unavailable = states.some(state => state.failure?.isDown)
   const offlineMode = !online || connectionLost || unavailable
   const role = w.data?.members?.find(member => member.user?.id === scope?.userId)?.role
+  const morningRole = role === 'couple' || role === 'coordinator' || role === 'helper'
+  const morningAccessRevoked = [w, q].some(({ failure }) => failure && [401, 403, 404, 410].includes(failure.status))
+  const arrivalsAccessRevoked = morningAccessRevoked || (ready(w) && !w.refreshing && !!w.data && role !== 'couple' && role !== 'coordinator')
+  const showArrivals = !arrivalsAccessRevoked && !offlineMode && !checkingAccess && !cacheDenied && !accessDenied && pb.data?.canActivate === true
   const canPrepareSeating = ready(w) && !w.refreshing && !!role && role !== 'vendor'
+  const hostNotesAccessRevoked = [w, q].some(({ failure }) => failure && [401, 403, 404, 410].includes(failure.status))
+  const showHostNotes = !hostNotesAccessRevoked && (!w.data || role === 'couple')
+  useLayoutEffect(() => {
+    if (!showHostNotes && hostNotesFocused.current) {
+      hostNotesFocused.current = false
+      dayTitle.current?.focus()
+    }
+  }, [showHostNotes])
   useEffect(() => {
     if (!weddingId || !scope || !online || !canPrepareSeating) return
     // Optional offline preparation; refusals clean the copy in the shared API client.
@@ -684,10 +717,73 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
   const next = offlineMode ? undefined : clock.next
 
   const liveTeam = useMemo(() => (crewRead.data?.snapshot ?? [])
-    .filter(s => s.deal && ['booked', 'paid_deposit', 'done'].includes(s.deal.state ?? ''))
+    .filter(isDayXTeamSlot)
     .map(s => ({ id: s.id ?? '', label: s.label ?? '', vendor: s.deal?.vendor?.name ?? s.deal?.externalName ?? undefined,
       vendorId: s.deal?.vendor?.id, phone: s.deal?.externalPhone ?? undefined })), [crewRead.data])
   const team = offlineMode ? offline?.team ?? [] : checkingAccess || accessDenied ? [] : liveTeam
+  const briefSession = useLegacySessionKey(JSON.stringify([weddingId, scope?.userId, role]))
+  const captureBriefAccess = useLegacyActionScope(briefSession, weddingId)
+  const showBrief = !offlineMode && !checkingAccess && !w.failure && isDayXContactRole(role)
+  const briefAccessReadable = showBrief && ready(w)
+  // Periodic re-reads block new exports. Active exports keep their snapshot and
+  // still verify the selected data with the server before generating and saving.
+  const briefReadable = {
+    timeline: briefAccessReadable && ready(q) && ready(contexts) && sameContextVersion,
+    contacts: briefAccessReadable && ready(crewRead),
+  }
+  const briefReady = {
+    timeline: briefReadable.timeline && !w.refreshing && !q.refreshing && !contexts.refreshing,
+    contacts: briefReadable.contacts && !w.refreshing && !crewRead.refreshing,
+  }
+  const briefMaterial: BriefMaterial = {
+    title: w.data?.title, date: w.data?.date, zone: w.data?.tz,
+    timeline: q.data?.data ?? [],
+    contexts: contexts.data?.data.map(event => ({ id: event.id, timeZone: event.timeZone ?? null })) ?? [],
+    team: liveTeam,
+  }
+  async function readFreshBrief(parts: BriefParts) {
+    if (!weddingId || !scope || !canPrepareDayXBrief(parts, briefReady) || !navigator.onLine) throw new Error('Day X unavailable')
+    const id = weddingId
+    const actorId = scope.userId
+    const action = captureBriefAccess()
+    const assertCurrent = () => {
+      action.assertCurrent()
+      if (!navigator.onLine || offlineGeneration() !== generation) throw new Error('Day X access changed')
+    }
+    return readDayXBriefParts(parts, {
+      authorizedWedding: async () => {
+        assertCurrent()
+        const wedding = await getWedding(id, { assertCurrent })
+        assertCurrent()
+        if (wedding.members?.find(member => member.user?.id === actorId)?.role !== role) {
+          throw new Error('Day X role changed')
+        }
+        return { title: wedding.title, date: wedding.date, zone: wedding.tz }
+      },
+      readTimeline: async () => {
+        const [timeline, context] = await Promise.all([
+          api.getSnapshot(url('/weddings/{weddingId}/timeline', { weddingId: id }), { assertCurrent }),
+          getWeddingEventsSnapshot(id, { assertCurrent }),
+        ])
+        if (!timeline.etag || timeline.etag !== context.etag) throw new Error('Day X timeline is changing')
+        return {
+          revision: timeline.etag, timeline: timeline.data,
+          contexts: context.data.map(event => ({ id: event.id, timeZone: event.timeZone ?? null })),
+        }
+      },
+      readContacts: async () => (await getSlots(id, { assertCurrent })).filter(isDayXTeamSlot).map(slot => ({
+        label: slot.label ?? '',
+        vendor: slot.deal?.vendor?.name ?? slot.deal?.externalName ?? undefined,
+        phone: slot.deal?.externalPhone ?? undefined,
+      })),
+    })
+  }
+  function refreshBriefSources(parts: BriefParts) {
+    // Export verification is separate from the planner's Plan B status.
+    reloadWedding()
+    if (parts.timeline) { reloadTimeline(); reloadContexts() }
+    if (parts.contacts) reloadCrew()
+  }
   // Timeline and event context must share a version; other fields are captured observed state.
   useEffect(() => {
     if (!weddingId || !scope || !role || role === 'vendor' || !online || connectionLost || !revalidated
@@ -716,9 +812,12 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
     setPlanBAccessError(message)
     if (message) reloadPlanB()
   }
-  const planBAccepted = ({ guestsAffected, alreadyActive }: DayXBroadcast) => {
+  const planBAccepted = ({ guestsAffected, alreadyActive, telegramQueued }: DayXBroadcast) => {
+    const guestsMessage = telegramQueued
+      ? `${t('В очереди Telegram, приглашений:')} ${telegramQueued}. ${t('Остальным гостям сообщите сами.')}`
+      : t('сообщите им сами, приложение гостям не пишет')
     setOutcome(alreadyActive ? t('Эта версия уже включена. Новая рассылка не создана.') : typeof guestsAffected === 'number'
-      ? `${t('План Б включён')} · ${t('касается гостей:')} ${guestsAffected} — ${t('сообщите им сами, приложение гостям не пишет')}` : null)
+      ? `${t('План Б включён')} · ${t('касается гостей:')} ${guestsAffected} — ${guestsMessage}` : null)
     reloadTimeline(); reloadPlanB()
   }
   /*
@@ -743,6 +842,10 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
 
   const deviceTime = (iso: string) => new Date(iso).toLocaleString(getI18nLang() === 'en' ? 'en-GB' : 'ru-RU')
   const eventContexts = offline ? offline.events : sameContextVersion ? contexts.data?.data ?? [] : []
+  const liveWedding = !offlineMode && !checkingAccess && !accessDenied && ready(w) && ready(q) ? w.data : null
+  const paymentDay = role === 'couple' && !w.refreshing && !q.refreshing && liveWedding?.date && isRealIso(liveWedding.date)
+    ? liveWedding.date : null
+  const showKit = weddingId && scope && (offline || (!offlineMode && !cacheDenied && !accessDenied && isDayXContactRole(role)))
   const contextMismatch = !offline && events.some(block => block.eventId) && !!q.data && !!contexts.data && !sameContextVersion
   const programClock = (block: (typeof events)[number]) => {
     const zone = programZone(block, eventContexts, offline ? offline.weddingTimeZone : w.data?.tz)
@@ -759,7 +862,7 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
       <div className="px-5 pt-7 flex items-center justify-between">
         <button onClick={() => goBack(x => nav(x), (to, o) => nav(to, o))} className="press w-10 h-10 rounded-full flex items-center justify-center bg-[var(--card)]" aria-label={t('Назад')}><ChevronLeft size={18} /></button>
         <div className="text-center">
-          <b className="font-serif-d text-[19px]">{offline?.weddingDate ? formatWeddingDate(offline.weddingDate) : !offlineMode && !checkingAccess && !accessDenied && w.data?.date ? formatWeddingDate(w.data.date) : t('День X')}</b>
+          <b ref={dayTitle} tabIndex={-1} className="font-serif-d text-[19px]">{offline?.weddingDate ? formatWeddingDate(offline.weddingDate) : !offlineMode && !checkingAccess && !accessDenied && w.data?.date ? formatWeddingDate(w.data.date) : t('День X')}</b>
           <p className="text-[9.5px] tracking-[.2em] font-bold text-[var(--dark-gold)]">{t('РЕЖИМ ДНЯ СВАДЬБЫ')}</p>
         </div>
         <div className="w-10" />
@@ -809,6 +912,10 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
               onAccepted={() => { reloadTimeline(); reloadPlanB(); reloadContexts() }} />}
             <button disabled={offlineMode || checkingAccess || accessDenied || chatBusy === 'chat:day'} onClick={() => openChat('day', 'chat:day', dayChatRoute)} className="press flex-1 h-[44px] rounded-full text-[12px] font-bold border border-[var(--line)] disabled:opacity-50">{chatBusy === 'chat:day' ? t('Открываем чат…') : t('Чат дня X')}</button>
           </div>
+          {paymentDay && weddingId && <Link to={`/wedding/payments?${new URLSearchParams({ day: paymentDay, wedding: weddingId })}`}
+            className="press mt-3 min-h-11 rounded-full border border-[var(--line)] px-4 text-center text-xs font-bold flex items-center justify-center">
+            {t('Доплаты на день свадьбы')}
+          </Link>}
           {chatErrAt('day')}
         </div>
 
@@ -870,6 +977,28 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
 
         {!offlineMode && !checkingAccess && !cacheDenied && !accessDenied && weddingId && pb.data?.canActivate === true &&
           <DayXCoordination weddingId={weddingId} />}
+        {weddingId && !arrivalsAccessRevoked && <GuestArrivalsBoard weddingId={weddingId} active={showArrivals} />}
+
+        {weddingId && (
+          <ToolTabs title={t('Инструменты дня X')} tabs={[
+            { id: 'light', label: t('Свет для съёмки'), content:
+              <GoldenHourCalculator defaultDate={offline?.weddingDate ?? liveWedding?.date} defaultCity={liveWedding?.city?.name} /> },
+            ...(showBrief ? [
+              { id: 'brief', label: t('Папка Дня X'), retireOnHide: true, content:
+                <DayXMasterPdfCard key={briefSession} weddingId={weddingId} material={briefMaterial} revision={q.data?.etag ?? null}
+                  ready={briefReady} readable={briefReadable} readFresh={readFreshBrief} invalidate={refreshBriefSources} /> },
+            ] : []),
+            ...(scope && showKit ? [
+              { id: 'kit', label: t('Контакты и сумка'), content: <>
+                {!offlineMode && !checkingAccess && !cacheDenied && revalidated && isDayXContactRole(role)
+                  && dayXContacts(crewRead.data?.snapshot ?? []).length > 0 &&
+                  <DayXContactDownload weddingId={weddingId} actorId={scope.userId} role={role} />}
+                <DayXKit weddingId={weddingId} userId={scope.userId} online={!offlineMode}
+                  checking={!offlineMode && (!revalidated || checkingAccess)} />
+              </> },
+            ] : []),
+          ]} />
+        )}
 
         <div className="rounded-[26px] p-5 mt-4 bg-[var(--card)]">
           <div className="flex items-center gap-3 flex-wrap">
@@ -898,6 +1027,19 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
           )}
         </div>
 
+        <div onFocusCapture={() => { hostNotesFocused.current = true }} onBlurCapture={e => {
+          if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) hostNotesFocused.current = false
+        }}>
+          {weddingId && scope && showHostNotes &&
+            <HostNotes key={hostNotesRevision} weddingId={weddingId} userId={scope.userId} checking={checkingAccess || offlineMode || cacheDenied || !w.data || !q.data}
+              onAccessRevoked={() => {
+                if (hostNotesFocused.current) dayTitle.current?.focus()
+                setHostNotesRevision(revision => revision + 1)
+                setCheckingAccess(true)
+                reloadWedding(); reloadTimeline()
+              }} />}
+        </div>
+
         {/* SOS-координатора в контракте нет: отдельного пути «позвать
             координатора» не существует, а телефон +7 000 000-00-00 был
             выдуман. Пишем в командный чат — там координатор и сидит. */}
@@ -905,6 +1047,8 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
           <Zap size={16} /> {chatBusy === 'chat:team' ? t('Открываем чат…') : t('Написать всей команде')}
         </button>
         {chatErrAt('team')}
+        {weddingId && scope && !morningAccessRevoked && (!w.data || morningRole) &&
+          <MorningPreparation weddingId={weddingId} checking={checkingAccess || offlineMode || cacheDenied || !w.data || !q.data} />}
       </div>
     </div>
   )
@@ -942,11 +1086,37 @@ function AfterPage({ weddingId }: { weddingId: string | null }) {
   const q = useApi(() => weddingId ? getWeddingCompletion(weddingId, { assertCurrent: capture().assertCurrent }) : noWedding(),
     [weddingId, capture])
   const { reload } = q
-  const online = useProgramOnline(reload)
+  const pageHeading = useRef<HTMLDivElement>(null)
+  const availableActions = useRef<HTMLDivElement>(null)
+  const lastControl = useRef<HTMLElement | null>(null)
+  const restoreAccessFocus = useCallback((verifiedSection?: HTMLElement) => {
+    const previous = lastControl.current
+    if (!previous) return
+    if (document.activeElement !== pageHeading.current) {
+      lastControl.current = null
+      return
+    }
+    const replacement = !previous.isConnected && previous.id && verifiedSection
+      ? document.getElementById(previous.id) : null
+    const control = previous.isConnected ? previous : replacement
+    if (!control || !availableActions.current?.contains(control)) return
+    if (replacement && !verifiedSection?.contains(replacement)) return
+    lastControl.current = null
+    control.focus()
+  }, [])
+  const checkAccess = useCallback(() => {
+    const active = document.activeElement
+    if (active instanceof HTMLElement && availableActions.current?.contains(active)) {
+      lastControl.current = active
+      pageHeading.current?.focus()
+    }
+    reload()
+  }, [reload])
+  const online = useProgramOnline(checkAccess)
   const tracking = !!q.data && q.data.state !== 'cancelled'
   useEffect(() => {
     const refreshVisible = () => {
-      if (document.visibilityState === 'visible' && navigator.onLine) reload()
+      if (document.visibilityState === 'visible' && navigator.onLine) checkAccess()
     }
     window.addEventListener('focus', refreshVisible)
     document.addEventListener('visibilitychange', refreshVisible)
@@ -956,10 +1126,15 @@ function AfterPage({ weddingId }: { weddingId: string | null }) {
       document.removeEventListener('visibilitychange', refreshVisible)
       if (timer !== undefined) window.clearInterval(timer)
     }
-  }, [reload, tracking])
+  }, [checkAccess, tracking])
 
   const phase = online && ready(q) ? q.data : null
   const checkingAccess = online && q.refreshing
+  useLayoutEffect(() => {
+    if (checkingAccess) return
+    if (phase) restoreAccessFocus()
+    else lastControl.current = null
+  }, [checkingAccess, phase, restoreAccessFocus])
   const planned = programTime(phase?.completionAt, phase?.timeZone ?? null, getI18nLang())
   const stateText = phase?.state === 'ready' ? 'Поздравляем! Ваша свадьба состоялась'
     : phase?.state === 'schedule_incomplete' ? 'Уточните даты, часовые пояса и время окончания программы.'
@@ -967,11 +1142,13 @@ function AfterPage({ weddingId }: { weddingId: string | null }) {
         : 'Итоги откроются после последнего мероприятия.'
   return (
     <div className="pb-28">
-      <TopBar back title={t('После свадьбы')} sub={checkingAccess ? undefined : formatWeddingDate(phase?.lastEventDate ?? null) || undefined} />
+      <div ref={pageHeading} tabIndex={-1} aria-label={t('После свадьбы')} onBlur={() => { lastControl.current = null }}>
+        <TopBar back title={t('После свадьбы')} sub={checkingAccess ? undefined : formatWeddingDate(phase?.lastEventDate ?? null) || undefined} />
+      </div>
       {online ? <AsyncState q={q} forbiddenText={q.forbiddenText} /> : <p role="status" className="px-5 mt-3 text-sm">{t('Нет связи с сервером')}</p>}
       {checkingAccess && <p role="status" className="px-5 mt-3 text-sm">{t('Проверяем доступ…')}</p>}
       {phase && (
-        <div className="px-5 mt-3" hidden={checkingAccess} inert={checkingAccess}>
+        <div ref={availableActions} className="px-5 mt-3" hidden={checkingAccess} inert={checkingAccess}>
           <div className="grad rounded-[32px] p-7 text-[var(--on-grad)] text-center relative overflow-hidden fade-up">
             <Heart size={26} className="mx-auto opacity-90" />
             <h2 className="font-serif-d text-[26px] mt-3">{phase.title}</h2>
@@ -981,14 +1158,18 @@ function AfterPage({ weddingId }: { weddingId: string | null }) {
           {(phase.state === 'waiting' || phase.state === 'schedule_incomplete') && (
             <Link className="press card-s block mt-3 p-4 text-sm font-semibold" to="/wedding/events">{t('Открыть мероприятия')}</Link>
           )}
-          {phase.state === 'ready' && weddingId && <AfterReady weddingId={weddingId} canManage={phase.canManage} />}
+          {phase.state === 'ready' && weddingId && <AfterReady weddingId={weddingId} canManage={phase.canManage} checkingAccess={checkingAccess}
+            lastEventDate={phase.lastEventDate} timeZone={phase.timeZone} onAccessChanged={checkAccess} onGiftAccessReady={restoreAccessFocus} />}
         </div>
       )}
     </div>
   )
 }
 
-function AfterReady({ weddingId, canManage }: { weddingId: string; canManage: boolean }) {
+function AfterReady({ weddingId, canManage, checkingAccess, lastEventDate, timeZone, onAccessChanged, onGiftAccessReady }: {
+  weddingId: string; canManage: boolean; checkingAccess: boolean; lastEventDate: string | null; timeZone: string | null; onAccessChanged: () => void
+  onGiftAccessReady: (section: HTMLElement) => void
+}) {
   const guests = useApi(() => getGuests(weddingId), [weddingId])
   const album = useApi(() => getAlbum(weddingId), [weddingId])
   const reviews = useApi(() => canManage ? getGuestReviews(weddingId) : Promise.resolve(null), [weddingId, canManage])
@@ -1031,6 +1212,10 @@ function AfterReady({ weddingId, canManage }: { weddingId: string; canManage: bo
           <Link className="press card-s p-4 font-semibold" to="/support">{t('Поддержка')}</Link>
         </div>
         {canManage && <GuestThanks weddingId={weddingId} />}
+        {canManage && <ReceivedGifts weddingId={weddingId} checkingAccess={checkingAccess} onAccessReady={onGiftAccessReady} />}
+        {canManage && <TimeCapsule weddingId={weddingId} day={lastEventDate} zone={timeZone} checking={checkingAccess} onAccessChanged={onAccessChanged} />}
+        {canManage && <HoneymoonPlanner weddingId={weddingId} checking={checkingAccess} />}
+        {canManage && <PostWeddingDocsChecklist weddingId={weddingId} checking={checkingAccess} />}
         {canManage && (
           <div className="mt-4">
             <SectionHeadSm title={t('Материалы и правки по сделкам')} />
@@ -1169,7 +1354,7 @@ const planBRisks: { icon: string; title: string; how: string; action?: 'search';
     /* Про эскроу и автоматический возврат аванса здесь было написано зря:
        платёжного провайдера нет, деньги идут напрямую подрядчику по договору,
        и возвращает их он. Штрафа рейтинга за отмену в коде тоже нет. */
-    how: key('«Горячая замена»: каталог показывает только свободных на вашу дату. Аванс возвращает подрядчик по договору — потому договор и нужен; шаблон есть в разделе «Документы».'),
+    how: key('Укажите категорию, город и дату. Каталог исключит отмеченные занятые дни. Условия предложения можно обсудить с выбранным подрядчиком.'),
     action: 'search',
     scenario: 'vendor_missing',
   },
@@ -1249,7 +1434,7 @@ function PlanBScenarioControls(props: PlanBActivationProps & { authorized: boole
 }
 
 function PlanBContent({ weddingId }: { weddingId: ReturnType<typeof useStore>['weddingId'] }) {
-  const nav = useNavigate()
+  const { city, weddingDate } = useStore()
   const capture = useLegacyActionScope('planb-checklist', weddingId)
   const [open, setOpen] = useState<number | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -1368,7 +1553,7 @@ function PlanBContent({ weddingId }: { weddingId: ReturnType<typeof useStore>['w
                 <div className="px-4 pb-4 -mt-1 fade-in">
                   <p className="text-[11.5px] text-[var(--soft)] leading-relaxed">{t(r.how)}</p>
                   {r.action === 'search' && (
-                    <button onClick={() => nav('/search')} className="press mt-3 h-10 px-5 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Найти горячую замену →')}</button>
+                    <UrgentReplacementSearch initialCity={city} initialDate={weddingDate} />
                   )}
                   {r.scenario && weddingId && online && (canActivate || checkingPlanBAccess) && (
                     <PlanBScenarioControls authorized={canActivate} weddingId={weddingId}

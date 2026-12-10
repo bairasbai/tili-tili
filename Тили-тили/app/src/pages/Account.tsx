@@ -7,19 +7,20 @@ import { CityPicker } from '@/components/CityPicker'
 import { AttentionSettings } from '@/components/AttentionSettings'
 import { AccountDataExport } from '@/components/AccountDataExport'
 import { AccountRemovalNotice } from '@/components/AccountRemovalNotice'
+import { ConsentDocuments } from '@/components/ConsentDocuments'
 import { ServicePlans } from '@/components/ServicePlans'
 import { useStore } from '@/lib/store'
 import { Check } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { getI18nLang, t, reloadToRoot } from '@/lib/i18n'
-import { api, ApiError, beginLocalSessionAction, isAuthorized, onSessionChanged, onSessionExpired, saveTokens, SESSION_EXPIRED } from '@/lib/api/client'
+import { api, ApiError, beginLocalSessionAction, clearConsentOutdated, isAuthorized, onSessionChanged, onSessionExpired, saveTokens, SESSION_EXPIRED } from '@/lib/api/client'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { getPolicy } from '@/lib/api/legal'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
-import { LEGAL_TEXT_VERSION, formatRedaction } from '@/lib/legal'
+import { LEGAL_TEXT_VERSION } from '@/lib/legal'
 import { endSession, getMe, getPushSubscriptions, getSessions, patchMe, signOutEverywhere, signOutHere, forgetLocally, withdrawConsent, JOIN_CODE_KEY, SESSION_EXPIRED_STATE } from '@/lib/api/auth'
-import { getNotificationChannels, getNotifications, markAllNotificationsRead, markNotificationRead, notificationRoute, type NotificationPush } from '@/lib/api/notifications'
+import { cateringNoticeWedding, getNotificationChannels, getNotifications, markAllNotificationsRead, markNotificationRead, notificationRoute, unscopedCateringNoticePath, type NotificationPush } from '@/lib/api/notifications'
 import { getVendorProfile } from '@/lib/api/vendor'
 import { cancelWedding, listMyWeddings, pickMyWedding } from '@/lib/api/wedding'
 import { getWedding } from '@/lib/api/weddingData'
@@ -64,6 +65,7 @@ export function Auth() {
   const nav = useNavigate()
   const loc = useLocation()
   const { adoptWeddings, finishOnboarding } = useStore()
+  const recovery = useApi(() => api.get('/auth/recovery/availability', { auth: false }), [])
   const [step, setStep] = useState<0 | 1 | 2>(0)
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState(['', '', '', ''])
@@ -179,9 +181,9 @@ export function Auth() {
    * ВТОРУЮ свадьбу вернувшемуся на новом устройстве: настоящая, с гостями и
    * сделками, пропадала с экрана. Теперь сначала спрашиваем сервер.
    *
-   * Порядок: отложенный код приглашения → своя свадьба → выбор роли. Код
-   * важнее списка: помощника позвали в чужую свадьбу, и ему нужен приём,
-   * а не собственная главная.
+   * Отложенные приглашения имеют приоритет. После сверки свадеб можно
+   * вернуться к открытой по ссылке анкете. Обычный вход ведёт на главную
+   * своей свадьбы или к выбору роли.
    */
   const afterSignIn = async () => {
     setBusy(true); setErr(null)
@@ -203,12 +205,14 @@ export function Auth() {
          после выхода и повторного входа сверка висела бы в `idle` навсегда. */
       adoptWeddings(list)
       const mine = pickMyWedding(list)
-      if (mine) {
-        finishOnboarding()
-        nav('/home')
+      if (mine) finishOnboarding()
+      const vendorProfileId = (loc.state as { vendorProfileId?: unknown } | null)?.vendorProfileId
+      if (typeof vendorProfileId === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(vendorProfileId)) {
+        nav(`/vendor/${vendorProfileId}`, { replace: true })
         return
       }
-      setStep(2)
+      if (mine) nav('/home')
+      else setStep(2)
     } catch (e) {
       /* Список не пришёл — не гадаем, есть ли свадьба: показываем причину и
          «Продолжить». Код из SMS уже погашен, повторить можно только этот шаг.
@@ -248,6 +252,7 @@ export function Auth() {
       if (consent) {
         try {
           await api.post('/users/me/consent', { policyVersion: LEGAL_TEXT_VERSION, adult })
+          if (loc.state?.recoveryLogin === true) clearConsentOutdated()
         } catch (e) {
           saveTokens(null)
           throw e
@@ -314,31 +319,11 @@ export function Auth() {
             <input type="tel" autoComplete="tel" value={phone} onChange={e => changePhone(e.target.value)}
               inputMode="tel" placeholder="917 123-45-67" className="bg-transparent outline-none text-[15px] w-full placeholder:text-[var(--soft2)]" />
           </div>
-          <button
-            onClick={() => consentIsCurrent() && setConsent(!consent)}
-            disabled={!canConsent}
-            className="press w-full flex items-start gap-3 mt-5 text-left disabled:opacity-60"
-            role="checkbox"
-            aria-checked={consent}
-            aria-label={t('Я согласен на обработку персональных данных')}
-          >
-            <span className={cn('w-[22px] h-[22px] rounded-[7px] shrink-0 flex items-center justify-center mt-0.5 border-[1.5px]', consent ? 'grad border-transparent' : 'border-[var(--line)] bg-[var(--card)]')}>
-              {consent && <Check size={13} className="text-[var(--on-grad)]" />}
-            </span>
-            <span className="text-[11px] text-[var(--ink2)] leading-relaxed">
-              {t('Я согласен на обработку персональных данных и принимаю')}{' '}
-              <b onClick={e => { e.stopPropagation(); nav('/legal/offer') }} className="text-[var(--rose-deep)] underline underline-offset-2">{t('оферту')}</b>{' '}
-              {t('и')}{' '}
-              <b onClick={e => { e.stopPropagation(); nav('/legal/privacy') }} className="text-[var(--rose-deep)] underline underline-offset-2">{t('политику конфиденциальности')}</b>
-              {/* Под какой именно редакцией подписывается человек. Раньше здесь
-                  не было ни номера, ни даты. */}
-              {serverVersion && !versionMismatch && (
-                <span className="block text-[10px] text-[var(--soft2)] mt-1">
-                  {t('редакция от')} {formatRedaction(serverVersion, getI18nLang())}
-                </span>
-              )}
-            </span>
-          </button>
+          <div className="mt-5">
+            <ConsentDocuments checked={consent} disabled={!canConsent}
+              policyVersion={versionMismatch ? null : serverVersion}
+              onToggle={() => consentIsCurrent() && setConsent(value => !value)} />
+          </div>
           <button
             onClick={() => consentIsCurrent() && setAdult(!adult)}
             disabled={!canConsent}
@@ -435,6 +420,11 @@ export function Auth() {
       )}
 
       <div className="px-7 pb-[max(28px,env(safe-area-inset-bottom))]">
+        {step === 0 && !signedIn && recovery.data?.enabled && (
+          <Link to="/auth/recovery" className="press mb-4 block text-center text-sm font-semibold text-[var(--rose-ink)] underline underline-offset-2">
+            {t('Потеряли доступ к номеру?')}
+          </Link>
+        )}
         {err && step < 2 && (
           <p role="alert" className="text-[12px] text-[var(--rose-ink)] text-center mb-3 leading-relaxed">{err}</p>
         )}
@@ -529,7 +519,7 @@ function SessionNotifications() {
         setMarkErr(explainError(e))
       })
     }
-    if (to && ready(vendorProbe)) nav(to)
+    if (to && (ready(vendorProbe) || cateringNoticeWedding(to) || to === unscopedCateringNoticePath)) nav(to)
   }
 
   /* «Прочитать все» — один запрос `POST /notifications/read-all` (план
@@ -605,11 +595,8 @@ function SessionNotifications() {
               const to = notificationRoute(n.link, { vendor: isVendor })
               const pushLabel = n.push?.confirmedDeliveryAt ? 'Доставка push подтверждена'
                 : n.push && PUSH_STATUS_LABEL[n.push.state]
-              /* Пока проба анкеты не осела (`ready`, R-178) — маршрут не
-                 строим: до ответа «не подрядчик» неотличимо от «подрядчик,
-                 ответ ещё в пути», и клик уводил бы подрядчика в /deal пары
-                 (fix round 1, G5-S3-1/G6-S3-1). Отметка прочитанным от роли
-                 не зависит — уходит всегда. */
+              /* Переходы, зависящие от роли подрядчика, ждут ответа на пробу анкеты.
+                 Ссылка на меню сама проверяет доступ к свадьбе. */
               return (
                 <button key={n.id} onClick={() => openNotice(n.id, to)} className="press w-full card-s p-4 flex gap-3 fade-up relative text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose)]">
                   {!isRead(n) && <span className="absolute top-4 right-4 w-2 h-2 rounded-full bg-[var(--rose)]" />}
@@ -841,6 +828,7 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
   const options = { assertCurrent: assertOrigin }
   const me = useApi(() => getMe(options), [])
   const sessions = useApi(() => getSessions(options), [])
+  const recovery = useApi(() => api.get('/auth/recovery/availability', { auth: false }), [])
   /* Своя анкета — только в кабинете и только ради ссылки «глазами пары»:
      404 здесь — «анкеты ещё нет», ссылки не будет; остальные отказы тоже
      не роняют настройки — они не про анкету. */
@@ -1216,6 +1204,13 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
           ? ready(profile) && !profile.refreshing ? profile.data?.id : null
           : ready(wedding) && ready(me) && !wedding.refreshing && iAmCouple && wedding.data?.id === weddingId
             ? weddingId : null} />
+        {ready(me) && recovery.data?.enabled && (
+          <Link to="/settings/recovery" className="press card flex items-center gap-3 px-4 py-3.5 text-[13px] font-medium">
+            <Shield size={16} aria-hidden="true" />
+            <span className="flex-1">{t('Резервная почта и восстановление')}</span>
+            <ChevronRight size={16} aria-hidden="true" />
+          </Link>
+        )}
         <div className="card px-4 py-1.5">
           <AsyncState q={sessions} />
           {/* Раньше здесь всегда стояли «iPhone · Safari» и «Android · Chrome ·

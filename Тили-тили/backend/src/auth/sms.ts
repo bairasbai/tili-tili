@@ -33,6 +33,16 @@ class ConsoleSender implements SmsSender {
 const acceptedSmsStatuses = new Set([0, 1, 3, 4, 8])
 type SmsFailure = 'http_error' | 'provider_rejected' | 'invalid_response' | 'message_rejected' | 'timeout' | 'network_error'
 
+export class SmsDeliveryError extends Error {
+  constructor(readonly reason: SmsFailure) {
+    super(`smsaero: ${reason}`)
+  }
+
+  get rejected(): boolean {
+    return this.reason === 'provider_rejected' || this.reason === 'message_rejected'
+  }
+}
+
 class SmsAeroSender implements SmsSender {
   readonly kind = 'smsaero'
   constructor(
@@ -44,7 +54,7 @@ class SmsAeroSender implements SmsSender {
 
   private fail(reason: SmsFailure, status?: number): never {
     this.log.error({ reason, ...(status === undefined ? {} : { status }) }, 'smsaero отказал')
-    throw new Error(`smsaero: ${reason}`)
+    throw new SmsDeliveryError(reason)
   }
 
   async send(phone: string, text: string): Promise<void> {

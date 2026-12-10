@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 353. */
+ * Схем: 388. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -9,6 +9,67 @@ export const CONTRACT_SCHEMA_ID = "contract"
 export const CONTRACT_SCHEMAS = {
   $id: "contract",
   definitions: {
+      "AdditionalBanquetChoice": {
+          "type": "object",
+          "required": [
+              "optionId",
+              "revision"
+          ],
+          "properties": {
+              "optionId": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "uuid"
+              },
+              "revision": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "uuid"
+              }
+          }
+      },
+      "AdditionalBanquetMenu": {
+          "type": "object",
+          "required": [
+              "revision",
+              "options"
+          ],
+          "properties": {
+              "revision": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "uuid"
+              },
+              "options": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                      "type": "object",
+                      "required": [
+                          "id",
+                          "name"
+                      ],
+                      "properties": {
+                          "id": {
+                              "type": "string",
+                              "format": "uuid"
+                          },
+                          "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 100
+                          }
+                      }
+                  }
+              }
+          }
+      },
       "AdditionalSlotCreate": {
           "type": "object",
           "additionalProperties": false,
@@ -424,6 +485,17 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "ArtistGenre": {
+          "type": "string",
+          "enum": [
+              "vocal",
+              "cover_band",
+              "instrumental",
+              "dance_show",
+              "illusion",
+              "folk"
+          ]
+      },
       "AuthTokens": {
           "type": "object",
           "properties": {
@@ -472,6 +544,53 @@ export const CONTRACT_SCHEMAS = {
               "checkedAt": {
                   "type": "string",
                   "format": "date-time"
+              }
+          }
+      },
+      "BanquetMenuSummary": {
+          "type": "object",
+          "required": [
+              "confirmedGuests",
+              "guestsWithDietaryNotes",
+              "unselectedGuests",
+              "dishes"
+          ],
+          "properties": {
+              "confirmedGuests": {
+                  "type": "integer",
+                  "minimum": 0
+              },
+              "guestsWithDietaryNotes": {
+                  "type": "integer",
+                  "minimum": 0
+              },
+              "unselectedGuests": {
+                  "type": "integer",
+                  "minimum": 0
+              },
+              "dishes": {
+                  "type": "array",
+                  "items": {
+                      "type": "object",
+                      "required": [
+                          "id",
+                          "name",
+                          "portions"
+                      ],
+                      "properties": {
+                          "id": {
+                              "type": "string",
+                              "format": "uuid"
+                          },
+                          "name": {
+                              "type": "string"
+                          },
+                          "portions": {
+                              "type": "integer",
+                              "minimum": 0
+                          }
+                      }
+                  }
               }
           }
       },
@@ -1998,7 +2117,12 @@ export const CONTRACT_SCHEMAS = {
               },
               "guestsAffected": {
                   "type": "integer",
-                  "description": "Скольких гостей (ответивших «да») касается — им сообщает команда.\nПоле `notifiedGuests` (всегда 0, канала до гостей нет) снято в v0.30.0.\n"
+                  "description": "Скольких гостей, ответивших «да», касается изменение."
+              },
+              "telegramQueued": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Количество приглашений, которым при этой активации поставлено уведомление в очередь Telegram."
               }
           }
       },
@@ -3169,6 +3293,9 @@ export const CONTRACT_SCHEMAS = {
                   "minLength": 1,
                   "maxLength": 120
               },
+              "side": {
+                  "$ref": "contract#/definitions/FamilyContributionSide"
+              },
               "promised": {
                   "$ref": "contract#/definitions/Money"
               },
@@ -3184,6 +3311,20 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "FamilyContributionSide": {
+          "type": [
+              "string",
+              "null"
+          ],
+          "enum": [
+              "couple",
+              "bride_family",
+              "groom_family",
+              "other",
+              null
+          ],
+          "description": "Сторона, которую указала пара. Null означает, что группа не выбрана."
+      },
       "FamilyContributionSummary": {
           "type": "object",
           "additionalProperties": false,
@@ -3193,6 +3334,10 @@ export const CONTRACT_SCHEMAS = {
               "received"
           ],
           "properties": {
+              "supportsSide": {
+                  "type": "boolean",
+                  "description": "Сервер принимает группу вклада. В прежних версиях API поле отсутствует."
+              },
               "items": {
                   "type": "array",
                   "items": {
@@ -3237,6 +3382,9 @@ export const CONTRACT_SCHEMAS = {
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 120
+              },
+              "side": {
+                  "$ref": "contract#/definitions/FamilyContributionSide"
               },
               "promised": {
                   "$ref": "contract#/definitions/Money"
@@ -3697,6 +3845,10 @@ export const CONTRACT_SCHEMAS = {
               "people"
           ],
           "properties": {
+              "hasBanquetMenu": {
+                  "type": "boolean",
+                  "description": "Для этого мероприятия сохранены варианты блюд."
+              },
               "event": {
                   "$ref": "contract#/definitions/WeddingEvent"
               },
@@ -3710,6 +3862,78 @@ export const CONTRACT_SCHEMAS = {
                   "items": {
                       "$ref": "contract#/definitions/EventRsvpPerson"
                   }
+              }
+          }
+      },
+      "GuestTelegramConfirm": {
+          "type": "object",
+          "required": [
+              "code"
+          ],
+          "additionalProperties": false,
+          "properties": {
+              "code": {
+                  "type": "string",
+                  "pattern": "^[0-9]{6}$"
+              }
+          }
+      },
+      "GuestTelegramLink": {
+          "type": "object",
+          "required": [
+              "url",
+              "expiresAt"
+          ],
+          "properties": {
+              "url": {
+                  "type": "string",
+                  "format": "uri"
+              },
+              "expiresAt": {
+                  "type": "string",
+                  "format": "date-time"
+              }
+          }
+      },
+      "GuestTelegramOptIn": {
+          "type": "object",
+          "required": [
+              "consent"
+          ],
+          "additionalProperties": false,
+          "properties": {
+              "consent": {
+                  "type": "boolean",
+                  "enum": [
+                      true
+                  ]
+              }
+          }
+      },
+      "GuestTelegramStatus": {
+          "type": "object",
+          "required": [
+              "available",
+              "connected",
+              "pendingUntil",
+              "canConfirm"
+          ],
+          "properties": {
+              "available": {
+                  "type": "boolean"
+              },
+              "connected": {
+                  "type": "boolean"
+              },
+              "pendingUntil": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date-time"
+              },
+              "canConfirm": {
+                  "type": "boolean"
               }
           }
       },
@@ -5949,9 +6173,19 @@ export const CONTRACT_SCHEMAS = {
       "MenuPoll": {
           "type": "object",
           "required": [
+              "revision",
+              "question",
+              "sentAt",
+              "expectedPortions",
+              "unselectedGuests",
               "options"
           ],
           "properties": {
+              "revision": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "description": "Версия вопроса и упорядоченного списка блюд. Голоса, RSVP и напоминания на неё не влияют."
+              },
               "question": {
                   "type": "string"
               },
@@ -5962,29 +6196,118 @@ export const CONTRACT_SCHEMAS = {
                   ],
                   "format": "date-time",
                   "readOnly": true,
-                  "description": "когда сводка ушла кейтерингу (POST …/menu-poll/remind); null — ещё не уходила"
+                  "description": "Когда команда записала напоминание о меню. До первого напоминания значение null."
               },
               "expectedPortions": {
                   "type": "integer",
                   "readOnly": true,
-                  "description": "На сколько ПЕРСОН готовить. Считается по подтвердившим гостям:\nзапись с «+1» — двое. Кейтерингу нужны порции, а не строки\nсписка, и считать их на клиенте значит получить два разных\nответа на разных экранах.\n"
+                  "description": "Число персон с подтверждённым RSVP. Сопровождающий учитывается\nотдельной записью гостя, когда подтверждает участие.\n"
+              },
+              "unselectedGuests": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "readOnly": true,
+                  "description": "Сколько подтвердивших участие гостей ещё не выбрали блюдо из текущего опроса."
               },
               "options": {
                   "type": "array",
                   "items": {
                       "type": "object",
+                      "required": [
+                          "id",
+                          "name",
+                          "icon",
+                          "votes",
+                          "confirmedVotes"
+                      ],
                       "properties": {
                           "id": {
-                              "type": "string"
+                              "type": "string",
+                              "format": "uuid"
                           },
                           "name": {
                               "type": "string"
                           },
                           "icon": {
-                              "type": "string"
+                              "type": [
+                                  "string",
+                                  "null"
+                              ]
                           },
                           "votes": {
-                              "type": "integer"
+                              "type": "integer",
+                              "minimum": 0,
+                              "description": "Все сохранённые голоса за блюдо."
+                          },
+                          "confirmedVotes": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "description": "Голоса за блюдо от гостей с подтверждённым RSVP."
+                          }
+                      }
+                  }
+              }
+          }
+      },
+      "MenuPollWrite": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "options"
+          ],
+          "properties": {
+              "revision": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "description": "Версия опроса из GET или последнего успешного PUT. Без неё можно только создать варианты в пустом опросе. Устаревшая версия отклоняется с 409 и кодом stale_menu_poll."
+              },
+              "question": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+              },
+              "sentAt": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "description": "Поле старых клиентов. Время напоминания устанавливает сервер."
+              },
+              "options": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 20,
+                  "description": "Полный перечень блюд. Существующие передаются со своими id, новые без id. Удаление блюда удаляет его голоса.",
+                  "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                          "name"
+                      ],
+                      "properties": {
+                          "id": {
+                              "type": "string",
+                              "format": "uuid"
+                          },
+                          "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 120
+                          },
+                          "icon": {
+                              "type": [
+                                  "string",
+                                  "null"
+                              ],
+                              "maxLength": 16
+                          },
+                          "votes": {
+                              "type": "integer",
+                              "description": "Поле старых клиентов. Голоса записываются через приглашение гостя."
+                          },
+                          "confirmedVotes": {
+                              "type": "integer",
+                              "description": "Допустимо при повторной отправке полученного варианта. Сервер рассчитывает его по подтверждённым RSVP."
                           }
                       }
                   }
@@ -6064,6 +6387,10 @@ export const CONTRACT_SCHEMAS = {
               {
                   "type": "object",
                   "properties": {
+                      "possibleDuplicate": {
+                          "type": "boolean",
+                          "description": "Служебная подсказка модератору. У другого действующего владельца\nесть опубликованная анкета артиста или площадки с похожим\nназванием в том же городе и категории.\n"
+                      },
                       "createdAt": {
                           "type": "string",
                           "format": "date-time",
@@ -9883,6 +10210,10 @@ export const CONTRACT_SCHEMAS = {
               "pushChannel": {
                   "$ref": "contract#/definitions/PlanBPushChannel"
               },
+              "telegramGuestNotices": {
+                  "type": "boolean",
+                  "description": "Гости с активной подпиской смогут получить уведомление через Telegram."
+              },
               "urgentEvent": {
                   "type": [
                       "object",
@@ -10293,6 +10624,108 @@ export const CONTRACT_SCHEMAS = {
           },
           "additionalProperties": false
       },
+      "PrePartyPlanFields": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "kind",
+              "date",
+              "venue",
+              "budgetAmount",
+              "participants"
+          ],
+          "properties": {
+              "kind": {
+                  "type": "string",
+                  "enum": [
+                      "bachelorette",
+                      "bachelor"
+                  ]
+              },
+              "date": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date"
+              },
+              "venue": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "maxLength": 240
+              },
+              "budgetAmount": {
+                  "type": [
+                      "integer",
+                      "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "Общий бюджет в копейках."
+              },
+              "participants": {
+                  "type": [
+                      "integer",
+                      "null"
+                  ],
+                  "minimum": 1,
+                  "maximum": 2147483647
+              }
+          }
+      },
+      "PrePartyPlanView": {
+          "type": "object",
+          "required": [
+              "revision",
+              "membershipRevision",
+              "plan"
+          ],
+          "properties": {
+              "revision": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+              },
+              "membershipRevision": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+              },
+              "plan": {
+                  "oneOf": [
+                      {
+                          "$ref": "contract#/definitions/PrePartyPlanFields"
+                      },
+                      {
+                          "type": [
+                              "object",
+                              "null"
+                          ],
+                          "enum": [
+                              null
+                          ]
+                      }
+                  ]
+              }
+          }
+      },
+      "PrePartyPlanWrite": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "revision",
+              "plan"
+          ],
+          "properties": {
+              "revision": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+              },
+              "plan": {
+                  "$ref": "contract#/definitions/PrePartyPlanFields"
+              }
+          }
+      },
       "PrebookedCategory": {
           "type": "string",
           "enum": [
@@ -10456,6 +10889,42 @@ export const CONTRACT_SCHEMAS = {
                           "format": "date-time"
                       }
                   }
+              }
+          }
+      },
+      "PublicVenueHallPlan": {
+          "type": "object",
+          "required": [
+              "id",
+              "name",
+              "preset",
+              "tables",
+              "version"
+          ],
+          "properties": {
+              "id": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+              },
+              "preset": {
+                  "$ref": "contract#/definitions/VenueHallPreset"
+              },
+              "tables": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 20,
+                  "items": {
+                      "$ref": "contract#/definitions/VenueHallTable"
+                  }
+              },
+              "version": {
+                  "type": "integer",
+                  "minimum": 1
               }
           }
       },
@@ -10649,6 +11118,153 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "ReceivedGiftCash": {
+          "type": [
+              "object",
+              "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+              "amount",
+              "currency"
+          ],
+          "properties": {
+              "amount": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+              },
+              "currency": {
+                  "type": "string",
+                  "enum": [
+                      "RUB"
+                  ]
+              }
+          }
+      },
+      "ReceivedWeddingGift": {
+          "type": "object",
+          "required": [
+              "id",
+              "version",
+              "giverName",
+              "giftName",
+              "cash",
+              "thanked",
+              "archived",
+              "recordedAt"
+          ],
+          "properties": {
+              "id": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "version": {
+                  "type": "integer",
+                  "minimum": 1
+              },
+              "giverName": {
+                  "type": "string"
+              },
+              "giftName": {
+                  "type": [
+                      "string",
+                      "null"
+                  ]
+              },
+              "cash": {
+                  "$ref": "contract#/definitions/ReceivedGiftCash"
+              },
+              "thanked": {
+                  "type": "boolean"
+              },
+              "archived": {
+                  "type": "boolean"
+              },
+              "recordedAt": {
+                  "type": "string",
+                  "format": "date-time"
+              }
+          }
+      },
+      "ReceivedWeddingGiftList": {
+          "type": "object",
+          "required": [
+              "items",
+              "cash",
+              "knownCashCount",
+              "activeCount",
+              "thankedCount"
+          ],
+          "properties": {
+              "items": {
+                  "type": "array",
+                  "items": {
+                      "$ref": "contract#/definitions/ReceivedWeddingGift"
+                  }
+              },
+              "cash": {
+                  "$ref": "contract#/definitions/ReceivedGiftCash"
+              },
+              "knownCashCount": {
+                  "type": "integer",
+                  "minimum": 0
+              },
+              "activeCount": {
+                  "type": "integer",
+                  "minimum": 0
+              },
+              "thankedCount": {
+                  "type": "integer",
+                  "minimum": 0
+              }
+          }
+      },
+      "ReceivedWeddingGiftWrite": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "version",
+              "operationId",
+              "giverName",
+              "giftName",
+              "cash",
+              "thanked",
+              "archived"
+          ],
+          "properties": {
+              "version": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+              },
+              "operationId": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "giverName": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+              },
+              "giftName": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "maxLength": 200
+              },
+              "cash": {
+                  "$ref": "contract#/definitions/ReceivedGiftCash"
+              },
+              "thanked": {
+                  "type": "boolean"
+              },
+              "archived": {
+                  "type": "boolean"
+              }
+          }
+      },
       "RentalDepositSummary": {
           "type": "object",
           "required": [
@@ -10701,6 +11317,22 @@ export const CONTRACT_SCHEMAS = {
                   "type": "string",
                   "format": "date"
               },
+              "returnTime": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "description": "Местное время по адресу возврата в формате HH:mm. При записи null очищает сохранённое время."
+              },
+              "returnAddress": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "maxLength": 240,
+                  "description": "Адрес возврата ручной аренды. При записи null очищает сохранённый адрес."
+              },
               "depositAmount": {
                   "type": "integer",
                   "minimum": 0,
@@ -10722,7 +11354,7 @@ export const CONTRACT_SCHEMAS = {
                   "maximum": 9007199254740991
               }
           },
-          "description": "Сроки и ручные отметки залога. Денежные поля выражены в копейках."
+          "description": "Сроки, место возврата и ручные отметки залога. Денежные поля выражены в копейках. Без времени и адреса в запросе прежние значения сохраняются."
       },
       "ResourceCapacityWindow": {
           "type": "object",
@@ -10929,6 +11561,79 @@ export const CONTRACT_SCHEMAS = {
                           "format": "date-time"
                       }
                   }
+              }
+          }
+      },
+      "SeatingHallImport": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "vendorId",
+              "hallId",
+              "version"
+          ],
+          "properties": {
+              "vendorId": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "hallId": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "version": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+              }
+          }
+      },
+      "SeatingHallImportReceipt": {
+          "type": "object",
+          "required": [
+              "tableCount"
+          ],
+          "properties": {
+              "tableCount": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20
+              }
+          }
+      },
+      "SeatingTablePlacement": {
+          "type": "object",
+          "required": [
+              "x",
+              "y",
+              "shape",
+              "rotation"
+          ],
+          "properties": {
+              "x": {
+                  "type": "integer",
+                  "minimum": 80,
+                  "maximum": 640
+              },
+              "y": {
+                  "type": "integer",
+                  "minimum": 100,
+                  "maximum": 360
+              },
+              "shape": {
+                  "type": "string",
+                  "enum": [
+                      "round",
+                      "rect",
+                      "long"
+                  ]
+              },
+              "rotation": {
+                  "type": "integer",
+                  "enum": [
+                      0,
+                      90
+                  ]
               }
           }
       },
@@ -12191,6 +12896,9 @@ export const CONTRACT_SCHEMAS = {
                   "items": {
                       "type": "string"
                   }
+              },
+              "initialPlacement": {
+                  "$ref": "contract#/definitions/SeatingTablePlacement"
               }
           }
       },
@@ -12609,7 +13317,7 @@ export const CONTRACT_SCHEMAS = {
                       "null"
                   ],
                   "format": "date",
-                  "description": "Пропуск сохраняет срок; null снимает срок. Явное значение без dueMode переключает в fixed."
+                  "description": "Пропуск сохраняет установленный срок; null снимает срок. Явное значение без dueMode переключает в fixed."
               },
               "dueMode": {
                   "type": "string",
@@ -12634,7 +13342,7 @@ export const CONTRACT_SCHEMAS = {
                   ],
                   "minimum": 0,
                   "maximum": 30,
-                  "description": "Напомнить ответственному за N календарных дней до срока; 0 — в день срока, null — выключено. Для включения нужны срок и ответственный. Снятие срока или назначения выключает напоминание."
+                  "description": "Напомнить ответственному за N календарных дней до срока; 0 — в день срока, null — выключено. Для включения нужны срок и ответственный. При пустом относительном сроке сервер вычисляет его по периоду и дате свадьбы, если дата задачи не передана. Снятие срока или назначения выключает напоминание."
               },
               "reminderTime": {
                   "type": "string",
@@ -13951,6 +14659,9 @@ export const CONTRACT_SCHEMAS = {
               "categoryId": {
                   "type": "string"
               },
+              "artistGenre": {
+                  "$ref": "contract#/definitions/ArtistGenre"
+              },
               "city": {
                   "type": "string"
               },
@@ -14176,6 +14887,16 @@ export const CONTRACT_SCHEMAS = {
               {
                   "type": "object",
                   "properties": {
+                      "artistSetDuration": {
+                          "type": "string",
+                          "maxLength": 80,
+                          "description": "Длительность выступления в анкете артиста."
+                      },
+                      "artistRider": {
+                          "type": "string",
+                          "maxLength": 1200,
+                          "description": "Технические требования из опубликованной анкеты артиста."
+                      },
                       "about": {
                           "type": "string"
                       },
@@ -14449,6 +15170,28 @@ export const CONTRACT_SCHEMAS = {
                   }
               }
           ]
+      },
+      "VendorProfileVideo": {
+          "type": "object",
+          "required": [
+              "id",
+              "url",
+              "durationS"
+          ],
+          "properties": {
+              "id": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "url": {
+                  "type": "string"
+              },
+              "durationS": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 180
+              }
+          }
       },
       "VendorProgramAck": {
           "type": "object",
@@ -15418,6 +16161,36 @@ export const CONTRACT_SCHEMAS = {
               "categoryId": {
                   "type": "string"
               },
+              "artistGenre": {
+                  "anyOf": [
+                      {
+                          "$ref": "contract#/definitions/ArtistGenre"
+                      },
+                      {
+                          "type": [
+                              "string",
+                              "null"
+                          ],
+                          "enum": [
+                              null
+                          ]
+                      }
+                  ]
+              },
+              "artistSetDuration": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "maxLength": 80
+              },
+              "artistRider": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "maxLength": 1200
+              },
               "city": {
                   "allOf": [
                       {
@@ -15521,6 +16294,428 @@ export const CONTRACT_SCHEMAS = {
                       "null"
                   ],
                   "maxLength": 600
+              }
+          }
+      },
+      "VenueBanquetMenuAction": {
+          "type": "object",
+          "required": [
+              "action"
+          ],
+          "additionalProperties": false,
+          "properties": {
+              "action": {
+                  "type": "string",
+                  "enum": [
+                      "approve",
+                      "send",
+                      "revoke",
+                      "confirm"
+                  ]
+              },
+              "previewRevision": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+              },
+              "versionId": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "acceptLate": {
+                  "type": "boolean"
+              }
+          },
+          "oneOf": [
+              {
+                  "required": [
+                      "previewRevision"
+                  ],
+                  "properties": {
+                      "action": {
+                          "enum": [
+                              "approve"
+                          ]
+                      }
+                  },
+                  "not": {
+                      "anyOf": [
+                          {
+                              "required": [
+                                  "versionId"
+                              ]
+                          },
+                          {
+                              "required": [
+                                  "acceptLate"
+                              ]
+                          }
+                      ]
+                  }
+              },
+              {
+                  "required": [
+                      "versionId",
+                      "acceptLate"
+                  ],
+                  "properties": {
+                      "action": {
+                          "enum": [
+                              "send"
+                          ]
+                      }
+                  },
+                  "not": {
+                      "required": [
+                          "previewRevision"
+                      ]
+                  }
+              },
+              {
+                  "required": [
+                      "versionId"
+                  ],
+                  "properties": {
+                      "action": {
+                          "enum": [
+                              "revoke",
+                              "confirm"
+                          ]
+                      }
+                  },
+                  "not": {
+                      "anyOf": [
+                          {
+                              "required": [
+                                  "previewRevision"
+                              ]
+                          },
+                          {
+                              "required": [
+                                  "acceptLate"
+                              ]
+                          }
+                      ]
+                  }
+              }
+          ]
+      },
+      "VenueBanquetMenuAgreement": {
+          "type": "object",
+          "required": [
+              "role",
+              "event",
+              "recipient",
+              "sendWindow",
+              "approved",
+              "pending",
+              "confirmed"
+          ],
+          "properties": {
+              "role": {
+                  "type": "string",
+                  "enum": [
+                      "couple",
+                      "vendor"
+                  ]
+              },
+              "event": {
+                  "$ref": "contract#/definitions/VenueBanquetMenuEvent"
+              },
+              "recipient": {
+                  "$ref": "contract#/definitions/VenueBanquetMenuRecipient"
+              },
+              "sendWindow": {
+                  "type": "string",
+                  "enum": [
+                      "regular",
+                      "late",
+                      "closed",
+                      "unscheduled"
+                  ]
+              },
+              "approved": {
+                  "$ref": "contract#/definitions/VenueBanquetMenuVersion"
+              },
+              "pending": {
+                  "$ref": "contract#/definitions/VenueBanquetMenuVersion"
+              },
+              "confirmed": {
+                  "$ref": "contract#/definitions/VenueBanquetMenuVersion"
+              }
+          }
+      },
+      "VenueBanquetMenuBookings": {
+          "type": "object",
+          "required": [
+              "bookings"
+          ],
+          "properties": {
+              "bookings": {
+                  "type": "array",
+                  "items": {
+                      "type": "object",
+                      "required": [
+                          "dealId",
+                          "event",
+                          "recipient",
+                          "isMain"
+                      ],
+                      "properties": {
+                          "dealId": {
+                              "type": "string",
+                              "format": "uuid"
+                          },
+                          "event": {
+                              "$ref": "contract#/definitions/VenueBanquetMenuEvent"
+                          },
+                          "recipient": {
+                              "$ref": "contract#/definitions/VenueBanquetMenuRecipient"
+                          },
+                          "isMain": {
+                              "type": "boolean"
+                          }
+                      }
+                  }
+              }
+          }
+      },
+      "VenueBanquetMenuEvent": {
+          "type": "object",
+          "required": [
+              "id",
+              "name",
+              "date",
+              "timeZone"
+          ],
+          "properties": {
+              "id": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "name": {
+                  "type": "string"
+              },
+              "date": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date"
+              },
+              "timeZone": {
+                  "type": [
+                      "string",
+                      "null"
+                  ]
+              }
+          }
+      },
+      "VenueBanquetMenuRecipient": {
+          "type": "object",
+          "required": [
+              "id",
+              "name"
+          ],
+          "properties": {
+              "id": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "name": {
+                  "type": "string"
+              }
+          }
+      },
+      "VenueBanquetMenuVersion": {
+          "type": [
+              "object",
+              "null"
+          ],
+          "required": [
+              "id",
+              "event",
+              "recipient",
+              "summary",
+              "approvedAt",
+              "sentAt",
+              "confirmedAt",
+              "late",
+              "needsApproval"
+          ],
+          "properties": {
+              "id": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "event": {
+                  "$ref": "contract#/definitions/VenueBanquetMenuEvent"
+              },
+              "recipient": {
+                  "$ref": "contract#/definitions/VenueBanquetMenuRecipient"
+              },
+              "summary": {
+                  "$ref": "contract#/definitions/BanquetMenuSummary"
+              },
+              "approvedAt": {
+                  "type": "string",
+                  "format": "date-time"
+              },
+              "sentAt": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date-time"
+              },
+              "confirmedAt": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date-time"
+              },
+              "late": {
+                  "type": "boolean"
+              },
+              "needsApproval": {
+                  "type": "boolean"
+              }
+          }
+      },
+      "VenueHallPlan": {
+          "allOf": [
+              {
+                  "$ref": "contract#/definitions/PublicVenueHallPlan"
+              },
+              {
+                  "type": "object",
+                  "required": [
+                      "published"
+                  ],
+                  "properties": {
+                      "published": {
+                          "type": "boolean"
+                      }
+                  }
+              }
+          ]
+      },
+      "VenueHallPlanWorkspace": {
+          "type": "object",
+          "required": [
+              "plans",
+              "presets"
+          ],
+          "properties": {
+              "plans": {
+                  "type": "array",
+                  "items": {
+                      "$ref": "contract#/definitions/VenueHallPlan"
+                  }
+              },
+              "presets": {
+                  "type": "array",
+                  "items": {
+                      "type": "object",
+                      "required": [
+                          "id",
+                          "tables"
+                      ],
+                      "properties": {
+                          "id": {
+                              "$ref": "contract#/definitions/VenueHallPreset"
+                          },
+                          "tables": {
+                              "type": "array",
+                              "items": {
+                                  "$ref": "contract#/definitions/VenueHallTable"
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+      },
+      "VenueHallPlanWrite": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "name",
+              "preset",
+              "version",
+              "published"
+          ],
+          "properties": {
+              "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+              },
+              "preset": {
+                  "$ref": "contract#/definitions/VenueHallPreset"
+              },
+              "version": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+              },
+              "published": {
+                  "type": "boolean"
+              }
+          }
+      },
+      "VenueHallPreset": {
+          "type": "string",
+          "enum": [
+              "round",
+              "u_shape",
+              "l_shape",
+              "lines",
+              "tent"
+          ]
+      },
+      "VenueHallTable": {
+          "type": "object",
+          "required": [
+              "x",
+              "y",
+              "seats",
+              "shape",
+              "head",
+              "rotation"
+          ],
+          "properties": {
+              "x": {
+                  "type": "integer",
+                  "minimum": 80,
+                  "maximum": 640
+              },
+              "y": {
+                  "type": "integer",
+                  "minimum": 100,
+                  "maximum": 360
+              },
+              "seats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+              },
+              "shape": {
+                  "type": "string",
+                  "enum": [
+                      "round",
+                      "long"
+                  ]
+              },
+              "head": {
+                  "type": "boolean"
+              },
+              "rotation": {
+                  "type": "integer",
+                  "enum": [
+                      0,
+                      90
+                  ]
               }
           }
       },
@@ -16188,6 +17383,114 @@ export const CONTRACT_SCHEMAS = {
               },
               "archived": {
                   "type": "boolean"
+              }
+          }
+      },
+      "WeddingMicrositeState": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "revision",
+              "publication"
+          ],
+          "properties": {
+              "revision": {
+                  "type": "string"
+              },
+              "publication": {
+                  "type": [
+                      "object",
+                      "null"
+                  ],
+                  "additionalProperties": false,
+                  "required": [
+                      "url",
+                      "title",
+                      "date",
+                      "city",
+                      "story"
+                  ],
+                  "properties": {
+                      "url": {
+                          "type": "string",
+                          "format": "uri"
+                      },
+                      "title": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                      },
+                      "date": {
+                          "type": [
+                              "string",
+                              "null"
+                          ],
+                          "format": "date"
+                      },
+                      "city": {
+                          "type": [
+                              "string",
+                              "null"
+                          ],
+                          "minLength": 1,
+                          "maxLength": 100
+                      },
+                      "story": {
+                          "type": [
+                              "string",
+                              "null"
+                          ],
+                          "minLength": 1,
+                          "maxLength": 1200
+                      }
+                  }
+              }
+          }
+      },
+      "WeddingMicrositeWrite": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "title",
+              "date",
+              "city",
+              "story",
+              "confirmPublic"
+          ],
+          "properties": {
+              "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+              },
+              "date": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date"
+              },
+              "city": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "minLength": 1,
+                  "maxLength": 100
+              },
+              "story": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "minLength": 1,
+                  "maxLength": 1200
+              },
+              "confirmPublic": {
+                  "type": "boolean",
+                  "enum": [
+                      true
+                  ]
               }
           }
       },
@@ -17631,6 +18934,8 @@ export function ref(name: ContractSchemaName): { $ref: string } {
 }
 
 export type ContractSchemaName =
+  | "AdditionalBanquetChoice"
+  | "AdditionalBanquetMenu"
   | "AdditionalSlotCreate"
   | "AdditionalSlotDto"
   | "AdminCategories"
@@ -17640,8 +18945,10 @@ export type ContractSchemaName =
   | "AdminServicePlanCatalog"
   | "AffectedComplaintPage"
   | "AlbumPhoto"
+  | "ArtistGenre"
   | "AuthTokens"
   | "AvailabilityObservation"
+  | "BanquetMenuSummary"
   | "BroadcastResult"
   | "Budget"
   | "BudgetDealLinkWrite"
@@ -17701,6 +19008,7 @@ export type ContractSchemaName =
   | "ExternalCalendarDates"
   | "ExternalCalendarWriteResult"
   | "FamilyContribution"
+  | "FamilyContributionSide"
   | "FamilyContributionSummary"
   | "FamilyContributionWrite"
   | "FinancialBalance"
@@ -17711,6 +19019,10 @@ export type ContractSchemaName =
   | "GuestLodgingPlacement"
   | "GuestPersonRsvp"
   | "GuestRsvpEvent"
+  | "GuestTelegramConfirm"
+  | "GuestTelegramLink"
+  | "GuestTelegramOptIn"
+  | "GuestTelegramStatus"
   | "GuestThanksMessage"
   | "HomeTipDecision"
   | "HotelBlock"
@@ -17757,6 +19069,7 @@ export type ContractSchemaName =
   | "MediaUploadGrant"
   | "Member"
   | "MenuPoll"
+  | "MenuPollWrite"
   | "Message"
   | "ModerationVendor"
   | "ModerationVendorPage"
@@ -17845,12 +19158,20 @@ export type ContractSchemaName =
   | "PlanBScenarioSave"
   | "PositiveMoney"
   | "PositivePaymentMoney"
+  | "PrePartyPlanFields"
+  | "PrePartyPlanView"
+  | "PrePartyPlanWrite"
   | "PrebookedCategory"
   | "PublicOrderResourcePlan"
   | "PublicOrderResourcePlanLine"
+  | "PublicVenueHallPlan"
   | "PublishServicePlanPrice"
   | "PublishedOrderTerms"
   | "Readiness"
+  | "ReceivedGiftCash"
+  | "ReceivedWeddingGift"
+  | "ReceivedWeddingGiftList"
+  | "ReceivedWeddingGiftWrite"
   | "RentalDepositSummary"
   | "RentalDetails"
   | "ResourceCapacityWindow"
@@ -17860,6 +19181,9 @@ export type ContractSchemaName =
   | "ResourceOrderPreparationWrite"
   | "ResourceVersionWrite"
   | "Review"
+  | "SeatingHallImport"
+  | "SeatingHallImportReceipt"
+  | "SeatingTablePlacement"
   | "ServicePlan"
   | "ServicePlanCode"
   | "ServicePlanManualOptions"
@@ -17930,6 +19254,7 @@ export type ContractSchemaName =
   | "VendorPackageInput"
   | "VendorPage"
   | "VendorPaymentRecord"
+  | "VendorProfileVideo"
   | "VendorProgramAck"
   | "VendorProgramBlock"
   | "VendorProgramSnapshot"
@@ -17952,6 +19277,17 @@ export type ContractSchemaName =
   | "VendorStaffVersionInput"
   | "VendorUpsert"
   | "VenueArrival"
+  | "VenueBanquetMenuAction"
+  | "VenueBanquetMenuAgreement"
+  | "VenueBanquetMenuBookings"
+  | "VenueBanquetMenuEvent"
+  | "VenueBanquetMenuRecipient"
+  | "VenueBanquetMenuVersion"
+  | "VenueHallPlan"
+  | "VenueHallPlanWorkspace"
+  | "VenueHallPlanWrite"
+  | "VenueHallPreset"
+  | "VenueHallTable"
   | "VerificationDecision"
   | "VerificationItem"
   | "VerificationPage"
@@ -17969,6 +19305,8 @@ export type ContractSchemaName =
   | "WeddingItemKit"
   | "WeddingItemList"
   | "WeddingItemWrite"
+  | "WeddingMicrositeState"
+  | "WeddingMicrositeWrite"
   | "WeddingOrder"
   | "WeddingPlanner"
   | "WeddingPublic"

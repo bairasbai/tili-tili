@@ -16,7 +16,7 @@ import type { Slot } from '@/lib/types'
 
 const store = vi.hoisted(() => ({ weddingId: '71000000-0000-4000-8000-000000000001', weddingDate: '2030-06-14',
   slots: [] as Slot[], slotsState: 'ready', weddingsState: 'ready', setWeddingId: vi.fn(), finishOnboarding: vi.fn() }))
-vi.mock('@/lib/store', () => ({ useStore: () => store }))
+vi.mock('@/lib/store', () => ({ useStore: () => store, useSlotsForRole: () => false }))
 const W = store.weddingId, EXTRA = '71000000-0000-4000-8000-000000000002', DEAL = '71000000-0000-4000-8000-000000000003'
 const OTHER_W = '71000000-0000-4000-8000-000000000004'
 const program = { id: EXTRA, name: 'Второй день', kind: 'second_day' as const, date: '2030-06-16', timeZone: 'Asia/Yekaterinburg', isMain: false, location: null }
@@ -70,10 +70,12 @@ afterEach(async () => {
 
 describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
   it('FE04 Home counts each named family row once, including independent yes/pending answers', async () => {
+    localStorage.setItem('tt_wedding_id', JSON.stringify(W))
     people = [{ id: 'g1', partyId: 'p', partyPosition: 1, partySize: 2, name: 'Анна', status: 'yes', plusOne: true },
       { id: 'g2', partyId: 'p', partyPosition: 2, partySize: 2, name: 'Борис', status: 'pending' }]
     mount(<Home />)
     await screen.findByText('1 подтвердили · 1 ждут ответа')
+    expect(screen.queryByRole('heading', { name: 'С чего начать подготовку' })).toBeNull()
   })
   it.each([program.date, null])('FE05 contract preview uses selected event date %s, including unknown date', async date => {
     store.slots = [{ id: 'slot', categoryId: 'photo', label: 'Фотограф', icon: '📷', tile: '', state: 'booked', dealId: DEAL,
@@ -136,6 +138,7 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
     expect(writes(`/weddings/${W}`)[0]!.body).toEqual({ budgetTotal: money(15_000_000) })
   })
   it.each(['10 000', '10\u00a0000', '10\u202f000'])('FE08 hotel grouped price %s sends exactly ten thousand rubles', async price => {
+    localStorage.setItem('tt_wedding_id', JSON.stringify(W))
     mount(<Logistics />); fireEvent.click(await screen.findByRole('button', { name: 'Добавить отельный блок' }))
     fireEvent.change(screen.getByPlaceholderText('Название отеля'), { target: { value: 'Тестовый отель' } })
     fireEvent.change(screen.getByPlaceholderText('Номеров'), { target: { value: '5' } })
@@ -145,11 +148,13 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
     expect(writes('/hotels')[0]!.body).toMatchObject({ price: money(1_000_000) })
   })
   it('FE08 malformed hotel price remains in the form and sends no request', async () => {
+    localStorage.setItem('tt_wedding_id', JSON.stringify(W))
     mount(<Logistics />); fireEvent.click(await screen.findByRole('button', { name: 'Добавить отельный блок' }))
     fireEvent.change(screen.getByPlaceholderText('Название отеля'), { target: { value: 'Тестовый отель' } })
     fireEvent.change(screen.getByPlaceholderText('Номеров'), { target: { value: '5' } })
     fireEvent.change(screen.getByPlaceholderText('₽/ночь'), { target: { value: '1000,50' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить отель' })); await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить отель' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Введите цену целым числом рублей')
     expect(writes('/hotels')).toHaveLength(0)
     expect((screen.getByPlaceholderText('₽/ночь') as HTMLInputElement).value).toBe('1000,50')
   })

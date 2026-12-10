@@ -1,6 +1,4 @@
-.github/scripts/install-ci-chromium.sh text eol=lf
-Тили-тили/backend/scripts/backup.sh text eol=lf
-Тили-тили/backend/scripts/restore-drill.sh text eol=lf
+*.sh text eol=lf
 Тили-тили/app/src/lib/api/schema.ts text eol=lf
 Тили-тили/backend/src/contract/*.generated.ts text eol=lf
 Тили-тили/backend/migrations/1757000000000_bootstrap.cjs text eol=crlf
@@ -152,3 +150,18 @@
 Тили-тили/backend/migrations/1765600000000_service_plan_prices.cjs text eol=lf
 Тили-тили/backend/migrations/1765610000000_service_plan_manual_orders.cjs text eol=lf
 Тили-тили/backend/migrations/1765620000000_guest_accommodation_notes.cjs text eol=lf
+Тили-тили/backend/migrations/1765630000000_vendor_calendar_feeds.cjs text eol=lf
+Тили-тили/backend/migrations/1765640000000_wedding_microsites.cjs text eol=lf
+Тили-тили/backend/migrations/1765650000000_vendor_artist_profile.cjs text eol=lf
+Тили-тили/backend/migrations/1765660000000_received_wedding_gifts.cjs text eol=lf
+Тили-тили/backend/migrations/1765670000000_budget_family_contribution_sides.cjs text eol=lf
+Тили-тили/backend/migrations/1765680000000_telegram_guest_notices.cjs text eol=lf
+Тили-тили/backend/migrations/1765690000000_account_recovery.cjs text eol=lf
+Тили-тили/backend/migrations/1765720000000_account_recovery_request_queue.cjs text eol=lf
+Тили-тили/backend/migrations/1765730000000_guest_arrivals.cjs text eol=lf
+Тили-тили/backend/migrations/1765740000000_wedding_pre_party_plans.cjs text eol=lf
+Тили-тили/backend/migrations/1765750000000_vendor_hall_plans.cjs text eol=lf
+Тили-тили/backend/migrations/1765760000000_seating_hall_placement.cjs text eol=lf
+Тили-тили/backend/migrations/1765770000000_wedding_rental_return_details.cjs text eol=lf
+Тили-тили/backend/migrations/1765780000000_event_banquet_menus.cjs text eol=lf
+Тили-тили/backend/migrations/1765790000000_venue_banquet_menu_agreements.cjs text eol=lf

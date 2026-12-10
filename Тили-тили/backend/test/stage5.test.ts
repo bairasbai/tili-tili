@@ -5,12 +5,14 @@ import { buildApp } from '../src/app.js'
 import { hashCode } from '../src/auth/otp.js'
 import { personCount } from '../src/routes/guests.js'
 import { TASK_TEMPLATE } from '../src/wedding/templates.js'
+import type { components } from '../src/contract/api.generated.js'
 
 const DB = process.env.TEST_DATABASE_URL
 const live = Boolean(DB)
 
 const SECRET_A = 'a'.repeat(48)
 const SECRET_R = 'b'.repeat(48)
+type MenuPoll = components['schemas']['MenuPoll']
 
 describe.skipIf(!live)('этап 5: гости, RSVP, рассадка, логистика, меню, альбом', () => {
   let app: FastifyInstance
@@ -165,6 +167,26 @@ describe.skipIf(!live)('этап 5: гости, RSVP, рассадка, логи
     })
     // Старая ссылка могла уйти не туда — она обязана перестать работать.
     expect((await app.inject({ method: 'GET', url: `/invite/${firstCode}` })).statusCode).toBe(410)
+  })
+
+  it('показывает новую действующую ссылку после открытия прежней и скрывает просроченный код', async () => {
+    const w = await newWedding()
+    const guest = await newGuest(w)
+    const guestList = `/weddings/${w.weddingId}/guests`
+    const read = async () => {
+      const reply = await app.inject({ url: guestList, headers: auth(w.token) })
+      expect(reply.statusCode).toBe(200)
+      return reply.json<{ id: string; inviteUrl: string | null; inviteUrlUsed: boolean }[]>().find(row => row.id === guest.guestId)
+    }
+    expect(await read()).toMatchObject({ inviteUrl: null, inviteUrlUsed: true })
+    const issued = await app.inject({ method: 'POST', url: `${guestList}/${guest.guestId}/invite-link`, headers: auth(w.token) })
+    expect(issued.statusCode).toBe(200)
+    const url = issued.json<{ url: string }>().url
+    expect(url).not.toContain(guest.code)
+    expect(await read()).toMatchObject({ inviteUrl: url, inviteUrlUsed: true })
+    await app.db!.query(`update guest_invite_codes set issued_at=now()-interval '2 hours', expires_at=now()-interval '1 hour'
+      where code=$1`, [url.split('/').pop()])
+    expect(await read()).toMatchObject({ inviteUrl: null, inviteUrlUsed: true })
   })
 
   it('гость отвечает на приглашение без аккаунта', async () => {
@@ -389,6 +411,154 @@ describe.skipIf(!live)('этап 5: гости, RSVP, рассадка, логи
       payload: { optionId: poll.json().options[0].id },
     })
     expect(res.statusCode).toBe(404)
+  })
+
+  it('конкурирующий PUT сохраняет один список, выданные id и уже принятые голоса', async () => {
+    const wedding = await newWedding()
+    const url = `/weddings/${wedding.weddingId}/menu-poll`
+    const headers = auth(wedding.token)
+    const started = await app.inject({
+      method: 'PUT', url, headers, payload: { options: [{ name: 'Рыба', icon: '🐟' }] },
+    })
+    expect(started.statusCode).toBe(200)
+    const { revision, options: [fish] } = started.json<MenuPoll>()
+    expect(fish).toBeDefined()
+    expect(revision).toMatch(/^[0-9a-f]{64}$/)
+    const guest = await newGuest(wedding)
+    const vote = await app.inject({
+      method: 'POST', url: `/join/${guest.token}/menu-vote`, payload: { optionId: fish!.id },
+    })
+    expect(vote.statusCode).toBe(200)
+
+    const update = (name: string) => app.inject({
+      method: 'PUT', url, headers, payload: { revision, options: [fish, { name }] },
+    })
+    const results = await Promise.all([update('Суп'), update('Утка')])
+    expect(results.map(result => result.statusCode).sort()).toEqual([200, 409])
+    expect(results.find(result => result.statusCode === 409)!.json().error.code).toBe('stale_menu_poll')
+    const accepted = results.find(result => result.statusCode === 200)!.json<MenuPoll>()
+    expect(accepted).toMatchObject({ options: [{ ...fish, votes: 1 }, { id: expect.any(String), votes: 0 }] })
+    expect(accepted.revision).not.toBe(revision)
+
+    const blind = await app.inject({
+      method: 'PUT', url, headers, payload: { options: [{ name: 'Каша' }] },
+    })
+    expect(blind.statusCode).toBe(409)
+    const duplicate = await app.inject({
+      method: 'PUT', url, headers, payload: { revision: accepted.revision, options: [fish, fish] },
+    })
+    expect(duplicate.statusCode).toBe(422)
+    expect(duplicate.json().error.fields).toHaveProperty('options')
+    const repeated = await app.inject({
+      method: 'PUT', url, headers, payload: {
+        revision: accepted.revision,
+        options: accepted.options.map(option => ({ ...option, confirmedVotes: 999 })),
+      },
+    })
+    expect(repeated.statusCode).toBe(200)
+    expect(repeated.json()).toEqual(accepted)
+
+    const last = await app.inject({ method: 'GET', url, headers })
+    expect(last.headers['cache-control']).toBe('no-store')
+    expect(last.json()).toEqual(accepted)
+  })
+
+  it('ревизия опроса не зависит от регистра UUID свадьбы', async () => {
+    const { weddingId, token } = await newWedding()
+    const lower = `/weddings/${weddingId.toLowerCase()}/menu-poll`
+    const upper = `/weddings/${weddingId.toUpperCase()}/menu-poll`
+    const headers = auth(token)
+    expect(upper).not.toBe(lower)
+    const initial = await app.inject({ method: 'PUT', url: lower, headers, payload: { options: [{ name: 'Рыба' }] } })
+    expect(initial.statusCode, initial.body).toBe(200)
+
+    const loaded = await app.inject({ method: 'GET', url: upper, headers })
+    expect(loaded.statusCode, loaded.body).toBe(200)
+    const { revision, options } = loaded.json()
+    const saved = await app.inject({ method: 'PUT', url: lower, headers, payload: { revision, options: [...options, { name: 'Суп' }] } })
+    expect(saved.statusCode, saved.body).toBe(200)
+    expect(saved.json().options.map((option: { name: string }) => option.name)).toEqual(['Рыба', 'Суп'])
+
+    const reread = await app.inject({ method: 'GET', url: upper, headers })
+    expect(reread.statusCode, reread.body).toBe(200)
+    expect(reread.json()).toEqual(saved.json())
+  })
+
+  it('первое сохранение опроса и напоминание могут пройти одновременно', async () => {
+    const wedding = await newWedding()
+    const url = `/weddings/${wedding.weddingId}/menu-poll`
+    const headers = auth(wedding.token)
+    const [saved, reminded] = await Promise.all([
+      app.inject({ method: 'PUT', url, headers, payload: { options: [{ name: 'Рыба' }] } }),
+      app.inject({ method: 'POST', url: `${url}/remind`, headers: { ...headers, 'idempotency-key': randomUUID() } }),
+    ])
+    expect(saved.statusCode, saved.body).toBe(200)
+    expect(reminded.statusCode, reminded.body).toBe(202)
+    const last = await app.inject({ method: 'GET', url, headers })
+    expect(last.json()).toMatchObject({ revision: saved.json().revision, options: saved.json().options, sentAt: expect.any(String) })
+  })
+
+  it('опрос и напоминание одинаково считают подтвердивших гостей, даже когда голосовавший отказался', async () => {
+    const wedding = await newWedding()
+    const url = `/weddings/${wedding.weddingId}/menu-poll`
+    const headers = auth(wedding.token)
+    const poll = await app.inject({
+      method: 'PUT', url, headers, payload: { options: [{ name: 'Рыба' }] },
+    })
+    expect(poll.statusCode).toBe(200)
+    const [{ id: dishId }] = poll.json().options
+    const attending = await newGuest(wedding, 'Ольга')
+    const declined = await newGuest(wedding, 'Анна')
+    const rsvp = async (token: string, status: 'yes' | 'no') => {
+      const result = await app.inject({ method: 'POST', url: `/rsvp/${token}`, payload: { status } })
+      expect(result.statusCode, result.body).toBe(200)
+    }
+    await rsvp(attending.token, 'yes')
+    await rsvp(declined.token, 'yes')
+    const vote = await app.inject({
+      method: 'POST', url: `/join/${declined.token}/menu-vote`, payload: { optionId: dishId },
+    })
+    expect(vote.statusCode).toBe(200)
+    const before = await app.inject({ method: 'GET', url, headers })
+    expect(before.json()).toMatchObject({
+      revision: poll.json().revision, expectedPortions: 2, unselectedGuests: 1, options: [{ votes: 1, confirmedVotes: 1 }],
+    })
+
+    await rsvp(declined.token, 'no')
+    const after = await app.inject({ method: 'GET', url, headers })
+    expect(after.json()).toMatchObject({
+      revision: poll.json().revision, expectedPortions: 1, unselectedGuests: 1, options: [{ votes: 1, confirmedVotes: 0 }],
+    })
+    const reminder = await app.inject({
+      method: 'POST', url: `${url}/remind`, headers: { ...headers, 'idempotency-key': randomUUID() },
+    })
+    expect(reminder.statusCode, reminder.body).toBe(202)
+    expect(reminder.json().recipients).toBe(after.json().unselectedGuests)
+  })
+
+  it('параллельное удаление блюда завершает голосование без ошибки сервера и без висячего голоса', async () => {
+    const wedding = await newWedding()
+    const guest = await newGuest(wedding)
+    const url = `/weddings/${wedding.weddingId}/menu-poll`
+    const headers = auth(wedding.token)
+    const initial = await app.inject({
+      method: 'PUT', url, headers, payload: { options: [{ name: 'Рыба' }, { name: 'Мясо' }] },
+    })
+    expect(initial.statusCode, initial.body).toBe(200)
+    const { revision, options: [fish, meat] } = initial.json<MenuPoll>()
+    const [vote, edit] = await Promise.all([
+      app.inject({ method: 'POST', url: `/join/${guest.token}/menu-vote`, payload: { optionId: fish!.id } }),
+      app.inject({ method: 'PUT', url, headers, payload: { revision, options: [meat] } }),
+    ])
+    expect([200, 404], vote.body).toContain(vote.statusCode)
+    expect(edit.statusCode, edit.body).toBe(200)
+    const last = await app.inject({ method: 'GET', url, headers })
+    expect(last.json().options).toEqual([meat])
+    const { rows: [choice] } = await app.db!.query(
+      'select menu_option_id, exists(select 1 from menu_votes where guest_id=g.id) as voted from guests g where id=$1',
+      [guest.guestId],
+    )
+    expect(choice).toEqual({ menu_option_id: null, voted: false })
   })
 
   /* ── главный критерий: дебаунс рассылки ───────────────────────────── */

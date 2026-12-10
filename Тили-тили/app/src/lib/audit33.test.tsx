@@ -20,7 +20,7 @@
  * Проверяется то, что ушло на сервер и что видно на экране, а не то, что
  * нарисовал обработчик (приём из `audit25`/`audit30`/`audit32`).
  */
-import { render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
+import { act, render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { StoreProvider } from './store'
@@ -76,7 +76,7 @@ function serve(routes: Routes): Call[] {
         init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')))
       })
     }
-    if (isLater(reply)) return reply.__later.then(body => json(body))
+    if (isLater(reply)) return reply.__later.then(value => isStatus(value) ? json(value.body, value.__status, value.headers) : json(value))
     if (isStatus(reply)) return Promise.resolve(json(reply.body, reply.__status, reply.headers))
     return Promise.resolve(json(reply))
   }))
@@ -143,11 +143,123 @@ const BUS = { id: 'b1', name: 'Автобус №1', from: 'Центр', time: '
 
 describe('T1: логистика — подпись перевозчика, выбор перевозчика в форме, «Изменить» → PATCH, ?deal= раскрывает форму', () => {
   beforeEach(couple)
-  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
   const logistics = (over: Routes = {}) => base({ [BUSES]: [BUS], '/weddings/w1/logistics/hotels': [], ...over })
   const openLogistics = (search = '') => renderAt(`/wedding/logistics${search}`, <Route path="/wedding/logistics" element={<Logistics />} />)
   const alerts = () => screen.queryAllByRole('alert').map(e => e.textContent).join(' | ')
+
+  it.each(['сеть', 'история'] as const)('убирает пассажиров и действия до свежей проверки: %s', async trigger => {
+    let online = true
+    vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => online)
+    const read = gate()
+    let reads = 0
+    const calls = serve({ ...logistics({
+      [BUSES]: () => {
+        reads += 1
+        return reads === 1 ? [{ ...BUS, passengers: [{ guestId: 'p1', name: 'Пассажир Тест' }] }] : read.reply
+      },
+    }), '/weddings': [{ ...WEDDING, role: 'coordinator' }] })
+    openLogistics()
+    const passenger = await screen.findByText('Пассажир Тест')
+    const summary = screen.getByText('Пассажиры рейса')
+    fireEvent.click(summary)
+    summary.focus()
+    expect(document.body.contains(passenger)).toBe(true)
+
+    if (trigger === 'сеть') {
+      online = false
+      fireEvent(window, new Event('offline'))
+    } else {
+      fireEvent(window, new PageTransitionEvent('pagehide', { persisted: true }))
+    }
+    expect(screen.queryByText('Пассажир Тест')).toBeNull()
+    expect(screen.queryByText('Автобус №1')).toBeNull()
+    expect(screen.queryByText('Маршрутов пока нет')).toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Добавить автобус' }).disabled).toBe(true)
+    const transfer = screen.getByRole('region', { name: 'Трансфер для гостей' })
+    expect(document.activeElement).toBe(transfer)
+
+    if (trigger === 'сеть') {
+      online = true
+      fireEvent(window, new Event('online'))
+    } else {
+      fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }))
+    }
+    await waitFor(() => expect(reads).toBe(2))
+    expect(screen.queryByText('Пассажир Тест')).toBeNull()
+    await act(async () => read.release(withStatus(404, 'not_found', 'Свадьба не найдена')))
+    expect(transfer.textContent).toContain('Свадьба не найдена')
+    expect(screen.queryByText('Пассажир Тест')).toBeNull()
+    expect(posts(calls, BUSES)).toHaveLength(0)
+    expect(patches(calls, BUS1)).toHaveLength(0)
+  })
+
+  it('после свежего разрешения возвращает черновик рейса и ждёт явного сохранения', async () => {
+    let online = true
+    vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => online)
+    const read = gate()
+    let reads = 0
+    const calls = serve(logistics({
+      [BUSES]: () => {
+        reads += 1
+        return reads === 2 ? read.reply : [BUS]
+      },
+      [BUS1]: (call: Call) => ({ ...BUS, ...(call.body as object) }),
+    }))
+    openLogistics()
+    await screen.findByText('Автобус №1')
+    fireEvent.click(screen.getByRole('button', { name: 'Изменить' }))
+    fireEvent.change(screen.getByLabelText('Название маршрута'), { target: { value: 'Новый маршрут' } })
+
+    online = false
+    fireEvent(window, new Event('offline'))
+    expect(screen.queryByLabelText('Название маршрута')).toBeNull()
+    online = true
+    fireEvent(window, new Event('online'))
+    await waitFor(() => expect(reads).toBe(2))
+    expect(screen.queryByLabelText('Название маршрута')).toBeNull()
+    expect(patches(calls, BUS1)).toHaveLength(0)
+    await act(async () => read.release([BUS]))
+    expect(screen.getByLabelText<HTMLInputElement>('Название маршрута').value).toBe('Новый маршрут')
+    expect(patches(calls, BUS1)).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(patches(calls, BUS1)).toHaveLength(1))
+  })
+
+  it('не перезаписывает новую точку сбора черновиком из прежнего ответа', async () => {
+    const read = gate()
+    let reads = 0
+    const changed = { ...BUS, from: 'Новая точка сбора', time: '16:00' }
+    const calls = serve(logistics({
+      [BUSES]: () => {
+        reads += 1
+        if (reads === 1) return [BUS]
+        return reads === 2 ? read.reply : [changed]
+      },
+      [BUS1]: (call: Call) => ({ ...changed, ...(call.body as object) }),
+    }))
+    openLogistics()
+    await screen.findByText('Автобус №1')
+    fireEvent.click(screen.getByRole('button', { name: 'Изменить' }))
+    fireEvent.change(screen.getByLabelText('Название маршрута'), { target: { value: 'Черновик названия' } })
+    fireEvent(window, new PageTransitionEvent('pagehide', { persisted: true }))
+    fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }))
+    await waitFor(() => expect(reads).toBe(2))
+    await act(async () => read.release([changed]))
+
+    expect(screen.getByLabelText<HTMLInputElement>('Название маршрута').value).toBe('Черновик названия')
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить' })
+    expect(save.disabled).toBe(true)
+    fireEvent.click(save)
+    expect(patches(calls, BUS1)).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Обновить форму' }))
+    fireEvent.change(screen.getByLabelText('Название маршрута'), { target: { value: 'Подтверждённое название' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(patches(calls, BUS1)).toHaveLength(1))
+    expect(patches(calls, BUS1)[0]?.body).toEqual({ name: 'Подтверждённое название' })
+  })
 
   it('у маршрута со сделкой — имя перевозчика; dealId: null — «без перевозчика»; без поля — ничего', async () => {
     serve(logistics({ [BUSES]: [
@@ -210,7 +322,7 @@ describe('T1: логистика — подпись перевозчика, вы
     expect(posts(calls, BUSES)[0]!.body).toEqual({ name: 'Автобус №2', seats: 20 })
   })
 
-  it('«Изменить» → форма с текущими значениями → «Сохранить» → PATCH {name, from, time, seats, dealId: null}, после — маршруты перечитаны', async () => {
+  it('«Сохранить» отправляет изменённые места и снятие перевозчика, затем перечитывает маршруты', async () => {
     let reads = 0
     const calls = serve(logistics({
       '/weddings/w1/slots': [transport('s1', 'd-t1', 'Автобусы Уфы')],
@@ -229,7 +341,7 @@ describe('T1: логистика — подпись перевозчика, вы
     fireEvent.click(screen.getByText('Сохранить'))
     await waitFor(() => expect(patches(calls, BUS1).length).toBe(1), { timeout: 4000 })
     /* Снятый перевозчик уходит именно `null`: пропущенное поле сервер читает как «не трогать» (инвариант §5.3). */
-    expect(patches(calls, BUS1)[0]!.body).toEqual({ name: 'Автобус №1', from: 'Центр', time: '14:30', seats: 10, dealId: null })
+    expect(patches(calls, BUS1)[0]!.body).toEqual({ seats: 10, dealId: null })
     await waitFor(() => expect(reads).toBe(2), { timeout: 4000 })
     await waitFor(() => expect(screen.queryByLabelText('Название маршрута')).toBeNull(), { timeout: 4000 })
   })

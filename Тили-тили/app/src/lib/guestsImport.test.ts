@@ -7,7 +7,82 @@
  * имени и телефона для пометки «уже в списке» до запроса.
  */
 import { describe, it, expect } from 'vitest'
-import { parseGuestList, guestNameKey, normalizeRuPhone } from './guestsImport'
+import { parseGuestList, prepareGuestCsv, guestNameKey, normalizeRuPhone } from './guestsImport'
+
+describe('CSV для существующего импорта', () => {
+  const parseCsv = (file: string) => {
+    const draft = prepareGuestCsv(file)!
+    return parseGuestList(draft.text, draft.format)
+  }
+  it('не меняет прежний разбор кавычек в обычной вставке', () => {
+    expect(parseGuestList('"Ольга" Петрова, +79170001111')[0]).toMatchObject({
+      name: '"Ольга" Петрова', phone: '+79170001111',
+    })
+  })
+
+  it('не подставляет телефон или +1 вместо пустого имени и отклоняет потерянную кавычку', () => {
+    expect(parseCsv('Имя,Телефон,+1\n,+79170001111,да\nАн"на,+79170001111,+1')).toMatchObject([
+      { name: '', error: 'name', plusOne: true },
+      { error: 'format' },
+    ])
+  })
+
+  it('сохраняет порядок объявленных столбцов при частичном успехе', () => {
+    const header = 'Телефон;Имя;Комментарий;+1'
+    const draft = prepareGuestCsv(header + '\n+79170001111;Анна;;да\n123;Ирина;заметка;нет')!
+    expect(draft.text).toBe('+79170001111;Анна;;да\n123;Ирина;заметка;нет')
+    const [, remaining] = parseGuestList(draft.text, draft.format)
+    expect(parseGuestList(remaining!.raw, draft.format)).toMatchObject([{ name: 'Ирина', error: 'phone' }])
+  })
+
+  it('берёт группу только из подписанной колонки и сохраняет отдельное значение +1', () => {
+    expect(parseCsv('+1;Сторона;Имя;Телефон\nда;"Друзья; семья";Анна;+79170001111')).toMatchObject([
+      { name: 'Анна', group: 'Друзья; семья', phone: '+79170001111', plusOne: true },
+    ])
+    expect(parseCsv('Name,Group\nAnna,Friends')).toMatchObject([{ name: 'Anna', group: 'Friends' }])
+    expect(parseCsv('Анна,+79170001111,+1,Семья')[0]!.group).toBeUndefined()
+    expect(parseGuestList('Анна, +79170001111, Семья')[0]!.group).toBeUndefined()
+  })
+
+  it('помечает только строку с группой длиннее серверного лимита', () => {
+    const allowedGroup = '💐'.repeat(60)
+    expect(parseCsv(`Name,Side\nAnna,${allowedGroup}\nIra,${allowedGroup}a\nMark,`)).toMatchObject([
+      { name: 'Anna', group: allowedGroup }, { name: 'Ira', error: 'group' }, { name: 'Mark', plusOne: false },
+    ])
+  })
+
+  it('сохраняет прежний разделитель, если слова из допустимых заголовков встречаются в заметках', () => {
+    const file = 'Имя,Телефон,+1,Заметки; имя; сторона; источник\nАнна,+79170001111,+1,заметка'
+    const rows = parseCsv(file)
+    expect(rows).toMatchObject([{ name: 'Анна', phone: '+79170001111', plusOne: true }])
+    expect(rows[0]?.group).toBeUndefined()
+  })
+
+  it('помнит разделитель CSV без заголовка после частичной отправки', () => {
+    const draft = prepareGuestCsv('Анна,,\nИрина,123;\nИгорь,Имя')!
+    const [, ...remaining] = parseGuestList(draft.text, draft.format)
+    expect(parseGuestList(remaining.map(row => row.raw).join('\n'), draft.format)).toMatchObject([
+      { name: 'Ирина', error: 'phone' }, { name: 'Игорь', error: 'phone' },
+    ])
+  })
+
+  it('читает только разделитель структуры, сохраняя запятые внутри полей CSV с точкой с запятой', () => {
+    const file = 'Имя;Телефон;Комментарий;+1\nАнна, Петрова;;подруга, коллега;да'
+    expect(parseCsv(file)).toMatchObject([{ name: 'Анна, Петрова', plusOne: true }])
+  })
+
+  it('использует оба ряда без заголовка для выбора разделителя', () => {
+    expect(parseCsv('Ирина; старшая,+79170001111\nОльга,+79170001112')).toMatchObject([
+      { name: 'Ирина; старшая', phone: '+79170001111' }, { name: 'Ольга', phone: '+79170001112' },
+    ])
+    expect(prepareGuestCsv('Ирина; старшая,+79170001111')).toBeNull()
+  })
+
+  it('не сдвигает пустое имя и последний столбец в файле с табуляцией', () => {
+    const file = 'Имя\tТелефон\t+1\n\t+79170001111\tда\nИрина\t\t'
+    expect(parseCsv(file)).toMatchObject([{ name: '', error: 'name' }, { name: 'Ирина', plusOne: false }])
+  })
+})
 
 describe('parseGuestList: строка = гость', () => {
   it('три строки из спеки — три гостя: имя, телефон как написан, «+1»', () => {

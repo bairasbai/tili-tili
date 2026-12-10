@@ -65,6 +65,12 @@
             })
           }
         }
+        var fragment = window.location.hash || ''
+        var recoveryParams = new URLSearchParams(fragment.slice(1))
+        if (root !== null && (recoveryParams.has('recovery') || recoveryParams.has('recoverySetup'))) {
+          window.location.replace(window.location.origin + root + fragment)
+          return
+        }
         /* SHELL_ENTRY_ASSETS */
         if (root === null) return
         try { sessionStorage.setItem('tt_redirect', p + window.location.search + window.location.hash) } catch (e) { /* приватный режим */ }
@@ -74,6 +80,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#FBF6F1" />
     <meta name="description" content="Тили-тили — вся свадьба в одном приложении" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Тили-тили" />
+    <meta property="og:title" content="Тили-тили — свадьба в одном приложении" />
+    <meta property="og:description" content="Тили-тили — вся свадьба в одном приложении" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Тили-тили — свадьба в одном приложении" />
+    <meta name="twitter:description" content="Тили-тили — вся свадьба в одном приложении" />
+    <!-- SHARE_PREVIEW_IMAGE -->
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />

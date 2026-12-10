@@ -25,6 +25,13 @@ services:
       args:
         # Публичный ключ Web Push — пара к VAPID_PUBLIC_KEY бэкенда (блокер №4).
         VITE_VAPID_PUBLIC_KEY: ${VITE_VAPID_PUBLIC_KEY:-}
+        VITE_PUBLIC_WEB_ORIGIN: ${PUBLIC_WEB_ORIGIN:-}
+        VITE_WISHLIST_SBP_ENABLED: ${VITE_WISHLIST_SBP_ENABLED:-false}
+        VITE_BUDGET_CURRENCY_ESTIMATE_ENABLED: ${VITE_BUDGET_CURRENCY_ESTIMATE_ENABLED:-false}
+        # Публичные реквизиты для черновика T013, встраиваются в клиент.
+        VITE_LEGAL_OPERATOR_NAME: ${VITE_LEGAL_OPERATOR_NAME:-}
+        VITE_LEGAL_OPERATOR_DETAILS: ${VITE_LEGAL_OPERATOR_DETAILS:-}
+        VITE_LEGAL_PRIVACY_EMAIL: ${VITE_LEGAL_PRIVACY_EMAIL:-}
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:

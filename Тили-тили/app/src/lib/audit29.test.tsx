@@ -247,6 +247,44 @@ describe('список категории: «Показать ещё» по ку
     expect(r.container.textContent ?? '').toContain('Анкета 30')
     expect(screen.getByText('Показать ещё')).toBeTruthy()
   })
+
+  it('при смене жанра и возврате к нему не добавляет запоздавшую страницу прежней выдачи', async () => {
+    let finishOldPage!: (data: unknown) => void
+    const oldPage = new Promise(resolve => { finishOldPage = resolve })
+    let vocalReads = 0
+    const artist = (name: string, artistGenre: string) => vendor({ name, categoryId: 'show', artistGenre })
+    const calls = serve({
+      ...BASE, '/catalog/categories': [{ id: 'show', title: 'Шоу-программа / Артисты' }],
+      '/catalog/vendors': (call: Call) => {
+        const filters = new URL(call.url, 'http://test').searchParams
+        const genre = filters.get('artistGenre')
+        const cursor = filters.get('cursor')
+        if (cursor === 'previous-vocal') return oldPage
+        if (cursor === 'new-vocal') return { items: [artist('Свежая следующая страница', 'vocal')] }
+        if (genre === 'vocal') return ++vocalReads === 1
+          ? { items: [artist('Первый список вокала', 'vocal')], nextCursor: 'previous-vocal' }
+          : { items: [artist('Обновлённый вокал', 'vocal')], nextCursor: 'new-vocal' }
+        if (genre === 'folk') return { items: [artist('Народный ансамбль из выдачи', 'folk')] }
+        return { items: [artist('Все опубликованные артисты', 'vocal')] }
+      },
+    })
+    const r = await open('/search/show', 'Все опубликованные артисты')
+    const genre = screen.getByLabelText('Жанр')
+    fireEvent.change(genre, { target: { value: 'vocal' } })
+    expect(await screen.findByText('Первый список вокала')).toBeTruthy()
+    fireEvent.click(screen.getByText('Показать ещё'))
+    expect(calls.some(call => call.url.includes('artistGenre=vocal') && call.url.includes('cursor=previous-vocal'))).toBe(true)
+
+    fireEvent.change(genre, { target: { value: 'folk' } })
+    expect(screen.queryByText('Показать ещё')).toBeNull()
+    expect(await screen.findByText('Народный ансамбль из выдачи')).toBeTruthy()
+    fireEvent.change(genre, { target: { value: 'vocal' } })
+    expect(await screen.findByText('Обновлённый вокал')).toBeTruthy()
+    await act(async () => { finishOldPage({ items: [artist('Устаревший хвост выдачи', 'vocal')] }) })
+    expect(r.container.textContent).not.toContain('Устаревший хвост выдачи')
+    fireEvent.click(screen.getByText('Показать ещё'))
+    expect(await screen.findByText('Свежая следующая страница')).toBeTruthy()
+  })
 })
 
 /* ── D5-15, D5-18, D5-26а. Карточка подрядчика ───────────────────────────── */
@@ -400,6 +438,138 @@ describe('день X: «сейчас» и тайминг перечитываю�
 describe('гостевой альбом', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+  it.each([false, true])('скрывает старые кадры из истории и перечитывает альбом, по QR=%s', async isCard => {
+    localStorage.clear()
+    localStorage.setItem('tt_guest_token', 'synthetic-album')
+    const card = 'A'.repeat(43)
+    const path = '/join/synthetic-album/album'
+    const route = isCard ? '/invite/album#album=' + card : '/invite/album'
+    const oldUrl = 'https://example.test/old.webp'
+    const currentUrl = 'https://example.test/current.webp'
+    const current = { uploadEnabled: false, photos: [{ id: 'current', approved: true, url: currentUrl }] }
+    let release!: (data: unknown) => void
+    const response = new Promise<unknown>(resolve => { release = resolve })
+    let reads = 0
+    const calls = serve({ [path]: () => ++reads === 1
+      ? { uploadEnabled: true, photos: [{ id: 'old', approved: true, url: oldUrl }] } : response })
+    const title = 'Фотография из альбома'
+    await open(route, 'Фотоальбом гостей')
+    expect((await screen.findByRole('img', { name: title })).getAttribute('src')).toBe(oldUrl)
+    expect(screen.getByRole('button', { name: 'Отправить фото' })).toBeTruthy()
+
+    fireEvent(window, new Event('pagehide'))
+    expect(screen.queryByRole('img', { name: title })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Отправить фото' })).toBeNull()
+    const restored = new Event('pageshow')
+    Object.defineProperty(restored, 'persisted', { value: true })
+    fireEvent(window, restored)
+    await waitFor(() => expect(calls.filter(call => call.path === path)).toHaveLength(2))
+    expect(calls.filter(call => call.path === path).every(call =>
+      isCard ? new URLSearchParams(call.url.split('?')[1]).get('card') === card : !call.url.includes('?'))).toBe(true)
+    expect(screen.queryByRole('img', { name: title })).toBeNull()
+
+    if (isCard) {
+      await act(async () => release(withStatus(401, 'invalid_guest_token', 'Приглашение отозвано')))
+      expect(await screen.findByText('Откройте личное приглашение в этом браузере и отсканируйте код ещё раз.')).toBeTruthy()
+      expect(screen.queryByRole('img', { name: title })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Отправить фото' })).toBeNull()
+    } else {
+      await act(async () => release(current))
+      expect((await screen.findByRole('img', { name: title })).getAttribute('src')).toBe(currentUrl)
+    }
+  })
+
+  it('сразу при возврате блокирует отправку из прежней формы', async () => {
+    localStorage.clear()
+    localStorage.setItem('tt_guest_token', 'synthetic-album')
+    const path = '/join/synthetic-album/album'
+    let reads = 0
+    let release!: (data: unknown) => void
+    const pending = new Promise<unknown>(resolve => { release = resolve })
+    const calls = serve({
+      [path]: () => ++reads === 1 ? { uploadEnabled: true, photos: [] } : pending,
+      [path + '/uploads']: withStatus(401, 'invalid_guest_token', 'Приглашение отозвано'),
+    })
+    await open('/invite/album', 'Фотоальбом гостей')
+    const form = (await screen.findByRole('button', { name: 'Отправить фото' })).closest('form')!
+    fireEvent.change(screen.getByLabelText(/Выбрать фото для альбома/), {
+      target: { files: [new File(['example'], 'sample.png', { type: 'image/png' })] },
+    })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Согласен на публикацию/ }))
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(calls.filter(call => call.method === 'POST' && call.path === path + '/uploads')).toHaveLength(0)
+    await act(async () => release(withStatus(401, 'invalid_guest_token', 'Приглашение отозвано')))
+    expect(await screen.findByText('Приглашение отозвано')).toBeTruthy()
+  })
+
+  it.each(['none', 'error', 'success'] as const)('не передаёт задержанный файл после реального отказа, второй ответ=%s', async overlapping => {
+    localStorage.clear()
+    localStorage.setItem('tt_guest_token', 'synthetic-album')
+    const path = '/join/synthetic-album/album'
+    const storage = 'https://objects.example.test/album'
+    let reads = 0
+    let rejectAccess!: (reply: unknown) => void
+    let unavailable!: (reply: unknown) => void
+    const denied = new Promise<unknown>(resolve => { rejectAccess = resolve })
+    const later = new Promise<unknown>(resolve => { unavailable = resolve })
+    let release!: (grant: unknown) => void
+    const delayed = new Promise<unknown>(resolve => { release = resolve })
+    const calls = serve({
+      [path]: () => {
+        reads++
+        if (reads === 1) return { uploadEnabled: true, photos: [] }
+        return reads === 2 ? denied : later
+      },
+      [path + '/uploads']: delayed,
+      [storage]: {},
+      [path + '/uploads/synthetic-id/complete']: withStatus(401, 'invalid_guest_token', 'Приглашение отозвано'),
+    })
+    await open('/invite/album', 'Фотоальбом гостей')
+    const send = await screen.findByRole('button', { name: 'Отправить фото' })
+    fireEvent.change(screen.getByLabelText(/Выбрать фото для альбома/), {
+      target: { files: [new File(['photo'], 'sample.png', { type: 'image/png' })] },
+    })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Согласен на публикацию/ }))
+    fireEvent.click(send)
+    await waitFor(() => expect(calls.filter(call => call.path === path + '/uploads')).toHaveLength(1))
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(reads).toBe(2))
+    if (overlapping !== 'none') {
+      fireEvent(window, new Event('focus'))
+      await waitFor(() => expect(reads).toBe(3))
+    }
+    if (overlapping === 'success') await act(async () => unavailable({ uploadEnabled: true, photos: [] }))
+    await act(async () => rejectAccess(withStatus(401, 'unauthorized', 'Ссылка недействительна')))
+    if (overlapping === 'error') await act(async () => unavailable(withStatus(503, 'temporary', 'Сервер временно недоступен')))
+    await act(async () => release({
+      uploadId: 'synthetic-id', method: 'POST', uploadUrl: storage, fields: { key: 'synthetic-only' },
+      expiresAt: '2028-01-01T00:00:00Z',
+    }))
+    expect(calls.filter(call => call.path === storage || call.path.endsWith('/complete'))).toHaveLength(0)
+    expect(await screen.findByText('Ссылка недействительна')).toBeTruthy()
+  })
+
+  it('после временного сбоя возвращает то же поле с выбранным файлом', async () => {
+    localStorage.clear()
+    localStorage.setItem('tt_guest_token', 'synthetic-album')
+    const path = '/join/synthetic-album/album'
+    let reads = 0
+    serve({ [path]: () => ++reads === 2 ? withStatus(503, 'temporary', 'Сервер временно недоступен') : { uploadEnabled: true, photos: [] } })
+    await open('/invite/album', 'Фотоальбом гостей')
+    const field = await screen.findByLabelText(/Выбрать фото для альбома/) as HTMLInputElement
+    const photo = new File(['photo'], 'sample.png', { type: 'image/png' })
+    fireEvent.change(field, { target: { files: [photo] } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Согласен на публикацию/ }))
+    fireEvent(window, new Event('focus'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Повторить' }))
+    expect(await screen.findByRole('button', { name: 'Отправить фото' })).toBeTruthy()
+    expect(screen.getByLabelText(/Выбрать фото для альбома/)).toBe(field)
+    expect(field.files?.[0]).toBe(photo)
+  })
+
   it('скрывает фото офлайн и перечитывает доступ после возвращения связи', async () => {
     localStorage.clear()
     localStorage.setItem('tt_guest_token', 'synthetic-album')
@@ -436,6 +606,96 @@ describe('после свадьбы: форма отзыва только в о�
     ...BASE, '/weddings/w1/slots': doneSlot(doneAt),
     '/weddings/w1/guests': [], '/weddings/w1/album': [], '/weddings/w1/guest-reviews': [],
     '/weddings/w1/completion': completion,
+  })
+
+  it('keeps honeymoon plans private to the confirmed couple and persists packing changes locally', async () => {
+    const token = `e30.${btoa(JSON.stringify({ sub: 'owner', sid: 'trip-session', exp: 1999999999 }))}.fixture`
+    localStorage.setItem('tt_auth', JSON.stringify({ accessToken: token, refreshToken: 'r' }))
+    let permission = false
+    let pending: Promise<void> | null = null
+    const calls = serve({ ...afterRoutes(null), '/weddings/w1/completion': async () => {
+      await pending
+      return { ...completion, canManage: permission }
+    } })
+    const mounted = await open('/after', 'План завершения')
+    expect(screen.queryByText('Медовый месяц', { exact: true })).toBeNull()
+    permission = true
+    act(() => window.dispatchEvent(new Event('focus')))
+    const summary = await screen.findByText('Медовый месяц', { exact: true })
+    act(() => { summary.parentElement!.setAttribute('open', '') })
+    fireEvent.change(screen.getByLabelText('Куда поедете'), { target: { value: 'Казань' } })
+    fireEvent.change(screen.getByLabelText('Дата отъезда'), { target: { value: '2027-06-19' } })
+    fireEvent.change(screen.getByLabelText('Бюджет поездки, ₽'), { target: { value: '-100' } })
+    expect(screen.getByLabelText('Бюджет поездки, ₽').getAttribute('aria-invalid')).toBe('true')
+    fireEvent.change(screen.getByLabelText('Бюджет поездки, ₽'), { target: { value: '15 000' } })
+    expect(screen.getByLabelText('Бюджет поездки, ₽').getAttribute('aria-invalid')).toBe('false')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Зарядки и переходники' }))
+    expect(screen.getByText('Вещей собрано 1 / 8')).toBeTruthy()
+    expect(calls.some(call => call.method !== 'GET')).toBe(false)
+    let complete!: () => void
+    pending = new Promise<void>(resolve => { complete = resolve })
+    const destination = screen.getByLabelText('Куда поедете')
+    destination.focus()
+    act(() => window.dispatchEvent(new Event('focus')))
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('После свадьбы')
+    expect(summary.closest('[inert]')).not.toBeNull()
+    await act(async () => complete())
+    await waitFor(() => expect(document.activeElement).toBe(destination))
+    mounted.unmount()
+    await open('/after', 'Медовый месяц')
+    expect((screen.getByLabelText('Куда поедете') as HTMLInputElement).value).toBe('Казань')
+    expect((screen.getByLabelText('Дата отъезда') as HTMLInputElement).value).toBe('2027-06-19')
+    expect((screen.getByLabelText('Зарядки и переходники') as HTMLInputElement).checked).toBe(true)
+    permission = false
+    act(() => window.dispatchEvent(new Event('focus')))
+    await waitFor(() => expect(screen.queryByText('Медовый месяц', { exact: true })).toBeNull())
+  })
+
+  it('restores the gift draft field only after both access checks succeed', async () => {
+    const emptyGifts = { items: [], cash: null, knownCashCount: 0, activeCount: 0, thankedCount: 0 }
+    let finishCompletion: (() => void) | undefined
+    let finishList: (() => void) | undefined
+    const pending: { completion?: Promise<void>; gifts?: Promise<void> } = {}
+    let canManage = true
+    serve({
+      ...afterRoutes(null),
+      '/weddings/w1/completion': async () => { await pending.completion; return { ...completion, canManage } },
+      '/weddings/w1/received-gifts': async () => { await pending.gifts; return emptyGifts },
+    })
+    await open('/after', 'План завершения')
+    fireEvent.click(await screen.findByRole('button', { name: 'Полученные подарки' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Записать подарок' }))
+    const draft = screen.getByRole('textbox', { name: 'Что подарили' })
+    fireEvent.change(draft, { target: { value: 'Книга' } })
+    draft.focus()
+
+    pending.completion = new Promise<void>(resolve => { finishCompletion = resolve })
+    pending.gifts = new Promise<void>(resolve => { finishList = resolve })
+    act(() => window.dispatchEvent(new Event('focus')))
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('После свадьбы')
+    expect(screen.queryByRole('textbox', { name: 'Что подарили' })).toBeNull()
+    await act(async () => finishCompletion?.())
+    expect(screen.queryByRole('textbox', { name: 'Что подарили' })).toBeNull()
+    await act(async () => finishList?.())
+    const restored = await screen.findByRole('textbox', { name: 'Что подарили' }) as HTMLInputElement
+    expect(restored.value).toBe('Книга')
+    expect(document.activeElement).toBe(restored)
+
+    pending.completion = new Promise<void>(resolve => { finishCompletion = resolve })
+    act(() => window.dispatchEvent(new Event('focus')))
+    const heading = document.activeElement as HTMLElement
+    const back = screen.getByRole('button', { name: 'Назад' })
+    back.focus()
+    heading.focus()
+    await act(async () => finishCompletion?.())
+    const draftAfterMove = await screen.findByRole('textbox', { name: 'Что подарили' })
+    expect(document.activeElement).toBe(heading)
+
+    canManage = false
+    draftAfterMove.focus()
+    act(() => window.dispatchEvent(new Event('focus')))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Полученные подарки' })).toBeNull())
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('После свадьбы')
   })
 
   it('waits for the server to finish the final event before opening the wrap-up plan', async () => {

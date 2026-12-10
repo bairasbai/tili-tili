@@ -113,6 +113,91 @@ describe.skipIf(!live)('020: family invitations and separate people', () => {
     return { ...wedding, primaryId, partyId, guestToken: exchanged.json().guestToken as string }
   }
 
+  it('keeps the family code and redeemed token when a companion is selected for issuance', async () => {
+    const f = await family()
+    const base = `/weddings/${f.weddingId}/guests`
+    const headers = auth(f.token)
+    const list = () => app.inject({ url: base, headers })
+    const issue = (id: string) => app.inject({ method: 'POST', url: `${base}/${id}/invite-link`, headers })
+
+    const originalList = await list()
+    expect(originalList.statusCode, originalList.body).toBe(200)
+    const guests = originalList.json() as { id: string; partyId: string; isPrimary: boolean }[]
+    const companion = guests.find(guest => guest.partyId === f.partyId && !guest.isPrimary)
+    expect(companion).toBeDefined()
+    const issued = await issue(f.primaryId)
+    expect(issued.statusCode, issued.body).toBe(200)
+    const url = issued.json().url as string
+
+    const refused = await issue(companion!.id)
+    expect(refused.statusCode, refused.body).toBe(409)
+    expect(refused.json().error.code).toBe('invite_primary_required')
+    const pendingList = await list()
+    expect(pendingList.json()).toContainEqual(expect.objectContaining({ id: f.primaryId, inviteUrl: url }))
+
+    const code = url.split('/').pop()!
+    const redeemed = await app.inject({ url: `/invite/${code}` })
+    expect(redeemed.statusCode, redeemed.body).toBe(200)
+    const guestToken = redeemed.json().guestToken as string
+    const refusedAgain = await issue(companion!.id)
+    expect(refusedAgain.statusCode, refusedAgain.body).toBe(409)
+    const page = await app.inject({ url: `/rsvp/${encodeURIComponent(guestToken)}` })
+    expect(page.statusCode, page.body).toBe(200)
+    expect(page.json().members).toHaveLength(2)
+  })
+
+  it('counts banquet portions per confirmed family member and keeps the summary private', async () => {
+    const f = await family()
+    const extra = await family(f, 'Без выбора', false)
+    const refused = await family(f, 'Отказавшийся', false)
+    const base = '/weddings/' + f.weddingId
+    const url = base + '/banquet-menu-summary'
+    const headers = auth(f.token)
+    const read = (token = f.token) => app.inject({ url, headers: auth(token) })
+    expect((await read()).json()).toEqual({ confirmedGuests: 0, guestsWithDietaryNotes: 0, unselectedGuests: 0, dishes: [] })
+
+    const poll = await app.inject({ method: 'PUT', url: base + '/menu-poll', headers, payload: {
+      options: [{ name: 'Рыба' }, { name: 'Овощи' }],
+    } })
+    expect(poll.statusCode, poll.body).toBe(200)
+    const options = poll.json().options as { id: string; name: string }[]
+    const page = await app.inject({ url: '/rsvp/' + f.guestToken })
+    const members = page.json().members as { guestId: string }[]
+    expect(members).toHaveLength(2)
+    for (const [index, member] of members.entries()) {
+      await app.db!.query("update guests set rsvp='yes' where id=$1", [member.guestId])
+      await app.db!.query('insert into menu_votes (guest_id, option_id) values ($1,$2)', [member.guestId, options[index]!.id])
+    }
+    await app.db!.query("update guests set rsvp='yes', diet_note='Личная отметка' where id=$1", [extra.primaryId])
+    await app.db!.query("update guests set rsvp='no' where id=$1", [refused.primaryId])
+    await app.db!.query('insert into menu_votes (guest_id, option_id) values ($1,$2)', [refused.primaryId, options[0]!.id])
+
+    const summary = {
+      confirmedGuests: 3, guestsWithDietaryNotes: 1, unselectedGuests: 1,
+      dishes: options.map(({ id, name }) => ({ id, name, portions: 1 })),
+    }
+    const response = await read()
+    expect(response.statusCode, response.body).toBe(200)
+    expect(response.headers['cache-control']).toBe('no-store')
+    expect(response.json()).toEqual(summary)
+
+    expect((await app.inject({ url })).statusCode).toBe(401)
+    expect((await read(f.guestToken)).statusCode).toBe(401)
+    const other = await newUser()
+    expect((await read(other.token)).statusCode).toBe(404)
+    await app.db!.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'couple')", [f.weddingId, other.id])
+    expect((await read(other.token)).json()).toEqual(summary)
+    for (const role of ['helper', 'coordinator']) {
+      await app.db!.query('update wedding_members set role=$3 where wedding_id=$1 and user_id=$2', [f.weddingId, other.id, role])
+      expect((await read(other.token)).statusCode).toBe(403)
+    }
+    await app.db!.query("update wedding_members set role='couple' where wedding_id=$1 and user_id=$2", [f.weddingId, other.id])
+    await app.db!.query('update consents set withdrawn_at=now() where user_id=$1', [other.id])
+    expect((await read(other.token)).statusCode).toBe(403)
+    await app.db!.query("update guests set rsvp='no' where id=$1", [extra.primaryId])
+    expect((await read()).json()).toEqual({ ...summary, confirmedGuests: 2, guestsWithDietaryNotes: 0, unselectedGuests: 0 })
+  })
+
   it('legacy +1 becomes two real people in one invitation', async () => {
     const f = await family()
     const { rows } = await app.db!.query<{
@@ -279,7 +364,7 @@ describe.skipIf(!live)('020: family invitations and separate people', () => {
     let changed = false
     const query = vi.spyOn(db, 'query').mockImplementation(async (sql, values) => {
       const result = await original(sql, values)
-      if (!changed && values?.[0] === member.id && sql.includes('w.guests_planned, w.budget_total')) {
+      if (!changed && values?.[0] === member.id && sql.includes("where m.user_id = $1 and m.role in ('couple', 'helper', 'coordinator')")) {
         changed = true
         await original("update wedding_members set role='helper' where wedding_id=$1 and user_id=$2", [f.weddingId, member.id])
         await original("update guests set child_needs='Новая личная заметка после отзыва' where id=$1", [f.primaryId])
@@ -294,6 +379,67 @@ describe.skipIf(!live)('020: family invitations and separate people', () => {
       expect(guest).toBeDefined()
       expect(guest).not.toHaveProperty('child_needs')
       expect(exported.body).not.toContain('Новая личная заметка после отзыва')
+    } finally {
+      query.mockRestore()
+    }
+  })
+
+  it.each(['helper', 'coordinator', 'removed'] as const)('scopes the account export when the couple member becomes %s', async role => {
+    const changedWedding = await family(undefined, 'Гость свадьбы со сменой роли', false)
+    const archivedWedding = await newWedding()
+    const member = await newUser()
+    const db = app.db!
+    const affectedId = changedWedding.weddingId
+    const keptId = archivedWedding.weddingId
+    for (const id of [affectedId, keptId]) {
+      await db.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'couple')", [id, member.id])
+    }
+    const createBudgetItem = async (wedding: { weddingId: string; token: string }, title: string) => {
+      const response = await app.inject({ method: 'POST', url: `/weddings/${wedding.weddingId}/budget/items`,
+        headers: auth(wedding.token), payload: { title, categoryId: 'b5', amount: { amount: 123400, currency: 'RUB' } } })
+      expect(response.statusCode, response.body).toBe(201)
+    }
+    await createBudgetItem(changedWedding, 'Статья изменившейся свадьбы')
+    await createBudgetItem(archivedWedding, 'Статья сохранённой свадьбы')
+    const invitation = await app.inject({ method: 'POST', url: `/weddings/${affectedId}/invites`,
+      headers: auth(member.token), payload: { role: 'couple', label: 'Приглашение автора' } })
+    expect(invitation.statusCode, invitation.body).toBe(201)
+    await db.query('update weddings set archived_at=now() where id=$1', [keptId])
+
+    const read = db.query.bind(db)
+    let changed = false
+    const query = vi.spyOn(db, 'query').mockImplementation(async (sql, values) => {
+      const snapshot = await read(sql, values)
+      if (!changed && values?.[0] === member.id && sql.includes("where m.user_id = $1 and m.role in ('couple', 'helper', 'coordinator')")) {
+        changed = true
+        const result = await app.inject({ method: role === 'removed' ? 'DELETE' : 'PATCH',
+          url: `/weddings/${affectedId}/members/${member.id}`, headers: auth(changedWedding.token),
+          ...(role === 'removed' ? {} : { payload: { role } }) })
+        expect(result.statusCode, result.body).toBe(role === 'removed' ? 204 : 200)
+      }
+      return snapshot
+    })
+    try {
+      const response = await app.inject({ method: 'GET', url: '/users/me/export', headers: auth(member.token) })
+      expect(response.statusCode, response.body).toBe(200)
+      expect(changed).toBe(true)
+      const result = response.json()
+      const affected = result.weddings.find((w: { id: string }) => w.id === affectedId)
+      const guest = result.guests.find((g: { wedding_id: string }) => g.wedding_id === affectedId)
+      if (role === 'removed') {
+        expect.soft(affected).toBeUndefined()
+        expect.soft(guest).toBeUndefined()
+      } else {
+        expect.soft(affected).toMatchObject({ role })
+        expect.soft(affected).not.toHaveProperty('budget_total')
+        expect.soft(guest).toMatchObject({ name: 'Гость свадьбы со сменой роли' })
+        expect.soft(guest).not.toHaveProperty('phone')
+      }
+      expect(result.weddings).toContainEqual(expect.objectContaining({ id: keptId, role: 'couple', budget_total: '100000000' }))
+      expect.soft(result.budget).toEqual([expect.objectContaining({ wedding_id: keptId, title: 'Статья сохранённой свадьбы' })])
+      const invite = result.invites.find((row: { wedding_id: string }) => row.wedding_id === affectedId)
+      expect(invite).toMatchObject({ role: 'couple', label: 'Приглашение автора' })
+      expect.soft(invite).not.toHaveProperty('code')
     } finally {
       query.mockRestore()
     }

@@ -1,25 +1,28 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
-import { MapPin, Heart, CalendarPlus, UtensilsCrossed, Bus, Hotel, Clock3, Armchair, Phone, MessageCircle, ChevronLeft, Send, Gift, Camera } from 'lucide-react'
+import { MapPin, Heart, CalendarPlus, UtensilsCrossed, Bus, Hotel, Clock3, Armchair, Phone, MessageCircle, Gift, Camera } from 'lucide-react'
 import { inviteThemes } from '@/lib/inviteThemes'
 import { InvitationBlocks } from '@/components/InvitationBlocks'
+import { InvitationAudio, InvitationCountdown, InvitationMonogram } from '@/components/InvitationAtmosphere'
 import { useApi, explainError, type AsyncData } from '@/lib/api/useApi'
 import { ApiError, newIdempotencyKey } from '@/lib/api/client'
 import type { components } from '@/lib/api/schema'
 import type { GuestInvitedEvent } from '@/lib/api/weddingEvents'
 import {
-  bookHotelRoom, getGuestDay, getGuestDayMessages, getGuestEventDaySnapshot, getGuestHotels, getGuestMenu, getGuestShuttle, getRsvp, guestToken,
-  joinShuttle, postGuestDayMessage, saveGuestToken, sendFamilyRsvp, sendRsvp, voteMenu, type RsvpPrivateNotes,
+  bookHotelRoom, getGuestDay, getGuestEventDaySnapshot, getGuestHotels, getGuestMenu, getGuestShuttle, getRsvp, guestToken,
+  joinShuttle, saveGuestToken, sendFamilyRsvp, sendRsvp, voteMenu, type RsvpPrivateNotes,
 } from '@/lib/api/guest'
 import { getGuestEventRsvp, requestGuestEventChange, saveGuestEventAnswers, type EventRsvpPerson, type EventRsvpRequest, type GuestRsvpEvent } from '@/lib/api/eventRsvp'
+import { GuestBanquetMenu } from '@/components/GuestBanquetMenu'
 import { dressPalettes } from '@/lib/dressPalettes'
 import { ArrivalDetails } from '@/components/ArrivalDetails'
+import { GuestTelegram } from '@/components/GuestTelegram'
 import { ShuttleRequestSummary } from '@/components/ShuttleRequests'
 import { giveUpShuttleSeat, requestShuttleChange } from '@/lib/api/shuttleChanges'
 import { formatTime, formatWeddingDate, shortWeddingDate, todayIn, zoneLabel } from '@/lib/weddingDate'
 import { lodgingSourceLabel } from '@/lib/lodging'
 import { fmt } from '@/lib/money'
-import { cn, goBack, plural } from '@/lib/utils'
+import { cn, plural } from '@/lib/utils'
 import { getI18nLang, t } from '@/lib/i18n'
 import { useLiveAccess, useProgramOnline } from '@/lib/offlineProgramHooks'
 import { clearGuestDayRefusal, clearGuestEventRefusal, guestDayGeneration, guestDayIsCurrent, guestDayRefusal, guestDayRevision, guestEventIsCurrent, guestEventReadTicket, guestEventRefusal, guestEventScopeRevision, recallGuestDay, recallGuestEvent, selectGuestEvent, subscribeGuestDayChanges, type GuestDayCopy, type GuestEventSelector } from '@/lib/guestDayOffline'
@@ -369,6 +372,7 @@ interface RsvpMemberView extends RsvpPrivateNotes {
 
 interface RsvpPage extends RsvpPrivateNotes {
   hasLodging?: boolean
+  telegramGuestNotices?: boolean
   partyId?: string
   guestName?: string
   status?: string
@@ -390,8 +394,7 @@ interface RsvpPage extends RsvpPrivateNotes {
     venue?: string | null
     dressCode?: string | null
     dressNote?: string | null
-    /* Пояс места (`WeddingPublic.tz`): сервер его в `/rsvp` пока не отдаёт,
-       но контракт позволяет — раздел дня читает его, когда он есть. */
+    /* Пояс свадьбы из `/rsvp`. В старом ответе поле может отсутствовать. */
     tz?: string
   }
 }
@@ -479,6 +482,7 @@ function InviteView({
   const w = page.wedding ?? {}
   const T = inviteThemes[w.inviteThemeId ?? 0] ?? inviteThemes[0]!
   const disp = T.serif ? 'font-serif-d' : ''
+  const motion = Math.min(24, Math.max(0, scrollY) * 0.055)
   const shadow = '0 18px 44px -18px rgba(46,42,38,.22)'
   const place = [w.venue, w.city?.name].filter(Boolean).join(', ')
 
@@ -525,11 +529,9 @@ function InviteView({
    * Раздел «День свадьбы» — всем, кроме ответивших «не приду», и не раньше
    * кануна (фича 014, A7: раньше — только «приду», и гость без ответа накануне
    * не видел ни программы, ни стола, хотя пара его ждёт; «не приду» — не
-   * увидит: программа не для него). Точный пояс места приходит только вместе
-   * с содержимым дня (`/rsvp` его пока не отдаёт), поэтому здесь решается лишь
-   * «стоит ли спрашивать»: по поясу из `/rsvp`, а без него — по самому раннему
-   * поясу Земли. Так запрос не уходит за месяцы до свадьбы, а показывать раздел
-   * или нет, решает пояс из ответа.
+   * увидит: программа не для него). `/rsvp` обычно возвращает пояс свадьбы.
+   * При старом ответе без пояса запрос можно начать с кануна в самом раннем
+   * поясе Земли. Решение о показе зависит от пояса из ответа дня.
    */
   const dayMayHaveCome = page.status !== 'no' && !!w.date && todayIn(w.tz ?? EARLIEST_TZ, now) >= eveOf(w.date)
 
@@ -542,7 +544,7 @@ function InviteView({
       )}
 
       {/* ── Стартовая сцена ── */}
-      <div className={cn('fixed inset-0 z-50 transition-opacity duration-700', opened && 'opacity-0 pointer-events-none')}>
+      <div className={cn('invite-opening fixed inset-0 z-50 transition-opacity duration-700', opened && 'opacity-0 pointer-events-none')}>
         {(T.opening === 'curtains' || T.opening === 'doors') && (
           <>
             {/* Длительность — стилем, а не классом с миллисекундами в скобках:
@@ -562,35 +564,29 @@ function InviteView({
           <div className={cn('absolute inset-0 transition-opacity duration-1000', opened && 'opacity-0')} style={{ background: T.overlay }} />
         )}
         {!opened && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-8" style={{ color: T.overlayInk }}>
-            <span className="text-[10px] tracking-[.34em] uppercase font-semibold opacity-80">{t('Приглашение на свадьбу')}</span>
-            <div className="w-[76px] h-[76px] rounded-full mt-8 flex items-center justify-center text-[20px] pop font-serif-d"
-              style={{ background: T.accentGrad, color: '#FFF7F0', boxShadow: '0 14px 34px -10px rgba(0,0,0,.45), inset 0 0 0 3px rgba(255,255,255,.3)' }}>
-              ♥
+          <div className="absolute inset-0 overflow-y-auto px-5 py-4 text-center" style={{ color: T.overlayInk }}>
+            <div className="invite-arch relative mx-auto flex min-h-full max-w-md flex-col items-center justify-center gap-5 px-4 py-9">
+              <span className="text-[11px] font-semibold uppercase tracking-[.18em]">{t('Приглашение на свадьбу')}</span>
+              <InvitationMonogram title={w.title} />
+              <h1 className={cn('break-words text-[clamp(2rem,8vw,2.75rem)] font-normal leading-tight [overflow-wrap:anywhere]', disp)}>{w.title}</h1>
+              {w.date && <p className="text-[13px]">{formatWeddingDate(w.date)}</p>}
+              <button type="button" onClick={() => {
+                focusAfterOpening.current = true
+                setOpened(true)
+              }} className="press min-h-[52px] rounded-full px-7 text-[13px] font-semibold"
+                style={{ background: T.overlayInk, color: T.ink === T.overlayInk ? T.accent : T.ink }}>
+                {t('Открыть приглашение')}
+              </button>
             </div>
-            <h1 className={cn('text-[36px] mt-7 leading-tight', disp)}>{w.title}</h1>
-            <button onClick={() => {
-              focusAfterOpening.current = true
-              setOpened(true)
-            }} className="press mt-10 px-9 h-[52px] rounded-full text-[13px] font-semibold tracking-wide"
-              style={{ background: T.overlayInk, color: T.ink === T.overlayInk ? T.accent : T.ink }}>
-              {t('Открыть приглашение')}
-            </button>
-            {w.date && <p className="text-[10px] mt-5 tracking-[.24em] uppercase opacity-60">{T.emoji} {formatWeddingDate(w.date)}</p>}
           </div>
         )}
       </div>
 
       {/* ── История ── */}
-      <div id="invite-story" inert={!opened} className={cn('max-w-[430px] mx-auto transition-opacity duration-700 pb-20 relative', opened ? 'opacity-100' : 'opacity-0')}>
-        <div className="pointer-events-none fixed inset-0 max-w-[430px] mx-auto z-0">
-          {T.deco.map((d, k) => (
-            <span key={k} className={cn('absolute text-[26px] opacity-30', k % 2 ? 'floaty' : 'floaty-slow')}
-              style={{
-                top: `${18 + k * 30}%`, left: k % 2 ? 'auto' : '4%', right: k % 2 ? '5%' : 'auto',
-                transform: `translateY(${scrollY * (0.06 + k * 0.04)}px)`,
-              }}>{d}</span>
-          ))}
+      <div id="invite-story" inert={!opened} className={cn('invite-story max-w-[430px] mx-auto transition-opacity duration-700 pb-20 relative', opened ? 'opacity-100' : 'opacity-0')}>
+        <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 mx-auto max-w-[430px] overflow-hidden">
+          <span className="invite-depth absolute inset-y-0 left-4 w-px opacity-10" style={{ background: T.accent, transform: `translateY(${motion}px)` }} />
+          <span className="invite-depth absolute inset-y-0 right-4 w-px opacity-10" style={{ background: T.accent, transform: `translateY(${-motion}px)` }} />
         </div>
 
         {/* Hero */}
@@ -598,7 +594,7 @@ function InviteView({
           <div className="rv rv-scale">
             {page.guestName && <p className="italic text-[15px] font-serif-d" style={{ color: T.soft }}>{page.guestName}!</p>}
             <p className="text-[10px] tracking-[.3em] uppercase font-semibold mt-9" style={{ color: T.accent }}>{t('Мы женимся')}</p>
-            <h1 ref={invitationHeading} tabIndex={-1} className={cn('text-[46px] leading-[1.05] mt-4', disp)}>{w.title}</h1>
+            <h1 ref={invitationHeading} tabIndex={-1} className={cn('mt-4 break-words text-[clamp(2rem,9vw,3rem)] font-normal leading-[1.1] [overflow-wrap:anywhere]', disp)}>{w.title}</h1>
             {(w.date || place) && (
               <div className="flex items-center justify-center gap-3 mt-6">
                 <span className="w-10 h-[1px]" style={{ background: T.soft }} />
@@ -608,6 +604,8 @@ function InviteView({
                 <span className="w-10 h-[1px]" style={{ background: T.soft }} />
               </div>
             )}
+            {opened && <InvitationCountdown key={w.date} date={w.date} timeZone={w.tz} headingRef={invitationHeading} />}
+            {opened && <div className="mt-4"><InvitationAudio /></div>}
           </div>
         </div>
 
@@ -641,6 +639,7 @@ function InviteView({
             RSVP нарочно: в этот день гость открывает ссылку за программой и
             столом, а не за формой ответа. */}
         {dayMayHaveCome && <GuestDay q={day} city={w.city?.name} now={now} T={T} shadow={shadow} />}
+        {page.telegramGuestNotices && <GuestTelegram key={token} token={token} blocked={actionsBlocked} />}
 
         {/* Ваши мероприятия: основное — информационная карточка с указателем на
             форму ответа ниже; дополнительные — рабочие карточки со сроком и
@@ -1011,7 +1010,7 @@ function AdditionalEventsList({ token, onAnswersSaved, T, shadow }: {
   token: string; onAnswersSaved: () => void; T: Theme; shadow: string
 }) {
   const q = useApi(() => getGuestEventRsvp(token), [token])
-  const online = useProgramOnline(q.reload)
+  const online = useLiveAccess(q.reload, true)
   if (q.loading) return <p role="status" className="text-[11.5px] text-center" style={{ color: T.soft }}>{t('Загружаем…')}</p>
   /* Не `GuestBlockError` целиком: та несёт собственный `px-6` для места
      верхнего уровня, а здесь карточка уже стоит внутри таких же отступов
@@ -1164,6 +1163,8 @@ function GuestEventRsvpCardInner({ token, ev, online, refreshing, onChanged, onA
           ))}
         </div>
       )}
+      {ev.hasBanquetMenu && <GuestBanquetMenu key={token + '/' + ev.event.id} token={token} eventId={ev.event.id}
+        participation={JSON.stringify(people.map(person => [person.guestId, person.version]))} checking={!online || refreshing || sending} />}
     </section>
   )
 }
@@ -1859,161 +1860,6 @@ function GuestDay({ q, city, now, T, shadow }: { q: AsyncData<Awaited<ReturnType
           </p>
         )}
       </div>
-    </div>
-  )
-}
-
-/* ── Чат дня глазами гостя (фича 009, экран 60) ──────────────────────── */
-
-type DayMessage = NonNullable<NonNullable<Awaited<ReturnType<typeof getGuestDayMessages>>>['items']>[number]
-/** Хвост ленты — либо причина, по которой его нет: окно закрыто (словами сервера) или ссылка мертва. */
-type DayTail = { items: DayMessage[] } | { locked: string } | { dead: true }
-
-/** Хронологический порядок: сервер отдаёт свежие первыми, в переписке последняя реплика внизу. */
-const bySentAt = (a: DayMessage, b: DayMessage) =>
-  (a.sentAt ?? '').localeCompare(b.sentAt ?? '') || (a.id ?? '').localeCompare(b.id ?? '')
-
-/*
- * Чат дня X глазами гостя: та же лента, что у пары и команды, по токену
- * гостя — читать и писать «автобус задерживается» всем сразу, а не жениху
- * (План §8.8, §13.1 п. 4; решение владельца В3 — общий чат дня).
- *
- * Живого канала у гостя нет: сокет требует токен аккаунта, — поэтому только
- * опрос раз в 30 с, и это `reload()` того же запроса: лента остаётся на
- * экране, «Загружаем…» не мигает (ERR-0244). У гостя нет идентификатора, и
- * свою реплику называет сервер — `Message.mine` по строке гостя (фича 014,
- * A8): до этого экран сравнивал имена, и реплика тёзки (две Марины на одной
- * свадьбе) рисовалась «своей». Вне окна сервер отвечает 423 — его текст на
- * экран, поле закрыто; 410 — ссылка отозвана.
- */
-export function GuestDayChat() {
-  const nav = useNavigate()
-  const token = guestToken()
-  const [text, setText] = useState('')
-  const [sending, setSending] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
-  /* Окно закрылось под рукой: 423 на отправку — текст сервера, поле закрыто. */
-  const [closed, setClosed] = useState<string | null>(null)
-  /* Свои реплики из ответов POST: в ленте сразу, а не через полминуты опроса. */
-  const [posted, setPosted] = useState<DayMessage[]>([])
-
-  const q = useApi<DayTail | null>(
-    () => token
-      ? getGuestDayMessages(token)
-        .then((page): DayTail => ({ items: page?.items ?? [] }))
-        .catch((e: unknown): DayTail => {
-          if (e instanceof ApiError && e.status === 423) return { locked: e.message }
-          if (e instanceof ApiError && LINK_DEAD_STATUSES.includes(e.status)) return { dead: true }
-          throw e
-        })
-      : Promise.resolve(null),
-    [token],
-  )
-  const reload = q.reload
-  useEffect(() => {
-    if (!token) return
-    const poll = window.setInterval(reload, 30_000)
-    return () => window.clearInterval(poll)
-  }, [token, reload])
-
-  const tail = q.data && 'items' in q.data ? q.data.items : null
-  const locked = closed ?? (q.data && 'locked' in q.data ? q.data.locked : null)
-  const dead = !!q.data && 'dead' in q.data
-  /* Хвост и свои отправленные — по идентификатору: реплика из ответа POST и
-     та же реплика из следующего опроса — одна строка, не две. */
-  const merged: Record<string, DayMessage> = {}
-  for (const m of [...posted, ...(tail ?? [])]) if (m.id) merged[m.id] = m
-  const messages = Object.values(merged).sort(bySentAt)
-
-  /* Прокрутка к последней реплике — по новой реплике, как в чате пары. */
-  const scrollRef = useRef<HTMLDivElement | null>(null)
-  const lastId = messages[messages.length - 1]?.id
-  useEffect(() => {
-    const el = scrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [lastId])
-
-  const send = () => void (async () => {
-    const body = text.trim()
-    if (!token || !body || sending) return
-    setSending(true)
-    setErr(null)
-    try {
-      const m = await postGuestDayMessage(token, body)
-      if (m?.id) setPosted(prev => [...prev, m])
-      setText('')
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 423) setClosed(e.message)
-      else setErr(explainError(e))
-    } finally { setSending(false) }
-  })()
-
-  if (!token) return (
-    <div className="min-h-dvh flex flex-col items-center justify-center px-8 text-center">
-      <p className="font-serif-d text-[22px]">{t('Нужна ссылка из приглашения')}</p>
-    </div>
-  )
-
-  const locale = getI18nLang() === 'en' ? 'en-GB' : 'ru-RU'
-  return (
-    <div className="h-dvh flex flex-col">
-      <div className="glass-tab border-t-0 border-b px-4 pt-6 pb-3 flex items-center gap-3 z-10">
-        <button onClick={() => goBack(n => nav(n), (to, o) => nav(to, o), '/invite')} className="press w-9 h-9 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
-          <ChevronLeft size={17} />
-        </button>
-        <div className="flex-1 min-w-0">
-          <b className="text-[14px] block truncate">{t('Чат дня свадьбы')}</b>
-          <span className="text-[10px] text-[var(--soft)]">{t('обновление раз в 30 секунд')}</span>
-        </div>
-      </div>
-
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-2.5">
-        {dead && <p role="alert" className="text-center text-[12.5px] text-[var(--soft)] px-6 mt-6 leading-relaxed">{t('Ссылка недействительна')}</p>}
-        {!dead && q.loading && <p className="text-[12px] text-[var(--soft)] py-6 text-center">{t('Загружаем…')}</p>}
-        {q.error && (
-          <div className="py-6 text-center">
-            <p role="alert" className="text-[12px] text-[var(--rose-ink)] leading-relaxed px-6">{q.error}</p>
-            <button onClick={q.reload} className="press mt-3 px-5 h-[40px] rounded-full card-s text-[12px] font-semibold">{t('Повторить')}</button>
-          </div>
-        )}
-        {tail && !messages.length && (
-          <p className="text-center text-[12px] text-[var(--soft)] py-6">{t('Сообщений пока нет — напишите первым')}</p>
-        )}
-        {messages.map(m => {
-          /* Системная запись — по признаку сервера, как в чате пары (D4-15). */
-          if (m.system === true) return (
-            <p key={m.id} className="text-center text-[11px] text-[var(--soft)] leading-relaxed px-6 py-2">⚠ {m.text}</p>
-          )
-          /* Своя ли — говорит сервер; своя отправка из ответа POST несёт `mine: true` тем же полем. */
-          const mine = m.mine === true
-          return (
-            <div key={m.id} className={cn('flex fade-up', mine ? 'justify-end' : 'justify-start')}>
-              <div className={cn('max-w-[78%] px-4 py-3 text-[13px] leading-relaxed',
-                mine ? 'grad text-[var(--on-grad)] rounded-br-[6px]' : 'card rounded-bl-[6px] text-[var(--ink)]')}
-                style={{ borderRadius: 18 }}>
-                {/* Автор: у гостя — имя из ответа; у людей имени в ответе нет —
-                    это команда свадьбы. */}
-                {!mine && <span className="block text-[9.5px] text-[var(--soft)] mb-1">{m.guestName ?? t('Команда')}</span>}
-                {m.text}
-                <span className={cn('block text-[9px] mt-1 text-right', mine ? 'text-white/70' : 'text-[var(--soft)]')}>
-                  {m.sentAt ? new Date(m.sentAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) : ''}
-                </span>
-              </div>
-            </div>
-          )
-        })}
-      </div>
-
-      {err && <p role="alert" className="px-5 pb-2 text-[12px] text-[var(--rose-ink)]">{err}</p>}
-      {dead ? null : locked ? (
-        <p className="glass-tab border-t-0 border-b-0 px-5 pt-3 pb-[max(16px,env(safe-area-inset-bottom))] text-center text-[11.5px] text-[var(--soft)] leading-relaxed">{locked}</p>
-      ) : (
-        <div className="glass-tab border-t-0 border-b-0 px-4 pt-3 pb-[max(16px,env(safe-area-inset-bottom))] flex gap-2.5">
-          <input value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()}
-            placeholder={t('Сообщение…')} className="flex-1 bg-[var(--card)] rounded-full px-5 h-[48px] text-[13.5px] outline-none placeholder:text-[var(--soft2)]" style={{ boxShadow: 'var(--shadow)' }} />
-          <button disabled={sending || !text.trim()} onClick={send} className="press w-[48px] h-[48px] rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0 disabled:opacity-40" aria-label={t('Отправить')}><Send size={17} /></button>
-        </div>
-      )}
     </div>
   )
 }

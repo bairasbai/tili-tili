@@ -197,6 +197,119 @@ describe.skipIf(!DB)('WP10/A13: actual PostgreSQL Plan B initialization and curr
     return body
   }
 
+  it('keeps guest arrivals scoped, independent and safe to retry', async () => {
+    const current = await fixture('coordinator'), other = await fixture('helper')
+    const helper = await actor()
+    await rawDb.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'helper')", [current.weddingId, helper.userId])
+    const guest = async (f: Fixture) => (await rawDb.query<{ party_id: string }>(
+      "insert into guests(id,wedding_id,name,rsvp,rsvp_token) values($1,$2,'Synthetic family','yes',$3) returning party_id",
+      [randomUUID(), f.weddingId, randomUUID()])).rows[0]!.party_id
+    const partyId = await guest(current), otherParty = await guest(other)
+    const path = (f: Fixture) => `/weddings/${f.weddingId}/dayx/guest-arrivals`
+    const read = (f: Fixture, token = f.owner.token) => app.inject({ url: path(f), headers: auth(token) })
+    const expectedArrival = { partyId, transport: 'A123', greeter: 'Synthetic host' }
+    const payload = { ...expectedArrival, timeZone: 'Europe/Moscow', arrivesAt: '2027-06-14T08:30:00Z' }
+    const add = (token: string, key: string = randomUUID(), changes: Partial<typeof payload> = {}) => app.inject({
+      method: 'POST', url: path(current), headers: { ...auth(token), 'idempotency-key': key }, payload: { ...payload, ...changes },
+    })
+    const remove = (f: Fixture, arrivalId: string) => app.inject({
+      method: 'DELETE', url: `${path(f)}/${arrivalId}`, headers: auth(f.owner.token),
+    })
+    expect((await read(current, helper.token)).statusCode).toBe(403)
+    expect((await add(helper.token)).statusCode).toBe(403)
+    expect((await add(current.owner.token, randomUUID(), { partyId: otherParty })).statusCode).toBe(404)
+    expect((await add(current.owner.token, randomUUID(), { timeZone: 'Asia/Yekaterinburg' })).statusCode).toBe(409)
+    const key = randomUUID()
+    const [first, second, concurrentRetry] = await Promise.all([
+      add(current.requester.token, key), add(current.owner.token, randomUUID(), { arrivesAt: '2027-06-14T06:00:00Z' }), add(current.requester.token, key),
+    ])
+    const saved = [first, concurrentRetry].find(result => result.statusCode === 201)!
+    expect(saved).toBeDefined()
+    expect([201, 409]).toContain(concurrentRetry.statusCode)
+    expect([201, 409]).toContain(first.statusCode)
+    expect(second.statusCode, second.body).toBe(201)
+    const repeated = await add(current.requester.token, key)
+    expect(repeated.statusCode, repeated.body).toBe(201)
+    expect(repeated.json()).toEqual(saved.json())
+    const readResult = await read(current)
+    expect(readResult.headers['cache-control']).toBe('no-store')
+    expect(readResult.json()).toEqual({
+      timeZone: 'Europe/Moscow', parties: [{ id: partyId, label: 'Synthetic family' }],
+      items: [
+        { ...expectedArrival, id: second.json().id, arrivesAt: '2027-06-14T06:00:00.000Z' },
+        { ...expectedArrival, id: saved.json().id, arrivesAt: '2027-06-14T08:30:00.000Z' },
+      ],
+    })
+    expect((await remove(other, saved.json().id)).statusCode).toBe(204)
+    expect((await read(current)).json().items).toHaveLength(2)
+    expect((await remove(current, saved.json().id)).statusCode).toBe(204)
+    expect((await remove(current, saved.json().id)).statusCode).toBe(204)
+    expect((await read(current)).json().items).toHaveLength(1)
+    await rawDb.query('delete from guest_parties where id=$1', [partyId])
+    expect((await read(current)).json().items).toEqual([])
+    await rawDb.query('delete from wedding_members where wedding_id=$1 and user_id=$2', [current.weddingId, current.requester.userId])
+    expect((await read(current, current.requester.token)).statusCode).toBe(404)
+    expect((await add(current.requester.token, key)).statusCode).toBe(404)
+    await rawDb.query('update weddings set cancelled_at=now() where id=$1', [current.weddingId])
+    expect((await read(current)).statusCode).toBe(404)
+    expect((await add(current.owner.token)).statusCode).toBe(404)
+  })
+
+  it('isolates each account’s pre-party plan and rejects stale membership or revisions', async () => {
+    const current = await fixture('helper'), foreign = await fixture()
+    const partner = await actor()
+    await rawDb.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'couple')", [current.weddingId, partner.userId])
+    const url = `/weddings/${current.weddingId}/pre-party`
+    const read = (token: string, path = url) => app.inject({ url: path, headers: auth(token) })
+    const venue = 'Synthetic private room'
+    const data = { kind: 'bachelorette', date: '2028-02-29', venue, budgetAmount: 1000, participants: 3 }
+    const save = (token: string, revision: string, plan = data) => app.inject({ method: 'PUT', url, headers: auth(token), payload: { revision, plan } })
+    const initial = await read(current.owner.token), partnerInitial = await read(partner.token)
+    expect(initial.statusCode, initial.body).toBe(200)
+    expect(initial.headers['cache-control']).toBe('no-store')
+    const digest = expect.stringMatching(/^[0-9a-f]{64}$/)
+    expect(initial.json()).toEqual({ revision: digest, membershipRevision: digest, plan: null })
+    expect(partnerInitial.json()).toEqual({ revision: digest, membershipRevision: digest, plan: null })
+    expect((await read(current.requester.token)).statusCode).toBe(403)
+    expect((await save(current.requester.token, initial.json().revision)).statusCode).toBe(403)
+    expect((await read(foreign.owner.token)).statusCode).toBe(404)
+    expect((await read(current.owner.token, `/weddings/${foreign.weddingId}/pre-party`)).statusCode).toBe(404)
+    expect((await save(partner.token, initial.json().revision)).statusCode).toBe(409)
+    expect((await save(current.owner.token, initial.json().revision, { ...data, participants: 0 })).statusCode).toBe(422)
+    expect((await save(current.owner.token, initial.json().revision, { ...data, date: '2027-02-29' })).statusCode).toBe(422)
+    const simultaneous = await Promise.all([
+      save(current.owner.token, initial.json().revision), save(current.owner.token, initial.json().revision),
+    ])
+    expect(simultaneous.map(response => response.statusCode).sort(), simultaneous.map(response => response.body).join(' / ')).toEqual([200, 409])
+    const ownerSaved = simultaneous.find(response => response.statusCode === 200)!.json()
+    expect(ownerSaved).toEqual({ revision: digest, membershipRevision: initial.json().membershipRevision, plan: data })
+    expect((await read(partner.token)).json().plan).toBeNull()
+    const partnerData = { ...data, kind: 'bachelor', venue: 'Another synthetic room', budgetAmount: 0 }
+    const partnerSaved = await save(partner.token, partnerInitial.json().revision, partnerData)
+    expect(partnerSaved.statusCode, partnerSaved.body).toBe(200)
+    expect((await read(current.owner.token)).json().plan).toEqual(data)
+    expect((await read(partner.token)).json().plan).toEqual(partnerData)
+    for (const [token, plan] of [[current.owner.token, data], [partner.token, partnerData]] as const) {
+      const exported = await read(token, '/users/me/export')
+      expect(exported.statusCode, exported.body).toBe(200)
+      expect(exported.json().prePartyPlans).toEqual([{ weddingId: current.weddingId, plan }])
+    }
+
+    await rawDb.query('delete from wedding_members where wedding_id=$1 and user_id=$2', [current.weddingId, partner.userId])
+    expect((await read(partner.token)).statusCode).toBe(404)
+    expect((await rawDb.query('select 1 from wedding_pre_party_plans where wedding_id=$1 and user_id=$2', [current.weddingId, partner.userId])).rowCount).toBe(0)
+    await rawDb.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'couple')", [current.weddingId, partner.userId])
+    const readmitted = (await read(partner.token)).json()
+    expect(readmitted.plan).toBeNull()
+    expect(readmitted.membershipRevision).not.toBe(partnerInitial.json().membershipRevision)
+    expect((await save(partner.token, partnerSaved.json().revision, partnerData)).statusCode).toBe(409)
+    expect((await save(partner.token, partnerInitial.json().revision, partnerData)).statusCode).toBe(409)
+    expect((await save(partner.token, readmitted.revision, partnerData)).statusCode).toBe(200)
+    await rawDb.query('update users set deleted_at=now() where id=$1', [partner.userId])
+    expect((await read(partner.token)).statusCode).toBe(401)
+    expect((await read(current.owner.token)).json().plan).toEqual(data)
+  })
+
   it('only the previewed event can bypass quiet hours for current opted-in recipients', async () => {
     const today = (await rawDb.query<{ date: string }>("select (clock_timestamp() at time zone 'Europe/Moscow')::date::text as date")).rows[0]!.date
     const f = await fixture('coordinator', today), normal = await actor(), changedContext = await actor()
@@ -489,6 +602,74 @@ describe.skipIf(!DB)('WP10/A13: actual PostgreSQL Plan B initialization and curr
     const legacy = await get(f)
     expect(legacy.statusCode, legacy.body).toBe(200)
     expect(legacy.json()).toMatchObject({ scenario: 'rain', activatedAt: expect.any(String), delivery: null })
+  })
+
+  it.each([
+    ['menu-poll/remind', 'menu.remind', 'menu-remind'],
+    ['logistics/notify-pickup', 'logistics.notify', 'notify-pickup'],
+  ])('commits %s together with its audit, team notification and receipt', async (path, scope, action) => {
+    const f = await fixture('coordinator')
+    const key = randomUUID()
+    const send = (idempotencyKey = key) => app.inject({
+      method: 'POST', url: `/weddings/${f.weddingId}/${path}`,
+      headers: { ...auth(f.requester.token), 'idempotency-key': idempotencyKey },
+    })
+    const broadcastRows = () => rawDb.query('select id from broadcasts where wedding_id=$1 and action=$2', [f.weddingId, action])
+    const noticeRows = (userId: string) => rawDb.query(
+      "select id from notifications where user_id=$1 and kind='guest' and title='Рассылка гостям'", [userId],
+    )
+    let inserted = false
+    const restore = instrument({
+      after(sql, values, result) {
+        if (sql.includes('insert into notifications') && values?.[1] === f.owner.userId) {
+          inserted = result.rowCount === 1
+          throw new Error('Synthetic failure after recording the reminder notification')
+        }
+      },
+    })
+    try {
+      expect((await send()).statusCode).toBe(500)
+      expect(inserted).toBe(true)
+    } finally { restore() }
+    expect((await broadcastRows()).rowCount).toBe(0)
+    expect((await noticeRows(f.owner.userId)).rowCount).toBe(0)
+    expect((await rawDb.query('select sent_at from menu_polls where wedding_id=$1 and sent_at is not null', [f.weddingId])).rowCount).toBe(0)
+    expect((await rawDb.query('select key from idempotency_keys where key=$1', [`${f.requester.userId}:${scope}:${key}`])).rowCount).toBe(0)
+
+    const sent = await send()
+    expect(sent.statusCode, sent.body).toBe(202)
+    expect(sent.json()).toMatchObject({ notified: 1, debounced: false })
+    const replay = await send()
+    expect(replay.headers['idempotent-replay']).toBe('true')
+    expect(replay.json()).toEqual(sent.json())
+    const repeated = await send(randomUUID())
+    expect(repeated.statusCode, repeated.body).toBe(202)
+    expect(repeated.json()).toMatchObject({ broadcastId: sent.json().broadcastId, notified: 0, debounced: true })
+    expect((await noticeRows(f.owner.userId)).rowCount).toBe(1)
+    expect((await noticeRows(f.requester.userId)).rowCount).toBe(0)
+
+    const denied = await whileWeddingWaits(f, client => client.query(
+      'delete from wedding_members where wedding_id=$1 and user_id=$2', [f.weddingId, f.requester.userId],
+    ), `${scope} replay after membership change`, () => Promise.resolve(send()))
+    expect(denied.statusCode, denied.body).toBe(404)
+    expect(denied.headers['idempotent-replay']).toBeUndefined()
+    expect((await send(randomUUID())).statusCode).toBe(404)
+    expect((await broadcastRows()).rowCount).toBe(1)
+    expect((await noticeRows(f.owner.userId)).rowCount).toBe(1)
+  })
+
+  it.each(['menu-poll/remind', 'logistics/notify-pickup'])('leaves no manual reminder when archival finishes first for %s', async path => {
+    const f = await fixture('coordinator')
+    const denied = await whileWeddingWaits(f, client => client.query(
+      'update weddings set archived_at=now() where id=$1', [f.weddingId],
+    ), `${path} wedding archived`, () => Promise.resolve(app.inject({
+      method: 'POST', url: `/weddings/${f.weddingId}/${path}`,
+      headers: { ...auth(f.requester.token), 'idempotency-key': randomUUID() },
+    })))
+    expect(denied.statusCode, denied.body).toBe(404)
+    expect((await rawDb.query('select id from broadcasts where wedding_id=$1', [f.weddingId])).rowCount).toBe(0)
+    expect((await rawDb.query('select sent_at from menu_polls where wedding_id=$1 and sent_at is not null', [f.weddingId])).rowCount).toBe(0)
+    expect((await rawDb.query('select id from notifications where user_id=$1', [f.owner.userId])).rowCount).toBe(0)
   })
 
   it('checks current command role again before returning a saved activation receipt', async () => {

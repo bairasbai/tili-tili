@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { TopBar } from '@/components/chrome'
 import { getI18nLang, t } from '@/lib/i18n'
 import { LEGAL_TEXT_VERSION, formatRedaction } from '@/lib/legal'
@@ -44,6 +45,23 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   )
 }
 
+const contactEmail = z.email()
+
+function DraftOperator() {
+  const name = import.meta.env.VITE_LEGAL_OPERATOR_NAME?.trim()
+  const details = import.meta.env.VITE_LEGAL_OPERATOR_DETAILS?.trim()
+  const email = import.meta.env.VITE_LEGAL_PRIVACY_EMAIL?.trim()
+  if (!name || !contactEmail.safeParse(email).success) return null
+
+  return (
+    <Section title={t('Реквизиты оператора для согласования')}>
+      <p>{name}</p>
+      {details && <p>{details}</p>}
+      <p>{t('Адрес для запросов по данным')}: {email}</p>
+    </Section>
+  )
+}
+
 /* Публичная оферта */
 export function Offer() {
   return (
@@ -80,6 +98,7 @@ export function Privacy() {
       <div className="px-5">
         <Draft />
         <Redaction />
+        <DraftOperator />
         <Section title={t('1. Какие данные собираем')}>
           <p>{t('Номер телефона — для входа. Имена пары и дату свадьбы — чтобы собрать план. Имена и контакты гостей — если вы внесли их сами. Переписку с подрядчиками — чтобы вы могли к ней вернуться.')}</p>
         </Section>

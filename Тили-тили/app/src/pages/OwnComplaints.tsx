@@ -1,24 +1,24 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { AsyncState, ready } from '@/components/AsyncState'
+import { AsyncState } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
 import { isAuthorized } from '@/lib/api/client'
 import { getOwnComplaints } from '@/lib/api/reviews'
 import { useApi } from '@/lib/api/useApi'
 import { getI18nLang, t } from '@/lib/i18n'
-import { useLiveAccess } from '@/lib/offlineProgramHooks'
-import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { usePrivateRead, usePrivateReadSession } from '@/lib/usePrivateRead'
+import { useLegacyActionScope } from '@/lib/useLegacyActionScope'
 
 const targets = { vendor: 'Анкета подрядчика', review: 'Отзыв', message: 'Сообщение', deal: 'Сделка' } as const
 const outcomes = { dismissed: 'Жалоба отклонена', measures_taken: 'Меры приняты', closed: 'Жалоба рассмотрена' } as const
 const button = 'press min-h-11 rounded-full card-s px-4 font-semibold'
 
 export default function OwnComplaints() {
-  const key = useLegacySessionKey('own-complaints')
-  return <div className="pb-24">
+  const { key, page, signIn } = usePrivateReadSession('own-complaints')
+  return <div className="pb-24" ref={page}>
     <TopBar back fallback="/support" title={t('Мои жалобы')} />
     <div className="px-5 mt-3">
-      {isAuthorized() ? <ComplaintHistory key={key} /> : <Link className={button + ' inline-flex items-center'} to="/auth">{t('Войти')}</Link>}
+      {isAuthorized() ? <ComplaintHistory key={key} /> : <Link ref={signIn} className={button + ' inline-flex items-center'} to="/auth">{t('Войти')}</Link>}
     </div>
   </div>
 }
@@ -27,17 +27,17 @@ function ComplaintHistory() {
   const capture = useLegacyActionScope('own-complaints')
   const [cursor, setCursor] = useState<string | null>(null)
   const q = useApi(() => getOwnComplaints(cursor, capture()), [cursor, capture])
-  const { data, reload } = q
+  const { data, online, checking, region } = usePrivateRead(q)
   const next = data?.nextCursor ?? null
-  const online = useLiveAccess(reload)
   const date = new Intl.DateTimeFormat(getI18nLang() === 'en' ? 'en-GB' : 'ru-RU', {
     dateStyle: 'medium', timeStyle: 'short',
   })
 
-  if (!online) return <p role="status" className="text-sm text-[var(--soft)]">{t('Подключитесь к интернету, чтобы открыть жалобы')}</p>
-  return <section className="space-y-3 text-sm">
-    <AsyncState q={q} forbiddenText={q.forbiddenText} />
-    {ready(q) && !q.refreshing && data && <>
+  return <div ref={region} role="region" aria-label={t('Мои жалобы')} tabIndex={-1} className="space-y-3 text-sm">
+    {!online ? <p role="status" className="text-[var(--soft)]">{t('Подключитесь к интернету, чтобы открыть жалобы')}</p>
+      : checking ? <p role="status" className="text-[var(--soft)]">{t('Проверяем доступ…')}</p>
+        : <AsyncState q={q} forbiddenText={q.forbiddenText} />}
+    {data && <>
       {data.items.length === 0 && !cursor && <p className="text-[var(--soft)]">{t('Жалоб пока нет')}</p>}
       <ul className="space-y-2">
         {data.items.map(complaint => <li className="card-s space-y-2 p-4" key={complaint.id}>
@@ -70,5 +70,5 @@ function ComplaintHistory() {
         </button>}
       </div>}
     </>}
-  </section>
+  </div>
 }

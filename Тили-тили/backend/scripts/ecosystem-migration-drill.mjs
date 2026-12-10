@@ -39,6 +39,10 @@ import { PLANB_BATCH_MIGRATION, PLANB_SCENARIOS_MIGRATION, PLANB_SCENARIOS_LATES
   runPlanBGuestAddressCycle, DAYX_COORDINATION_MIGRATION, DAYX_COORDINATION_LATEST, runDayXCoordinationCycle,
   PLANB_URGENT_EVENT_LATEST, runPlanBUrgentEventCycle } from '../test-support/planb-notification-migration-drill.mjs'
 import { snapshotPublic } from '../test-support/ecosystem-snapshot.mjs'
+import {
+  ACCOUNT_RECOVERY_MIGRATION, ACCOUNT_RECOVERY_QUEUE_MIGRATION,
+  runAccountRecoveryCycle, runAccountRecoveryQueueCycle,
+} from '../test-support/account-recovery-migration-drill.mjs'
 import { runUndatedDayScopeCycle } from '../test-support/deal-day-scope-undated-drill.mjs'
 import { runAtomicDayScopeCycle } from '../test-support/deal-day-scope-atomic-drill.mjs'
 import { runAdditionalEventCycle } from '../test-support/additional-event-migration-drill.mjs'
@@ -99,6 +103,32 @@ const SERVICE_PLAN_MANUAL_LATEST = 1765610000000
 const SERVICE_PLAN_MANUAL_MIGRATION = '1765610000000_service_plan_manual_orders'
 const GUEST_NOTES_LATEST = 1765620000000
 const GUEST_NOTES_MIGRATION = '1765620000000_guest_accommodation_notes'
+const CALENDAR_FEED_LATEST = 1765630000000
+const CALENDAR_FEED_MIGRATION = '1765630000000_vendor_calendar_feeds'
+const MICROSITE_LATEST = 1765640000000
+const MICROSITE_MIGRATION = '1765640000000_wedding_microsites'
+const ARTIST_PROFILE_LATEST = 1765650000000
+const ARTIST_PROFILE_MIGRATION = '1765650000000_vendor_artist_profile'
+const RECEIVED_GIFT_LATEST = 1765660000000
+const RECEIVED_GIFT_MIGRATION = '1765660000000_received_wedding_gifts'
+const GUEST_ARRIVALS_LATEST = 1765730000000
+const GUEST_ARRIVALS_MIGRATION = '1765730000000_guest_arrivals'
+const PRE_PARTY_LATEST = 1765740000000
+const PRE_PARTY_MIGRATION = '1765740000000_wedding_pre_party_plans'
+const HALL_PLANS_LATEST = 1765750000000
+const HALL_PLANS_MIGRATION = '1765750000000_vendor_hall_plans'
+const HALL_PLACEMENT_LATEST = 1765760000000
+const HALL_PLACEMENT_MIGRATION = '1765760000000_seating_hall_placement'
+const RENTAL_RETURN_DETAILS_LATEST = 1765770000000
+const RENTAL_RETURN_DETAILS_MIGRATION = '1765770000000_wedding_rental_return_details'
+const EVENT_MENU_LATEST = 1765780000000
+const EVENT_MENU_MIGRATION = '1765780000000_event_banquet_menus'
+const VENUE_MENU_LATEST = 1765790000000
+const VENUE_MENU_MIGRATION = '1765790000000_venue_banquet_menu_agreements'
+const FAMILY_SIDE_LATEST = 1765670000000
+const FAMILY_SIDE_MIGRATION = '1765670000000_budget_family_contribution_sides'
+const TELEGRAM_GUEST_LATEST = 1765680000000
+const TELEGRAM_GUEST_MIGRATION = '1765680000000_telegram_guest_notices'
 
 async function runServicePlanManualCycle(fixture) {
   const before = await snapshot()
@@ -146,7 +176,7 @@ async function runGuestNotesCycle(guestId) {
         : after.data[table]
     assert.deepEqual(actual, rows, 'Guest notes changed prior data in ' + table)
   }
-  await assertJournal(manifest.map(row => row.name))
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= GUEST_NOTES_LATEST).map(row => row.name))
   await migrate('up', GUEST_NOTES_LATEST)
   assert.deepEqual(await snapshot(), after)
   await migrate('down', GUEST_NOTES_MIGRATION, undefined, true)
@@ -162,6 +192,408 @@ async function runGuestNotesCycle(guestId) {
     assert(/code:\s*['"]23514['"]/.test(down.output))
     assert.deepEqual(await snapshot(), populated)
   }
+}
+
+async function runVendorCalendarFeedCycle(vendorId) {
+  const before = await snapshot()
+  await migrate('up', CALENDAR_FEED_LATEST)
+  const installed = await snapshot()
+  assert.deepEqual(installed.data.vendor_calendar_feeds, [])
+  for (const [table, rows] of Object.entries(before.data)) {
+    const after = table === 'pgmigrations'
+      ? installed.data.pgmigrations.filter(row => row.name !== CALENDAR_FEED_MIGRATION)
+      : installed.data[table]
+    assert.deepEqual(after, rows, 'Calendar feeds changed prior data in ' + table)
+  }
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= CALENDAR_FEED_LATEST).map(row => row.name))
+  await migrate('up', CALENDAR_FEED_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', CALENDAR_FEED_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', CALENDAR_FEED_LATEST)
+  for (const digest of ['a'.repeat(64), null]) {
+    await write(`insert into vendor_calendar_feeds(vendor_id,revision,token_digest) values($1,$2,$3)
+      on conflict (vendor_id) do update set revision=excluded.revision,token_digest=excluded.token_digest`, [vendorId, randomUUID(), digest])
+    const configured = await snapshot()
+    await migrate('down', CALENDAR_FEED_MIGRATION, 'Calendar subscription settings exist', true)
+    assert.deepEqual(await snapshot(), configured)
+  }
+}
+
+async function runWeddingMicrositeCycle(fixture) {
+  const before = await snapshot()
+  await migrate('up', MICROSITE_LATEST)
+  const installed = await snapshot()
+  assert.deepEqual(installed.data.wedding_microsites, [])
+  for (const [table, rows] of Object.entries(before.data)) {
+    const after = table === 'pgmigrations'
+      ? installed.data.pgmigrations.filter(row => row.name !== MICROSITE_MIGRATION)
+      : installed.data[table]
+    assert.deepEqual(after, rows, 'Wedding microsites changed prior data in ' + table)
+  }
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= MICROSITE_LATEST).map(row => row.name))
+  await migrate('up', MICROSITE_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', MICROSITE_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', MICROSITE_LATEST)
+  await write(`insert into wedding_microsites(wedding_id,revision,page_token,published_by,title)
+    values($1,$2,$3,$4,'Synthetic wedding website')`, [fixture.wedding, randomUUID(), 'a'.repeat(43), fixture.owner])
+  const published = await snapshot()
+  await migrate('down', MICROSITE_MIGRATION, 'Wedding site revisions exist', true)
+  assert.deepEqual(await snapshot(), published)
+  await write('select revoke_wedding_microsites($1,null)', [fixture.wedding])
+  const revoked = await snapshot()
+  assert(revoked.data.wedding_microsites.every(row => row.page_token === null && row.title === null))
+  await migrate('down', MICROSITE_MIGRATION, 'Wedding site revisions exist', true)
+  assert.deepEqual(await snapshot(), revoked)
+}
+
+async function runArtistProfileCycle() {
+  const [userId, vendorId] = [randomUUID(), randomUUID()]
+  await write("insert into users(id,phone,name) values($1,'+15550004510','Synthetic artist profile owner')", [userId])
+  await write("insert into vendors(id,user_id,category_id,name) values($1,$2,'show','Synthetic migration artist')", [vendorId, userId])
+  const before = await snapshot()
+  await migrate('up', ARTIST_PROFILE_LATEST)
+  const installed = await snapshot()
+  for (const [table, oldRows] of Object.entries(before.data)) {
+    const after = table === 'vendors'
+      ? installed.data.vendors.map(({ artist_genre, artist_set_duration, artist_rider, ...vendor }) => {
+        assert.equal(artist_genre, null)
+        assert.equal(artist_set_duration, null)
+        assert.equal(artist_rider, null)
+        return vendor
+      })
+      : table === 'pgmigrations'
+        ? installed.data.pgmigrations.filter(row => row.name !== ARTIST_PROFILE_MIGRATION)
+        : installed.data[table]
+    assert.deepEqual(after, oldRows, 'Artist profile changed prior data in ' + table)
+  }
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= ARTIST_PROFILE_LATEST).map(row => row.name))
+  await migrate('up', ARTIST_PROFILE_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', ARTIST_PROFILE_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', ARTIST_PROFILE_LATEST)
+  await write("update vendors set artist_genre='cover_band',artist_set_duration='2 × 30 мин' where id=$1", [vendorId])
+  const populated = await snapshot()
+  await migrate('down', ARTIST_PROFILE_MIGRATION, 'artist profile data exists', true)
+  assert.deepEqual(await snapshot(), populated)
+}
+
+async function runReceivedGiftCycle(fixture) {
+  const before = await snapshot()
+  await migrate('up', RECEIVED_GIFT_LATEST)
+  const installed = await snapshot()
+  assert.deepEqual(installed.data.received_wedding_gift_versions, [])
+  for (const [table, rows] of Object.entries(before.data)) {
+    const after = table === 'pgmigrations'
+      ? installed.data.pgmigrations.filter(row => row.name !== RECEIVED_GIFT_MIGRATION)
+      : installed.data[table]
+    assert.deepEqual(after, rows, 'Received gifts changed prior data in ' + table)
+  }
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= RECEIVED_GIFT_LATEST).map(row => row.name))
+  await migrate('up', RECEIVED_GIFT_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', RECEIVED_GIFT_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', RECEIVED_GIFT_LATEST)
+  await write(`insert into received_wedding_gift_versions
+    (wedding_id,id,version,operation_id,recorded_by,giver_name,cash_amount,thanked,archived)
+    values($1,$2,1,$3,$4,'Synthetic gift giver',12345,false,false)`,
+  [fixture.wedding, randomUUID(), randomUUID(), fixture.owner])
+  const populated = await snapshot()
+  await migrate('down', RECEIVED_GIFT_MIGRATION, 'received wedding gift history exists', true)
+  assert.deepEqual(await snapshot(), populated)
+}
+
+async function runFamilyContributionSideCycle(fixture) {
+  const id = randomUUID()
+  const oldWrite = `insert into budget_family_contribution_versions
+    (wedding_id,id,version,label,promised_amount,received_amount,archived)
+    values($1,$2,$3,'Synthetic family source',301,101,false)`
+  const newWrite = `insert into budget_family_contribution_versions
+    (wedding_id,id,version,label,promised_amount,received_amount,archived,side)
+    values($1,$2,$3,'Synthetic family source',301,101,false,$4)`
+  await write(oldWrite, [fixture.wedding, id, 1])
+  const before = await snapshot()
+  await migrate('up', FAMILY_SIDE_LATEST)
+  const installed = await snapshot()
+  for (const [table, rows] of Object.entries(before.data)) {
+    const after = table === 'pgmigrations' ? installed.data.pgmigrations.filter(row => row.name !== FAMILY_SIDE_MIGRATION)
+      : table === 'budget_family_contribution_versions' ? installed.data[table].map(({ side, ...row }) => {
+        assert.equal(side, null)
+        return row
+      }) : installed.data[table]
+    assert.deepEqual(after, rows, 'Family contribution sides changed prior data in ' + table)
+  }
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= FAMILY_SIDE_LATEST).map(row => row.name))
+  await migrate('up', FAMILY_SIDE_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', FAMILY_SIDE_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', FAMILY_SIDE_LATEST)
+  await write(newWrite, [fixture.wedding, id, 2, 'bride_family'])
+  await write(oldWrite, [fixture.wedding, id, 3])
+  await write(newWrite, [fixture.wedding, id, 4, null])
+  const { rows } = await db.query(`select side from budget_family_contribution_versions
+    where wedding_id=$1 and id=$2 order by version`, [fixture.wedding, id])
+  assert.deepEqual(rows.map(row => row.side), [null, 'bride_family', 'bride_family', null])
+  const populated = await snapshot()
+  await migrate('down', FAMILY_SIDE_MIGRATION, 'family contribution sides exist', true)
+  assert.deepEqual(await snapshot(), populated)
+}
+
+async function runTelegramGuestCycle(fixture) {
+  const before = await snapshot()
+  await migrate('up', TELEGRAM_GUEST_LATEST)
+  const installed = await snapshot()
+  for (const table of ['telegram_guest_link_attempts', 'telegram_guest_subscriptions', 'telegram_guest_notifications', 'telegram_guest_hook_receipts']) {
+    assert.deepEqual(installed.data[table], [])
+  }
+  for (const [table, rows] of Object.entries(before.data)) {
+    const after = table === 'pgmigrations' ? installed.data.pgmigrations.filter(row => row.name !== TELEGRAM_GUEST_MIGRATION) : installed.data[table]
+    assert.deepEqual(after, rows, 'Guest Telegram changed prior data in ' + table)
+  }
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= TELEGRAM_GUEST_LATEST).map(row => row.name))
+  await migrate('up', TELEGRAM_GUEST_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', TELEGRAM_GUEST_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', TELEGRAM_GUEST_LATEST)
+  const { rows: [person] } = await db.query('select party_id from guests where id=$1', [fixture.guestYes])
+  const subscription = randomUUID()
+  await write(`insert into telegram_guest_subscriptions(id,party_id,invite_hash,chat_id)
+    select $1,id,encode(sha256(convert_to(invite_token,'UTF8')),'hex'),123005 from guest_parties where id=$2`, [subscription, person.party_id])
+  await write("insert into telegram_guest_notifications(subscription_id,kind,source_id) values($1,'planb',$2)", [subscription, randomUUID()])
+  const populated = await snapshot()
+  await migrate('down', TELEGRAM_GUEST_MIGRATION, 'telegram guest state exists', true)
+  assert.deepEqual(await snapshot(), populated)
+}
+
+async function runGuestArrivalsCycle(fixture) {
+  const before = await snapshot()
+  await migrate('up', GUEST_ARRIVALS_LATEST)
+  const installed = await snapshot()
+  assert.deepEqual(installed.data.guest_arrivals, [])
+  for (const [table, rows] of Object.entries(before.data)) {
+    const actual = table === 'pgmigrations'
+      ? installed.data.pgmigrations.filter(row => row.name !== GUEST_ARRIVALS_MIGRATION) : installed.data[table]
+    assert.deepEqual(actual, rows, 'Guest arrivals changed prior data in ' + table)
+  }
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= GUEST_ARRIVALS_LATEST).map(row => row.name))
+  await migrate('up', GUEST_ARRIVALS_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', GUEST_ARRIVALS_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', GUEST_ARRIVALS_LATEST)
+  await write(`insert into guest_arrivals (id,wedding_id,party_id,arrives_at,transport)
+    select $1,wedding_id,party_id,'2027-06-14T06:00:00Z','Synthetic train' from guests where id=$2`,
+  [randomUUID(), fixture.guestYes])
+  const populated = await snapshot()
+  assert.equal(populated.data.guest_arrivals.length, 1)
+  await migrate('down', GUEST_ARRIVALS_MIGRATION, 'Guest arrival records must be preserved', true)
+  assert.deepEqual(await snapshot(), populated)
+}
+
+async function runPrePartyCycle(fixture) {
+  const before = await snapshot()
+  await migrate('up', PRE_PARTY_LATEST)
+  const installed = await snapshot()
+  assert.deepEqual(installed.data.wedding_pre_party_plans, [])
+  for (const [table, rows] of Object.entries(before.data)) {
+    const actual = table === 'pgmigrations'
+      ? installed.data.pgmigrations.filter(row => row.name !== PRE_PARTY_MIGRATION) : installed.data[table]
+    assert.deepEqual(actual, rows, 'Private party plans changed prior data in ' + table)
+  }
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= PRE_PARTY_LATEST).map(row => row.name))
+  await migrate('up', PRE_PARTY_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', PRE_PARTY_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', PRE_PARTY_LATEST)
+  await write(`insert into wedding_pre_party_plans (wedding_id,user_id,revision,kind,budget_amount,participants)
+    values ($1,$2,$3,'bachelorette',1000,3)`, [fixture.wedding, fixture.owner, randomUUID()])
+  const populated = await snapshot()
+  assert.equal(populated.data.wedding_pre_party_plans.length, 1)
+  await migrate('down', PRE_PARTY_MIGRATION, 'Private pre-party plans must be preserved', true)
+  assert.deepEqual(await snapshot(), populated)
+}
+
+async function runHallPlansCycle(vendorId) {
+  const before = await snapshot()
+  await migrate('up', HALL_PLANS_LATEST)
+  const installed = await snapshot()
+  assert.deepEqual(installed.data.vendor_hall_plans, [])
+  for (const [table, rows] of Object.entries(before.data)) {
+    const actual = table === 'pgmigrations'
+      ? installed.data.pgmigrations.filter(row => row.name !== HALL_PLANS_MIGRATION) : installed.data[table]
+    assert.deepEqual(actual, rows, 'Venue hall plans changed prior data in ' + table)
+  }
+  await migrate('up', HALL_PLANS_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', HALL_PLANS_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', HALL_PLANS_LATEST)
+  await write(`insert into vendor_hall_plans (vendor_id,id,name,preset,tables,published,version)
+    values($1,$2,'Synthetic hall','round','[{"x":360,"y":100,"seats":4,"shape":"long","head":true,"rotation":0}]',true,1)`,
+  [vendorId, randomUUID()])
+  const populated = await snapshot()
+  assert.equal(populated.data.vendor_hall_plans.length, 1)
+  await migrate('down', HALL_PLANS_MIGRATION, 'Venue hall plans must be preserved', true)
+  assert.deepEqual(await snapshot(), populated)
+}
+
+async function runHallPlacementCycle(weddingId) {
+  const tableId = randomUUID()
+  await write("insert into tables(id,wedding_id,name,capacity,sort) values($1,$2,'Synthetic layout table',8,99)", [tableId, weddingId])
+  const before = await snapshot()
+  await migrate('up', HALL_PLACEMENT_LATEST)
+  const installed = await snapshot()
+  assert(installed.data.tables.every(row => row.floor_placement === null))
+  for (const [table, rows] of Object.entries(before.data)) {
+    const actual = table === 'pgmigrations'
+      ? installed.data.pgmigrations.filter(row => row.name !== HALL_PLACEMENT_MIGRATION)
+      : table === 'tables'
+        ? installed.data.tables.map(({ floor_placement: _placement, ...row }) => row)
+        : installed.data[table]
+    assert.deepEqual(actual, rows, 'Initial placement changed prior data in ' + table)
+  }
+  await migrate('up', HALL_PLACEMENT_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', HALL_PLACEMENT_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', HALL_PLACEMENT_LATEST)
+  await write(`update tables set floor_placement='{"x":240,"y":200,"shape":"long","rotation":90}' where id=$1`, [tableId])
+  const populated = await snapshot()
+  assert.deepEqual(populated.data.tables.find(row => row.id === tableId)?.floor_placement, { x: 240, y: 200, shape: 'long', rotation: 90 })
+  await migrate('down', HALL_PLACEMENT_MIGRATION, 'Imported seating placements must be preserved', true)
+  assert.deepEqual(await snapshot(), populated)
+}
+
+async function runRentalReturnDetailsCycle(fixture) {
+  const id = randomUUID()
+  await write(`insert into wedding_purchase_versions
+    (wedding_id,id,version,title,quantity,unit,category_id,status,status_changed,actor_id,
+      rental_pickup_on,rental_return_on,deposit_expected,deposit_paid,deposit_refunded,deposit_disputed,rental_changed)
+    values ($1,$2,1,'Legacy rental',1,'item','b2','needed',true,$3,'2027-06-14','2027-06-16',1000,0,0,0,true)`,
+  [fixture.wedding, id, fixture.owner])
+  const before = await snapshot()
+  await migrate('up', RENTAL_RETURN_DETAILS_LATEST)
+  const installed = await snapshot()
+  for (const [table, rows] of Object.entries(before.data)) {
+    if (table === 'pgmigrations') {
+      assert.deepEqual(installed.data.pgmigrations.filter(row => row.name !== RENTAL_RETURN_DETAILS_MIGRATION), rows)
+    } else if (table === 'wedding_purchase_versions') {
+      assert.deepEqual(installed.data[table], rows.map(row => ({ ...row, rental_return_time: null, rental_return_address: null })))
+    } else {
+      assert.deepEqual(installed.data[table], rows, 'Rental return details changed prior data in ' + table)
+    }
+  }
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= RENTAL_RETURN_DETAILS_LATEST).map(row => row.name))
+  await migrate('up', RENTAL_RETURN_DETAILS_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', RENTAL_RETURN_DETAILS_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', RENTAL_RETURN_DETAILS_LATEST)
+  await write(`update wedding_purchase_versions set rental_return_time='09:15',
+    rental_return_address='Synthetic return address' where wedding_id=$1 and id=$2 and version=1`, [fixture.wedding, id])
+  await write(`insert into wedding_purchase_versions
+    (wedding_id,id,version,title,quantity,unit,category_id,status,status_changed,actor_id,
+      rental_pickup_on,rental_return_on,deposit_expected,deposit_paid,deposit_refunded,deposit_disputed,rental_changed)
+    select wedding_id,id,2,title,quantity,unit,category_id,'ordered',true,actor_id,
+      rental_pickup_on,rental_return_on,deposit_expected,deposit_paid,deposit_refunded,deposit_disputed,true
+    from wedding_purchase_versions where wedding_id=$1 and id=$2 and version=1`, [fixture.wedding, id])
+  const populated = await snapshot()
+  const history = populated.data.wedding_purchase_versions.filter(row => row.id === id)
+  const first = history.find(row => row.version === 1)
+  const current = history.find(row => row.version === 2)
+  assert.equal(first.rental_return_time, '09:15:00')
+  assert.equal(first.rental_return_address, 'Synthetic return address')
+  assert.equal(current.rental_return_time, null)
+  assert.equal(current.rental_return_address, null)
+  await migrate('down', RENTAL_RETURN_DETAILS_MIGRATION, 'wedding_rental_return_details_must_be_preserved', true)
+  assert.deepEqual(await snapshot(), populated)
+}
+
+async function runEventMenuCycle(fixture) {
+  const before = await snapshot()
+  await migrate('up', EVENT_MENU_LATEST)
+  const installed = await snapshot()
+  const added = ['event_banquet_menus', 'event_banquet_options', 'event_banquet_choices']
+  for (const table of added) assert.deepEqual(installed.data[table], [])
+  for (const [table, rows] of Object.entries(before.data)) {
+    const actual = table === 'pgmigrations'
+      ? installed.data.pgmigrations.filter(row => row.name !== EVENT_MENU_MIGRATION) : installed.data[table]
+    assert.deepEqual(actual, rows, 'Event menus changed prior data in ' + table)
+  }
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= EVENT_MENU_LATEST).map(row => row.name))
+  await migrate('up', EVENT_MENU_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', EVENT_MENU_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', EVENT_MENU_LATEST)
+
+  const { wedding, guestYes } = fixture
+  const event = randomUUID(), option = randomUUID()
+  await write("insert into wedding_events(id,wedding_id,name,kind,date,time_zone,is_main) values($1,$2,'Synthetic banquet','banquet','2027-06-15','Europe/Moscow',false)", [event, wedding])
+  await write('insert into guest_event_invitations(wedding_id,event_id,guest_id) values($1,$2,$3)', [wedding, event, guestYes])
+  await write('insert into event_banquet_menus(wedding_id,event_id,revision) values($1,$2,$3)', [wedding, event, randomUUID()])
+  await write("insert into event_banquet_options(id,wedding_id,event_id,name,position) values($1,$2,$3,'Synthetic dish',0)", [option, wedding, event])
+  await write('insert into event_banquet_choices(wedding_id,event_id,guest_id,option_id,revision) values($1,$2,$3,$4,$5)',
+    [wedding, event, guestYes, option, randomUUID()])
+  const populated = await snapshot()
+  for (const table of added) assert.equal(populated.data[table].length, 1)
+  await migrate('down', EVENT_MENU_MIGRATION, 'Additional banquet menus and choices must be preserved', true)
+  assert.deepEqual(await snapshot(), populated)
+}
+
+async function runVenueMenuCycle(fixture) {
+  const before = await snapshot()
+  await migrate('up', VENUE_MENU_LATEST)
+  const installed = await snapshot()
+  const added = ['venue_banquet_schedule_revisions', 'venue_banquet_menu_versions',
+    'venue_banquet_menu_agreements', 'venue_banquet_menu_receipts']
+  for (const table of added) assert.deepEqual(installed.data[table], [])
+  for (const [table, rows] of Object.entries(before.data)) {
+    const actual = table === 'pgmigrations'
+      ? installed.data[table].filter(row => row.name !== VENUE_MENU_MIGRATION) : installed.data[table]
+    assert.deepEqual(actual, rows, 'Venue menu agreement changed prior data in ' + table)
+  }
+  await assertJournal(manifest.filter(row => Number(row.name.slice(0, 13)) <= VENUE_MENU_LATEST).map(row => row.name))
+  await migrate('up', VENUE_MENU_LATEST)
+  assert.deepEqual(await snapshot(), installed)
+  await migrate('down', VENUE_MENU_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before)
+  await migrate('up', VENUE_MENU_LATEST)
+
+  const { wedding, deal, secondEvent } = fixture
+  const scheduleEvent = randomUUID()
+  await write("insert into wedding_events(id,wedding_id,name,kind,date,time_zone,is_main) values($1,$2,'Synthetic moved banquet','banquet','2027-06-15','Europe/Moscow',false)", [scheduleEvent, wedding])
+  await write("update wedding_events set date='2027-06-16' where id=$1", [scheduleEvent])
+  await write("update wedding_events set date='2027-06-15' where id=$1", [scheduleEvent])
+  const revised = await snapshot()
+  assert.deepEqual(revised.data.venue_banquet_menu_versions, [])
+  assert.equal(revised.data.venue_banquet_schedule_revisions.length, 1)
+  assert.equal(Number(revised.data.venue_banquet_schedule_revisions[0].revision), 3)
+  await migrate('down', VENUE_MENU_MIGRATION, 'Banquet schedule revisions must be preserved', true)
+  assert.deepEqual(await snapshot(), revised)
+  await write('delete from wedding_events where id=$1', [scheduleEvent])
+
+  const version = randomUUID()
+  await write(`insert into venue_banquet_menu_versions(wedding_id,deal_id,event_id,id,binding,preview_revision,
+      event_name,event_date,event_time_zone,schedule_revision,recipient_id,recipient_name,summary,sent_at,confirmed_at)
+    values($1,$2,$3,$4,$5,$6,'Banquet','2027-06-15','Europe/Moscow',1,$7,'Synthetic venue','{"dishes":[]}',now(),now())`,
+  [wedding, deal, secondEvent, version, '1'.repeat(64), '2'.repeat(64), randomUUID()])
+  await write('insert into venue_banquet_menu_agreements(wedding_id,deal_id,event_id,confirmed_id) values($1,$2,$3,$4)',
+    [wedding, deal, secondEvent, version])
+  await write('insert into venue_banquet_menu_receipts(wedding_id,deal_id,event_id,key_digest,action_digest) values($1,$2,$3,$4,$5)',
+    [wedding, deal, secondEvent, '3'.repeat(64), '4'.repeat(64)])
+  const populated = await snapshot()
+  assert.deepEqual(populated.data.venue_banquet_schedule_revisions, [])
+  for (const table of added.slice(1)) assert.equal(populated.data[table].length, 1)
+  await migrate('down', VENUE_MENU_MIGRATION, 'Approved banquet menu versions must be preserved', true)
+  assert.deepEqual(await snapshot(), populated)
 }
 
 async function runServicePlanPriceCycle(checkPublishedGuard) {
@@ -286,6 +718,21 @@ const expectedOwn = [
   SERVICE_PLAN_MIGRATION,
   SERVICE_PLAN_MANUAL_MIGRATION,
   GUEST_NOTES_MIGRATION,
+  CALENDAR_FEED_MIGRATION,
+  MICROSITE_MIGRATION,
+  ARTIST_PROFILE_MIGRATION,
+  RECEIVED_GIFT_MIGRATION,
+  FAMILY_SIDE_MIGRATION,
+  TELEGRAM_GUEST_MIGRATION,
+  ACCOUNT_RECOVERY_MIGRATION,
+  ACCOUNT_RECOVERY_QUEUE_MIGRATION,
+  GUEST_ARRIVALS_MIGRATION,
+  PRE_PARTY_MIGRATION,
+  HALL_PLANS_MIGRATION,
+  HALL_PLACEMENT_MIGRATION,
+  RENTAL_RETURN_DETAILS_MIGRATION,
+  EVENT_MENU_MIGRATION,
+  VENUE_MENU_MIGRATION,
 ]
 function validateUrl(raw) {
   assert(raw, 'Both explicit database URLs are required')
@@ -835,6 +1282,21 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765600000000_service_plan_prices.cjs","kind":"migration","sha256":"4954f6b3e034effc86a0501bef982796042172688123cae0a406c2b5a097abbb"},
   {"name":"1765610000000_service_plan_manual_orders.cjs","kind":"migration","sha256":"870f222dcb889edfb16d929bba425b551dfab011a5676acfc30ec3762155f1ff"},
   {"name":"1765620000000_guest_accommodation_notes.cjs","kind":"migration","sha256":"a8da1d24ceca8369a1cf0ab0a8fae3212abbf414fbcdd64048000d4ce3e37375"},
+  {"name":"1765630000000_vendor_calendar_feeds.cjs","kind":"migration","sha256":"c480a3a21a5af3aa798396d41abfbec538c6e46f62c421efd39eeb2dfee448c4"},
+  {"name":"1765640000000_wedding_microsites.cjs","kind":"migration","sha256":"cfa89bdfc64d16dc885fcb051137b7f18d1baeb68c12f864031909c03b4578ca"},
+  {"name":"1765650000000_vendor_artist_profile.cjs","kind":"migration","sha256":"28327468756bc3f35673ac7a72edc31f4bcd87baee7550d511c045a389a8cf6c"},
+  {"name":"1765660000000_received_wedding_gifts.cjs","kind":"migration","sha256":"78c466e38d2f02035159b82c339847fe8ee4e6c5b77a7b9924f7b72b9e22cc68"},
+  {"name":"1765670000000_budget_family_contribution_sides.cjs","kind":"migration","sha256":"6027be9662740f8c2fec1f21987ec7019c7ad59bb710d5c6af5eb514cc88ccee"},
+  {"name":"1765680000000_telegram_guest_notices.cjs","kind":"migration","sha256":"e5ad82e29d604e00bc8f80dda402f180a84b8bdb44d2e33508cfe537bf207b80"},
+  {"name":"1765690000000_account_recovery.cjs","kind":"migration","sha256":"2e583a1c06eaef25fe171dafc7f09fcc103bf5d5d0e003f9aa0de8106be1660f"},
+  {"name":"1765720000000_account_recovery_request_queue.cjs","kind":"migration","sha256":"804f6e7cec51de67bd15c5f6654e515cc187a734e72a84c59c01045a6ebedac8"},
+  {"name":"1765730000000_guest_arrivals.cjs","kind":"migration","sha256":"693ee4ff3e39669c79c10729ad2f51509920a77698fc8287787905cfb3545ff7"},
+  {"name":"1765740000000_wedding_pre_party_plans.cjs","kind":"migration","sha256":"cdbe85878863514aaf095ee52069b1e302ba75cf8341c7b3f3ae8cc4f16e7cb5"},
+  {"name":"1765750000000_vendor_hall_plans.cjs","kind":"migration","sha256":"8507225c7f8be092c45734088f5e047513c63fb887cee3d02513abc383c03e19"},
+  {"name":"1765760000000_seating_hall_placement.cjs","kind":"migration","sha256":"4e9fce6d10dccbaf8138bdea2fafbe908f40a926bc3021dd4bcf84af07e493aa"},
+  {"name":"1765770000000_wedding_rental_return_details.cjs","kind":"migration","sha256":"0c5f284ce1e6e79061c2c91ac5aa337ba1f950c3dcdf75aa450d6549e09eb62f"},
+  {"name":"1765780000000_event_banquet_menus.cjs","kind":"migration","sha256":"3fc290fbaab43982a52efea47aa3faea66f89e3cf9c5bf3f19f95708658307c9"},
+  {"name":"1765790000000_venue_banquet_menu_agreements.cjs","kind":"migration","sha256":"5a1245c2d095bc8d88899952890ca3231cd8b21c1bd3be5e0a35e73952c603aa"},
   {
     "name": "data/categories.json",
     "kind": "data",
@@ -847,12 +1309,12 @@ const APPROVED_MIGRATION_INPUTS = [
   }
 ]
 function assertMigrationInventory(entries, approved) {
-  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 138 regular CJS files and data/ with exactly two pinned regular JSON inputs')
-  assert.equal(entries.filter(row => row.kind === 'migration').length, 138)
+  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 153 regular CJS files and data/ with exactly two pinned regular JSON inputs')
+  assert.equal(entries.filter(row => row.kind === 'migration').length, 153)
   assert.equal(entries.filter(row => row.kind === 'data').length, 2)
   const files = entries.filter(row => row.kind === 'migration')
-  assert.equal(files.at(-1).name, `${GUEST_NOTES_MIGRATION}.cjs`)
-  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= GUEST_NOTES_LATEST))
+  assert.equal(files.at(-1).name, `${VENUE_MENU_MIGRATION}.cjs`)
+  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= VENUE_MENU_LATEST))
 }
 function migrationManifest() {
   assert(lstatSync(migrationsDir).isDirectory() && !lstatSync(migrationsDir).isSymbolicLink())
@@ -1876,7 +2338,7 @@ async function withHistoricalMoveCancelRuntime(action, { sourceAdmissionOnly = f
       && !key.toUpperCase().startsWith('DOTENV_') && !key.toUpperCase().startsWith('NODE_CONFIG'), 'Historical runtime rejects inherited override: ' + key)
   }
   const pins = [
-    ['src/orders/event-moves.ts','0BA31442C9A85E6016ADD1A4DE9A5B9893DA59E0AD997881887CBDABBEF76D8F'],
+    ['src/orders/event-moves.ts','40554B2718B7568F2E965852A1CB1B410AAC9FF2AA6FA67911B94E5A15AAD98C'],
     ['src/deals/book.ts','E051DFA01376F174F4D89E8B8BA915836E8A087693903297AD3D8503C1AC80E1'],
     ['src/orders/context.ts','D132B741DCC7F43F3A18F0F26C96E0A850D4165CE0A9B1F17C52D6648D82EB7F'],
     ['src/auth/consent.ts','DE77885E4E83946EFF31CF4B6457707B303C0B91F81D0CBD02F92FD8F0308278'],
@@ -1902,7 +2364,7 @@ async function withHistoricalMoveCancelRuntime(action, { sourceAdmissionOnly = f
       '  await prepareLegacyCalendarScope(client, { weddingIds: [input.weddingId], actor: input.actor })\n']) {
       assert.equal(baseline.split(line).length, 2); baseline = baseline.replace(line,'')
     }
-    assert.equal(hash(baseline), '25CA77BA9A8414AFEB34FC88A835A41C4B2F4E30E00E67BA3D66063FE3864506')
+    assert.equal(hash(baseline), 'A66E789F2FBF380D9E18FFE21A8CDD5A2F9698571B579774463D8FCE3F055EBD')
     return extract(baseline,'lockMoveCustomer')
   }
   const oldLock = admit()
@@ -3813,6 +4275,21 @@ try {
   await runServicePlanPriceCycle(true)
   await runServicePlanManualCycle(f)
   await runGuestNotesCycle(f.guestYes)
+  await runVendorCalendarFeedCycle(f.vendor)
+  await runWeddingMicrositeCycle(f)
+  await runArtistProfileCycle()
+  await runReceivedGiftCycle(f)
+  await runFamilyContributionSideCycle(f)
+  await runTelegramGuestCycle(f)
+  await runAccountRecoveryCycle({ snapshot, migrate, assertJournal, manifest, write, db })
+  await runAccountRecoveryQueueCycle({ snapshot, migrate, assertJournal, manifest, write })
+  await runGuestArrivalsCycle(f)
+  await runPrePartyCycle(f)
+  await runHallPlansCycle(f.vendor)
+  await runHallPlacementCycle(f.wedding)
+  await runRentalReturnDetailsCycle(f)
+  await runEventMenuCycle(f)
+  await runVenueMenuCycle(f)
   // Current application erasure requires the complete schema.
   await eraseCurrentVendorFixture()
   assert.equal((await db.query(`${totalSql} and deal_id=$1`, [f.deal])).rows[0].paid, '24000000', 'Original 20m + 7m - 3m remains intact after the additional erasure fixture')
@@ -3825,7 +4302,7 @@ try {
   console.log(`Resource-plan checks passed: ${planNegativeCount} actual SQL refusals including deferred orphan COMMIT; immutable bytes, safe projection, scoped heads/schema2 terms, no inferred/reserved capacity and rollback-contained whole-wedding cascade`)
   console.log(`Resource-commitment checks passed: ${commitmentNegativeCount} actual SQL refusals; distinct synthetic historical proof, immutable origin/replacement/member/allocation facts, inherited baseline/shared whole-window counters, one-way matching release, foreign conflict and rollback-contained complete wedding cascade; no real human or public booking acceptance claim`)
   console.log(`Guarded-down checks passed: ${atomicDownCount} actual CLI failures with exact guard messages and complete row/journal/schema preservation`)
-  console.log(`Verified ${expectedOwn.length} own migrations through ${GUEST_NOTES_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
+  console.log(`Verified ${expectedOwn.length} own migrations through ${VENUE_MENU_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
   console.log(`Evidence source SHA-256: ${createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex')}; migration manifest SHA-256: ${createHash('sha256').update(JSON.stringify(manifest)).digest('hex')}`)
   console.log('Snapshot covers public rows/journal and relation/column/type/constraint/index/trigger/function/sequence-definition metadata, extension ownership/members/operator classes/families/operators, ACLs and comments; runtime sequence counters are nontransactional and excluded')
   console.log('ECOSYSTEM_MIGRATION_DRILL_PASSED')

@@ -156,7 +156,8 @@ jobs:
         wp01=json.loads((pathlib.Path(os.environ['E2E_RESULT_DIR'])/'wp01-private-pdf-result.json').read_text())
         assert wp01['passed']==['private-pdf-keyboard-ru','private-pdf-keyboard-en'] and not wp01['page_errors']
         wp04=json.loads((pathlib.Path(os.environ['E2E_RESULT_DIR'])/'wp04-event-rsvp-result.json').read_text())
-        assert wp04['passed']==['separate-event-rsvp-ru','separate-event-rsvp-en'] and not wp04['page_errors']
+        assert wp04['passed']==['separate-event-rsvp-ru','lost-couple-decision-response-ru',
+                                'separate-event-rsvp-en','lost-couple-decision-response-en'] and not wp04['page_errors']
         wp09=json.loads((pathlib.Path(os.environ['E2E_RESULT_DIR'])/'wp09-delegations-result.json').read_text())
         assert wp09['passed']==['task-delegation-keyboard-ru','task-delegation-keyboard-en',
                                 'coordinator-employee-access-ru','coordinator-employee-access-en'] and not wp09['page_errors']
@@ -169,7 +170,8 @@ jobs:
         assert family['steps']==['pair-created-two-person-family-through-ui','one-family-invite-link-issued',
                                 'family-keyboard-ru','family-keyboard-en','per-person-rsvp-saved',
                                 'two-menu-votes-two-bus-seats-one-family-room','one-shared-family-gift-reservation',
-                                'sc007-committed-import-response-lost-and-retried'] and not family['pageErrors']
+                                'sc007-committed-import-response-lost-and-retried',
+                                'reissue-revoked-old-invite-and-session'] and not family['pageErrors']
         PYCODE
     - uses: actions/upload-artifact@v4
       if: always()

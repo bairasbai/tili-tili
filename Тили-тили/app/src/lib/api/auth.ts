@@ -60,9 +60,11 @@ export const JOIN_CODE_KEY = 'tt_join_code'
  * сервер сделал своё: чистить раньше значит оставить живую сессию и потерять
  * причину отказа.
  */
-/* Свойства устройства (тема, язык, город) — не данные человека: они живут
+export const FIRST_VISIT_GUIDE_KEY = 'tt_first_visit_guide_hidden'
+
+/* Свойства устройства (тема, язык, город, подсказки) — не данные человека: они живут
    и после выхода, как настройки телефона (CLAUDE.md §5 п. 12). */
-const DEVICE_KEYS = ['tt_theme', 'tt_lang', 'tt_city', 'tt_city_region'] as const
+const DEVICE_KEYS = ['tt_theme', 'tt_lang', 'tt_city', 'tt_city_region', FIRST_VISIT_GUIDE_KEY] as const
 
 export function forgetLocally(): void {
   saveTokens(null)

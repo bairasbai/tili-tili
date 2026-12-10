@@ -163,6 +163,56 @@ describe.skipIf(!DB)('018-B: лимиты, резерв и приватные п
      await app.db!.query('delete from users where id=$1',[w.owner.id])
    }
  })
+ it('сохраняет местное время и адрес возврата с историей и обратной совместимостью', async()=>{
+   const w=await setup(), outsider=await user()
+   try {
+     const path='/weddings/'+w.id+'/purchases', id=randomUUID(), item=path+'/'+id
+     const rental={pickupOn:'2027-06-10',returnOn:'2027-06-12',depositAmount:1000,paidAmount:0,refundedAmount:0,disputedAmount:0}
+     const body={version:0,title:'Аренда коробок',quantity:'2',unit:'шт.',categoryId:'b2',status:'needed'}
+     const save=(payload:object)=>app.inject({method:'PUT',url:item,headers:headers(w),payload})
+     const read=(url:string)=>app.inject({method:'GET',url,headers:headers(w)})
+     const withDetails={...rental,returnTime:'09:15',returnAddress:'Тестовая улица, 5 📍'}
+     for (const invalid of [
+       {returnTime:'24:00'}, {returnTime:'09:15:30'}, {returnAddress:'a\tb'},
+       {returnAddress:'a\u0085b'}, {returnAddress:'a\ud800'}, {returnAddress:'a'.repeat(241)},
+     ]){
+       expect((await save({...body,rental:{...rental,...invalid}})).statusCode).toBe(422)
+     }
+     const created=await save({...body,rental:{...withDetails,returnAddress:'  '+withDetails.returnAddress+'  '}})
+     expect(created.statusCode,created.body).toBe(200)
+     expect(created.json()).toMatchObject({version:1,rental:withDetails})
+     const maxAddress = 'Я'.repeat(239) + '📍'
+     const atLimit = await app.inject({method:'PUT',url:path+'/'+randomUUID(),headers:headers(w),
+       payload:{...body,rental:{...withDetails,returnAddress:maxAddress}}})
+     expect(atLimit.statusCode,atLimit.body).toBe(200)
+     expect(atLimit.json().rental.returnAddress).toBe(maxAddress)
+     const oldClientEdit={...body,version:1,status:'ordered',rental}
+     const ordered=await save(oldClientEdit)
+     expect(ordered.statusCode,ordered.body).toBe(200)
+     expect(ordered.json()).toMatchObject({version:2,rental:withDetails})
+     expect((await save(oldClientEdit)).json()).toEqual(ordered.json())
+     expect((await read(path)).json().items).toEqual(expect.arrayContaining([expect.objectContaining({id,rental:withDetails})]))
+     expect((await app.inject({url:path,headers:{authorization:'Bearer '+outsider.token}})).statusCode).toBe(404)
+     const exported=await read('/users/me/export')
+     expect(exported.statusCode,exported.body).toBe(200)
+     expect(exported.json().purchases).toEqual(expect.arrayContaining([expect.objectContaining({
+       id,version:2,rental_return_time:'09:15',rental_return_address:'Тестовая улица, 5 📍',
+     })]))
+     const cleared=await save({...oldClientEdit,version:2,rental:{...rental,returnTime:null,returnAddress:null}})
+     expect(cleared.statusCode,cleared.body).toBe(200)
+     expect(cleared.json().rental).toEqual(rental)
+     const history=await read(item+'/history')
+     expect(history.statusCode,history.body).toBe(200)
+     expect(history.json().items).toMatchObject([
+       {version:3,rental},
+       {version:2,rental:withDetails},
+       {version:1,rental:withDetails},
+     ])
+   } finally {
+     await app.db!.query('delete from weddings where id=$1',[w.id])
+     await app.db!.query('delete from users where id=any($1::uuid[])',[[w.owner.id,outsider.id]])
+   }
+ })
  it('WP13 сохраняет покупку, все переходы и один вклад в бюджет',async()=>{
    const w=await setup(),other=await setup(),helper=await user()
    try {
@@ -378,7 +428,7 @@ describe.skipIf(!DB)('018-B: лимиты, резерв и приватные п
      const empty=await list()
      expect(empty.statusCode,empty.body).toBe(200)
      expect(empty.headers['cache-control']).toBe('no-store')
-     expect(empty.json()).toEqual({items:[],...summary(0,0)})
+     expect(empty.json()).toEqual({items:[],supportsSide:true,...summary(0,0)})
      const promised={version:0,label:'Семья',promised:money(100001),received:money(0),archived:false}
      const replay=await Promise.all([write(id,promised),write(id,promised)])
      expect(replay.map(x=>x.statusCode)).toEqual([200,200])
@@ -428,6 +478,72 @@ describe.skipIf(!DB)('018-B: лимиты, резерв и приватные п
    } finally {
      await app.db!.query('delete from weddings where id=any($1::uuid[])',[[w.id,other.id]])
      await app.db!.query('delete from users where id=any($1::uuid[])',[[w.owner.id,other.owner.id,helper.id]])
+   }
+ })
+ it('сохраняет сторону вклада при старом запросе, архиве и записи старым сервером', async () => {
+   const w = await setup()
+   const id = randomUUID(), path = `/weddings/${w.id}/budget/family-contributions`
+   const write = (body: object, contributionId = id) =>
+     app.inject({ method: 'PUT', url: path + '/' + contributionId, headers: headers(w), payload: body })
+   const read = (suffix = '') => app.inject({ url: path + suffix, headers: headers(w) })
+   const base = { label: 'Синтетическая семья', promised: money(100001), received: money(0), archived: false }
+   try {
+     const initial = await write({ ...base, version: 0 })
+     expect(initial.statusCode, initial.body).toBe(200)
+     expect(initial.json()).toMatchObject({ version: 1, side: null })
+     for (const side of ['', 0, false, 'somebody_else']) {
+       expect((await write({ ...base, version: 1, side })).statusCode).toBe(422)
+     }
+     const assigned = await write({ ...base, version: 1, side: 'bride_family' })
+     expect(assigned.statusCode, assigned.body).toBe(200)
+     expect(assigned.json()).toMatchObject({ version: 2, side: 'bride_family' })
+     expect((await write({ ...base, version: 1, received: money(100) })).statusCode).toBe(409)
+     const oldArchive = { ...base, version: 2, archived: true }
+     const archived = await write(oldArchive)
+     expect(archived.statusCode, archived.body).toBe(200)
+     expect(archived.json()).toMatchObject({ version: 3, side: 'bride_family', archived: true })
+     expect((await write(oldArchive)).json()).toEqual(archived.json())
+     expect((await read()).json().outstanding).toEqual(money(0))
+     const restored = await write({ ...base, version: 3 })
+     expect(restored.json()).toMatchObject({ version: 4, side: 'bride_family', archived: false })
+     await app.db!.query(`insert into budget_family_contribution_versions
+       (wedding_id,id,version,label,promised_amount,received_amount,archived)
+       values($1,$2,5,$3,100001,1,false)`, [w.id,id,base.label])
+     expect((await read()).json().items[0]).toMatchObject({ version: 5, side: 'bride_family', received: money(1) })
+     const clear = { ...base, version: 5, side: null, received: money(1) }
+     const cleared = await write(clear)
+     expect(cleared.statusCode, cleared.body).toBe(200)
+     expect(cleared.json()).toMatchObject({ version: 6, side: null })
+     expect((await write(clear)).json()).toEqual(cleared.json())
+     expect((await read('/' + id + '/history')).json().items.map((entry: { side: string | null }) => entry.side))
+       .toEqual([null, 'bride_family', 'bride_family', 'bride_family', 'bride_family', null])
+     const exported = await app.inject({ url: '/users/me/export', headers: headers(w) })
+     expect(exported.statusCode, exported.body).toBe(200)
+     expect(exported.json().familyContributions.map((entry: { side: string | null }) => entry.side))
+       .toEqual([null, 'bride_family', 'bride_family', 'bride_family', 'bride_family', null])
+   } finally {
+     await app.db!.query('delete from weddings where id=$1', [w.id])
+     await app.db!.query('delete from users where id=$1', [w.owner.id])
+   }
+ })
+ it('читает старый набор, где совокупное обещанное превышает предел отдельной суммы', async () => {
+   const w = await setup()
+   const path = `/weddings/${w.id}/budget/family-contributions`, limit = money(Number.MAX_SAFE_INTEGER)
+   const base = { version: 0, label: 'Синтетические суммы', promised: limit, archived: false }
+   try {
+     for (const received of [limit, money(0)]) {
+       const result = await app.inject({ method: 'PUT', url: path + '/' + randomUUID(), headers: headers(w),
+         payload: { ...base, received } })
+       expect(result.statusCode, result.body).toBe(200)
+     }
+     const list = await app.inject({ url: path, headers: headers(w) })
+     expect(list.statusCode, list.body).toBe(200)
+     expect(list.json()).toMatchObject({ received: limit, outstanding: limit, items: [
+       { promised: limit, side: null }, { promised: limit, side: null },
+     ] })
+   } finally {
+     await app.db!.query('delete from weddings where id=$1', [w.id])
+     await app.db!.query('delete from users where id=$1', [w.owner.id])
    }
  })
  it('FR016 разделяет известные суммы и активные сделки без цены по категориям',async()=>{

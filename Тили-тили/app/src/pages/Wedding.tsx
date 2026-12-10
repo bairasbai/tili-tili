@@ -1,4 +1,4 @@
-import { createElement, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createElement, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { Wallet, ListChecks, Clock3, Users, FileText, Plus, Send, Download, Armchair, Heart, NotebookPen, Wine, Gift, Camera, Bus, UtensilsCrossed, ShieldCheck, ListPlus, RefreshCw, Pencil, LockKeyhole } from 'lucide-react'
 import { contractTemplates } from '@/lib/contractTemplates'
@@ -9,20 +9,22 @@ import { formatTime, formatWeddingDate, isoAtWeddingTime, shortWeddingDate } fro
 import { CHECKLIST_PERIODS, checklistStage, shortPreparationPriorities, taskPeriodLabel } from '@/lib/checklistPlan'
 import { AsyncState, num, ready } from '@/components/AsyncState'
 import { FamilyContributions } from '@/components/FamilyContributions'
+import { BudgetCurrencyEstimate } from '@/components/BudgetCurrencyEstimate'
 import { getBudget, getDocuments, getGuests, getMembers, getSlots, getTasks, getTimelineSnapshot, getTips, getWedding, getWeddingEvents, getWeddingEventsSnapshot } from '@/lib/api/weddingData'
 import { getAlbum, removeAlbumPhoto, setAlbumApproved, setPhotoApproved } from '@/lib/api/gifts'
 import { getTeamAlbumImage } from '@/lib/api/album'
+import { AlbumTableCardButton } from '@/components/AlbumTableCardButton'
 import { AlbumPhotoImage } from '@/components/AlbumPhotoImage'
 import { ContractAttachments } from '@/components/ContractAttachments'
+import { VenueCostAudit } from '@/components/VenueCostAudit'
 import { addBudgetItem, addGuest, addGuestMember, addTask as addTaskApi, autogenTimeline, deleteBudgetItem, deleteGuest, deleteTask, importGuests, patchGuest, patchTask, putTimeline, remindGuests, renameTask, resetBudgetCategoryLimit, setBudgetCategoryLimit, setBudgetItemDealLink, setBudgetReserve, setTaskApplicability, setTaskDone, toTimelineDraft, type GuestImportRow, type TimelineDraft } from '@/lib/api/weddingWrite'
-import { guestNameKey, normalizeRuPhone, parseGuestList } from '@/lib/guestsImport'
+import { decodeGuestFile, GUEST_FILE_MAX_BYTES, guestNameKey, normalizeRuPhone, parseGuestList, prepareGuestCsv, type GuestListFormat } from '@/lib/guestsImport'
 import { listMyWeddings, setBudgetTotal } from '@/lib/api/wedding'
 import { getShortlist, removeShortlistCandidate } from '@/lib/api/shortlist'
 import { rub } from '@/lib/money'
 import { AiTip, Bar, SectionHead, Tile, TopBar } from '@/components/chrome'
 import { PrebookedSlotCard } from '@/components/PrebookedSlot'
-import { useIsCouple } from '@/lib/useIsCouple'
-import { useStore } from '@/lib/store'
+import { useSlotsForRole, useStore } from '@/lib/store'
 import { committedTotal } from '@/lib/budget'
 import { useBusy } from '@/lib/useBusy'
 import { catIcon } from '@/lib/icons'
@@ -39,6 +41,7 @@ import { OfferAcceptance } from '@/components/OfferAcceptance'
 import { OfferSummary } from '@/components/OfferSummary'
 import { TimelinePlanningEditor, type TimelineChoice } from '@/components/TimelinePlanning'
 import { TimelineAcknowledgments } from '@/components/TimelineAcknowledgments'
+import { MusicBriefCard } from '@/components/MusicBriefCard'
 import { AdditionalEventPosition } from '@/components/AdditionalEventPosition'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
@@ -57,6 +60,7 @@ function WeddingNav({ canSeeBudget, canDelegate }: { canSeeBudget: boolean; canD
     { to: '/wedding/budget', icon: Wallet, label: t('Бюджет'), tile: 'bg-[var(--rose-soft)]' },
     { to: '/wedding/checklist', icon: ListChecks, label: t('Чек-лист'), tile: 'bg-[var(--sage-soft)]' },
     ...(canSeeBudget ? [{ to: '/wedding/decisions', icon: ShieldCheck, label: t('Согласования'), tile: 'bg-[var(--lav)]' }] : []),
+    ...(canSeeBudget ? [{ to: '/wedding/pre-party', icon: LockKeyhole, label: t('Личная вечеринка'), tile: 'bg-[var(--peach)]' }] : []),
     ...(canDelegate ? [{ to: '/wedding/task-delegations', icon: ListChecks, label: t('Поручения'), tile: 'bg-[var(--sage-soft)]' }] : []),
     { to: '/wedding/timeline', icon: Clock3, label: t('Тайминг'), tile: 'bg-[var(--honey)]' },
     { to: '/wedding/guests', icon: Users, label: t('Гости'), tile: 'bg-[var(--lav)]' },
@@ -88,16 +92,19 @@ function WeddingNav({ canSeeBudget, canDelegate }: { canSeeBudget: boolean; canD
 /* Команда (мозаика слотов) */
 export function WeddingTeam() {
   const nav = useNavigate()
-  const { slots, slotsState, weddingId, setWeddingId } = useStore()
-  /* «Уже забронировано вне приложения» (фича 018) считается бронью: в подписи, в сводке
-     «Команда собрана» и мимо подсказки «Пустой слот» — пара сказала, что подрядчик есть. */
-  const booked = slots.filter(s => s.state === 'booked' || s.state === 'prebooked').length
-  const progress = slots.filter(s => s.state !== 'empty').length
+  const { slots: cachedSlots, slotsState, weddingId, setWeddingId } = useStore()
   const membershipScope = useLegacySessionKey(weddingId ?? '')
   const captureMembership = useLegacyActionScope(membershipScope, weddingId)
   const membership = useApi(() => listMyWeddings(captureMembership()), [captureMembership])
-  const role = ready(membership) && !membership.refreshing ? membership.data?.find(w => w.id === weddingId)?.role : null
+  const online = useLiveAccess(membership.reload, true)
+  const membershipChecked = online && ready(membership) && !membership.refreshing
+  const role = membershipChecked ? membership.data?.find(w => w.id === weddingId)?.role : null
   const isCouple = role == null ? null : role === 'couple'
+  const slotsReady = useSlotsForRole(role)
+  const slots = slotsReady ? cachedSlots : []
+  /* «Уже забронировано вне приложения» (фича 018) считается бронью в счётчиках. */
+  const booked = slots.filter(s => s.state === 'booked' || s.state === 'prebooked').length
+  const progress = slots.filter(s => s.state !== 'empty').length
   /* Общий бюджет — с сервера. Здесь стояло `couple.budgetTotal` из мока:
      полоса «забронировано на сумму» считалась от чужого миллиона двухсот и
      врала у каждой пары, кроме выдуманной. */
@@ -119,12 +126,17 @@ export function WeddingTeam() {
           свадьбе. */}
       <TopBar
         title={t('Наш день')}
-        sub={slotsState === 'ready'
+        sub={slotsReady
           ? `${booked}${t(' забронировано · ')}${progress - booked}${t(' в работе · ')}${slots.length - progress}${t(' пустых')}`
           : slotsState === 'error' ? t('Сервер недоступен — команда не загрузилась') : undefined}
       />
-      {membership.data && ready(membership) && !membership.refreshing && <div className="px-5">
+      {membershipChecked && membership.data && <div className="px-5">
         <WeddingPicker weddings={membership.data} weddingId={weddingId} onSelect={setWeddingId} />
+      </div>}
+      {weddingId && !role && <div className="px-5 mt-3">
+        {!online ? <p role="status">{t('Нет связи с сервером')}</p>
+          : membershipChecked ? <p role="status">{t('Доступ к этой свадьбе закрыт')}</p>
+          : membership.refreshing ? <p role="status">{t('Проверяем доступ…')}</p> : <AsyncState q={membership} />}
       </div>}
       <WeddingNav canSeeBudget={isCouple === true} canDelegate={isCouple === true || role === 'coordinator'} />
       <div className="px-5 mt-3.5">
@@ -177,17 +189,17 @@ export function WeddingTeam() {
         })()}
       </div>
 
-      <div className="px-5 mt-4"><AdditionalEventPosition /></div>
+      {role && <div className="px-5 mt-4"><AdditionalEventPosition /></div>}
       <div className="px-5">
         <SectionHead title={t('Сводка')} />
         {/* Сводка — только по пришедшей мозаике. «0 из 0» и «0 ₽» при лежащем
             сервере читаются как «команды нет и денег не отложено». Полоса
             бюджета ждёт ещё и бюджет: без него «0%» — тоже выдумка. */}
         <div className="card p-5 mt-2">
-          <div className="flex justify-between text-[12px] mb-1.5"><span className="text-[var(--soft)]">{t('Команда собрана')}</span><b>{slotsState === 'ready' ? `${booked} ${t('из')} ${slots.length}` : '—'}</b></div>
-          {slotsState === 'ready' && <Bar pct={pct(booked, slots.length)} />}
-          <div className="flex justify-between text-[12px] mb-1.5 mt-4"><span className="text-[var(--soft)]">{t('Забронировано на сумму')}</span><b className="tabular">{isCouple === true && slotsState === 'ready' ? fmt(committedTotal(slots)) : '—'}</b></div>
-          {isCouple === true && !budget.refreshing && slotsState === 'ready' && ready(budget) && budgetTotal > 0 && <Bar pct={pct(committedTotal(slots), budgetTotal)} />}
+          <div className="flex justify-between text-[12px] mb-1.5"><span className="text-[var(--soft)]">{t('Команда собрана')}</span><b>{slotsReady ? `${booked} ${t('из')} ${slots.length}` : '—'}</b></div>
+          {slotsReady && <Bar pct={pct(booked, slots.length)} />}
+          <div className="flex justify-between text-[12px] mb-1.5 mt-4"><span className="text-[var(--soft)]">{t('Забронировано на сумму')}</span><b className="tabular">{isCouple === true && slotsReady ? fmt(committedTotal(slots)) : '—'}</b></div>
+          {isCouple === true && !budget.refreshing && slotsReady && ready(budget) && budgetTotal > 0 && <Bar pct={pct(committedTotal(slots), budgetTotal)} />}
           {isCouple === false && <p className="text-[11px] text-[var(--soft)] mt-2">{t('Бюджет ведёт пара — у вашей роли к нему доступа нет.')}</p>}
           {/* Свадьбы нет — те же слова и кнопка в квиз, что у остальных разделов
               (FB6): красной строкой без выхода это читалось как поломка. */}
@@ -209,7 +221,18 @@ export function SlotDetail() {
      чужой слот. */
   const { id } = useParams()
   const s = slots.find(x => x.id === id)
-  const scopeKey = useLegacySessionKey(JSON.stringify([weddingId, weddingDate, id, s, slotsState]))
+  const membershipScope = useLegacySessionKey(weddingId ?? '')
+  const captureMembership = useLegacyActionScope(membershipScope, weddingId)
+  const membership = useApi(() => weddingId ? listMyWeddings(captureMembership()) : Promise.resolve([]), [weddingId, captureMembership])
+  const online = useLiveAccess(membership.reload, true)
+  const lastRole = membership.data?.find(w => w.id === weddingId)?.role
+  const role = online && ready(membership) && !membership.refreshing ? lastRole : undefined
+  const slotsReady = useSlotsForRole(role, id)
+  const slotsMessage = slotsReady ? null : slotsState === 'error' ? t('Сервер недоступен. Попробуйте позже') : t('Загружаем…')
+  const accessMessage = !online ? t('Нет связи с сервером')
+    : membership.loading || membership.refreshing ? t('Проверяем доступ…')
+    : membership.error ?? membership.forbiddenText ?? (!role ? t('Доступ к этой свадьбе закрыт') : slotsMessage)
+  const scopeKey = useLegacySessionKey(JSON.stringify([weddingId, weddingDate, id, s, slotsState, lastRole]))
   /* Мозаика приходит с сервера, и до ответа слот не «пустой», а неизвестный:
      разница видна человеку — пустой предлагает выбрать подрядчика, неизвестный
      просит подождать, а недоступный сервер — сказать об этом прямо. */
@@ -219,14 +242,16 @@ export function SlotDetail() {
       {/* Три разных случая, и раньше все три выглядели как «Загружаем…»:
           при лежащем сервере экран обещал загрузку до конца сеанса. */}
       <p className="px-5 mt-6 text-[13px] text-[var(--soft)]">
-        {slotsState === 'error'
+        {weddingId && online && ready(membership) && !membership.refreshing && !role
+          ? t('Доступ к этой свадьбе закрыт')
+          : slotsState === 'error'
           ? t('Сервер недоступен. Попробуйте позже')
-          : slotsState === 'ready' ? t('Слот не найден')
+          : slotsReady ? t('Слот не найден')
           : slotsState === 'idle' ? noWeddingText(weddingsState) : t('Загружаем…')}
       </p>
     </div>
   )
-  return <SlotView key={scopeKey} s={s} />
+  return <SlotView key={scopeKey} s={s} isCouple={role === 'couple'} accessMessage={accessMessage} />
 }
 
 /*
@@ -386,13 +411,12 @@ function SlotCandidates({ s }: { s: Slot }) {
 
 /* Тело экрана вынесено отдельно: состояние слота нужно до первого хука, а
    хуки нельзя объявлять после условного возврата. */
-function SlotView({ s }: { s: Slot }) {
+function SlotView({ s, isCouple, accessMessage }: { s: Slot; isCouple: boolean; accessMessage: string | null }) {
   const nav = useNavigate()
   const location = useLocation()
   const { cancelBooking, removeExternalVendor, bookExternal, inviteExternal, unmarkPrebooked, weddingId, weddingDate } = useStore()
   const ownEventReady = s.programEvent === undefined || !!s.programEvent && (s.programEvent.isMain || !!s.programEvent.id && !!s.programEvent.date && !!s.programEvent.timeZone)
   const scope = JSON.stringify([weddingId, weddingDate, s])
-  const captureReader = useLegacyActionScope(scope, weddingId)
   const [confirmCancel, setConfirmCancel] = useState(false)
   /* «Добавить подрядчика» на карточке «Уже забронировано» (фича 018) ведёт сюда с открытой
      формой своего подрядчика: пара уже сказала, что он есть, — искать его в каталоге незачем. */
@@ -408,12 +432,9 @@ function SlotView({ s }: { s: Slot }) {
   const [inviteLink, setInviteLink] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [ownBusy, runOwn] = useBusy()
-  /* Деньги сделки видит только пара — и только она отменяет бронь. У
-     помощника и координатора в ответе нет ни `price`, ни `paid`. */
-  const canCancel = s.price !== undefined || s.paid !== undefined
-  /* У отметки «уже забронировано» сделки нет, и деньги роль не выдают — роль спрашивается. */
-  const isCouple = useIsCouple(s.state === 'prebooked', { key: scope, capture: captureReader })
-  const capture = useLegacyActionScope(JSON.stringify([scope, canCancel, isCouple]), weddingId)
+  // Снимок слота мог прийти при прежней роли. Разрешение берём из свежего списка свадеб.
+  const canCancel = isCouple && (s.price !== undefined || s.paid !== undefined)
+  const capture = useLegacyActionScope(JSON.stringify([scope, canCancel, isCouple, accessMessage === null]), weddingId)
   const ownAttempt = useRef<LegacyCommandAttempt<{ slotId: string; name: string; price: number; phone?: string }> | null>(null)
   const ownScope = useLegacySessionKey(JSON.stringify([scope, canCancel, isCouple, ownName.trim(), rub(Number(ownPrice)), ownPhone.trim()]))
 
@@ -505,6 +526,13 @@ function SlotView({ s }: { s: Slot }) {
     </div>
   )
 
+  if (accessMessage !== null) return (
+    <div className="pb-28">
+      <TopBar back title={t('Слот команды')} />
+      <p role="status" className="px-5 mt-6 text-[13px] text-[var(--soft)]">{accessMessage}</p>
+    </div>
+  )
+
   /*
    * «Уже забронировано вне приложения» из квиза (фича 018). Сделки нет, подрядчик найден без
    * приложения. Два исхода, и за каждым запрос (R-176): вписать его своим подрядчиком (форма
@@ -558,7 +586,7 @@ function SlotView({ s }: { s: Slot }) {
         <div className="card p-5 text-center">
           <div className={cn('w-16 h-16 rounded-[20px] mx-auto flex items-center justify-center', s.tile)}>{createElement(catIcon(s.categoryId), { size: 28, className: 'text-[var(--ink2)]' })}</div>
           <b className="font-serif-d text-[19px] block mt-3">{s.vendor ?? t('Исполнитель не выбран')}</b>
-          {s.price && <span className="font-serif-d text-[17px] text-[var(--rose-deep)] block mt-1 tabular">{fmt(s.price)}</span>}
+          {isCouple && !!s.price && <span className="font-serif-d text-[17px] text-[var(--rose-deep)] block mt-1 tabular">{fmt(s.price)}</span>}
           <div className="flex justify-center gap-1.5 mt-2">
             {s.status && <span className="inline-block text-[10px] font-bold px-3 py-1.5 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)]">{t(s.status)}</span>}
             {s.external && <span className="inline-block text-[10px] font-bold px-3 py-1.5 rounded-full bg-[var(--honey)] text-[var(--honey-ink)]">{t('не из каталога')}</span>}
@@ -592,11 +620,8 @@ function SlotView({ s }: { s: Slot }) {
           <button disabled={!s.dealId} onClick={() => nav(`/deal/${s.dealId}${s.external ? '?agreement=1' : ''}`)} className="press card-s py-3.5 text-[13px] font-semibold disabled:opacity-50">{t(s.external ? 'Условия и контакт' : 'Сделка')}</button>
           <button onClick={() => nav(`/search/${s.categoryId}?${new URLSearchParams({ slotId: s.id })}`)} className="press card-s py-3.5 text-[13px] font-semibold">{t('Заменить')}</button>
           {/*
-            * Отмена — только паре и только по незавершённой сделке. Помощнику
-            * и координатору сервер не отдаёт денег сделки (`price`/`paid`
-            * отсутствуют), и по этому же признаку видно, что отменять им
-            * нечем — сервер ответил бы 403 (ревью D2-21). Выполненную сделку
-            * не отменяют: работа сделана и оплачена (ревью D2-02).
+            * Отмена доступна подтверждённой паре по незавершённой сделке.
+            * Выполненную сделку не отменяют (ревью D2-02).
             */}
           {s.dealState === 'done' ? (
             <div className="card-s py-3.5 text-[13px] font-semibold text-[var(--soft)] text-center">{t('Работа выполнена')}</div>
@@ -620,7 +645,7 @@ function SlotView({ s }: { s: Slot }) {
           * выдуман на клиенте — вместе с отметкой «✓ Оплачен», которая стояла
           * всегда, даже когда не платили ничего.
           */}
-        {s.price != null && (
+        {isCouple && s.price != null && (
           <div className="card p-4 mt-3.5">
             <span className="text-[10px] tracking-[.18em] uppercase text-[var(--soft)] font-semibold">{t('Деньги по сделке')}</span>
             <div className="flex items-center justify-between mt-3">
@@ -717,7 +742,6 @@ export function Budget() {
 
 function BudgetContent({ weddingId }: { weddingId: string | null }) {
   const nav = useNavigate()
-  const beginBudgetAction = useLegacyActionScope(weddingId ?? '', weddingId)
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const [amount, setAmount] = useState('')
@@ -742,11 +766,32 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
    * расходится с тем, что реально ушло подрядчикам.
    */
   const membership = useApi(() => weddingId ? listMyWeddings() : Promise.resolve([]), [weddingId])
-  const isCouple = ready(membership) && !membership.refreshing ? membership.data?.find(w => w.id === weddingId)?.role === 'couple' : null
-  const budgetQ = useApi(() => !weddingId ? noWedding() : isCouple === true ? getBudget(weddingId) : Promise.resolve(null), [weddingId, isCouple])
-  const q = { ...budgetQ, data: isCouple === true ? budgetQ.data : null }
+  const wasCouple = ready(membership) && membership.data?.some(w => w.id === weddingId && w.role === 'couple') === true
+  const requestedAccessRevision = useRef(0)
+  const [accessRevision, setAccessRevision] = useState(0)
+  const budgetQ = useApi(async () => {
+    if (!weddingId) return noWedding()
+    const revision = requestedAccessRevision.current
+    return wasCouple ? { value: await getBudget(weddingId), revision } : null
+  }, [weddingId, wasCouple])
+  const reloadMembership = membership.reload
+  const reloadBudget = budgetQ.reload
+  const verifyBudget = useCallback(() => {
+    requestedAccessRevision.current += 1
+    setAccessRevision(requestedAccessRevision.current)
+    reloadMembership()
+    reloadBudget()
+  }, [reloadMembership, reloadBudget])
+  const online = useLiveAccess(verifyBudget, true)
+  const isCouple = online && ready(membership) && !membership.refreshing ? wasCouple : null
+  // A budget response proves access only for the resume that requested it.
+  const waitingForBudget = budgetQ.loading || (ready(budgetQ) && budgetQ.data?.revision !== accessRevision)
+  const accessPending = !!weddingId && (isCouple !== true || waitingForBudget)
+  const q = { ...budgetQ, data: accessPending ? null : budgetQ.data?.value ?? null }
+  const beginBudgetAction = useLegacyActionScope(JSON.stringify([weddingId, accessPending]), weddingId)
   const tipsQ = useApi(() => !weddingId ? noWedding() : isCouple === true ? getTips(weddingId) : Promise.resolve({ items: [] }), [weddingId, isCouple])
   const server = q.data
+  const canShowBudget = !accessPending && ready(q) && server !== null
   const choices = server?.dealChoices ?? []
   /*
    * Общий бюджет может быть не задан: квиз с «пока не знаем» оставляет
@@ -807,7 +852,7 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
   const write = async (id: string, fn: () => Promise<unknown>) => {
     /* Без свадьбы записывать некуда. Молчаливый выход отсюда читается как
        поломка: кнопка нажимается и ничего не происходит. */
-    if (busyId || isCouple !== true) return // также ждём актуальное право пары
+    if (busyId || !canShowBudget || requestedAccessRevision.current !== accessRevision) return
     setErrAt(id)
     if (!weddingId) { setErr(t('Сначала создайте свадьбу — бюджет живёт в ней')); return }
     setBusyId(id)
@@ -881,30 +926,25 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
   })
   const resetLimit = (categoryId: string, version: number) => void write(`limit-${categoryId}`, () => resetBudgetCategoryLimit(weddingId!, categoryId, version))
 
-  if (weddingId && isCouple !== true) return (
-    <div className="pb-28">
-      <TopBar back title={t('Бюджет')} sub={t('Распределение средств')} />
-      <div className="px-5 mt-3">
-        {isCouple === false ? <p>{t('Бюджет ведёт пара — у вашей роли к нему доступа нет.')}</p>
-          : membership.refreshing ? <p>{t('Загружаем…')}</p> : <AsyncState q={membership} />}
-      </div>
-    </div>
-  )
-
   return (
     <div className="pb-28">
       <TopBar back title={t('Бюджет')} sub={t('Распределение средств')} />
-      {ready(q) && <div className="px-5 mt-3"><button className="press w-full card p-4 text-left font-semibold" onClick={() => nav('/wedding/payments')}>{t('График платежей')} →</button>
+      {accessPending && <div className="px-5 mt-3">
+        {!online ? <p role="status">{t('Подключитесь к интернету, чтобы открыть бюджет')}</p>
+          : isCouple === false ? <p>{t('Бюджет ведёт пара — у вашей роли к нему доступа нет.')}</p>
+          : membership.refreshing || (isCouple === true && waitingForBudget) ? <p role="status">{t('Загружаем…')}</p> : <AsyncState q={membership} />}
+      </div>}
+      {canShowBudget && <div className="px-5 mt-3"><button className="press w-full card p-4 text-left font-semibold" onClick={() => nav('/wedding/payments')}>{t('График платежей')} →</button>
         {server?.paymentSummary && <BudgetPaymentSummary summary={server.paymentSummary} />}
         <Link to="/wedding/purchases" className="press block w-full card p-4 mt-2 text-left font-semibold">{t('Покупки и аренда')} →</Link>
         {server?.rentalDeposits && <BudgetRentalDeposits summary={server.rentalDeposits} />}
       </div>}
-      <AsyncState q={q} forbiddenText={t('Бюджет ведёт пара — у вашей роли к нему доступа нет.')} />
+      {!accessPending && <AsyncState q={q} forbiddenText={t('Бюджет ведёт пара — у вашей роли к нему доступа нет.')} />}
       <div className="px-5 mt-3">
         {/* Сводка — только когда бюджет пришёл. Без ответа здесь стояло
             «0 ₽ · 0% · из 0 ₽ запланировано», и это не «пусто», а
             «неизвестно»: такой экран пара читает как «денег не осталось». */}
-        {ready(q) && (
+        {canShowBudget && (
         <div className="card p-5">
           {hasUnpricedDeals && <p className="text-xs text-[var(--soft)]">{t('Известные обязательства')}</p>}
           <div className="flex justify-between items-end">
@@ -1014,7 +1054,10 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
           </div>
         </div>
         )}
-        {weddingId && ready(q) && <FamilyContributions key={weddingId} weddingId={weddingId} />}
+        {weddingId && wasCouple && ready(budgetQ) && budgetQ.data?.value && <FamilyContributions key={weddingId} weddingId={weddingId} checkingAccess={accessPending || budgetQ.refreshing} />}
+        {canShowBudget && <>
+        {import.meta.env.VITE_BUDGET_CURRENCY_ESTIMATE_ENABLED === 'true' && weddingId && !q.refreshing &&
+          <BudgetCurrencyEstimate />}
         {/* Подсказка строится из настоящих чисел, а не вписана в разметку.
             Здесь стояло «Площадка и кейтеринг на 86% лимита. Зафиксируйте меню
             до 1 марта» — текст с процентом и датой, не связанными ни с чем.
@@ -1068,6 +1111,7 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
         ) : (
           <button onClick={() => setAdding(true)} className="press w-full card-s mt-3.5 py-4 text-[13.5px] font-semibold flex items-center justify-center gap-2"><Plus size={16} />{t('Добавить расход')}</button>
         )}
+        </>}
       </div>
     </div>
   )
@@ -1804,6 +1848,7 @@ export function Timeline() {
           </div>
         )}
         {weddingId && ready(q) && !q.refreshing && q.data?.etag && <TimelineAcknowledgments key={weddingId} weddingId={weddingId} timelineVersion={q.data.etag} refreshTimeline={q.reload} />}
+        {weddingId && ready(q) && <MusicBriefCard weddingId={weddingId} refreshing={q.refreshing} />}
         <OwnedPdfButton weddingId={weddingId} snapshot={{ data: q.data, date: weddingDate, tz, members: membersQ.data, guests: guestsQ.data, slots: slotsQ.data }} disabled={!ready(q) || !ready(wq) || !ready(membersQ) || !ready(guestsQ) || !ready(slotsQ) || busy || editing || !!activeEditor || draft !== null}
           label={t('Скачать PDF для координатора')} verifyAccess={() => getTimelineSnapshot(weddingId!)}
           createDocument={() => ({ title: t('Программа свадьбы'), body: programPdfBody(events.map(e => ({ ...e, details: [
@@ -1841,6 +1886,7 @@ export function Timeline() {
 interface GuestRow {
   id: string
   name: string
+  group?: string | null
   status: 'yes' | 'no' | 'pending'
   plus: boolean
   partyId: string
@@ -1884,10 +1930,15 @@ const DIET_LABEL: Record<string, string> = {
 const RSVP_NEXT: Record<GuestRow['status'], 'yes' | 'no' | 'pending'> = { yes: 'no', no: 'pending', pending: 'yes' }
 
 export function Guests() {
-  const nav = useNavigate()
   const { weddingId } = useStore()
   const guestScope = useLegacySessionKey(weddingId ?? '')
+  return <GuestsContent key={guestScope} weddingId={weddingId} guestScope={guestScope} />
+}
+
+function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; guestScope: string }) {
+  const nav = useNavigate()
   const captureGuests = useLegacyActionScope(guestScope, weddingId)
+  const captureGuestDraft = useLegacyActionScope(guestScope)
   const q = useApi(() => weddingId ? getGuests(weddingId, captureGuests()) : noWedding(), [weddingId, captureGuests])
   const notesVisible = useLiveAccess(q.reload) && ready(q) && !q.refreshing
 
@@ -1898,6 +1949,7 @@ export function Guests() {
     () => (q.data ?? []).map((g, i): GuestRow => ({
       id: g.id ?? String(i),
       name: g.name ?? '',
+      group: g.group,
       status: g.status === 'yes' ? 'yes' : g.status === 'no' ? 'no' : 'pending',
       plus: !!g.plusOne,
       partyId: g.partyId ?? g.id ?? String(i),
@@ -1943,9 +1995,64 @@ export function Guests() {
    * (инвариант §5.13). Отказ — его словами, здесь же, под кнопкой.
    */
   const [bulk, setBulk] = useState(false)
+  const bulkPanelId = useId()
+  const bulkButton = useRef<HTMLButtonElement>(null)
   const [bulkText, setBulkText] = useState('')
+  const [bulkFormat, setBulkFormat] = useState<GuestListFormat>('text')
   const [bulkErr, setBulkErr] = useState<string | null>(null)
   const [bulkResult, setBulkResult] = useState<{ created: number; skipped: { name: string; reason: 'duplicate' | 'invalid' }[] } | null>(null)
+  const [readingFile, setReadingFile] = useState(false)
+  const fileRead = useRef(0)
+  const setBulkDraft = (draft: string, format: GuestListFormat) => {
+    setBulkText(draft)
+    setBulkFormat(format)
+    setBulkErr(null)
+    setBulkResult(null)
+  }
+  function closeBulk() {
+    fileRead.current++
+    setReadingFile(false)
+    setBulk(false)
+  }
+  async function loadBulkFile(input: HTMLInputElement) {
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file || readingFile || busyId === 'import') return
+    const scope = captureGuestDraft()
+    if (!scope.isCurrent()) return
+    if (!/\.(csv|txt)$/i.test(file.name)) { setBulkErr(t('Выберите файл CSV или TXT.')); return }
+    if (file.size > GUEST_FILE_MAX_BYTES) { setBulkErr(t('Файл больше 1 МБ. Разделите список.')); return }
+    const request = ++fileRead.current
+    const isCurrent = () => request === fileRead.current && scope.isCurrent()
+    setReadingFile(true)
+    setBulkErr(null)
+    try {
+      const text = decodeGuestFile(await file.arrayBuffer())
+      if (!isCurrent() || !input.isConnected) return
+      const csv = /\.csv$/i.test(file.name)
+      // Allow the optional CSV heading but bound the number of preview rows.
+      const limit = csv ? IMPORT_MAX + 1 : IMPORT_MAX
+      let entries = 0
+      for (const [line] of text.matchAll(/[^\r\n]+/g)) {
+        if (line.trim() && ++entries > limit) break
+      }
+      if (entries > limit) { setBulkErr(t('В одном файле не больше 300 гостей. Разделите список.')); return }
+      const draft = csv ? prepareGuestCsv(text) : { text, format: 'text' as const }
+      if (!draft) { setBulkErr(t('В CSV неоднозначный разделитель. Добавьте строку «Имя, Телефон, +1».')); return }
+      const rows = parseGuestList(draft.text, draft.format)
+      if (rows.length > IMPORT_MAX) { setBulkErr(t('В одном файле не больше 300 гостей. Разделите список.')); return }
+      if (!rows.length) { setBulkErr(t('В файле нет строк с гостями.')); return }
+      if (rows.some(row => row.error === 'format')) {
+        setBulkErr(t('Проверьте кавычки в файле. Каждый гость должен быть на отдельной строке.'))
+        return
+      }
+      setBulkDraft(draft.text, draft.format)
+    } catch {
+      if (isCurrent() && input.isConnected) setBulkErr(t('Не удалось прочитать файл. Сохраните его в UTF-8 и повторите.'))
+    } finally {
+      if (isCurrent()) setReadingFile(false)
+    }
+  }
   /* Пометка «уже в списке» — тем же правилом, что у сервера: имя без регистра
      и пробелов, телефон как `+7…`. Повтор внутри вставленного текста — тоже
      дубликат, сервер завёл бы лишь первого. Список не пришёл — пометок нет,
@@ -1953,26 +2060,35 @@ export function Guests() {
   const preview = useMemo(() => {
     const names = new Set(list.map(g => guestNameKey(g.name)))
     const phones = new Set(list.map(g => g.phone).filter((p): p is string => !!p))
-    return parseGuestList(bulkText).map(row => {
+    return parseGuestList(bulkText, bulkFormat).map(row => {
       const phone = row.phone ? normalizeRuPhone(row.phone) : null
       const dup = !row.error && (names.has(guestNameKey(row.name)) || (!!phone && phones.has(phone)))
       if (!row.error && !dup) { names.add(guestNameKey(row.name)); if (phone) phones.add(phone) }
       return { ...row, dup }
     })
-  }, [bulkText, list])
+  }, [bulkText, bulkFormat, list])
   const clean = preview.filter(r => !r.error && !r.dup)
   const importList = async () => {
     /* Без свадьбы записывать некуда — те же слова, что у добавления одного. */
     if (!weddingId) { setBulkErr(t('Сначала создайте свадьбу — гости живут в ней')); return }
+    if (readingFile || busyId === 'import' || clean.length === 0) return
     /* Предел сервера — 300 строк за раз (`maxItems`): длиннее — 422 на весь
        список без единого добавленного; лучше сказать до запроса (ревью 015). */
     if (clean.length > 300) { setBulkErr(t('За один раз — не больше 300 гостей: вставьте список частями')); return }
+    const scope = captureGuestDraft()
+    if (!scope.isCurrent()) return
     setBusyId('import')
     setBulkErr(null)
     setBulkResult(null)
     try {
-      const rows: GuestImportRow[] = clean.map(r => ({ name: r.name, ...(r.phone ? { phone: r.phone } : {}), ...(r.plusOne ? { plusOne: true } : {}) }))
-      const res = await importGuests(weddingId, rows)
+      const rows: GuestImportRow[] = clean.map(r => ({
+        name: r.name,
+        ...(r.phone ? { phone: r.phone } : {}),
+        ...(r.plusOne ? { plusOne: true } : {}),
+        ...(r.group ? { group: r.group } : {}),
+      }))
+      const res = await importGuests(weddingId, rows, scope)
+      if (!scope.isCurrent()) return
       /* 201 без тела — не «добавлено 0»: итог без ответа не называем. */
       if (!res) throw new Error('пустой ответ')
       setBulkResult({ created: res.created.length, skipped: res.skipped })
@@ -1980,9 +2096,12 @@ export function Guests() {
         const submitted = clean[row.index]
         return row.reason === 'invalid' && submitted ? [submitted.index] : []
       }))
-      setBulkText(preview.filter(row => row.error || invalid.has(row.index)).map(row => row.raw).join('\n'))
+      const remaining = preview.filter(row => row.error || invalid.has(row.index)).map(row => row.raw)
+      setBulkText(remaining.join('\n'))
+      if (!remaining.length) setBulkFormat('text')
       q.reload()
-    } catch (e) { setBulkErr(explainError(e)) } finally { setBusyId(null) }
+    } catch (e) { if (scope.isCurrent()) setBulkErr(explainError(e)) }
+    finally { if (scope.isCurrent()) setBusyId(null) }
   }
   /*
    * Своя роль — из списка свадеб, как на экране команды (D1-25). «Напомнить
@@ -2050,22 +2169,38 @@ export function Guests() {
           подтвердили» при отказе читается как «нам никто не ответил». */}
       <TopBar back title={t('Гости')} sub={ready(q) ? `${list.length}${t(' в списке · ')}${yes}${t(' подтвердили')}` : undefined} right={
         <div className="flex shrink-0 gap-2">
-          <button onClick={() => { setAdding(!adding); setBulk(false) }} className="press h-10 w-10 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Добавить гостя')}><Plus size={16} /></button>
+          <button onClick={() => { setAdding(!adding); closeBulk() }} className="press h-10 w-10 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Добавить гостя')}><Plus size={16} /></button>
           {/* Списком — рядом с добавлением одного: одна панель за раз. */}
-          <button onClick={() => { setBulk(!bulk); setAdding(false) }} className={cn('press h-10 w-10 rounded-full flex items-center justify-center', bulk ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)]')} style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Добавить списком')} title={t('Добавить списком')}><ListPlus size={16} /></button>
+          <button
+            ref={bulkButton}
+            onClick={() => { if (bulk) closeBulk(); else setBulk(true); setAdding(false) }}
+            className={cn('press h-10 w-10 rounded-full flex items-center justify-center', bulk ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)]')}
+            style={{ boxShadow: 'var(--shadow)' }}
+            aria-label={t('Добавить списком')}
+            title={t('Добавить списком')}
+            aria-expanded={bulk}
+            aria-controls={bulk ? bulkPanelId : undefined}
+          ><ListPlus size={16} /></button>
           <button onClick={() => nav('/wedding/invites')} aria-label={t('Пригласить')} title={t('Пригласить')} className="press h-10 w-10 shrink-0 sm:w-auto sm:px-4 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold flex items-center justify-center gap-1.5"><Send size={16} /><span className="hidden sm:inline">{t('Пригласить')}</span></button>
         </div>
       } />
       <AsyncState q={q} />
       {bulk && (
-        <div className="px-5 mt-3 fade-up">
+        <div id={bulkPanelId} className="px-5 mt-3 fade-up">
           <div className="card p-4 space-y-2.5">
             <p className="text-[12.5px] font-semibold">{t('Добавить списком')}</p>
-            <textarea autoFocus value={bulkText} disabled={busyId === 'import'} onChange={e => {
-              setBulkText(e.target.value)
-              setBulkErr(null)
-              setBulkResult(null)
-            }} rows={5} aria-label={t('Список гостей')}
+            <label className="block text-[12px] font-medium">
+              {t('Загрузить список из файла')}
+              <input type="file" accept=".csv,.txt" disabled={readingFile || busyId === 'import'}
+                className="block w-full mt-1 text-[12px]" onChange={event => void loadBulkFile(event.currentTarget)} />
+            </label>
+            <p className="text-[10.5px] text-[var(--soft2)]">
+              {t('CSV или TXT в UTF-8. Файл заменит текст в поле списка.')}{' '}
+              {t('Для групп гостей добавьте в CSV колонку «Группа» или «Сторона».')}
+            </p>
+            {readingFile && <p role="status" className="text-[11px] text-[var(--soft)]">{t('Читаем список гостей…')}</p>}
+            <textarea autoFocus value={bulkText} disabled={readingFile || busyId === 'import'}
+              onChange={e => setBulkDraft(e.target.value, e.target.value ? bulkFormat : 'text')} rows={5} aria-label={t('Список гостей')}
               placeholder={t('Каждый гость — с новой строки. В строке через запятую: имя, телефон, +1')}
               className="w-full rounded-2xl bg-[var(--bg)] px-4 py-3 text-[13px] outline-none placeholder:text-[var(--soft2)] resize-y" />
             <p className="text-[10.5px] text-[var(--soft2)]">{t('Например: Анна Петрова, +7 917 000-11-22, +1')}</p>
@@ -2075,11 +2210,18 @@ export function Guests() {
               <ul className="space-y-1">
                 {preview.map(r => (
                   <li key={r.index} className="flex items-center gap-2 text-[12px]">
-                    <span className={cn('flex-1 min-w-0 truncate', (r.error || r.dup) && 'text-[var(--soft)]')}>
-                      {r.error ? r.raw : [r.name, r.phone, r.plusOne ? t('с +1') : null].filter(Boolean).join(' · ')}
-                    </span>
+                    <div className={cn('flex-1 min-w-0', (r.error || r.dup) && 'text-[var(--soft)]')}>
+                      <span className="block truncate">
+                        {r.error ? r.raw : [r.name, r.phone, r.plusOne ? t('с +1') : null].filter(Boolean).join(' · ')}
+                      </span>
+                      {!r.error && r.group && <span className="block break-words text-[10px] text-[var(--soft)]">
+                        {t('Группа')} · {r.group}
+                      </span>}
+                    </div>
                     {r.error === 'name' && <span className="text-[10px] font-bold text-[var(--rose-ink)] shrink-0">{t('нет имени')}</span>}
                     {r.error === 'phone' && <span className="text-[10px] font-bold text-[var(--rose-ink)] shrink-0">{t('телефон не распознан')}</span>}
+                    {r.error === 'format' && <span className="text-[10px] font-bold text-[var(--rose-ink)] shrink-0">{t('проверьте кавычки')}</span>}
+                    {r.error === 'group' && <span className="text-[10px] font-bold text-[var(--rose-ink)] shrink-0">{t('группа длиннее 60 символов')}</span>}
                     {r.dup && <span className="text-[10px] font-bold text-[var(--honey-ink)] shrink-0">{t('уже в списке')}</span>}
                   </li>
                 ))}
@@ -2097,8 +2239,8 @@ export function Guests() {
             )}
             <div className="flex items-center gap-2">
               <div className="flex-1" />
-              <button onClick={() => setBulk(false)} className="press px-4 py-2 text-[12px] font-semibold text-[var(--soft)]">{t('Закрыть')}</button>
-              <button disabled={busyId === 'import' || clean.length === 0 || clean.length > IMPORT_MAX} onClick={() => void importList()} className="press px-5 py-2 rounded-full grad text-[var(--on-grad)] text-[12px] font-bold disabled:opacity-50">
+              <button onClick={() => { closeBulk(); bulkButton.current?.focus() }} className="press px-4 py-2 text-[12px] font-semibold text-[var(--soft)]">{t('Закрыть')}</button>
+              <button disabled={readingFile || busyId === 'import' || clean.length === 0 || clean.length > IMPORT_MAX} onClick={() => void importList()} className="press px-5 py-2 rounded-full grad text-[var(--on-grad)] text-[12px] font-bold disabled:opacity-50">
                 {busyId === 'import' ? t('Добавляем…') : `${t('Добавить')} ${clean.length} ${plural(clean.length, t('гостя'), t('гостей'), t('гостей'))}`}
               </button>
             </div>
@@ -2152,6 +2294,7 @@ export function Guests() {
               </div>
               <div className="flex-1 min-w-0">
                 <b className="text-[12.5px] block truncate">{g.name}</b>
+                {g.group && <p className="text-[10px] text-[var(--soft)] break-words">{t('Группа')} · {g.group}</p>}
                 <span className="text-[10px] text-[var(--soft)]">
                   {g.isPrimary
                     ? g.partySize > 1
@@ -2375,6 +2518,7 @@ function AlbumContent({ weddingId, scope }: { weddingId: string | null; scope: s
         : <AsyncState q={q} forbiddenText={q.forbiddenText} />}
       <div className="px-5 mt-3 space-y-3">
         {fresh && err && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{err}</p>}
+        {canRemove && weddingId && <AlbumTableCardButton weddingId={weddingId} scope={scope} />}
         {pending > 0 && (
           <div className="card p-3.5 flex items-center justify-between">
             <p className="text-[12px] font-medium">{t('Новых на модерации:')} {pending}</p>
@@ -2438,12 +2582,19 @@ const CONTRACT_TITLE: Record<string, string> = {
 }
 
 export function Documents() {
-  const nav = useNavigate()
   const { weddingId } = useStore()
+  const scope = useLegacySessionKey(weddingId ?? '')
+  return <DocumentsContent key={scope} weddingId={weddingId} />
+}
+
+function DocumentsContent({ weddingId }: { weddingId: ReturnType<typeof useStore>['weddingId'] }) {
+  const nav = useNavigate()
   const [params] = useSearchParams()
   const documentId = params.get('document')
   // Даты согласований загружаются при раскрытии редакции.
   const q = useApi(() => weddingId ? getDocuments(weddingId) : noWedding(), [weddingId])
+  const online = useLiveAccess(q.reload)
+  const auditAccessRevoked = q.failure && [401, 403, 404, 410].includes(q.failure.status)
   const documents = q.data ?? []
   const selected = documentId ? documents.find(document => document.id === documentId) : undefined
   const ordered = selected ? [selected, ...documents.filter(document => document !== selected)] : documents
@@ -2481,6 +2632,8 @@ export function Documents() {
           </button>
         ))}
       </div>
+
+      {weddingId && !auditAccessRevoked && <VenueCostAudit checking={!online || !ready(q) || !q.data || q.refreshing} />}
 
       {/* Здесь стоял второй, выдуманный список «Подписанные»: «Договор с
           фотографом · подписан обеими сторонами · PDF» и «Аренда усадьбы

@@ -1,13 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Check, ChevronRight, MessageCircle, CalendarDays, Plus, Star } from 'lucide-react'
-import { Bar, Tile, TopBar } from '@/components/chrome'
+import { Tile, TopBar } from '@/components/chrome'
 import { AsyncState, CabinetDenied, num, ready } from '@/components/AsyncState'
 import { CityPicker } from '@/components/CityPicker'
+import { VendorUpdatesCard, type VendorUpdateAcknowledgment } from '@/components/VendorUpdatesCard'
 import { VendorResources } from '@/components/VendorResources'
+import { VendorCalendarFeed } from '@/components/VendorCalendarFeed'
+import { VendorProfileShare } from '@/components/VendorProfileShare'
+import { VendorQuickStartCard } from '@/components/VendorQuickStartCard'
 import { PortfolioPhotos } from '@/components/PortfolioPhotos'
+import { VendorVideoEditor } from '@/components/VendorVideoEditor'
 import { ApiError, beginLocalSessionAction, onSessionChanged } from '@/lib/api/client'
 import { explainError, useApi } from '@/lib/api/useApi'
+import { ARTIST_CATEGORY_ID, artistGenreLabel, artistGenres, type ArtistGenre } from '@/lib/artistProfile'
+import { VenueHallEditor } from '@/components/VenueHallPlans'
 import {
   ackVendorUpdate,
   addVendorExternalCalendar,
@@ -18,7 +25,6 @@ import {
   getVendorLeads,
   getVendorProfile,
   getVendorReviews,
-  getVendorUpdates,
   getVerificationStatus,
   importVendorCalendar,
   publishVendorProfile,
@@ -31,11 +37,12 @@ import {
 } from '@/lib/api/vendor'
 import { getCategories } from '@/lib/api/catalog'
 import { getChats } from '@/lib/api/chats'
-import { useProgramOnline } from '@/lib/offlineProgramHooks'
+import { useLiveAccess } from '@/lib/offlineProgramHooks'
+import { useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { cn, currentMonth, plural } from '@/lib/utils'
 import { getI18nLang, t } from '@/lib/i18n'
 import { fmt, parseWholeRubles, rub } from '@/lib/money'
-import { formatWeddingDate, monthGrid, monthTitle, shortWeddingDate } from '@/lib/weddingDate'
+import { formatWeddingDate, monthGrid, monthTitle } from '@/lib/weddingDate'
 
 /*
  * Кабинет подрядчика: дашборд.
@@ -46,18 +53,21 @@ import { formatWeddingDate, monthGrid, monthTitle, shortWeddingDate } from '@/li
  * в `tt_vendor_busy`. Ни одна цифра не относилась к тому, кто смотрел.
  *
  * Теперь всё приходит с сервера, а чего сервер не считает — того на экране
- * нет. Заполненность анкеты считается тут же по её полям: это не данные, а
- * подсказка «что ещё заполнить».
+ * нет. Заполненность и состояние публикации приходят из профиля подрядчика.
  */
 export function VendorDashboard() {
+  const scope = useLegacySessionKey('vendor-dashboard')
+  return <VendorDashboardContent key={scope} />
+}
+
+function VendorDashboardContent() {
   const nav = useNavigate()
   const [month, setMonth] = useState(currentMonth)
-  const online = useProgramOnline()
 
   const profile = useApi(() => getVendorProfile().catch(noProfile), [])
+  const online = useLiveAccess(profile.reload, true)
   const leads = useApi(() => getVendorLeads(), [])
   const reviews = useApi(() => getVendorReviews(), [])
-  const updates = useApi(() => getVendorUpdates(), [])
   const calendar = useApi(async () => online ? {
     month, days: await getVendorCalendar(month), checkedAt: new Date().toISOString(),
   } : null, [month, online])
@@ -68,17 +78,8 @@ export function VendorDashboard() {
   const p = profile.data
   const leadList = leads.data ?? []
   const reviewList = reviews.data ?? []
-  const updateList = (updates.data ?? []).filter(u => !u.ackAt)
   const calendarSnapshot = online && calendar.data?.month === month ? calendar.data : null
   const unread = (chats.data ?? []).reduce((sum, c) => sum + (c.unread ?? 0), 0)
-
-  /* Заполненность — с сервера (`completeness`, одно правило с панелью:
-     `vendor/completeness.ts`). Свой расчёт по шести полям давал одной анкете
-     два процента — здесь и в панели (сверка планов 2026-09-18, класс ERR-0012).
-     Без ответа — прочерк, а не ноль (R-178). */
-  const donePct = p?.completeness?.pct ?? null
-  const missingLabel: Record<string, string> = { about: 'рассказа о себе', phone: 'рабочего телефона', priceFrom: 'цены «от»', packages: 'пакетов услуг' }
-  const missing = (p?.completeness?.missing ?? []).map(m => t(missingLabel[m] ?? m))
 
   /* Оценка — серверная, та же, что в каталоге: взвешенная, с затуханием и
      с порогом в три отзыва (`rating: null` до него). Своё среднее по видимым
@@ -87,26 +88,32 @@ export function VendorDashboard() {
      ERR-0012). Null — прочерк, а не ноль (R-178). */
   const rating = p?.rating ?? null
   const newLeads = leadList.filter(l => l.status === 'new').length
+  const updateInFlight = useRef(false)
+  const [updateAck, setUpdateAck] = useState<VendorUpdateAcknowledgment>({
+    pendingId: null, revision: 0, error: null,
+  })
 
-  /* «Учтено»: кнопка гаснет на время запроса, отказ — словами под списком.
-     До ревью 015 отказ летел в консоль, карточка оставалась, а второй тап
-     слал второй запрос (FA4). */
-  const [acking, setAcking] = useState<string | null>(null)
-  const [ackErr, setAckErr] = useState<string | null>(null)
-  const ack = (id: string) => void (async () => {
-    if (!id || acking) return
-    setAcking(id)
-    setAckErr(null)
-    try { await ackVendorUpdate(id); updates.reload() }
-    catch (e) { setAckErr(explainError(e)) } finally { setAcking(null) }
-  })()
+  async function acknowledgeUpdate(id: string) {
+    if (updateInFlight.current) return
+    updateInFlight.current = true
+    setUpdateAck(current => ({ ...current, pendingId: id, error: null }))
+    let error: string | null = null
+    try {
+      await ackVendorUpdate(id)
+    } catch (failure) {
+      error = explainError(failure)
+    } finally {
+      updateInFlight.current = false
+      setUpdateAck(current => ({ pendingId: null, revision: current.revision + 1, error }))
+    }
+  }
 
   /* Пока анкета не пришла, кабинет не рисуем: иначе на секунду показываются
      нули и «анкета не опубликована» — то есть неправда о чужом состоянии. */
   if (!ready(profile)) return (
     <div className="pb-28">
       <TopBar title={t('Кабинет подрядчика')} />
-      <AsyncState q={profile} />
+      <AsyncState q={profile} forbiddenText={profile.forbiddenText} />
     </div>
   )
   if (!p) return <VendorNoProfile />
@@ -116,30 +123,10 @@ export function VendorDashboard() {
       <TopBar title={p?.name ?? t('Кабинет подрядчика')} sub={p?.city ?? ''} right={
         <button onClick={() => nav('/vendor-app/profile')} className="press h-10 px-4 rounded-full grad text-[var(--on-grad)] text-[11.5px] font-bold">{t('Анкета')}</button>
       } />
-      <AsyncState q={profile} />
       <div className="px-5 mt-2">
-        <div className="card p-4">
-          <div className="flex justify-between text-[12px] mb-2"><span className="text-[var(--soft)]">{t('Заполненность анкеты')}</span><b>{donePct === null ? '—' : `${donePct}%`}</b></div>
-          {donePct !== null && <Bar pct={donePct} />}
-          {missing.length > 0 && (
-            /* Называем недостающее поле, а не советуем «добавить видео» вообще:
-               прежняя подсказка стояла константой и не зависела от анкеты. */
-            <p className="text-[10.5px] text-[var(--soft)] mt-2.5">
-              {t('Не хватает:')} {missing.join(', ')}
-            </p>
-          )}
-          {/* Опубликована или нет — главный факт кабинета: пока нет, заявок
-              не будет, сколько ни заполняй поля. Заблокирована модератором
-              (`blocked`, контракт v0.29.0) — это третье состояние, а не «не
-              опубликована»: публикация ответит 409, и кнопки для неё нет (D5-23). */}
-          <p className="text-[10.5px] mt-2">
-            {p?.blocked
-              ? <span role="alert" className="text-[var(--rose-ink)] font-semibold">{t('Анкета заблокирована модератором — в каталоге её нет, публикация закрыта')}</span>
-              : p?.published
-              ? <span className="text-[var(--sage-deep)] font-semibold">{t('Анкета опубликована — вы в каталоге')}</span>
-              : <span className="text-[var(--honey-deep)] font-semibold">{t('Анкета не опубликована — пары её не видят')}</span>}
-          </p>
-        </div>
+        <VendorQuickStartCard profile={p} online={online} refreshing={profile.refreshing} />
+
+        {p.id && <VendorProfileShare vendorId={p.id} published={p.published === true} blocked={p.blocked === true} online={online} />}
 
         {/* Плитки — по своим запросам: анкета пришла, а заявки или календарь
             могли и не прийти. «0 новых заявок» при их отказе — не факт. */}
@@ -172,31 +159,7 @@ export function VendorDashboard() {
           <ChevronRight size={16} className="shrink-0" />
         </button>
 
-        {/* Обновления от пар: настоящие правки по забронированным свадьбам.
-            Раньше здесь стояли три строки про «Алину & Тимура» — у любого
-            подрядчика одни и те же. */}
-        <div className="card p-4 mt-3.5">
-          <div className="flex items-center gap-2.5">
-            <b className="text-[13px]">{t('Обновления от пар')}</b>
-            {updateList.length > 0 && <span className="ml-auto text-[9px] font-bold px-2 py-1 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)]">{updateList.length}</span>}
-          </div>
-          <AsyncState q={updates} />
-          {!updateList.length && ready(updates) && (
-            <p className="text-[11px] text-[var(--soft)] mt-2.5">{t('Новых изменений нет')}</p>
-          )}
-          <div className="mt-3 space-y-2">
-            {updateList.map(u => (
-              <div key={u.id} className="flex items-start gap-3 bg-[var(--bg)] rounded-xl px-3 py-2.5">
-                <div className="min-w-0 flex-1">
-                  <p className="text-[9.5px] font-bold text-[var(--soft2)] uppercase tracking-wide">{u.wedding}{u.weddingDate ? ` · ${shortWeddingDate(u.weddingDate)}` : ''}</p>
-                  <p className="text-[11.5px] mt-0.5">{u.text}</p>
-                </div>
-                <button onClick={() => ack(u.id ?? '')} disabled={acking !== null} className="press text-[9.5px] font-bold text-[var(--sage-deep)] shrink-0 pt-0.5 disabled:opacity-50">{acking === u.id ? t('Секунду…') : t('Учтено')}</button>
-              </div>
-            ))}
-          </div>
-          {ackErr && <p role="alert" className="text-[11px] text-[var(--rose-ink)] leading-relaxed mt-2">{ackErr}</p>}
-        </div>
+        <VendorUpdatesCard ack={updateAck} onAcknowledge={acknowledgeUpdate} />
 
         {/* Чаты с парами (фича 007): переписка по заявкам и общие чаты
             забронированных свадеб. Строка состояния — только по ответу
@@ -251,15 +214,6 @@ export function VendorDashboard() {
           <div className="flex-1">
             <b className="text-[13px]">{t('Аналитика анкеты')}</b>
             <p className="text-[10.5px] text-[var(--soft)]">{t('просмотры, заявки, сделки и доход')}</p>
-          </div>
-          <ChevronRight size={16} className="text-[var(--soft)]" />
-        </button>
-
-        <button onClick={() => nav('/vendor-app/verification')} className="press w-full card-s p-4 mt-2.5 flex items-center gap-3 text-left">
-          <Tile icon={p?.verified ? '✓' : '🛡'} tile={p?.verified ? 'bg-[var(--sage-soft)]' : 'bg-[var(--honey)]'} size={42} />
-          <div className="flex-1">
-            <b className="text-[13px]">{p?.verified ? t('Вы проверены') : t('Пройти верификацию')}</b>
-            <p className="text-[10.5px] text-[var(--soft)]">{p?.verified ? t('галочка видна парам в каталоге') : t('пары чаще пишут проверенным')}</p>
           </div>
           <ChevronRight size={16} className="text-[var(--soft)]" />
         </button>
@@ -475,6 +429,7 @@ function VendorCalendar({ month, online, calendar, canConfirm, changeMonth }: {
             <p className="text-[10px] text-[var(--soft2)] mt-2">{t('Календарь проверен')} <time dateTime={snapshot.checkedAt}>{formatCalendarTime(snapshot.checkedAt)}</time></p>
             <button type="button" className="press rounded-lg mt-2 px-3 py-2 bg-[var(--bg)] text-xs font-semibold disabled:opacity-50"
               disabled={exporting || saving || calendar.refreshing} onClick={() => void download()}>{t('Скачать занятость в ICS')}</button>
+            <VendorCalendarFeed disabled={saving || calendar.refreshing} />
             {canConfirm && confirmableDates.length > 0 && <form className="mt-3" onSubmit={e => {
               e.preventDefault()
               if (dateToConfirm) void write(() => confirmVendorFreeDates([dateToConfirm]))
@@ -674,6 +629,11 @@ const priceText = (price: number | null) =>
  * `POST /vendor/profile/publish` и ставит анкету в каталог.
  */
 export function VendorProfileWizard() {
+  const scope = useLegacySessionKey('vendor-profile-wizard')
+  return <ScopedVendorProfileWizard key={scope} />
+}
+
+function ScopedVendorProfileWizard() {
   const origin = useRef<ReturnType<typeof beginLocalSessionAction> | null>(null)
   const [sessionChanged, setSessionChanged] = useState(false)
   const [rightsConfirmed, setRightsConfirmed] = useState(false)
@@ -693,16 +653,19 @@ export function VendorProfileWizard() {
   const [publishedNow, setPublishedNow] = useState(false)
 
   const profile = useApi(() => getVendorProfile().catch(noProfile), [])
+  const [savedVideoProfile, setSavedVideoProfile] = useState<NonNullable<typeof profile.data> | null>(null)
   const cats = useApi(() => getCategories(), [])
 
   /* Поля заполняются ответом сервера один раз — дальше ими владеет форма.
      Без этого каждое перечитывание анкеты затирало бы то, что человек печатает. */
   const [form, setForm] = useState<WizardDraft | null>(null)
+  const [artistChanges, setArtistChanges] = useState<Pick<VendorDraft, 'artistGenre' | 'artistSetDuration' | 'artistRider'>>({})
   /* Сырая строка нужна только после правки поля: иначе `1500,50` сразу
      превращалось в 150050 и уже выглядело валидными рублями. `null` значит,
      что серверное значение не трогали — в том числе цену с копейками. */
   const [priceFromDraft, setPriceFromDraft] = useState<string | null>(null)
   const p = profile.data
+  const videoProfile = savedVideoProfile ?? p
   if (!sessionChanged && form === null && ready(profile)) {
     setForm({
       name: p?.name ?? '',
@@ -714,6 +677,9 @@ export function VendorProfileWizard() {
       about: p?.about ?? '',
       phone: p?.phone ?? '',
       priceFrom: p?.priceFrom?.amount,
+      artistGenre: p?.artistGenre,
+      artistSetDuration: p?.artistSetDuration,
+      artistRider: p?.artistRider,
       /* Цена пакета — число, которое назвал подрядчик. Пакет без цены (заведён
          вне мастера) остаётся без цены: `?? 0` делал из него «0 ₽» в каталоге
          при первом же «Далее» (ERR-0281, R-281). `id` и состав — с сервера:
@@ -737,11 +703,20 @@ export function VendorProfileWizard() {
   const steps = [t('Категория'), t('О себе'), t('Услуги и цены'), t('Портфолио'), t('Публикация')]
   const set = (patch: Partial<WizardDraft>) => setForm(f => (f ? { ...f, ...patch } : f))
 
-  /* Сохранение — на каждом переходе: мастер длинный, и потерять введённое на
-     пятом шаге из-за закрытой вкладки нельзя. */
+  /* После заполнения основных полей сохраняем данные при каждом переходе,
+     чтобы черновик пережил закрытие вкладки. */
   const saveAnd = (next: () => void | Promise<void>, confirmRights = false) => void (async () => {
     if (!form || sessionChanged || busy) return
     try { assertCurrent() } catch { return }
+    if (step === 0 && !videoProfile) {
+      if (!form.categoryId) {
+        setErr(t('Выберите категорию'))
+        return
+      }
+      setErr(null)
+      setStep(1)
+      return
+    }
     if (!form.name.trim() || !form.categoryId || !form.city.name) {
       setErr(t('Имя, категория и город обязательны — без них анкету не показать паре'))
       setStep(form.categoryId ? 1 : 0)
@@ -764,8 +739,14 @@ export function VendorProfileWizard() {
     setErr(null)
     try {
       const sent = submittedForm.packages
-      const saved = await saveVendorProfile(submittedForm, { assertCurrent })
+      const saved = await saveVendorProfile({
+        ...submittedForm,
+        artistGenre: artistChanges.artistGenre,
+        artistSetDuration: artistChanges.artistSetDuration,
+        artistRider: artistChanges.artistRider,
+      }, { assertCurrent })
       assertCurrent()
+      setSavedVideoProfile(saved)
       /* id новых пакетов — из ответа, по месту в списке: сервер пишет пакеты в присланном
          порядке и читает ответ в той же транзакции (019, FR-006). Без переноса следующий шаг
          прислал бы пакет снова без id — сервер завёл бы его заново, а только что созданный
@@ -776,6 +757,9 @@ export function VendorProfileWizard() {
       setForm(f => f && {
         ...f,
         mediaRights: saved.mediaRights,
+        artistGenre: saved.artistGenre,
+        artistSetDuration: saved.artistSetDuration,
+        artistRider: saved.artistRider,
         /* После правки берём каноническое значение из того же ответа, а не из
            ввода: пустое/нулевое поле сервер хранит как `null`, не как 0 ₽. */
         ...(submittedPriceText === null ? {} : { priceFrom: saved.priceFrom?.amount }),
@@ -783,6 +767,7 @@ export function VendorProfileWizard() {
           ? f.packages.map(pkg => (pkg.id || !ids.has(pkg.key) ? pkg : { ...pkg, id: ids.get(pkg.key) }))
           : f.packages,
       })
+      setArtistChanges(current => current === artistChanges ? {} : current)
       if (submittedPriceText !== null) {
         setPriceFromDraft(current => current === submittedPriceText ? null : current)
       }
@@ -901,6 +886,10 @@ export function VendorProfileWizard() {
                 разметке значили, что подрядчик из седьмой категории не мог
                 завести анкету вовсе. */}
             <AsyncState q={cats} />
+            {p?.categoryId === ARTIST_CATEGORY_ID && form?.categoryId && form.categoryId !== ARTIST_CATEGORY_ID &&
+              (p.artistGenre || p.artistSetDuration || p.artistRider) && (
+                <p role="status" className="mb-3 text-xs text-[var(--soft)]">{t('При сохранении другой категории сведения о выступлении будут удалены.')}</p>
+            )}
             <div className="grid grid-cols-2 gap-2.5">
               {(cats.data ?? []).map(c => (
                 <button key={c.id} onClick={() => set({ categoryId: c.id ?? '' })}
@@ -914,6 +903,33 @@ export function VendorProfileWizard() {
 
         {step === 1 && form && (
           <div className="space-y-3">
+            {form.categoryId === ARTIST_CATEGORY_ID && (
+              <fieldset className="card p-4 space-y-3">
+                <legend className="px-1 text-sm font-semibold">{t('Выступление и технические требования')}</legend>
+                <p className="text-xs text-[var(--soft)]">{t('Эти поля видны в опубликованной анкете. Укажите только данные о выступлении и требования к площадке.')}</p>
+                <label className="block space-y-1 text-xs font-semibold">
+                  <span>{t('Жанр')}</span>
+                  <select value={(artistChanges.artistGenre === undefined ? form.artistGenre : artistChanges.artistGenre) ?? ''}
+                    onChange={e => setArtistChanges(current => ({ ...current, artistGenre: (e.target.value as ArtistGenre | '') || null }))}
+                    className="block w-full min-h-11 rounded-xl bg-[var(--bg)] px-3">
+                    <option value="">{t('Не указан')}</option>
+                    {artistGenres.map(genre => <option key={genre} value={genre}>{artistGenreLabel(genre)}</option>)}
+                  </select>
+                </label>
+                <label className="block space-y-1 text-xs font-semibold">
+                  <span>{t('Длительность сета')}</span>
+                  <input value={artistChanges.artistSetDuration ?? form.artistSetDuration ?? ''} maxLength={80}
+                    onChange={e => setArtistChanges(current => ({ ...current, artistSetDuration: e.target.value }))}
+                    className="block w-full min-h-11 rounded-xl bg-[var(--bg)] px-3" />
+                </label>
+                <label className="block space-y-1 text-xs font-semibold">
+                  <span>{t('Технические требования к площадке')}</span>
+                  <textarea value={artistChanges.artistRider ?? form.artistRider ?? ''} maxLength={1200} rows={3}
+                    onChange={e => setArtistChanges(current => ({ ...current, artistRider: e.target.value }))}
+                    className="block w-full rounded-xl bg-[var(--bg)] px-3 py-2" />
+                </label>
+              </fieldset>
+            )}
             <label className="card p-4 block">
               <span className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('Имя / бренд')}</span>
               <input value={form.name} onChange={e => set({ name: e.target.value })} placeholder={t('Как вас искать парам')}
@@ -987,8 +1003,14 @@ export function VendorProfileWizard() {
         )}
 
         {step === 3 && (
-          <PortfolioPhotos confirmed={!!p?.mediaRights || rightsConfirmed} confirming={busy}
-            onConfirmRights={() => saveAnd(() => setRightsConfirmed(true), true)} legacy={p?.gallery ?? []} />
+          <div className="space-y-3">
+            <PortfolioPhotos confirmed={!!p?.mediaRights || rightsConfirmed} confirming={busy}
+              onConfirmRights={() => saveAnd(() => setRightsConfirmed(true), true)} legacy={p?.gallery ?? []} />
+            {videoProfile?.id && <VendorVideoEditor profileId={videoProfile.id} confirmed={!!videoProfile.mediaRights || rightsConfirmed}
+              published={!!videoProfile.published} blocked={!!videoProfile.blocked} />}
+            {p?.id && p.categoryId === 'venue' && form?.categoryId === 'venue' && !p.blocked &&
+              <VenueHallEditor profileId={p.id} published={!!p.published} />}
+          </div>
         )}
 
         {step === 4 && form && (

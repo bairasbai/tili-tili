@@ -1,0 +1,257 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
+import { useNavigate } from 'react-router'
+import { ChevronLeft, Send } from 'lucide-react'
+import { AsyncState } from '@/components/AsyncState'
+import { ApiError } from '@/lib/api/client'
+import { getGuestDayMessages, guestToken, postGuestDayMessage } from '@/lib/api/guest'
+import { explainError, useApi } from '@/lib/api/useApi'
+import { guestDayGeneration, guestDayIsCurrent, guestDayRefusal, refuseGuestDay, subscribeGuestDayChanges } from '@/lib/guestDayOffline'
+import { getI18nLang, t } from '@/lib/i18n'
+import { useLiveAccess } from '@/lib/offlineProgramHooks'
+import { cn, goBack } from '@/lib/utils'
+
+type DayMessage = NonNullable<NonNullable<Awaited<ReturnType<typeof getGuestDayMessages>>>['items']>[number]
+type ChatRead = ({ items: DayMessage[] } | { locked: string }) & { sequence: number }
+type WriteBlock = { after: number; kind: 'locked' | 'denied'; message: string }
+
+const bySentAt = (a: DayMessage, b: DayMessage) =>
+  (a.sentAt ?? '').localeCompare(b.sentAt ?? '') || (a.id ?? '').localeCompare(b.id ?? '')
+
+function linkExpired(error: unknown): error is ApiError {
+  return error instanceof ApiError && [401, 410].includes(error.status)
+}
+
+function accessRefused(error: unknown) {
+  return error instanceof ApiError && [401, 403, 404, 410].includes(error.status)
+}
+
+export default function GuestDayChat() {
+  const nav = useNavigate()
+  const generation = useSyncExternalStore(subscribeGuestDayChanges, guestDayGeneration)
+  const token = guestToken()
+  const region = useRef<HTMLDivElement>(null)
+  const keepFocus = useCallback(() => {
+    const target = region.current
+    if (target && document.activeElement !== target && target.contains(document.activeElement)) {
+      target.focus({ preventScroll: true })
+    }
+  }, [])
+
+  if (!token) return (
+    <div className="min-h-dvh flex flex-col items-center justify-center px-8 text-center">
+      <p className="font-serif-d text-[22px]">{t('Нужна ссылка из приглашения')}</p>
+    </div>
+  )
+
+  return (
+    <div className="h-dvh flex flex-col">
+      <div className="glass-tab border-t-0 border-b px-4 pt-6 pb-3 flex items-center gap-3 z-10">
+        <button onClick={() => goBack(n => nav(n), (to, o) => nav(to, o), '/invite')} className="press w-9 h-9 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
+          <ChevronLeft size={17} />
+        </button>
+        <div className="flex-1 min-w-0">
+          <b className="text-[14px] block truncate">{t('Чат дня свадьбы')}</b>
+          <span className="text-[10px] text-[var(--soft)]">{t('обновление раз в 30 секунд')}</span>
+        </div>
+      </div>
+      <div ref={region} role="region" aria-label={t('Чат дня свадьбы')} tabIndex={-1} className="flex-1 min-h-0 flex flex-col">
+        {linkExpired(guestDayRefusal(token))
+          ? <p role="alert" className="text-center text-[12.5px] text-[var(--soft)] px-6 mt-6">{t('Ссылка недействительна')}</p>
+          : <GuestConversation key={generation} token={token} generation={generation} keepFocus={keepFocus} />}
+      </div>
+    </div>
+  )
+}
+
+function GuestConversation({ token, generation, keepFocus }: { token: string; generation: number; keepFocus: () => void }) {
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [writeBlock, setWriteBlock] = useState<WriteBlock | null>(null)
+  const [posted, setPosted] = useState<DayMessage[]>([])
+  const sendingRef = useRef(false)
+  const alive = useRef(false)
+  const current = useCallback(() => alive.current && guestDayIsCurrent(token, generation), [token, generation])
+  useLayoutEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
+
+  const readSequence = useRef(0)
+  const q = useApi<ChatRead | null>(async () => {
+    if (!navigator.onLine || document.visibilityState === 'hidden') return null
+    const sequence = ++readSequence.current
+    try {
+      const result = await getGuestDayMessages(token)
+      return { items: result?.items ?? [], sequence }
+    } catch (error) {
+      if (sequence === readSequence.current && current()) keepFocus()
+      if (error instanceof ApiError && error.status === 423) return { locked: t(error.message), sequence }
+      throw error
+    }
+  }, [current, keepFocus, token])
+  const { reload } = q
+  const [suspended, setSuspended] = useState(() => document.visibilityState === 'hidden')
+  const [checking, setChecking] = useState(false)
+  const recheckPending = useRef(false)
+  const recheckAccess = useCallback((replacePending = false) => {
+    if (!navigator.onLine || document.visibilityState === 'hidden') {
+      if (replacePending) reload()
+      return
+    }
+    if (recheckPending.current && !replacePending) return
+    recheckPending.current = true
+    keepFocus()
+    setSuspended(false)
+    setChecking(true)
+    reload()
+  }, [keepFocus, reload])
+  const recheck = useCallback(() => recheckAccess(), [recheckAccess])
+  const online = useLiveAccess(recheck, true)
+
+  useEffect(() => {
+    const suspend = () => {
+      keepFocus()
+      recheckPending.current = false
+      // The document may be frozen immediately after pagehide.
+      flushSync(() => setSuspended(true))
+    }
+    const visibility = () => { if (document.visibilityState === 'hidden') suspend() }
+    window.addEventListener('offline', suspend)
+    window.addEventListener('pagehide', suspend)
+    document.addEventListener('visibilitychange', visibility)
+    return () => {
+      window.removeEventListener('offline', suspend)
+      window.removeEventListener('pagehide', suspend)
+      document.removeEventListener('visibilitychange', visibility)
+    }
+  }, [keepFocus])
+
+  useLayoutEffect(() => {
+    if (q.loading || q.refreshing) return
+    recheckPending.current = false
+    setChecking(false)
+  }, [q.loading, q.refreshing, q.data, q.error, q.failure])
+
+  useEffect(() => {
+    if (q.data && !q.refreshing) {
+      const { sequence } = q.data
+      setWriteBlock(block => block && sequence > block.after ? null : block)
+    }
+  }, [q.data, q.refreshing])
+
+  useEffect(() => {
+    if (!accessRefused(q.failure) || !current()) return
+    keepFocus()
+    setText('')
+    setPosted([])
+    if (linkExpired(q.failure)) refuseGuestDay(token, q.failure)
+  }, [current, keepFocus, q.failure, token])
+
+  useEffect(() => {
+    if (!online || suspended) return
+    const poll = window.setInterval(() => {
+      if (navigator.onLine && document.visibilityState !== 'hidden' && !recheckPending.current) reload()
+    }, 30_000)
+    return () => window.clearInterval(poll)
+  }, [online, reload, suspended])
+
+  const tail = q.data && 'items' in q.data ? q.data.items : null
+  // A read started before the server refused the write cannot reopen the composer.
+  const activeBlock = writeBlock && (!q.data || q.refreshing || q.data.sequence <= writeBlock.after) ? writeBlock : null
+  const locked = activeBlock?.kind === 'locked' ? activeBlock.message
+    : q.data && 'locked' in q.data ? q.data.locked : null
+  const expired = linkExpired(q.failure)
+  const visible = online && !suspended && !checking && !q.loading && activeBlock?.kind !== 'denied' && tail !== null
+  const writable = visible && !locked
+  const messages = visible
+    ? Array.from(new Map([...posted, ...tail].map(item => [item.id, item])).values()).sort(bySentAt)
+    : []
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const lastId = messages.at(-1)?.id
+  useEffect(() => {
+    const target = scrollRef.current
+    if (target) target.scrollTop = target.scrollHeight
+  }, [lastId])
+
+  async function send() {
+    const body = text.trim()
+    if (!body || !writable || q.refreshing || recheckPending.current || !navigator.onLine
+      || document.visibilityState === 'hidden' || !current() || sendingRef.current) return
+    sendingRef.current = true
+    setSending(true)
+    setErr(null)
+    try {
+      const message = await postGuestDayMessage(token, body)
+      if (!current()) return
+      if (message?.id) setPosted(items => [...items, message])
+      setText('')
+    } catch (error) {
+      if (!current()) return
+      if (linkExpired(error)) {
+        keepFocus()
+        refuseGuestDay(token, error)
+      } else if (accessRefused(error)) {
+        keepFocus()
+        setWriteBlock({ kind: 'denied', after: readSequence.current, message: explainError(error) })
+        setText('')
+        setPosted([])
+        recheckAccess(true)
+      } else if (error instanceof ApiError && error.status === 423) {
+        keepFocus()
+        setWriteBlock({ kind: 'locked', after: readSequence.current, message: t(error.message) })
+      } else setErr(explainError(error))
+    } finally {
+      sendingRef.current = false
+      if (current()) setSending(false)
+    }
+  }
+
+  const locale = getI18nLang() === 'en' ? 'en-GB' : 'ru-RU'
+  return (
+    <>
+      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-2.5">
+        {expired ? <p role="alert" className="text-center text-[12.5px] text-[var(--soft)] px-6 mt-6">{t('Ссылка недействительна')}</p>
+          : !online ? <p role="status" className="py-6 text-center text-[var(--soft)]">{t('Нет связи с сервером')}</p>
+          : suspended || checking || q.loading ? <p role="status" className="py-6 text-center text-[var(--soft)]">{t('Проверяем доступ…')}</p>
+          : !locked && <AsyncState q={{ ...q, reload: recheck }} forbiddenText={q.forbiddenText} />}
+        {visible && !messages.length && <p className="text-center text-[12px] text-[var(--soft)] py-6">{t('Сообщений пока нет — напишите первым')}</p>}
+        {messages.filter(item => item.id).map(item => {
+          if (item.system === true) return <p key={item.id} className="text-center text-[11px] text-[var(--soft)] leading-relaxed px-6 py-2">⚠ {item.text}</p>
+          const mine = item.mine === true
+          return (
+            <div key={item.id} className={cn('flex fade-up', mine ? 'justify-end' : 'justify-start')}>
+              <div className={cn('max-w-[78%] px-4 py-3 text-[13px] leading-relaxed',
+                mine ? 'grad text-[var(--on-grad)] rounded-br-[6px]' : 'card rounded-bl-[6px] text-[var(--ink)]')}
+                style={{ borderRadius: 18 }}>
+                {!mine && <span className="block text-[9.5px] text-[var(--soft)] mb-1">{item.guestName ?? t('Команда')}</span>}
+                {item.text}
+                <span className={cn('block text-[9px] mt-1 text-right', mine ? 'text-white/70' : 'text-[var(--soft)]')}>
+                  {item.sentAt ? new Date(item.sentAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) : ''}
+                </span>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      {online && !suspended && !checking && (activeBlock?.kind === 'denied' || err) && (
+        <p role="alert" className="px-5 pb-2 text-[12px] text-[var(--rose-ink)]">{activeBlock?.kind === 'denied' ? activeBlock.message : err}</p>
+      )}
+      {online && !suspended && !checking && locked && (
+        <p className="glass-tab border-t-0 border-b-0 px-5 pt-3 pb-[max(16px,env(safe-area-inset-bottom))] text-center text-[11.5px] text-[var(--soft)] leading-relaxed">{locked}</p>
+      )}
+      {writable && (
+        <div className="glass-tab border-t-0 border-b-0 px-4 pt-3 pb-[max(16px,env(safe-area-inset-bottom))] flex gap-2.5">
+          <input value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') void send() }}
+            readOnly={sending}
+            placeholder={t('Сообщение…')} className="flex-1 bg-[var(--card)] rounded-full px-5 h-[48px] text-[13.5px] outline-none placeholder:text-[var(--soft2)]" style={{ boxShadow: 'var(--shadow)' }} />
+          <button disabled={sending || !text.trim()} aria-disabled={q.refreshing || undefined} onClick={() => void send()}
+            className="press w-[48px] h-[48px] rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0 disabled:opacity-40 aria-disabled:opacity-40"
+            aria-label={t('Отправить')}><Send size={17} /></button>
+        </div>
+      )}
+    </>
+  )
+}

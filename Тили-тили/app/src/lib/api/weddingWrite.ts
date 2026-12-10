@@ -1,4 +1,4 @@
-import { api, newIdempotencyKey, url } from './client'
+import { api, newIdempotencyKey, url, type EventWriteOptions } from './client'
 import type { components, paths } from './schema'
 
 /*
@@ -102,8 +102,8 @@ export type GuestImportRow = { name: string; phone?: string; plusOne?: boolean; 
  * приходят в `skipped` с причиной; итог на экране — только из этого ответа,
  * не из предпросмотра (инвариант §5.13).
  */
-export const importGuests = (weddingId: string, guests: GuestImportRow[]) =>
-  api.post(url('/weddings/{weddingId}/guests/import', { weddingId }), { guests })
+export const importGuests = (weddingId: string, guests: GuestImportRow[], options?: { assertCurrent?: () => void }) =>
+  api.post(url('/weddings/{weddingId}/guests/import', { weddingId }), { guests }, options)
 
 /* ── Бюджет ── */
 
@@ -128,6 +128,12 @@ export const deleteBudgetItem = (weddingId: string, itemId: string) =>
 
 export const getTables = (weddingId: string, options?: { assertCurrent?: () => void }) =>
   api.get(url('/weddings/{weddingId}/tables', { weddingId }), options)
+
+export const importSeatingHall = (
+  weddingId: string,
+  body: { vendorId: string; hallId: string; version: number },
+  options: { idempotencyKey: string; assertCurrent: () => void },
+) => api.post(url('/weddings/{weddingId}/tables/import-hall-plan', { weddingId }), body, options)
 
 /** Стол. Поле вместимости в контракте называется `capacity`, не `seats`. */
 export const addTable = (weddingId: string, name: string, capacity: number) =>
@@ -217,8 +223,9 @@ export const autogenTimeline = (weddingId: string) =>
  * у нового маршрута снимать нечего.
  */
 export type ShuttleTripFields = components['schemas']['ShuttleTripFields']
+type ShuttleTripSession = Pick<EventWriteOptions, 'assertCurrent'>
 export const addBus = (weddingId: string, name: string, from: string, time: string, seats: number,
-  dealId?: string | null, trip?: ShuttleTripFields) =>
+  dealId?: string | null, trip?: ShuttleTripFields, options?: ShuttleTripSession) =>
   api.post(url('/weddings/{weddingId}/logistics/buses', { weddingId }), {
     name,
     ...(from ? { from } : {}),
@@ -226,7 +233,7 @@ export const addBus = (weddingId: string, name: string, from: string, time: stri
     seats,
     ...(dealId ? { dealId } : {}),
     ...trip,
-  })
+  }, options)
 
 /**
  * Правка маршрута (контракт v0.30.0, фича 006).
@@ -243,10 +250,11 @@ export const patchBus = (
   busId: string,
   /* `from`/`time` — `null` снимает (контракт: nullable, R-17), пропуск оставляет прежнее. */
   patch: ShuttleTripFields & { name?: string; from?: string | null; time?: string | null; seats?: number; dealId?: string | null },
-) => api.patch(url('/weddings/{weddingId}/logistics/buses/{busId}', { weddingId, busId }), patch)
+  options?: ShuttleTripSession,
+) => api.patch(url('/weddings/{weddingId}/logistics/buses/{busId}', { weddingId, busId }), patch, options)
 
-export const deleteBus = (weddingId: string, busId: string) =>
-  api.delete(url('/weddings/{weddingId}/logistics/buses/{busId}', { weddingId, busId }))
+export const deleteBus = (weddingId: string, busId: string, options?: ShuttleTripSession) =>
+  api.delete(url('/weddings/{weddingId}/logistics/buses/{busId}', { weddingId, busId }), options)
 
 export const addHotel = (weddingId: string, name: string, rooms: number, price?: number, deadline?: string, promo?: string) =>
   api.post(url('/weddings/{weddingId}/logistics/hotels', { weddingId }), {
@@ -276,24 +284,20 @@ export const deleteHotel = (weddingId: string, hotelId: string) =>
 export type BroadcastResult = components['schemas']['BroadcastResult']
 
 /** Сообщить команде о точках сбора: уведомление в приложении, гостям — нет. */
-export const notifyPickup = (weddingId: string) =>
-  api.post(url('/weddings/{weddingId}/logistics/notify-pickup', { weddingId }), {}, { idempotencyKey: newIdempotencyKey() })
+export const notifyPickup = (weddingId: string, options?: ShuttleTripSession) =>
+  api.post(url('/weddings/{weddingId}/logistics/notify-pickup', { weddingId }), {}, { ...options, idempotencyKey: newIdempotencyKey() })
 
 /* ── Опрос по меню ── */
 
-export interface MenuOptionDraft { id?: string; name: string }
+type MenuPollWrite = components['schemas']['MenuPollWrite']
 
 /** Опрос заменяется целиком: отдельного пути «добавить вариант» контракт не знает. */
-export const putMenuPoll = (weddingId: string, question: string, options: MenuOptionDraft[], sent?: boolean) =>
-  api.put(url('/weddings/{weddingId}/menu-poll', { weddingId }), {
-    question,
-    options,
-    ...(sent !== undefined ? { sent } : {}),
-  })
+export const putMenuPoll = (weddingId: string, body: MenuPollWrite, assertCurrent: () => void) =>
+  api.put(url('/weddings/{weddingId}/menu-poll', { weddingId }), body, { assertCurrent })
 
 /** Напомнить о меню: уведомление команде в приложении, гостям — нет (см. `BroadcastResult`). */
-export const remindMenuPoll = (weddingId: string) =>
-  api.post(url('/weddings/{weddingId}/menu-poll/remind', { weddingId }), {}, { idempotencyKey: newIdempotencyKey() })
+export const remindMenuPoll = (weddingId: string, assertCurrent: () => void) =>
+  api.post(url('/weddings/{weddingId}/menu-poll/remind', { weddingId }), {}, { idempotencyKey: newIdempotencyKey(), assertCurrent })
 
 /* ── Договоры ── */
 
@@ -309,8 +313,8 @@ export const createContract = (dealId: string, templateCode: string, fields: Rec
   api.post(url('/deals/{dealId}/contract', { dealId }), { templateCode, fields }, { idempotencyKey: newIdempotencyKey() })
 
 /** Одноразовая ссылка-приглашение конкретному гостю. */
-export const guestInviteLink = (weddingId: string, guestId: string) =>
-  api.post(url('/weddings/{weddingId}/guests/{guestId}/invite-link', { weddingId, guestId }), {}) as Promise<{ url?: string; expiresAt?: string } | undefined>
+export const guestInviteLink = (weddingId: string, guestId: string, options?: { assertCurrent?: () => void }) =>
+  api.post(url('/weddings/{weddingId}/guests/{guestId}/invite-link', { weddingId, guestId }), {}, options) as Promise<{ url?: string; expiresAt?: string } | undefined>
 
 /**
  * Напомнить тем, кто не ответил на приглашение.

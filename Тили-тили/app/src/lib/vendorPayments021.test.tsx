@@ -27,7 +27,7 @@ beforeEach(() => {
   setI18nLang('ru'); reads = []; incomplete = true; historyStatus = receiptStatus = 200
   analyticsAmountsKnown = true
   history = [payment, { ...payment, id: 'p2', amount: null, amountKnown: false, paymentMethod: 'bank_transfer', receipts: [] }]
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(/^\/api/, ''); reads.push(path)
     if (path.startsWith('/vendor/analytics')) return json({
       period: new URLSearchParams(path.split('?')[1]).get('period'),
@@ -39,6 +39,7 @@ beforeEach(() => {
         paid: money(250000), unknownAmountPayments: incomplete ? 1 : 0 }] })
     if (path === '/deals/d1/events') return json([])
     if (path === '/deals/d1/order/next-action') return json({ action: 'prepare_brief' })
+    if (path === '/deals/d1/order/banquet-menu-bookings' && (init?.method ?? 'GET') === 'GET') return json({ bookings: [] })
     if (path === '/vendor/deals/d1/payments') return historyStatus === 200 ? json(history)
       : json({ error: { code: 'db_unavailable', message: 'База недоступна' } }, historyStatus)
     if (path === '/vendor/deals/d1/payments/p1/receipts/r1/content') return receiptStatus === 200

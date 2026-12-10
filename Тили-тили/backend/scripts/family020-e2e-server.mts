@@ -14,6 +14,7 @@ if (!['127.0.0.1', 'localhost'].includes(target.hostname) || !target.pathname.en
 }
 
 const refreshSecret = 'b'.repeat(48)
+const publicWebOrigin = 'http://127.0.0.1:3000'
 const app = await buildApp({
   env: 'test',
   databaseUrl,
@@ -21,7 +22,8 @@ const app = await buildApp({
   jwtAccessSecret: 'a'.repeat(48),
   jwtRefreshSecret: refreshSecret,
   policyVersion: '2026-09-02',
-  corsOrigins: ['http://127.0.0.1:3000'],
+  corsOrigins: [publicWebOrigin],
+  publicWebOrigin,
   rateLimitPerSecond: 0,
   otpMaxPerIpHour: 100,
   otpMaxPerHourTotal: 1000,

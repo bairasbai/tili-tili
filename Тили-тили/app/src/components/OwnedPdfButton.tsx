@@ -1,18 +1,26 @@
 import { useEffect, useRef, useState } from 'react'
 import { Download } from 'lucide-react'
 import { t } from '@/lib/i18n'
-import type { PdfPageSize } from '@/lib/localPdf'
+import type { PdfPageSize, PdfText } from '@/lib/localPdf'
+import type { PlaceCard } from '@/lib/placeCardsPdf'
+import type { AlbumCardPdf } from '@/lib/albumCardPdf'
+import type { StationeryThemeId } from '@/lib/stationeryThemes'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
-type PdfDocument = { title: string; body: string; filename: string; pageSize?: PdfPageSize }
+type PdfDocument = { filename: string } & (
+  { title: string; body: PdfText; pageSize?: PdfPageSize } | { cards: readonly PlaceCard[]; theme?: StationeryThemeId } | AlbumCardPdf
+)
+
+type TextDocument = { filename: string; text: string }
 
 /** Export the current displayed snapshot, fenced through every asynchronous step. */
-export function OwnedPdfButton({ weddingId, snapshot, disabled = false, label, createDocument, verifyAccess, canExport, className }: {
-  weddingId: string | null; snapshot: unknown; disabled?: boolean; label: string; createDocument: () => PdfDocument
-  verifyAccess: () => Promise<unknown>; canExport?: () => boolean; className?: string
+export function OwnedPdfButton({ weddingId, snapshot, disabled = false, label, createDocument, verifyAccess, canExport, className,
+  requireCurrentSelection = true, busyLabel, startDisabled = false }: {
+  weddingId: string | null; snapshot: unknown; disabled?: boolean; startDisabled?: boolean; label: string; createDocument: () => PdfDocument | TextDocument
+  verifyAccess: () => Promise<unknown>; canExport?: () => boolean; className?: string; requireCurrentSelection?: boolean; busyLabel?: string
 }) {
   const sessionKey = useLegacySessionKey(weddingId ?? '')
-  const captureAccess = useLegacyActionScope(sessionKey, weddingId)
+  const captureAccess = useLegacyActionScope(sessionKey, requireCurrentSelection ? weddingId : null)
   const latest = useRef({ weddingId, snapshot, disabled, revision: 0 })
   if (latest.current.weddingId !== weddingId || latest.current.snapshot !== snapshot || latest.current.disabled !== disabled) {
     latest.current = { weddingId, snapshot, disabled, revision: latest.current.revision + 1 }
@@ -24,7 +32,7 @@ export function OwnedPdfButton({ weddingId, snapshot, disabled = false, label, c
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; operation.current = null } }, [])
 
   async function save() {
-    if (!weddingId || disabled || operation.current) return
+    if (!weddingId || disabled || startDisabled || operation.current) return
     let access: ReturnType<typeof captureAccess>
     try { access = captureAccess() } catch { return }
     const revision = latest.current.revision
@@ -38,9 +46,12 @@ export function OwnedPdfButton({ weddingId, snapshot, disabled = false, label, c
       await verifyAccess()
       if (!isCurrent()) return
       const document = createDocument()
-      const { downloadTextPdf } = await import('@/lib/localPdf')
+      const pdf = await import('@/lib/localPdf')
       if (!isCurrent()) return
-      await downloadTextPdf({ ...document, isCurrent, beforeDownload: verifyAccess })
+      if ('text' in document) await pdf.downloadPlainText({ ...document, isCurrent, beforeDownload: verifyAccess })
+      else if ('cards' in document) await pdf.downloadPlaceCardsPdf({ ...document, isCurrent, beforeDownload: verifyAccess })
+      else if ('qrValue' in document) await pdf.downloadAlbumCardPdf({ ...document, isCurrent, beforeDownload: verifyAccess })
+      else await pdf.downloadTextPdf({ ...document, isCurrent, beforeDownload: verifyAccess })
     } catch {
       if (isCurrent()) setError(true)
     } finally {
@@ -52,10 +63,10 @@ export function OwnedPdfButton({ weddingId, snapshot, disabled = false, label, c
   }
 
   return <>
-    <button type="button" disabled={disabled || busy || !weddingId} aria-busy={busy} onClick={() => void save()}
+    <button type="button" disabled={disabled || startDisabled || busy || !weddingId} aria-busy={busy} onClick={() => void save()}
       className={className ?? 'press card-s py-4 text-[12.5px] font-semibold flex items-center justify-center gap-2 disabled:opacity-50'}>
-      <Download size={15} />{busy ? t('Готовим PDF…') : label}
+      <Download size={15} />{busy ? busyLabel ?? t('Готовим PDF…') : label}
     </button>
-    {error && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{t('Не удалось сохранить PDF. Повторите.')}</p>}
+    {error && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{busyLabel ? t('Не удалось скачать файл. Попробуйте ещё раз.') : t('Не удалось сохранить PDF. Повторите.')}</p>}
   </>
 }

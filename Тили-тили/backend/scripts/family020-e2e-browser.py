@@ -133,10 +133,15 @@ localStorage.setItem('tt_wedding_date', JSON.stringify({json.dumps(fixture['date
         200,
         "family invite link",
     )
-    code = link["url"].rstrip("/").split("/")[-1]
+    invite_url = link["url"]
+    assert invite_url.startswith(f"{BASE}/i/"), "Invite must use the browser fixture's configured loopback origin"
     guests_after_link = checked(api.get(f"/weddings/{fixture['weddingId']}/guests"), 200, "guest list after link")
     family_after_link = [g for g in guests_after_link if g.get("partyId") == primary["partyId"]]
-    assert sum(1 for g in family_after_link if g.get("inviteUrl")) == 1
+    assert [g["inviteUrl"] for g in family_after_link if g.get("inviteUrl")] == [invite_url]
+    pair_page.goto(f"{BASE}/wedding/invites", wait_until="domcontentloaded")
+    pair_page.get_by_role("button", name=f"Показать QR: {PRIMARY}", exact=True).click(timeout=15_000)
+    expect(pair_page.get_by_role("img", name="QR именного приглашения", exact=True)).to_be_visible(timeout=15_000)
+    pair_page.goto(f"{BASE}/wedding/guests", wait_until="domcontentloaded")
     result["steps"].append("one-family-invite-link-issued")
 
     for lang, invite, attending, decline, other, dietary, child, access in (
@@ -147,7 +152,7 @@ localStorage.setItem('tt_wedding_date', JSON.stringify({json.dumps(fixture['date
             keyboard.add_init_script(f"localStorage.setItem('tt_lang', {json.dumps(lang)});")
             keyboard_page = keyboard.new_page()
             keyboard_page.on("pageerror", lambda exc: result["pageErrors"].append(f"keyboard: {exc}"))
-            keyboard_page.goto(f"{BASE}/i/{code}", wait_until="domcontentloaded")
+            keyboard_page.goto(invite_url, wait_until="domcontentloaded")
             opener = keyboard_page.get_by_role("button", name=invite, exact=True)
             expect(opener).to_be_visible(timeout=15_000)
             ax = keyboard.new_cdp_session(keyboard_page)
@@ -197,7 +202,7 @@ localStorage.setItem('tt_wedding_date', JSON.stringify({json.dumps(fixture['date
     guest = browser.new_context(viewport={"width": 390, "height": 844})
     guest_page = guest.new_page()
     guest_page.on("pageerror", lambda exc: result["pageErrors"].append(f"guest: {exc}"))
-    guest_page.goto(f"{BASE}/i/{code}", wait_until="domcontentloaded")
+    guest_page.goto(invite_url, wait_until="domcontentloaded")
     guest_page.wait_for_url("**/invite", timeout=15_000)
     expect(guest_page.get_by_role("button", name="Открыть приглашение")).to_be_visible(timeout=15_000)
     guest_page.get_by_role("button", name="Открыть приглашение").click()
@@ -391,6 +396,44 @@ localStorage.setItem('tt_wedding_date', JSON.stringify({json.dumps(fixture['date
 
     verify_import_after_lost_response(pair_page, api, fixture["weddingId"])
     result["steps"].append("sc007-committed-import-response-lost-and-retried")
+
+    pair_page.goto(f"{BASE}/wedding/invites", wait_until="domcontentloaded")
+    family_row = pair_page.get_by_text(PRIMARY, exact=True).locator("xpath=..")
+    family_row.get_by_role("button", name="Перевыпустить", exact=True).click()
+    issue_api = f"{BASE}/api/weddings/{fixture['weddingId']}/guests/{primary['id']}/invite-link"
+    with pair_page.expect_response(
+        lambda response: response.url == issue_api and response.request.method == "POST"
+    ) as reissued:
+        family_row.get_by_role(
+            "button", name="Точно перевыпустить? Гость потеряет ссылку и резерв подарка", exact=True
+        ).click()
+    replacement_url = checked(reissued.value, 200, "reissued invitation")["url"]
+    assert replacement_url.startswith(f"{BASE}/i/") and replacement_url != invite_url
+
+    with guest_page.expect_response(
+        lambda response: response.url == rsvp_url and response.request.method == "GET"
+    ) as revoked:
+        guest_page.goto(f"{BASE}/invite", wait_until="domcontentloaded")
+    assert revoked.value.status == 401
+    expect(guest_page.get_by_role("alert")).to_have_text("Ссылка больше не действует")
+
+    with browser.new_context() as new_guest:
+        new_page = new_guest.new_page()
+        new_page.on("pageerror", lambda exc: result["pageErrors"].append(f"reissued guest: {exc}"))
+        invite_api = f"{BASE}/api/invite/{invite_url.rsplit('/', 1)[-1]}"
+        with new_page.expect_response(
+            lambda response: response.url == invite_api and response.request.method == "GET"
+        ) as invalid_link:
+            new_page.goto(invite_url, wait_until="domcontentloaded")
+        assert invalid_link.value.status == 410
+        expect(new_page.get_by_role("alert")).to_have_text("Ссылка больше не действует")
+        expect(new_page.get_by_text("Попросите пару прислать новую ссылку.", exact=True)).to_be_visible()
+        new_page.goto(replacement_url, wait_until="domcontentloaded")
+        new_page.wait_for_url("**/invite", timeout=15_000)
+        new_page.get_by_role("button", name="Открыть приглашение", exact=True).click()
+        expect(member_card(new_page, PRIMARY)).to_be_visible()
+        expect(member_card(new_page, SECOND)).to_be_visible()
+    result["steps"].append("reissue-revoked-old-invite-and-session")
 
     assert result["pageErrors"] == [], result["pageErrors"]
     result["verified"] = {

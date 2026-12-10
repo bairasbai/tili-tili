@@ -3,6 +3,7 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { saveTokens } from '@/lib/api/client'
 import { AffectedDecisions, OwnerAppeal, StaffAppeals } from '@/pages/ComplaintAppeals'
+import OwnComplaints from '@/pages/OwnComplaints'
 
 const complaintId = '780e02b7-217d-4d2f-9fbd-9debb760f611'
 const id = 'ae4d0409-149e-44e6-b602-9d82158af009'
@@ -20,6 +21,7 @@ const reply = (value: unknown, status = 200) => new Response(JSON.stringify(valu
 
 function mount(path: string) {
   return render(<MemoryRouter initialEntries={[path]}><Routes>
+    <Route path="/support/complaints" element={<OwnComplaints />} />
     <Route path="/support/moderation" element={<AffectedDecisions />} />
     <Route path="/support/complaints/:complaintId/appeal" element={<OwnerAppeal />} />
     <Route path="/admin/appeals" element={<StaffAppeals />} />
@@ -109,6 +111,56 @@ describe('апелляции в интерфейсе', () => {
     expect(screen.queryByText(reason)).toBeNull()
   })
 
+  it('после отказа обновить сеанс переводит фокус на вход и удаляет прежний черновик', async () => {
+    const success = { role: 'affected', original, appeal: null }
+    const denied = { error: { code: 'unauthorized', message: 'Сеанс завершён' } }
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(reply(success))
+      .mockResolvedValueOnce(reply(denied, 401))
+      .mockResolvedValueOnce(reply(denied, 401))
+      .mockResolvedValueOnce(reply(success))
+    vi.stubGlobal('fetch', fetcher)
+    mount(ownerPath)
+
+    const label = 'Почему решение стоит пересмотреть'
+    const input = await screen.findByLabelText<HTMLTextAreaElement>(label)
+    fireEvent.change(input, { target: { value: message } })
+    input.focus()
+    fireEvent(window, new Event('focus'))
+
+    const signIn = await screen.findByRole('link', { name: 'Войти' })
+    expect(fetcher.mock.calls[2]?.[0]).toMatch(/\/auth\/refresh$/)
+    expect(document.activeElement).toBe(signIn)
+    expect(screen.queryByText('Исходное решение')).toBeNull()
+    expect(screen.queryByLabelText(label)).toBeNull()
+
+    act(() => saveTokens(tokens('two')))
+    expect((await screen.findByLabelText<HTMLTextAreaElement>(label)).value).toBe('')
+  })
+
+  it('удерживает фокус внутри апелляции при отказе сохранить решение', async () => {
+    const complaintText = 'Закрытые материалы жалобы'
+    const denied = { error: { code: 'not_found', message: 'Апелляция не найдена' } }
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(reply({ original, appeal, allowedActions: ['dismiss'], complaintText }))
+      .mockResolvedValueOnce(reply(denied, 404))
+      .mockResolvedValueOnce(reply(denied, 404))
+    vi.stubGlobal('fetch', fetcher)
+    mount(`/admin/appeals/${id}`)
+
+    fireEvent.change(await screen.findByLabelText('Решение по апелляции'), { target: { value: 'upheld' } })
+    fireEvent.change(screen.getByLabelText('Пояснение для заявителя'), { target: { value: reason } })
+    const submit = screen.getByRole('button', { name: 'Сохранить решение' })
+    submit.focus()
+    fireEvent.click(submit)
+
+    expect(await screen.findByText('Апелляция не найдена')).toBeTruthy()
+    expect(screen.queryByText(complaintText)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Сохранить решение' })).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Апелляция' }))
+    expect(fetcher.mock.calls[1]?.[1]?.method).toBe('POST')
+  })
+
   it('скрывает материалы при повторной проверке и отзыве роли сотрудника', async () => {
     const complaintText = 'Закрытые материалы жалобы'
     const denied = 'Раздел для сотрудников платформы'
@@ -134,5 +186,110 @@ describe('апелляции в интерфейсе', () => {
     expect(await screen.findByText(denied)).toBeTruthy()
     expect(screen.queryByText(complaintText)).toBeNull()
     expect(screen.queryByText(message)).toBeNull()
+  })
+
+
+  it('убирает ссылку на апелляцию перед сохранением истории и ждёт нового ответа', async () => {
+    const text = 'Закрытый текст жалобы'
+    const item = { id: complaintId, targetKind: 'vendor', createdAt: when, text, canAppeal: true }
+    let finishReview!: (value: Response) => void
+    const recheck = new Promise<Response>(done => { finishReview = done })
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(reply({ items: [item], nextCursor: null }))
+      .mockReturnValueOnce(recheck)
+    vi.stubGlobal('fetch', fetcher)
+    mount('/support/complaints')
+    const link = await screen.findByRole('link', { name: 'Открыть апелляцию' })
+    link.focus()
+
+    fireEvent(window, new PageTransitionEvent('pagehide', { persisted: true }))
+    expect(screen.queryByText(text)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Открыть апелляцию' })).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Мои жалобы' }))
+
+    fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }))
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+    expect(screen.queryByText(text)).toBeNull()
+    await act(async () => { finishReview(reply({ items: [], nextCursor: null })) })
+    expect(await screen.findByText('Жалоб пока нет')).toBeTruthy()
+  })
+
+  it('возвращает черновик только после свежего разрешения при восстановлении из истории', async () => {
+    const success = { role: 'affected', original, appeal: null }
+    let finishReview!: (value: Response) => void
+    const recheck = new Promise<Response>(done => { finishReview = done })
+    const fetcher = vi.fn().mockResolvedValueOnce(reply(success)).mockReturnValueOnce(recheck)
+    vi.stubGlobal('fetch', fetcher)
+    mount(ownerPath)
+    const label = 'Почему решение стоит пересмотреть'
+    const input = await screen.findByLabelText<HTMLTextAreaElement>(label)
+    fireEvent.change(input, { target: { value: message } })
+    input.focus()
+
+    fireEvent(window, new PageTransitionEvent('pagehide', { persisted: true }))
+    expect(screen.queryByLabelText(label)).toBeNull()
+    expect(screen.queryByText('Исходное решение')).toBeNull()
+
+    fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }))
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+    expect(screen.queryByRole('button', { name: 'Подать апелляцию' })).toBeNull()
+    await act(async () => { finishReview(reply(success)) })
+    expect((await screen.findByLabelText<HTMLTextAreaElement>(label)).value).toBe(message)
+  })
+
+  it('перепроверяет роль сотрудника при появлении вкладки без focus', async () => {
+    const complaintText = 'Закрытые материалы жалобы'
+    const denied = 'Раздел для сотрудников платформы'
+    let finishReview!: (value: Response) => void
+    const recheck = new Promise<Response>(done => { finishReview = done })
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(reply({ original, appeal, allowedActions: ['dismiss'], complaintText }))
+      .mockReturnValueOnce(recheck)
+    vi.stubGlobal('fetch', fetcher)
+    mount('/admin/appeals/' + id)
+    expect(await screen.findByText(complaintText)).toBeTruthy()
+
+    const visible = vi.spyOn(document, 'visibilityState', 'get')
+    try {
+      visible.mockReturnValue('hidden')
+      fireEvent(document, new Event('visibilitychange'))
+      expect(screen.queryByText(complaintText)).toBeNull()
+      visible.mockReturnValue('visible')
+      fireEvent(document, new Event('visibilitychange'))
+      await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+      expect(screen.queryByRole('button', { name: 'Сохранить решение' })).toBeNull()
+      fireEvent(window, new Event('focus'))
+      expect(fetcher).toHaveBeenCalledTimes(2)
+      await act(async () => { finishReview(reply({ error: { code: 'forbidden', message: denied } }, 403)) })
+      expect(await screen.findByText(denied)).toBeTruthy()
+      expect(screen.queryByText(complaintText)).toBeNull()
+    } finally {
+      visible.mockRestore()
+    }
+  })
+
+
+  it('после нового ухода не возвращает поздние данные прошлой перепроверки', async () => {
+    const complaintText = 'Закрытые материалы жалобы'
+    const staffDetail = { original, appeal, allowedActions: ['dismiss'], complaintText }
+    let finishPrevious!: (value: Response) => void
+    const oldRead = new Promise<Response>(done => { finishPrevious = done })
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(reply(staffDetail))
+      .mockReturnValueOnce(oldRead)
+      .mockResolvedValueOnce(reply({ error: { code: 'not_found', message: 'Апелляция не найдена' } }, 404))
+    vi.stubGlobal('fetch', fetcher)
+    mount('/admin/appeals/' + id)
+    expect(await screen.findByText(complaintText)).toBeTruthy()
+
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+    fireEvent(window, new PageTransitionEvent('pagehide', { persisted: true }))
+    fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }))
+    expect(await screen.findByText('Апелляция не найдена')).toBeTruthy()
+    await act(async () => { finishPrevious(reply(staffDetail)) })
+    expect(fetcher).toHaveBeenCalledTimes(3)
+    expect(screen.queryByText(complaintText)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Сохранить решение' })).toBeNull()
   })
 })

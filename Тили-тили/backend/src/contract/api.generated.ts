@@ -850,6 +850,269 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/recovery/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Доступность резервного восстановления */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Состояние функции на сервере */
+                200: {
+                    headers: {
+                        "Cache-Control"?: "no-store";
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            enabled: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/recovery/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Запросить письмо для резервного восстановления
+         * @description Для известного, неизвестного адреса и повторного запроса ответ одинаков.
+         *     Запрос не отменяет ранее выданную действующую ссылку.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        email: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Запрос обработан без раскрытия статуса адреса */
+                202: {
+                    headers: {
+                        "Cache-Control"?: "no-store";
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                422: components["responses"]["Validation"];
+                /** @description Резервное восстановление временно недоступно */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/recovery/{attemptId}/send-sms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Отправить SMS на новый номер после проверки ссылки и резервного кода */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    attemptId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        emailProof: string;
+                        recoveryKey: string;
+                        phone: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description SMS отправлено */
+                200: {
+                    headers: {
+                        "Cache-Control"?: "no-store";
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            expiresIn: number;
+                            resendAfter: number;
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                /** @description Требуется другой номер (recovery_phone_unavailable) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
+                429: components["responses"]["TooManyRequests"];
+                /** @description Ошибка операции восстановления (recovery_failed) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Отправка SMS не подтверждена */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Резервное восстановление временно недоступно */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/recovery/{attemptId}/verify-sms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Заменить номер существующего аккаунта после проверки трёх факторов
+         * @description Погашает резервный код, подтверждения и прежние сессии. Для входа
+         *     в тот же аккаунт запросите обычный SMS-код уже на новый номер.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    attemptId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        emailProof: string;
+                        recoveryKey: string;
+                        phone: string;
+                        code: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Номер изменён, прежние сессии завершены */
+                204: {
+                    headers: {
+                        "Cache-Control"?: "no-store";
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["Unauthorized"];
+                /** @description Требуется другой номер (recovery_phone_unavailable) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
+                429: components["responses"]["TooManyRequests"];
+                /** @description Ошибка операции восстановления (recovery_failed) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Резервное восстановление временно недоступно */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/refresh": {
         parameters: {
             query?: never;
@@ -861,9 +1124,10 @@ export interface paths {
         put?: never;
         /**
          * Обновление access-token
-         * @description Refresh одноразовый: при обмене старый гасится, выдаётся новый.
-         *     Повторное предъявление уже погашенного — 401 `refresh_superseded`,
-         *     признак кражи, и тогда гасятся ВСЕ сессии пользователя.
+         * @description При обмене приложение выдаёт новый refresh-токен.
+         *     Предыдущий токен действующей сессии в течение 10 секунд получает 401 `refresh_superseded`.
+         *     Его повтор после этого окна завершает все сессии пользователя.
+         *     Токены завершённой сессии получают 401 `unauthorized` без отзыва других сессий.
          */
         post: {
             parameters: {
@@ -1340,6 +1604,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/weddings/{weddingId}/received-gifts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                weddingId: components["parameters"]["WeddingId"];
+            };
+            cookie?: never;
+        };
+        /** Полученные подарки пары после завершения программы */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Действующие и архивные записи с итогом известных сумм */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReceivedWeddingGiftList"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                /** @description received_gifts_not_open — программа ещё не завершена */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/weddings/{weddingId}/received-gifts/{giftId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                weddingId: components["parameters"]["WeddingId"];
+                giftId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Записать или исправить полученный подарок
+         * @description Повтор той же операции с тем же содержимым возвращает текущую версию записи. Архивирование исключает запись из итогов.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                    giftId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ReceivedWeddingGiftWrite"];
+                };
+            };
+            responses: {
+                /** @description Запись после сохранения или повторной проверки операции */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReceivedWeddingGift"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                /** @description received_gifts_not_open, stale_received_gift, gift_operation_reused или money_out_of_range */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/weddings/{weddingId}/completion": {
         parameters: {
             query?: never;
@@ -1383,6 +1759,214 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/weddings/{weddingId}/microsite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Текущая публикация сайта свадьбы
+         * @description Только пара. Адрес доступен пока публикация активна.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Текущая ревизия и активная публикация, если она есть. */
+                200: {
+                    headers: {
+                        /** @description Ревизия для If-Match */
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WeddingMicrositeState"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        /**
+         * Подтвердить и опубликовать сайт свадьбы
+         * @description Только пара. Обновление действующей публикации сохраняет ссылку. Первая запись и публикация после отзыва выпускают новый адрес.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header: {
+                    "If-Match": string;
+                };
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["WeddingMicrositeWrite"];
+                };
+            };
+            responses: {
+                /** @description Подтверждённая новая ревизия публикации. */
+                200: {
+                    headers: {
+                        /** @description Ревизия для If-Match */
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WeddingMicrositeState"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                /** @description microsite_revision_changed — устаревшая ревизия страницы */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description microsite_text_invalid или ошибка проверяемых полей */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description microsite_revision_required — требуется текущий If-Match */
+                428: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        /**
+         * Отозвать сайт свадьбы и очистить опубликованные поля
+         * @description Только пара. Прежний адрес перестаёт открывать публичные данные.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header: {
+                    "If-Match": string;
+                };
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Текущая ревизия с выключенной публикацией. */
+                200: {
+                    headers: {
+                        /** @description Ревизия для If-Match */
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WeddingMicrositeState"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                /** @description microsite_revision_changed — устаревшая ревизия страницы */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description microsite_revision_required — требуется текущий If-Match */
+                428: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/w/{pageToken}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Просмотреть сайт свадьбы по действующей ссылке
+         * @description Открытый ответ по непрогнозируемому адресу. Содержит только явно опубликованные поля. Метаданные превью нейтральны.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    pageToken: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Публичная HTML-страница с заголовками запрета кэширования и индексации. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/html": string;
+                    };
+                };
+                /** @description Страница недоступна. Публичные поля отсутствуют. */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/html": string;
+                    };
+                };
+                /** @description Хранилище временно недоступно. Публичные поля отсутствуют. */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/html": string;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/weddings/{weddingId}/members": {
         parameters: {
             query?: never;
@@ -1416,6 +2000,56 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/weddings/{weddingId}/my-membership": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Выйти из своей роли помощника или координатора
+         * @description Удаляет участие владельца сессии только в указанной свадьбе. Состав пары и другие свадьбы остаются доступны по прежним правам.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Участие завершено */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                /** @description Состав команды изменился, требуется повторное чтение */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -2019,6 +2653,8 @@ export interface paths {
                 query?: {
                     q?: string;
                     categoryId?: string;
+                    /** @description Фильтр по жанру до пагинации. Ограничивает выдачу категорией show. */
+                    artistGenre?: components["schemas"]["ArtistGenre"];
                     city?: string;
                     /**
                      * @description Радиус выдачи в километрах от центра города `city` (координаты
@@ -2060,7 +2696,7 @@ export interface paths {
                     };
                 };
                 400: components["responses"]["BadRequest"];
-                /** @description `bad_date` — календарная дата в `date` не существует */
+                /** @description `bad_date` — календарная дата в `date` не существует. `validation_failed` — недопустимый жанр или жанр указан вместе с другой категорией. */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -2115,6 +2751,139 @@ export interface paths {
                     };
                 };
                 404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/vendors/{vendorId}/hall-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Опубликованные схемы залов в анкете площадки */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    vendorId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Схемы опубликованной доступной площадки */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PublicVenueHallPlan"][];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+                /** @description Площадка недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/vendors/{vendorId}/link-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * HTML для предпросмотра ссылки на опубликованную анкету
+         * @description Доступен при явном включении функции. Содержит только название и город опубликованной анкеты.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    vendorId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Обложка для предпросмотра */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/html": string;
+                    };
+                };
+                404: components["responses"]["NotFound"];
+                422: components["responses"]["Validation"];
+                429: components["responses"]["TooManyRequests"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/vendors/{vendorId}/link-preview/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** PNG опубликованной анкеты для предпросмотра ссылки */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    vendorId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Карточка 1200 × 630 пикселей */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "image/png": string;
+                    };
+                };
+                404: components["responses"]["NotFound"];
+                422: components["responses"]["Validation"];
+                429: components["responses"]["TooManyRequests"];
             };
         };
         put?: never;
@@ -3410,7 +4179,9 @@ export interface paths {
         get?: never;
         /**
          * Сохранить запись о вкладе семьи
-         * @description Первая запись использует версию 0 и UUID клиента. Правка добавляет версию. Повтор того же тела возвращает сохранённую запись.
+         * @description Первая запись использует версию 0 и UUID клиента. Правка добавляет версию.
+         *     Повтор той же записи возвращает сохранённую версию. Если поле side
+         *     отсутствует, предыдущая группа сохраняется. Явный null снимает группу.
          */
         put: operations["saveFamilyContribution"];
         post?: never;
@@ -3571,6 +4342,148 @@ export interface paths {
                 403: components["responses"]["Forbidden"];
                 404: components["responses"]["NotFound"];
                 409: components["responses"]["Conflict"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/weddings/{weddingId}/pre-party": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Открыть свой личный план вечеринки
+         * @description Доступно участнику пары. Каждый аккаунт видит только свою запись в выбранной свадьбе.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Личный план или пустое состояние с ревизией */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PrePartyPlanView"];
+                    };
+                };
+                /** @description Сессия или аккаунт недоступны */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Недостаточно прав */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Свадьба недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Сохранить свой личный план вечеринки
+         * @description Доступно участнику пары с актуальной ревизией. Запись принадлежит аккаунту из сессии.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PrePartyPlanWrite"];
+                };
+            };
+            responses: {
+                /** @description Текущая редакция */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PrePartyPlanView"];
+                    };
+                };
+                /** @description Сессия или аккаунт недоступны */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Недостаточно прав */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Свадьба недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `stale_pre_party_plan` — редакция плана или поколение членства изменились. Перед повторным сохранением загрузите актуальный личный план. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Неверное поле плана */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         post?: never;
@@ -4173,6 +5086,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/weddings/{weddingId}/tables/import-hall-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Перенести опубликованную схему зала в пустую рассадку
+         * @description Сервер сохраняет столы, вместимость и начальное расположение в одной транзакции. В течение суток повтор с тем же Idempotency-Key возвращает результат первой записи.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "Idempotency-Key": string;
+                };
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SeatingHallImport"];
+                };
+            };
+            responses: {
+                /** @description Перенос выполнен */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SeatingHallImportReceipt"];
+                    };
+                };
+                /** @description `idempotency_key_required` — отсутствует ключ. `idempotency_key_too_long` — ключ длиннее 200 символов. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+                /** @description Свадьба недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `seating_not_empty` — столы уже есть. `stale_hall_plan` — изменилась версия схемы. `hall_plan_unavailable` — площадка или опубликованная схема недоступна. `idempotency_key_reused` — ключ использован с другим запросом. `idempotency_in_progress` — повтор поступил до завершения. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/weddings/{weddingId}/tables/{tableId}": {
         parameters: {
             query?: never;
@@ -4306,6 +5295,8 @@ export interface paths {
                         "application/json": {
                             /** @description Благодарности, размещённые для текущей редакции этого приглашения. */
                             thanks?: components["schemas"]["GuestThanksMessage"][];
+                            /** @description Для этого приглашения доступны настройки Telegram. */
+                            telegramGuestNotices?: boolean;
                             /** Format: uuid */
                             partyId: string;
                             /** @description Только основная программа и явно приглашённые мероприятия людей этой семьи. Не полный список мероприятий свадьбы; RSVP ниже относится только к основной программе. */
@@ -4501,6 +5492,163 @@ export interface paths {
             };
         };
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/rsvp/{guestToken}/events/{eventId}/banquet-menu": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Варианты блюд и выбор персон приглашённой семьи на дополнительный банкет */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /**
+                     * @description Персональный токен гостя из его ссылки-приглашения. Решение владельца
+                     *     2026-09-02: гость опознаётся ОДНИМ токеном во всех гостевых путях.
+                     *     Общий код свадьбы не годится — по нему нельзя ни подставить имя в
+                     *     приглашение (план §8.6), ни дать гостю снять СВОЙ резерв подарка.
+                     *     Анонимность подарков при этом сохраняется: система знает гостя, а API
+                     *     пары этот токен не отдаёт никогда (§9).
+                     *
+                     *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
+                     *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
+                     *     `GET /join/{guestToken}/day-chat/messages` и
+                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
+                     *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
+                     *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
+                     *     `POST /rsvp/{guestToken}/events/{eventId}/requests` (T012),
+                     *     `GET /gifts/{guestToken}`, `POST` и `DELETE /gifts/{guestToken}/{giftId}/reserve`,
+                     *     `POST /gifts/{guestToken}/{giftId}/fund`, `POST /gifts/{guestToken}/funds/{fundId}`,
+                     *     `GET` и `POST /join/{guestToken}/shuttle`, `GET` и `POST /join/{guestToken}/hotels`,
+                     *     `GET` и `POST /join/{guestToken}/menu-vote`, `GET /join/{guestToken}/team`,
+                     *     `GET` и `POST /weddings/{weddingId}/album?guestToken=…`,
+                     *     `POST /weddings/{weddingId}/guest-reviews?guestToken=…`. По коду ответа
+                     *     не видно, существовал ли токен. Токен чужой свадьбы в `?guestToken=` — 404.
+                     */
+                    guestToken: components["parameters"]["GuestToken"];
+                    eventId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Меню и ответы приглашённых персон этой семьи */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AdditionalBanquetMenu"] & {
+                            closed: boolean;
+                            people: {
+                                /** Format: uuid */
+                                guestId: string;
+                                name: string;
+                                attending: boolean;
+                                choice: components["schemas"]["AdditionalBanquetChoice"];
+                            }[];
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/rsvp/{guestToken}/events/{eventId}/banquet-menu/choice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Выбрать или снять блюдо для одной персоны семьи
+         * @description Повтор того же выбора возвращает текущую ревизию. Ответ 409 содержит `guest_not_attending`, если персона не подтвердила участие, `version_conflict`, если меню или выбор изменились, либо `rsvp_deadline_passed`, если срок ответа истёк.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /**
+                     * @description Персональный токен гостя из его ссылки-приглашения. Решение владельца
+                     *     2026-09-02: гость опознаётся ОДНИМ токеном во всех гостевых путях.
+                     *     Общий код свадьбы не годится — по нему нельзя ни подставить имя в
+                     *     приглашение (план §8.6), ни дать гостю снять СВОЙ резерв подарка.
+                     *     Анонимность подарков при этом сохраняется: система знает гостя, а API
+                     *     пары этот токен не отдаёт никогда (§9).
+                     *
+                     *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
+                     *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
+                     *     `GET /join/{guestToken}/day-chat/messages` и
+                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
+                     *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
+                     *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
+                     *     `POST /rsvp/{guestToken}/events/{eventId}/requests` (T012),
+                     *     `GET /gifts/{guestToken}`, `POST` и `DELETE /gifts/{guestToken}/{giftId}/reserve`,
+                     *     `POST /gifts/{guestToken}/{giftId}/fund`, `POST /gifts/{guestToken}/funds/{fundId}`,
+                     *     `GET` и `POST /join/{guestToken}/shuttle`, `GET` и `POST /join/{guestToken}/hotels`,
+                     *     `GET` и `POST /join/{guestToken}/menu-vote`, `GET /join/{guestToken}/team`,
+                     *     `GET` и `POST /weddings/{weddingId}/album?guestToken=…`,
+                     *     `POST /weddings/{weddingId}/guest-reviews?guestToken=…`. По коду ответа
+                     *     не видно, существовал ли токен. Токен чужой свадьбы в `?guestToken=` — 404.
+                     */
+                    guestToken: components["parameters"]["GuestToken"];
+                    eventId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        guestId: string;
+                        /** Format: uuid */
+                        optionId: string | null;
+                        /** Format: uuid */
+                        menuRevision: string;
+                        /** Format: uuid */
+                        expectedRevision: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Выбор и его текущая ревизия */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AdditionalBanquetChoice"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+                422: components["responses"]["Validation"];
+            };
+        };
         post?: never;
         delete?: never;
         options?: never;
@@ -4877,7 +6025,7 @@ export interface paths {
         put?: never;
         /**
          * Выдать (или перевыпустить) одноразовую ссылку-приглашение гостю
-         * @description Только роль couple. Список гостей ведёт вся команда, но ссылка — это удостоверение: кто её выдаёт, тот может обменять её сам и дальше действовать от имени гостя. Помощнику такие права не нужны (решение владельца 2026-09-03). Возвращает ссылку вида https://tili-tili.ru/i/{shareCode}. Код одноразовый: при первом открытии он гаснет и гость получает персональный guestToken в свой браузер. Пара сырой токен не видит. Повторный вызов гасит прежний код и выдаёт новый — на случай «гость потерял ссылку». Вместе с кодом гаснет и САМ ТОКЕН: иначе пара, которая ссылку и выдаёт, обменяла бы её сама и увидела на гостевой странице, какой подарок этот гость зарезервировал (§9). Резервы прежнего токена освобождаются — подарок не должен остаться занят мёртвой ссылкой.
+         * @description Семейное приглашение оформляется на основного гостя. Запрос для другого участника семьи отклоняется без изменения текущего кода, токена или связанных записей. Только роль couple. Список гостей ведёт вся команда, но ссылка — это удостоверение: кто её выдаёт, тот может обменять её сам и дальше действовать от имени гостя. Помощнику такие права не нужны (решение владельца 2026-09-03). Возвращает ссылку /i/{shareCode} на адресе PUBLIC_WEB_ORIGIN (по умолчанию https://tili-tili.ru). Код одноразовый: при первом открытии он гаснет и гость получает персональный guestToken в свой браузер. Пара сырой токен не видит. Повторный вызов гасит прежний код и выдаёт новый — на случай «гость потерял ссылку». Вместе с кодом гаснет и САМ ТОКЕН: иначе пара, которая ссылку и выдаёт, обменяла бы её сама и увидела на гостевой странице, какой подарок этот гость зарезервировал (§9). Резервы прежнего токена освобождаются — подарок не должен остаться занят мёртвой ссылкой.
          */
         post: {
             parameters: {
@@ -4906,6 +6054,15 @@ export interface paths {
                              */
                             expiresAt: string;
                         };
+                    };
+                };
+                /** @description `invite_primary_required` — ссылка выдаётся только основному гостю семьи */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
                     };
                 };
             };
@@ -6026,6 +7183,9 @@ export interface paths {
          *     видео без длительности — 422 `video_duration_required`; видео длиннее
          *     предела — 422 `video_too_long`.
          *
+         *     Поля артиста доступны для `show`: отсутствие поля сохраняет значение, null очищает.
+         *     При смене категории поля очищаются. Попытка заполнить их в другой категории — 422 `validation_failed`.
+         *
          *     Пакеты сохраняются по `id` (019, FR-006): `id` не своего пакета —
          *     чужого, уже удалённого или не uuid — 422 `unknown_package` с полем
          *     `packages/{i}/id`, и не записывается ничего; один `id` дважды — 422
@@ -6069,6 +7229,233 @@ export interface paths {
         };
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vendor/profile/hall-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Схемы залов моей площадки, включая черновики */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Схемы владельца площадки */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VenueHallPlanWorkspace"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+                /** @description Площадка недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vendor/profile/hall-plans/{hallId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Сохранить, опубликовать или снять свою схему зала
+         * @description Версия 0 создаёт новую схему с идентификатором из запроса. При правке отправляется версия последнего сохранения.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    hallId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["VenueHallPlanWrite"];
+                };
+            };
+            responses: {
+                /** @description Сохранённая схема с новой версией */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VenueHallPlan"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+                /** @description Площадка недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `hall_profile_unpublished` — анкета площадки ещё не опубликована. `stale_hall_plan` — версия схемы изменилась. `hall_plan_limit` — достигнут лимит схем. `vendor_profile_scope_changed` — состояние анкеты изменилось. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vendor/profile/videos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Видео в моей анкете подрядчика */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Видео текущего владельца */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VendorProfileVideo"][];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        put?: never;
+        /**
+         * Добавить видео в свою анкету
+         * @description Принимает нормализованную HTTPS-ссылку YouTube, RUTUBE, VK Видео или Kinescope. Повтор того же адреса и длительности возвращает сохранённую работу.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        url: string;
+                        durationS: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Сохранённая работа */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VendorProfileVideo"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+                /** @description `vendor_blocked` — анкета заблокирована. `portfolio_limit` — достигнут лимит видео. `video_already_saved` — этот адрес уже добавлен с другой длительностью. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vendor/profile/videos/{videoId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Удалить видео из своей анкеты */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    videoId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Работа удалена из анкеты */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -6209,6 +7596,173 @@ export interface paths {
                 401: components["responses"]["Unauthorized"];
                 403: components["responses"]["Forbidden"];
                 422: components["responses"]["Validation"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vendor/calendar/feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Получить состояние календарной подписки */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Состояние подписки владельца. Секрет не возвращается. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            revision: string | null;
+                            enabled: boolean;
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        /**
+         * Создать или заменить календарную подписку
+         * @description Секрет выдаётся в ответе на создание или замену. Прежняя ссылка после замены отключается. Код `calendar_feed_changed` означает, что клиент должен перечитать ревизию подписки.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        expectedRevision: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Созданная ревизия и одноразовая выдача секрета. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            revision: string;
+                            token: string;
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                409: components["responses"]["Conflict"];
+                422: components["responses"]["Validation"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vendor/calendar/feed/{revision}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Отозвать календарную подписку */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    revision: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Подписка отключена. Для новой ссылки нужна актуальная ревизия состояния. */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                409: components["responses"]["Conflict"];
+                422: components["responses"]["Validation"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/calendar-feed/{token}/availability.ics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Получить интервалы занятости по ссылке подписки
+         * @description Владелец выдаёт ссылку без персональных полей и внутренних идентификаторов.
+         *     Выдаются 12 месяцев с начала текущего месяца UTC. При превышении 500
+         *     объединённых интервалов календарь целиком отклоняется. Отозванная ссылка,
+         *     блокировка или отсутствие актуального согласия дают 404.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    token: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Календарь ICS с занятыми интервалами. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/calendar": string;
+                    };
+                };
+                404: components["responses"]["NotFound"];
+                422: components["responses"]["Validation"];
+                429: components["responses"]["TooManyRequests"];
             };
         };
         put?: never;
@@ -9462,6 +11016,365 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/join/{guestToken}/telegram": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description Персональный токен гостя из его ссылки-приглашения. Решение владельца
+                 *     2026-09-02: гость опознаётся ОДНИМ токеном во всех гостевых путях.
+                 *     Общий код свадьбы не годится — по нему нельзя ни подставить имя в
+                 *     приглашение (план §8.6), ни дать гостю снять СВОЙ резерв подарка.
+                 *     Анонимность подарков при этом сохраняется: система знает гостя, а API
+                 *     пары этот токен не отдаёт никогда (§9).
+                 *
+                 *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
+                 *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
+                 *     `GET /join/{guestToken}/day-chat/messages` и
+                 *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                 *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
+                 *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
+                 *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
+                 *     `POST /rsvp/{guestToken}/events/{eventId}/requests` (T012),
+                 *     `GET /gifts/{guestToken}`, `POST` и `DELETE /gifts/{guestToken}/{giftId}/reserve`,
+                 *     `POST /gifts/{guestToken}/{giftId}/fund`, `POST /gifts/{guestToken}/funds/{fundId}`,
+                 *     `GET` и `POST /join/{guestToken}/shuttle`, `GET` и `POST /join/{guestToken}/hotels`,
+                 *     `GET` и `POST /join/{guestToken}/menu-vote`, `GET /join/{guestToken}/team`,
+                 *     `GET` и `POST /weddings/{weddingId}/album?guestToken=…`,
+                 *     `POST /weddings/{weddingId}/guest-reviews?guestToken=…`. По коду ответа
+                 *     не видно, существовал ли токен. Токен чужой свадьбы в `?guestToken=` — 404.
+                 */
+                guestToken: components["parameters"]["GuestToken"];
+            };
+            cookie?: never;
+        };
+        /** Состояние Telegram для текущего приглашения */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /**
+                     * @description Персональный токен гостя из его ссылки-приглашения. Решение владельца
+                     *     2026-09-02: гость опознаётся ОДНИМ токеном во всех гостевых путях.
+                     *     Общий код свадьбы не годится — по нему нельзя ни подставить имя в
+                     *     приглашение (план §8.6), ни дать гостю снять СВОЙ резерв подарка.
+                     *     Анонимность подарков при этом сохраняется: система знает гостя, а API
+                     *     пары этот токен не отдаёт никогда (§9).
+                     *
+                     *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
+                     *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
+                     *     `GET /join/{guestToken}/day-chat/messages` и
+                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
+                     *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
+                     *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
+                     *     `POST /rsvp/{guestToken}/events/{eventId}/requests` (T012),
+                     *     `GET /gifts/{guestToken}`, `POST` и `DELETE /gifts/{guestToken}/{giftId}/reserve`,
+                     *     `POST /gifts/{guestToken}/{giftId}/fund`, `POST /gifts/{guestToken}/funds/{fundId}`,
+                     *     `GET` и `POST /join/{guestToken}/shuttle`, `GET` и `POST /join/{guestToken}/hotels`,
+                     *     `GET` и `POST /join/{guestToken}/menu-vote`, `GET /join/{guestToken}/team`,
+                     *     `GET` и `POST /weddings/{weddingId}/album?guestToken=…`,
+                     *     `POST /weddings/{weddingId}/guest-reviews?guestToken=…`. По коду ответа
+                     *     не видно, существовал ли токен. Токен чужой свадьбы в `?guestToken=` — 404.
+                     */
+                    guestToken: components["parameters"]["GuestToken"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Доступность, подключение и ожидающий код */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GuestTelegramStatus"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Отключить Telegram для текущего приглашения */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /**
+                     * @description Персональный токен гостя из его ссылки-приглашения. Решение владельца
+                     *     2026-09-02: гость опознаётся ОДНИМ токеном во всех гостевых путях.
+                     *     Общий код свадьбы не годится — по нему нельзя ни подставить имя в
+                     *     приглашение (план §8.6), ни дать гостю снять СВОЙ резерв подарка.
+                     *     Анонимность подарков при этом сохраняется: система знает гостя, а API
+                     *     пары этот токен не отдаёт никогда (§9).
+                     *
+                     *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
+                     *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
+                     *     `GET /join/{guestToken}/day-chat/messages` и
+                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
+                     *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
+                     *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
+                     *     `POST /rsvp/{guestToken}/events/{eventId}/requests` (T012),
+                     *     `GET /gifts/{guestToken}`, `POST` и `DELETE /gifts/{guestToken}/{giftId}/reserve`,
+                     *     `POST /gifts/{guestToken}/{giftId}/fund`, `POST /gifts/{guestToken}/funds/{fundId}`,
+                     *     `GET` и `POST /join/{guestToken}/shuttle`, `GET` и `POST /join/{guestToken}/hotels`,
+                     *     `GET` и `POST /join/{guestToken}/menu-vote`, `GET /join/{guestToken}/team`,
+                     *     `GET` и `POST /weddings/{weddingId}/album?guestToken=…`,
+                     *     `POST /weddings/{weddingId}/guest-reviews?guestToken=…`. По коду ответа
+                     *     не видно, существовал ли токен. Токен чужой свадьбы в `?guestToken=` — 404.
+                     */
+                    guestToken: components["parameters"]["GuestToken"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Подписка и неиспользованная ссылка удалены */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["Unauthorized"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/join/{guestToken}/telegram/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Выдать одноразовую ссылку бота после согласия гостя */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /**
+                     * @description Персональный токен гостя из его ссылки-приглашения. Решение владельца
+                     *     2026-09-02: гость опознаётся ОДНИМ токеном во всех гостевых путях.
+                     *     Общий код свадьбы не годится — по нему нельзя ни подставить имя в
+                     *     приглашение (план §8.6), ни дать гостю снять СВОЙ резерв подарка.
+                     *     Анонимность подарков при этом сохраняется: система знает гостя, а API
+                     *     пары этот токен не отдаёт никогда (§9).
+                     *
+                     *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
+                     *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
+                     *     `GET /join/{guestToken}/day-chat/messages` и
+                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
+                     *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
+                     *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
+                     *     `POST /rsvp/{guestToken}/events/{eventId}/requests` (T012),
+                     *     `GET /gifts/{guestToken}`, `POST` и `DELETE /gifts/{guestToken}/{giftId}/reserve`,
+                     *     `POST /gifts/{guestToken}/{giftId}/fund`, `POST /gifts/{guestToken}/funds/{fundId}`,
+                     *     `GET` и `POST /join/{guestToken}/shuttle`, `GET` и `POST /join/{guestToken}/hotels`,
+                     *     `GET` и `POST /join/{guestToken}/menu-vote`, `GET /join/{guestToken}/team`,
+                     *     `GET` и `POST /weddings/{weddingId}/album?guestToken=…`,
+                     *     `POST /weddings/{weddingId}/guest-reviews?guestToken=…`. По коду ответа
+                     *     не видно, существовал ли токен. Токен чужой свадьбы в `?guestToken=` — 404.
+                     */
+                    guestToken: components["parameters"]["GuestToken"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["GuestTelegramOptIn"];
+                };
+            };
+            responses: {
+                /** @description Временная ссылка на личный чат бота */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GuestTelegramLink"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                /** @description telegram_already_connected — приглашение уже подключено */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                422: components["responses"]["Validation"];
+                /** @description rate_limited — слишком частое обновление ссылки */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description telegram_not_configured — канал недоступен */
+                501: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/join/{guestToken}/telegram/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Подключить уведомления кодом из личного чата бота */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /**
+                     * @description Персональный токен гостя из его ссылки-приглашения. Решение владельца
+                     *     2026-09-02: гость опознаётся ОДНИМ токеном во всех гостевых путях.
+                     *     Общий код свадьбы не годится — по нему нельзя ни подставить имя в
+                     *     приглашение (план §8.6), ни дать гостю снять СВОЙ резерв подарка.
+                     *     Анонимность подарков при этом сохраняется: система знает гостя, а API
+                     *     пары этот токен не отдаёт никогда (§9).
+                     *
+                     *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
+                     *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
+                     *     `GET /join/{guestToken}/day-chat/messages` и
+                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
+                     *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
+                     *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
+                     *     `POST /rsvp/{guestToken}/events/{eventId}/requests` (T012),
+                     *     `GET /gifts/{guestToken}`, `POST` и `DELETE /gifts/{guestToken}/{giftId}/reserve`,
+                     *     `POST /gifts/{guestToken}/{giftId}/fund`, `POST /gifts/{guestToken}/funds/{fundId}`,
+                     *     `GET` и `POST /join/{guestToken}/shuttle`, `GET` и `POST /join/{guestToken}/hotels`,
+                     *     `GET` и `POST /join/{guestToken}/menu-vote`, `GET /join/{guestToken}/team`,
+                     *     `GET` и `POST /weddings/{weddingId}/album?guestToken=…`,
+                     *     `POST /weddings/{weddingId}/guest-reviews?guestToken=…`. По коду ответа
+                     *     не видно, существовал ли токен. Токен чужой свадьбы в `?guestToken=` — 404.
+                     */
+                    guestToken: components["parameters"]["GuestToken"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["GuestTelegramConfirm"];
+                };
+            };
+            responses: {
+                /** @description Подписка подключена */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["Unauthorized"];
+                /** @description telegram_confirmation_invalid — неверный или просроченный код */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                422: components["responses"]["Validation"];
+                /** @description telegram_not_configured — канал недоступен */
+                501: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/integrations/telegram/webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Подписанный секретным заголовком входящий запрос Telegram */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "X-Telegram-Bot-Api-Secret-Token": string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            responses: {
+                /** @description Обновление обработано */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            ok: true;
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                422: components["responses"]["Validation"];
+                /** @description telegram_not_configured — канал недоступен */
+                501: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/join/{guestToken}/shuttle/seats/{busId}/{guestId}": {
         parameters: {
             query?: never;
@@ -10396,6 +12309,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/weddings/{weddingId}/banquet-menu-bookings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Банкетные мероприятия с действующей бронью площадки для пары */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Банкеты и действующие получатели */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VenueBanquetMenuBookings"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/weddings/{weddingId}/banquet-menu-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Порции по блюдам для пары
+         * @description Сводные числа из ответов подтвердивших гостей.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Сводка порций */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BanquetMenuSummary"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/weddings/{weddingId}/menu-poll": {
         parameters: {
             query?: never;
@@ -10438,11 +12436,11 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": components["schemas"]["MenuPoll"];
+                    "application/json": components["schemas"]["MenuPollWrite"];
                 };
             };
             responses: {
-                /** @description OK */
+                /** @description Сохранённый опрос с идентификаторами новых блюд и текущей версией */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -10451,7 +12449,11 @@ export interface paths {
                         "application/json": components["schemas"]["MenuPoll"];
                     };
                 };
+                400: components["responses"]["BadRequest"];
                 403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+                422: components["responses"]["Validation"];
             };
         };
         post?: never;
@@ -10783,6 +12785,294 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/users/me/recovery/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Текущая настройка резервной почты */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Подтверждённый адрес и наличие действующего сохранённого кода */
+                200: {
+                    headers: {
+                        "Cache-Control"?: "no-store";
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            email: string | null;
+                            keyActive: boolean;
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                /** @description Резервная настройка временно недоступна */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Начать настройку или отключение резервного доступа
+         * @description SMS отправляется на текущий номер аккаунта. До подтверждённого изменения действует прежняя привязка.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        email: string;
+                    } | {
+                        /** @enum {boolean} */
+                        disable: true;
+                    };
+                };
+            };
+            responses: {
+                /** @description Код для настройки отправлен */
+                201: {
+                    headers: {
+                        "Cache-Control"?: "no-store";
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            attemptId: string;
+                            expiresIn: number;
+                            resendAfter: number;
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                /** @description Для отключения требуется действующий резервный адрес (recovery_not_set) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
+                429: components["responses"]["TooManyRequests"];
+                /** @description Нет подтверждения отправки SMS (sms_failed) */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                503: components["responses"]["RecoverySetupUnavailable"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/me/recovery/setup/{attemptId}/verify-phone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Подтвердить текущий номер для настройки или отключения
+         * @description Проверка доступна из исходной сессии. Лимит неправильных кодов распространяется на все попытки аккаунта.
+         *     При настройке в очередь ставится письмо с подтверждением. При отключении старая привязка и начатые попытки закрываются.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    attemptId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        code: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Номер подтверждён и письмо записано в очередь или резервный доступ отключён */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                /** @description Ошибка формы или неверный код из SMS (recovery_sms_invalid) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                429: components["responses"]["TooManyRequests"];
+                503: components["responses"]["RecoverySetupUnavailable"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/me/recovery/setup/{attemptId}/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Подтвердить адрес и выдать резервный код для сохранения
+         * @description Ссылку подтверждает явное действие пользователя в исходной сессии. Повтор выдаёт новый черновой код.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    attemptId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        emailProof: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Код выдан для сохранения */
+                200: {
+                    headers: {
+                        "Cache-Control"?: "no-store";
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            issueId: string;
+                            recoveryKey: string;
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                422: components["responses"]["Validation"];
+                429: components["responses"]["TooManyRequests"];
+                503: components["responses"]["RecoverySetupUnavailable"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/me/recovery/setup/{attemptId}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Активировать адрес и сохранённый код
+         * @description Активируется только последняя выданная версия черновика в исходной сессии.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    attemptId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        issueId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Резервный адрес и код активированы */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                /** @description Укажите другой адрес (recovery_email_in_use) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
+                429: components["responses"]["TooManyRequests"];
+                503: components["responses"]["RecoverySetupUnavailable"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/users/me/consent": {
         parameters: {
             query?: never;
@@ -10847,7 +13137,7 @@ export interface paths {
         };
         /**
          * Отозвать согласие
-         * @description Равносильно удалению аккаунта и всех данных свадьбы.
+         * @description Отзывает согласие и помечает аккаунт на удаление. Общая свадьба может сохраниться у второго участника пары.
          */
         delete: {
             parameters: {
@@ -10864,6 +13154,15 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description `calendar_scope_changed` — состав свадеб изменился во время ожидания. Повторите запрос. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
             };
         };
@@ -11305,7 +13604,7 @@ export interface paths {
         };
         /**
          * Посмотреть статус своего заказа тарифа
-         * @description Серверная сверка может вернуть service_order_unknown, service_payment_mismatch или service_payment_state_conflict.
+         * @description Серверная сверка может вернуть service_order_unknown, service_payment_mismatch или service_payment_state_conflict. Тестовый адаптер ЮKassa сообщает о неподтверждённых данных кодом yookassa_sandbox_invalid, а о недоступности шлюза кодом yookassa_sandbox_unavailable.
          */
         get: {
             parameters: {
@@ -11330,6 +13629,15 @@ export interface paths {
                 401: components["responses"]["Unauthorized"];
                 403: components["responses"]["Forbidden"];
                 404: components["responses"]["NotFound"];
+                /** @description Тестовый платёжный шлюз не подтвердил состояние заказа */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         put?: never;
@@ -11392,7 +13700,10 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description `active_deals` — есть активные сделки, требуют подтверждения второй стороны */
+                /**
+                 * @description `active_deals` — есть активные сделки, требуют подтверждения второй стороны.
+                 *     `calendar_scope_changed` — состав свадеб изменился во время ожидания. Повторите запрос.
+                 */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -11608,6 +13919,32 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            /** @description Схемы залов своей анкеты, включая черновики. */
+                            venueHallPlans: components["schemas"]["VenueHallPlan"][];
+                            /** @description Собственные личные планы при действующей роли пары. */
+                            prePartyPlans: {
+                                /** Format: uuid */
+                                weddingId: string;
+                                plan: components["schemas"]["PrePartyPlanFields"];
+                            }[];
+                            /** @description Внесённые запрашивающим версии подарков после проверки текущей роли пары. */
+                            receivedGifts?: {
+                                /** Format: uuid */
+                                wedding_id: string;
+                                /** Format: uuid */
+                                id: string;
+                                version: number;
+                                giver_name: string;
+                                gift_name: string | null;
+                                /** @description Известная сумма в копейках */
+                                cash_amount: string | null;
+                                /** @enum {string} */
+                                currency: "RUB";
+                                thanked: boolean;
+                                archived: boolean;
+                                /** Format: date-time */
+                                recorded_at: string;
+                            }[];
                             /** @description Собственные предложения и согласия по существующим редакциям, пока доступна соответствующая роль в сделке. Без полей договора, PDF и действий другой стороны. */
                             contractActions: {
                                 /** Format: uuid */
@@ -13233,6 +15570,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/weddings/{weddingId}/events/{eventId}/banquet-menu": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                weddingId: components["parameters"]["WeddingId"];
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        /** Меню дополнительного банкета и порции для пары */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                    eventId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Варианты и сводка по подтвердившим участие в этом банкете */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AdditionalBanquetMenu"] & {
+                            summary: components["schemas"]["BanquetMenuSummary"];
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        /**
+         * Сохранить для пары упорядоченный список блюд дополнительного банкета
+         * @description Для блюда с прежним названием сохраняются идентификатор и выбор гостей.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                    eventId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        expectedRevision: string | null;
+                        options: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Меню с текущей ревизией */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AdditionalBanquetMenu"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+                422: components["responses"]["Validation"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/weddings/{weddingId}/events/{eventId}/rsvp": {
         parameters: {
             query?: never;
@@ -14143,6 +16566,221 @@ export interface paths {
         };
         trace?: never;
     };
+    "/weddings/{weddingId}/dayx/guest-arrivals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Табло встреч гостей
+         * @description Доступно паре и координатору действующей свадьбы. Список семей содержит только идентификатор и название.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Семьи без контактных данных и записи прибытия по времени */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            timeZone: string | null;
+                            parties: {
+                                /** Format: uuid */
+                                id: string;
+                                label: string;
+                            }[];
+                            items: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                partyId: string;
+                                /** Format: date-time */
+                                arrivesAt: string;
+                                transport: string | null;
+                                greeter: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Недостаточно прав */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Свадьба недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Записать встречу гостя или семьи */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "Idempotency-Key": string;
+                };
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        partyId: string;
+                        /** Format: date-time */
+                        arrivesAt: string;
+                        timeZone: string;
+                        transport?: string;
+                        greeter?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Встреча сохранена */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                        };
+                    };
+                };
+                /** @description Отсутствует или неверно указан ключ повтора */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Недостаточно прав */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Свадьба или семья недоступны */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `wedding_time_zone_changed` — часовой пояс в запросе отличается от текущего пояса свадьбы или не поддерживается. `idempotency_key_reused` — ключ использован с другими параметрами. `idempotency_in_progress` — запрос с этим ключом ещё выполняется. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Неверный формат */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/weddings/{weddingId}/dayx/guest-arrivals/{arrivalId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Удалить встречу из табло */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                    arrivalId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Записи больше нет в табло этой свадьбы */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Недостаточно прав */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Свадьба недоступна */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/weddings/{weddingId}/planb/guest-address": {
         parameters: {
             query?: never;
@@ -14782,10 +17420,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Список одобренных кадров по приглашению */
+        /**
+         * Список одобренных кадров по приглашению
+         * @description Если метка карточки относится к другой свадьбе, сервер возвращает 404 `album_card_mismatch`.
+         */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Метка печатной карточки. Альбом открывается по действующему приглашению на ту же свадьбу. */
+                    card?: string;
+                };
                 header?: never;
                 path: {
                     /**
@@ -14831,6 +17475,8 @@ export interface paths {
                     };
                 };
                 401: components["responses"]["Unauthorized"];
+                404: components["responses"]["NotFound"];
+                422: components["responses"]["Validation"];
                 429: components["responses"]["TooManyRequests"];
             };
         };
@@ -15367,6 +18013,52 @@ export interface paths {
                 403: components["responses"]["Forbidden"];
             };
         };
+        trace?: never;
+    };
+    "/weddings/{weddingId}/album/card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Получить метку для печатной карточки альбома
+         * @description Доступно паре. Метка сверяет свадьбу и сама по себе не открывает альбом.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Метка альбома */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            card: string;
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/weddings/{weddingId}/album/{photoId}": {
@@ -18994,6 +21686,199 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/deals/{dealId}/order/banquet-menu-bookings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Банкетные мероприятия действующей брони площадки */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dealId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Банкеты текущего заказа */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VenueBanquetMenuBookings"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/order/events/{eventId}/banquet-menu/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Предпросмотр меню действующей брони площадки для пары */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dealId: string;
+                    eventId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Текущие мероприятие, получатель, порции и ревизия предпросмотра */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            event: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                /** Format: date */
+                                date: string | null;
+                                timeZone: string | null;
+                            };
+                            recipient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                            };
+                            summary: components["schemas"]["BanquetMenuSummary"];
+                            revision: string;
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/order/events/{eventId}/banquet-menu/agreement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Состояние согласования меню действующей брони
+         * @description Пара видит утверждённый черновик. Площадка видит только отправленную и подтверждённую сводки своей действующей брони.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dealId: string;
+                    eventId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Актуальные версии меню для текущей роли */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VenueBanquetMenuAgreement"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        /**
+         * Утвердить, отправить, отозвать или подтвердить версию меню
+         * @description Пара утверждает увиденную ревизию, отправляет и отзывает версии. Площадка подтверждает полученную версию. При повторе проверяются текущие права и возвращается актуальное состояние. При конфликте согласования ответ 409 может содержать `banquet_menu_changed`, если версия или расписание изменились, `banquet_unscheduled`, если отсутствует дата или действительный часовой пояс, `banquet_menu_closed`, если банкет завершился, `banquet_menu_late_confirmation`, если позднюю отправку явно не подтвердили, либо `idempotency_key_reused`, если тот же ключ относится к другому действию.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "Idempotency-Key": string;
+                };
+                path: {
+                    dealId: string;
+                    eventId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["VenueBanquetMenuAction"];
+                };
+            };
+            responses: {
+                /** @description Актуальные версии меню для текущей роли */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VenueBanquetMenuAgreement"];
+                    };
+                };
+                /** @description Заголовок Idempotency-Key отсутствует либо некорректен */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+                422: components["responses"]["Validation"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/deals/{dealId}/order/delivery": {
         parameters: {
             query?: never;
@@ -20579,6 +23464,27 @@ export interface components {
          * @enum {string}
          */
         PrebookedCategory: "venue" | "photo" | "video" | "host";
+        WeddingMicrositeWrite: {
+            title: string;
+            /** Format: date */
+            date: string | null;
+            city: string | null;
+            story: string | null;
+            /** @enum {boolean} */
+            confirmPublic: true;
+        };
+        WeddingMicrositeState: {
+            revision: string;
+            publication: {
+                /** Format: uri */
+                url: string;
+                title: string;
+                /** Format: date */
+                date: string | null;
+                city: string | null;
+                story: string | null;
+            } | null;
+        };
         WeddingCompletion: {
             title: string;
             /** @enum {string} */
@@ -20828,10 +23734,13 @@ export interface components {
             /** Format: uuid */
             nextAfter: string | null;
         };
+        /** @enum {string} */
+        ArtistGenre: "vocal" | "cover_band" | "instrumental" | "dance_show" | "illusion" | "folk";
         Vendor: {
             id?: string;
             name?: string;
             categoryId?: string;
+            artistGenre?: components["schemas"]["ArtistGenre"];
             city?: string;
             priceFrom?: components["schemas"]["Money"] | null;
             /** @example 4.9 */
@@ -20862,7 +23771,53 @@ export interface components {
             items?: components["schemas"]["Vendor"][];
             nextCursor?: string | null;
         };
+        /** @enum {string} */
+        VenueHallPreset: "round" | "u_shape" | "l_shape" | "lines" | "tent";
+        VenueHallTable: {
+            x: number;
+            y: number;
+            seats: number;
+            /** @enum {string} */
+            shape: "round" | "long";
+            head: boolean;
+            /** @enum {integer} */
+            rotation: 0 | 90;
+        };
+        PublicVenueHallPlan: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            preset: components["schemas"]["VenueHallPreset"];
+            tables: components["schemas"]["VenueHallTable"][];
+            version: number;
+        };
+        VenueHallPlan: components["schemas"]["PublicVenueHallPlan"] & {
+            published: boolean;
+        };
+        VenueHallPlanWorkspace: {
+            plans: components["schemas"]["VenueHallPlan"][];
+            presets: {
+                id: components["schemas"]["VenueHallPreset"];
+                tables: components["schemas"]["VenueHallTable"][];
+            }[];
+        };
+        VenueHallPlanWrite: {
+            name: string;
+            preset: components["schemas"]["VenueHallPreset"];
+            version: number;
+            published: boolean;
+        };
+        VendorProfileVideo: {
+            /** Format: uuid */
+            id: string;
+            url: string;
+            durationS: number;
+        };
         VendorDetail: components["schemas"]["Vendor"] & {
+            /** @description Длительность выступления в анкете артиста. */
+            artistSetDuration?: string;
+            /** @description Технические требования из опубликованной анкеты артиста. */
+            artistRider?: string;
             about?: string;
             /**
              * @description Рабочий телефон подрядчика. Отдельное поле анкеты, а не номер
@@ -21229,6 +24184,9 @@ export interface components {
         VendorUpsert: {
             name: string;
             categoryId: string;
+            artistGenre?: components["schemas"]["ArtistGenre"] | (null);
+            artistSetDuration?: string | null;
+            artistRider?: string | null;
             /**
              * @description Регион можно не присылать, если название города в справочнике
              *     единственное. Иначе он обязателен: «Октябрьский» есть и в
@@ -21337,11 +24295,37 @@ export interface components {
              */
             readonly prebooked: boolean;
         };
+        GuestTelegramStatus: {
+            available: boolean;
+            connected: boolean;
+            /** Format: date-time */
+            pendingUntil: string | null;
+            canConfirm: boolean;
+        };
+        GuestTelegramOptIn: {
+            /** @enum {boolean} */
+            consent: true;
+        };
+        GuestTelegramLink: {
+            /** Format: uri */
+            url: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        GuestTelegramConfirm: {
+            code: string;
+        };
+        /**
+         * @description Сторона, которую указала пара. Null означает, что группа не выбрана.
+         * @enum {string|null}
+         */
+        FamilyContributionSide: "couple" | "bride_family" | "groom_family" | "other" | null;
         FamilyContribution: {
             /** Format: uuid */
             id: string;
             version: number;
             label: string;
+            side?: components["schemas"]["FamilyContributionSide"];
             promised: components["schemas"]["Money"];
             received: components["schemas"]["Money"];
             archived: boolean;
@@ -21351,11 +24335,14 @@ export interface components {
         FamilyContributionWrite: {
             version: number;
             label: string;
+            side?: components["schemas"]["FamilyContributionSide"];
             promised: components["schemas"]["Money"];
             received: components["schemas"]["Money"];
             archived: boolean;
         };
         FamilyContributionSummary: {
+            /** @description Сервер принимает группу вклада. В прежних версиях API поле отсутствует. */
+            supportsSide?: boolean;
             items: components["schemas"]["FamilyContribution"][];
             /** @description Сумма неполученных обещаний по активным записям. */
             outstanding: components["schemas"]["Money"];
@@ -21481,12 +24468,16 @@ export interface components {
         };
         /** @enum {string} */
         WeddingPurchaseStatus: "needed" | "ordered" | "received" | "delivered" | "done" | "cancelled" | "returned";
-        /** @description Сроки и ручные отметки залога. Денежные поля выражены в копейках. */
+        /** @description Сроки, место возврата и ручные отметки залога. Денежные поля выражены в копейках. Без времени и адреса в запросе прежние значения сохраняются. */
         RentalDetails: {
             /** Format: date */
             pickupOn: string;
             /** Format: date */
             returnOn: string;
+            /** @description Местное время по адресу возврата в формате HH:mm. При записи null очищает сохранённое время. */
+            returnTime?: string | null;
+            /** @description Адрес возврата ручной аренды. При записи null очищает сохранённый адрес. */
+            returnAddress?: string | null;
             depositAmount: number;
             paidAmount: number;
             refundedAmount: number;
@@ -21533,6 +24524,25 @@ export interface components {
         WeddingPurchaseOption: {
             id: string;
             label: string;
+        };
+        PrePartyPlanFields: {
+            /** @enum {string} */
+            kind: "bachelorette" | "bachelor";
+            /** Format: date */
+            date: string | null;
+            venue: string | null;
+            /** @description Общий бюджет в копейках. */
+            budgetAmount: number | null;
+            participants: number | null;
+        };
+        PrePartyPlanWrite: {
+            revision: string;
+            plan: components["schemas"]["PrePartyPlanFields"];
+        };
+        PrePartyPlanView: {
+            revision: string;
+            membershipRevision: string;
+            plan: components["schemas"]["PrePartyPlanFields"] | (never | null);
         };
         WeddingPurchaseList: {
             items: components["schemas"]["WeddingPurchase"][];
@@ -21681,6 +24691,25 @@ export interface components {
             /** @default 8 */
             capacity: number;
             guestIds?: string[];
+            initialPlacement?: components["schemas"]["SeatingTablePlacement"];
+        };
+        SeatingHallImport: {
+            /** Format: uuid */
+            vendorId: string;
+            /** Format: uuid */
+            hallId: string;
+            version: number;
+        };
+        SeatingHallImportReceipt: {
+            tableCount: number;
+        };
+        SeatingTablePlacement: {
+            x: number;
+            y: number;
+            /** @enum {string} */
+            shape: "round" | "rect" | "long";
+            /** @enum {integer} */
+            rotation: 0 | 90;
         };
         TaskCreate: {
             title: string;
@@ -21707,7 +24736,7 @@ export interface components {
             dependencyOverrideReason?: string;
             /**
              * Format: date
-             * @description Пропуск сохраняет срок; null снимает срок. Явное значение без dueMode переключает в fixed.
+             * @description Пропуск сохраняет установленный срок; null снимает срок. Явное значение без dueMode переключает в fixed.
              */
             due?: string | null;
             /**
@@ -21720,7 +24749,7 @@ export interface components {
              * @description Живой участник этой свадьбы с ролью couple/helper/coordinator. Null снимает назначение; пропуск сохраняет.
              */
             assigneeId?: string | null;
-            /** @description Напомнить ответственному за N календарных дней до срока; 0 — в день срока, null — выключено. Для включения нужны срок и ответственный. Снятие срока или назначения выключает напоминание. */
+            /** @description Напомнить ответственному за N календарных дней до срока; 0 — в день срока, null — выключено. Для включения нужны срок и ответственный. При пустом относительном сроке сервер вычисляет его по периоду и дате свадьбы, если дата задачи не передана. Снятие срока или назначения выключает напоминание. */
             reminderDaysBefore?: number | null;
             /** @description Время по поясу ответственного (профиль → свадьба → Москва), по умолчанию 09:00. Тихие часы и настройки уведомлений имеют приоритет. */
             reminderTime?: string;
@@ -22835,11 +25864,10 @@ export interface components {
             activationId?: string;
             /** @description При адресном запросе эта редакция уже была включена другой операцией. Новый список не был отправлен. */
             alreadyActive?: boolean;
-            /**
-             * @description Скольких гостей (ответивших «да») касается — им сообщает команда.
-             *     Поле `notifiedGuests` (всегда 0, канала до гостей нет) снято в v0.30.0.
-             */
+            /** @description Скольких гостей, ответивших «да», касается изменение. */
             guestsAffected?: number;
+            /** @description Количество приглашений, которым при этой активации поставлено уведомление в очередь Telegram. */
+            telegramQueued?: number;
         };
         /** @enum {string} */
         PlanBScenario: "rain" | "vendor_missing" | "power" | "transport";
@@ -22891,6 +25919,8 @@ export interface components {
             /** @description Эта редакция сценария уже включена. Повтор не создаст новую рассылку. */
             alreadyActive?: boolean;
             pushChannel?: components["schemas"]["PlanBPushChannel"];
+            /** @description Гости с активной подпиской смогут получить уведомление через Telegram. */
+            telegramGuestNotices?: boolean;
             /** @description Основная программа, если по её местной дате сейчас можно запросить срочное уведомление. */
             urgentEvent?: {
                 /** Format: uuid */
@@ -22956,25 +25986,140 @@ export interface components {
             /** @description Число входящих, которые отметили прочитанными. */
             read: number;
         } | null;
-        MenuPoll: {
+        VenueBanquetMenuBookings: {
+            bookings: {
+                /** Format: uuid */
+                dealId: string;
+                event: components["schemas"]["VenueBanquetMenuEvent"];
+                recipient: components["schemas"]["VenueBanquetMenuRecipient"];
+                isMain: boolean;
+            }[];
+        };
+        VenueBanquetMenuEvent: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date */
+            date: string | null;
+            timeZone: string | null;
+        };
+        VenueBanquetMenuRecipient: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        VenueBanquetMenuVersion: {
+            /** Format: uuid */
+            id: string;
+            event: components["schemas"]["VenueBanquetMenuEvent"];
+            recipient: components["schemas"]["VenueBanquetMenuRecipient"];
+            summary: components["schemas"]["BanquetMenuSummary"];
+            /** Format: date-time */
+            approvedAt: string;
+            /** Format: date-time */
+            sentAt: string | null;
+            /** Format: date-time */
+            confirmedAt: string | null;
+            late: boolean;
+            needsApproval: boolean;
+        } | null;
+        VenueBanquetMenuAgreement: {
+            /** @enum {string} */
+            role: "couple" | "vendor";
+            event: components["schemas"]["VenueBanquetMenuEvent"];
+            recipient: components["schemas"]["VenueBanquetMenuRecipient"];
+            /** @enum {string} */
+            sendWindow: "regular" | "late" | "closed" | "unscheduled";
+            approved: components["schemas"]["VenueBanquetMenuVersion"];
+            pending: components["schemas"]["VenueBanquetMenuVersion"];
+            confirmed: components["schemas"]["VenueBanquetMenuVersion"];
+        };
+        VenueBanquetMenuAction: {
+            /** @enum {string} */
+            action: "approve" | "send" | "revoke" | "confirm";
+            previewRevision?: string;
+            /** Format: uuid */
+            versionId?: string;
+            acceptLate?: boolean;
+        } & ({
+            /** @enum {unknown} */
+            action?: "approve";
+        } | {
+            /** @enum {unknown} */
+            action?: "send";
+        } | {
+            /** @enum {unknown} */
+            action?: "revoke" | "confirm";
+        });
+        AdditionalBanquetMenu: {
+            /** Format: uuid */
+            revision: string | null;
+            options: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            }[];
+        };
+        AdditionalBanquetChoice: {
+            /** Format: uuid */
+            optionId: string | null;
+            /** Format: uuid */
+            revision: string | null;
+        };
+        BanquetMenuSummary: {
+            confirmedGuests: number;
+            guestsWithDietaryNotes: number;
+            unselectedGuests: number;
+            dishes: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                portions: number;
+            }[];
+        };
+        MenuPollWrite: {
+            /** @description Версия опроса из GET или последнего успешного PUT. Без неё можно только создать варианты в пустом опросе. Устаревшая версия отклоняется с 409 и кодом stale_menu_poll. */
+            revision?: string;
             question?: string;
+            /** @description Поле старых клиентов. Время напоминания устанавливает сервер. */
+            sentAt?: string | null;
+            /** @description Полный перечень блюд. Существующие передаются со своими id, новые без id. Удаление блюда удаляет его голоса. */
+            options: {
+                /** Format: uuid */
+                id?: string;
+                name: string;
+                icon?: string | null;
+                /** @description Поле старых клиентов. Голоса записываются через приглашение гостя. */
+                votes?: number;
+                /** @description Допустимо при повторной отправке полученного варианта. Сервер рассчитывает его по подтверждённым RSVP. */
+                confirmedVotes?: number;
+            }[];
+        };
+        MenuPoll: {
+            /** @description Версия вопроса и упорядоченного списка блюд. Голоса, RSVP и напоминания на неё не влияют. */
+            revision: string;
+            question: string;
             /**
              * Format: date-time
-             * @description когда сводка ушла кейтерингу (POST …/menu-poll/remind); null — ещё не уходила
+             * @description Когда команда записала напоминание о меню. До первого напоминания значение null.
              */
-            readonly sentAt?: string | null;
+            readonly sentAt: string | null;
             /**
-             * @description На сколько ПЕРСОН готовить. Считается по подтвердившим гостям:
-             *     запись с «+1» — двое. Кейтерингу нужны порции, а не строки
-             *     списка, и считать их на клиенте значит получить два разных
-             *     ответа на разных экранах.
+             * @description Число персон с подтверждённым RSVP. Сопровождающий учитывается
+             *     отдельной записью гостя, когда подтверждает участие.
              */
-            readonly expectedPortions?: number;
+            readonly expectedPortions: number;
+            /** @description Сколько подтвердивших участие гостей ещё не выбрали блюдо из текущего опроса. */
+            readonly unselectedGuests: number;
             options: {
-                id?: string;
-                name?: string;
-                icon?: string;
-                votes?: number;
+                /** Format: uuid */
+                id: string;
+                name: string;
+                icon: string | null;
+                /** @description Все сохранённые голоса за блюдо. */
+                votes: number;
+                /** @description Голоса за блюдо от гостей с подтверждённым RSVP. */
+                confirmedVotes: number;
             }[];
         };
         UserProfile: {
@@ -23225,6 +26370,8 @@ export interface components {
         };
         /** @description Одно дополнительное мероприятие семьи со сроком и ответами её персон (T012). */
         GuestRsvpEvent: {
+            /** @description Для этого мероприятия сохранены варианты блюд. */
+            hasBanquetMenu?: boolean;
             event: components["schemas"]["WeddingEvent"];
             deadline: components["schemas"]["EventRsvpDeadline"];
             people: components["schemas"]["EventRsvpPerson"][];
@@ -23340,6 +26487,12 @@ export interface components {
             version?: string;
         };
         ModerationVendor: components["schemas"]["Vendor"] & {
+            /**
+             * @description Служебная подсказка модератору. У другого действующего владельца
+             *     есть опубликованная анкета артиста или площадки с похожим
+             *     названием в том же городе и категории.
+             */
+            possibleDuplicate?: boolean;
             /**
              * Format: date-time
              * @description когда анкета заведена
@@ -24421,6 +27574,40 @@ export interface components {
             label: string;
             guestNames: string[];
         };
+        ReceivedGiftCash: {
+            amount: number;
+            /** @enum {string} */
+            currency: "RUB";
+        } | null;
+        ReceivedWeddingGiftWrite: {
+            version: number;
+            /** Format: uuid */
+            operationId: string;
+            giverName: string;
+            giftName: string | null;
+            cash: components["schemas"]["ReceivedGiftCash"];
+            thanked: boolean;
+            archived: boolean;
+        };
+        ReceivedWeddingGift: {
+            /** Format: uuid */
+            id: string;
+            version: number;
+            giverName: string;
+            giftName: string | null;
+            cash: components["schemas"]["ReceivedGiftCash"];
+            thanked: boolean;
+            archived: boolean;
+            /** Format: date-time */
+            recordedAt: string;
+        };
+        ReceivedWeddingGiftList: {
+            items: components["schemas"]["ReceivedWeddingGift"][];
+            cash: components["schemas"]["ReceivedGiftCash"];
+            knownCashCount: number;
+            activeCount: number;
+            thankedCount: number;
+        };
         ThanksRecipientList: {
             recipients: components["schemas"]["ThanksRecipient"][];
         };
@@ -25219,6 +28406,17 @@ export interface components {
         };
         /** @description Слишком часто — см. Retry-After */
         TooManyRequests: {
+            headers: {
+                /** @description Количество секунд до повтора */
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Настройка недоступна (not_configured, db_unavailable) */
+        RecoverySetupUnavailable: {
             headers: {
                 [name: string]: unknown;
             };

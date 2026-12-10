@@ -292,6 +292,8 @@ describe('T3: дашборд — карточка «Чаты с парами» �
     <Route path="/vendor-app" element={<VendorDashboard />} />
     <Route path="/vendor-app/chats" element={<Probe label="ЧАТЫ" />} />
     <Route path="/vendor-app/settings" element={<Probe label="НАСТРОЙКИ" />} />
+    <Route path="/vendor-app/profile" element={<Probe label="АНКЕТА" />} />
+    <Route path="/vendor-app/verification" element={<Probe label="ВЕРИФИКАЦИЯ" />} />
   </>)
   /** Текст карточки чатов: заголовок и строка состояния под ним. */
   const card = () => screen.getByText('Чаты с парами').closest('button')!.textContent ?? ''
@@ -333,12 +335,283 @@ describe('T3: дашборд — карточка «Чаты с парами» �
     expect(gets(calls, '/chats').length).toBe(2)
   })
 
+  const cancelledUpdate = { id: 'canceled', wedding: 'Первая свадьба', weddingDate: '2027-06-14',
+    text: 'Недоступный тайминг', ackAt: null }
+  const activeUpdate = { id: 'active', wedding: 'Вторая свадьба', weddingDate: '2027-08-01',
+    text: 'Актуальный тайминг', ackAt: null }
+
+  it.each(['focus', 'visibilitychange', 'pageshow'])('на событии %s ждёт свежие обновления после отмены брони', async eventName => {
+    const pending = gate()
+    let reads = 0
+    const calls = serve(cabinet({
+      '/vendor/updates': () => ++reads === 1 ? [cancelledUpdate, activeUpdate] : pending.reply,
+    }))
+    openDash()
+    await screen.findByText(cancelledUpdate.text)
+    expect(screen.getByText(activeUpdate.text)).toBeTruthy()
+
+    const event = new Event(eventName)
+    if (eventName === 'pageshow') Object.defineProperty(event, 'persisted', { value: true })
+    fireEvent(eventName === 'visibilitychange' ? document : window, event)
+
+    expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
+    expect(screen.queryByText(activeUpdate.text)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Учтено' })).toBeNull()
+    expect(gets(calls, '/vendor/updates')).toHaveLength(2)
+    pending.release([activeUpdate])
+    await screen.findByText(activeUpdate.text)
+    expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Учтено' })).toHaveLength(1)
+  })
+
+  it('офлайн скрывает обновления, после подключения показывает только свежий ответ', async () => {
+    const pending = gate()
+    let reads = 0
+    serve(cabinet({
+      '/vendor/updates': () => ++reads === 1 ? [cancelledUpdate, activeUpdate] : pending.reply,
+    }))
+    openDash()
+    await screen.findByText(cancelledUpdate.text)
+    fireEvent(window, new Event('offline'))
+    expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Учтено' })).toBeNull()
+
+    fireEvent(window, new Event('online'))
+    expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
+    expect(screen.queryByText(activeUpdate.text)).toBeNull()
+    pending.release([activeUpdate])
+    await screen.findByText(activeUpdate.text)
+    expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
+  })
+
+  it('отказ в подтверждении перечитывает обновления и убирает отменённую свадьбу', async () => {
+    const pending = gate()
+    const ackPath = '/vendor/updates/canceled/ack'
+    let reads = 0
+    const calls = serve(cabinet({
+      '/vendor/updates': () => ++reads === 1 ? [cancelledUpdate, activeUpdate] : pending.reply,
+      [ackPath]: withStatus(404, 'not_found', 'Обновление недоступно'),
+    }))
+    openDash()
+    await screen.findByText(cancelledUpdate.text)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Учтено' })[0]!)
+    await screen.findByText('Обновление недоступно')
+    expect(posts(calls, ackPath)).toHaveLength(1)
+    expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
+    pending.release([activeUpdate])
+    await screen.findByText(activeUpdate.text)
+    expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
+  })
+
+  it('не отправляет ACK из старого кадра сразу после возврата на вкладку', async () => {
+    const fresh = gate()
+    const ackPath = '/vendor/updates/canceled/ack'
+    let reads = 0
+    const calls = serve(cabinet({
+      '/vendor/updates': () => ++reads === 1 ? [cancelledUpdate] : fresh.reply,
+      [ackPath]: {},
+    }))
+    openDash()
+    const staleButton = await screen.findByRole('button', { name: 'Учтено' })
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+      staleButton.click()
+    })
+    expect(posts(calls, ackPath)).toHaveLength(0)
+    expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
+    fresh.release([activeUpdate])
+    await screen.findByText(activeUpdate.text)
+  })
+
+  it('две активации до перерисовки дают один ACK и фокус переходит к заголовку', async () => {
+    const receipt = gate()
+    const ackPath = '/vendor/updates/canceled/ack'
+    let reads = 0
+    const calls = serve(cabinet({
+      '/vendor/updates': () => ++reads === 1 ? [cancelledUpdate, activeUpdate] : [activeUpdate],
+      [ackPath]: receipt.reply,
+    }))
+    openDash()
+    await screen.findByText(cancelledUpdate.text)
+    const button = screen.getAllByRole('button', { name: 'Учтено' })[0]!
+    button.focus()
+    act(() => {
+      button.click()
+      button.click()
+    })
+    expect(posts(calls, ackPath)).toHaveLength(1)
+    await act(async () => receipt.release({}))
+    await waitFor(() => expect(screen.queryByText(cancelledUpdate.text)).toBeNull())
+    expect(screen.getByText(activeUpdate.text)).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Обновления от пар' }))
+  })
+
+  it('перед сохранением страницы в истории скрывает карточку до свежего чтения', async () => {
+    const fresh = gate()
+    let reads = 0
+    serve(cabinet({
+      '/vendor/updates': () => ++reads === 1 ? [cancelledUpdate, activeUpdate] : fresh.reply,
+    }))
+    openDash()
+    await screen.findByText(cancelledUpdate.text)
+    fireEvent(window, new Event('pagehide'))
+    expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
+    expect(screen.queryByText(activeUpdate.text)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Учтено' })).toBeNull()
+    const show = new Event('pageshow')
+    Object.defineProperty(show, 'persisted', { value: true })
+    fireEvent(window, show)
+    expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
+    fresh.release([activeUpdate])
+    await screen.findByText(activeUpdate.text)
+  })
+
+  it('завершение ACK и восстановление сети не открывают скрытые в истории обновления', async () => {
+    const pending = gate()
+    let reads = 0
+    const ackPath = '/vendor/updates/canceled/ack'
+    const calls = serve(cabinet({
+      '/vendor/updates': () => ++reads === 1 ? [cancelledUpdate, activeUpdate] : [activeUpdate],
+      [ackPath]: pending.reply,
+    }))
+    openDash()
+    await screen.findByText(cancelledUpdate.text)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Учтено' })[0]!)
+    fireEvent(window, new Event('pagehide'))
+    fireEvent(window, new Event('online'))
+    await act(async () => pending.release({}))
+    await waitFor(() => expect(gets(calls, '/vendor/updates').length).toBeGreaterThan(1))
+    expect(screen.queryByText(activeUpdate.text)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Учтено' })).toBeNull()
+    const show = new Event('pageshow')
+    Object.defineProperty(show, 'persisted', { value: true })
+    fireEvent(window, show)
+    await screen.findByText(activeUpdate.text)
+    expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
+  })
+
+  it('ошибка анкеты не снимает блокировку ожидающего ACK после повторной загрузки', async () => {
+    const pending = gate()
+    let profileReads = 0
+    const ackPath = '/vendor/updates/canceled/ack'
+    const calls = serve(cabinet({
+      '/vendor/profile': () => ++profileReads === 2 ? withStatus(503, 'db_unavailable', 'Сбой анкеты') : PROFILE,
+      '/vendor/updates': [cancelledUpdate, activeUpdate], [ackPath]: pending.reply,
+    }))
+    openDash()
+    await screen.findByText(cancelledUpdate.text)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Учтено' })[0]!)
+    fireEvent(window, new Event('focus'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Повторить' }))
+    await screen.findByText(cancelledUpdate.text)
+    const button = screen.getByRole('button', { name: 'Секунду…' }) as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    fireEvent.click(button)
+    expect(posts(calls, ackPath)).toHaveLength(1)
+    await act(async () => pending.release({}))
+  })
+
+  it('повторная загрузка профиля в скрытой вкладке не восстанавливает приватные строки', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    try {
+      let profileReads = 0
+      let updatesReads = 0
+      const pending = gate()
+      const calls = serve(cabinet({
+        '/vendor/profile': () => ++profileReads === 2 ? withStatus(503, 'db_unavailable', 'Сбой анкеты') : PROFILE,
+        '/vendor/updates': () => ++updatesReads === 1 ? [cancelledUpdate] : pending.reply,
+      }))
+      openDash()
+      await screen.findByText(cancelledUpdate.text)
+
+      visibility.mockReturnValue('hidden')
+      fireEvent(document, new Event('visibilitychange'))
+      fireEvent(window, new Event('online'))
+      await screen.findByRole('button', { name: 'Повторить' })
+      fireEvent(window, new Event('online'))
+      await waitFor(() => expect(gets(calls, '/vendor/updates')).toHaveLength(2))
+      await act(async () => pending.release([activeUpdate]))
+      expect(screen.queryByText(activeUpdate.text)).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Учтено' })).toBeNull()
+
+      visibility.mockReturnValue('visible')
+      fireEvent(document, new Event('visibilitychange'))
+      await screen.findByText(activeUpdate.text)
+      expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
+    } finally {
+      visibility.mockRestore()
+    }
+  })
+
   it('строка «Настройки» → /vendor-app/settings', async () => {
     serve(cabinet())
     const r = openDash()
     await waitFor(() => expect(text(r)).toContain('Заполненность анкеты'), { timeout: 4000 })
     fireEvent.click(screen.getByText('Настройки'))
     await waitFor(() => expect(text(r)).toContain('НАСТРОЙКИ /vendor-app/settings'), { timeout: 4000 })
+  })
+
+  it('собирает подготовку анкеты в одной карточке и ведёт в существующие экраны', async () => {
+    const calls = serve(cabinet({ '/vendor/profile': {
+      ...PROFILE, published: false, blocked: false, verified: false,
+      completeness: { pct: 50, missing: ['phone', 'packages'] },
+    } }))
+    const r = openDash()
+    const setup = within(await screen.findByRole('region', { name: 'Подготовка анкеты' }))
+    expect(setup.getByText('50%')).toBeTruthy()
+    expect(setup.getByText('Не хватает: рабочего телефона, пакетов услуг')).toBeTruthy()
+    expect(setup.getByText('Без отметки о проверке')).toBeTruthy()
+    expect(setup.getByRole('link', { name: 'Заполнить анкету' }).getAttribute('href')).toBe('/vendor-app/profile')
+    expect(setup.getByRole('link', { name: 'Открыть анкету для публикации' }).getAttribute('href')).toBe('/vendor-app/profile')
+    fireEvent.click(setup.getByRole('link', { name: 'Верификация' }))
+    await waitFor(() => expect(text(r)).toContain('ВЕРИФИКАЦИЯ /vendor-app/verification'))
+    expect(calls.filter(call => call.method !== 'GET')).toEqual([])
+  })
+
+  it('скрывает действия при потере сети и оставляет право на публикацию по свежему профилю', async () => {
+    const refreshed = gate()
+    let response: unknown = { ...PROFILE, published: false, blocked: false, completeness: { pct: 100, missing: [] } }
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    try {
+      const calls = serve(cabinet({ '/vendor/profile': () => response }))
+      openDash()
+      const setup = within(await screen.findByRole('region', { name: 'Подготовка анкеты' }))
+      await setup.findByRole('link', { name: 'Открыть анкету для публикации' })
+      online.mockReturnValue(false)
+      fireEvent(window, Object.assign(new Event('pageshow'), { persisted: true }))
+      expect(setup.getByRole('status').textContent).toContain('Подключитесь к сети')
+      expect(setup.queryByRole('link')).toBeNull()
+      expect(gets(calls, '/vendor/profile')).toHaveLength(1)
+
+      response = refreshed.reply
+      online.mockReturnValue(true)
+      fireEvent(window, new Event('online'))
+      expect(setup.getByRole('status').textContent).toBe('Проверяем статус анкеты…')
+      expect(setup.queryByRole('link')).toBeNull()
+      await waitFor(() => expect(gets(calls, '/vendor/profile')).toHaveLength(2))
+      await act(async () => refreshed.release({ ...PROFILE, published: false, blocked: true, verified: true }))
+      expect(await setup.findByText(/Анкета заблокирована модератором/)).toBeTruthy()
+      expect(setup.getByText('Вы проверены')).toBeTruthy()
+      expect(setup.queryByRole('link', { name: 'Открыть анкету для публикации' })).toBeNull()
+
+      response = withStatus(403, 'forbidden', 'Доступ отозван')
+      fireEvent(document, new Event('visibilitychange'))
+      expect(setup.queryByRole('link')).toBeNull()
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Подготовка анкеты' })).toBeNull())
+      expect(screen.getByRole('alert').textContent).toBe('Доступ отозван')
+    } finally {
+      online.mockRestore()
+      visibility.mockRestore()
+    }
+  })
+
+  it('показывает неизвестный статус, когда в ответе о публикации нет признака блокировки', async () => {
+    serve(cabinet({ '/vendor/profile': { ...PROFILE, published: true } }))
+    openDash()
+    const setup = within(await screen.findByRole('region', { name: 'Подготовка анкеты' }))
+    expect(setup.getByText('Статус публикации пока неизвестен')).toBeTruthy()
+    expect(setup.queryByText('Анкета опубликована — вы в каталоге')).toBeNull()
   })
 
   it('календарь показывает неизвестный день и отличает ручную отметку от двух видов брони', async () => {
@@ -535,6 +808,14 @@ describe('T3: дашборд — карточка «Чаты с парами» �
     fireEvent.change(external.getByLabelText('Файл календаря ICS'), { target: { files: [file] } })
     expect(external.getByRole('status')).toBe(status)
     expect(status.textContent).toBe('')
+
+    fireEvent.click(external.getByRole('button', { name: 'Импортировать ICS' }))
+    expect(await external.findByText('Интервалов в импорте 1')).toBe(status)
+    externalReply = withStatus(403, 'forbidden', 'Внешняя занятость недоступна')
+    fireEvent.focus(window)
+    await section.findByText('Внешняя занятость недоступна')
+    expect(section.queryByText('Интервалов в импорте 1')).toBeNull()
+    expect(section.queryByRole('button', { name: 'Импортировать ICS' })).toBeNull()
   })
 
   it('перечитывает внешний календарь при возврате и скрывает интервалы и действия при отказе', async () => {

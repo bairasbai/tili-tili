@@ -64,9 +64,9 @@ export function assertCreation(c,p){
 export function assertIdentity(row,p,c){assertCreation(c,p);assert.equal(row.name,p.targetName);assert.equal(row.username,p.username);assert.equal(row.port,p.port);assert.equal(row.oid,c.databaseOID);assert(Number.isInteger(row.pid)&&row.pid>0)
   if(p.mode==='local')assert(LOOPBACK.includes(row.address));else assert.equal(row.address,c.actualAdmin.address)
 }
-export function profileMigrationCount(profile){assert(['local','github-ci'].includes(profile.mode));return profile.mode==='github-ci'?138:83}
+export function profileMigrationCount(profile){assert(['local','github-ci'].includes(profile.mode));return profile.mode==='github-ci'?153:83}
 export function reviewedMigrationPins(count){
-  assert([83,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132,133,134,135,136,137,138].includes(count),'Only pinned historical or current schemas are admitted')
+  assert([83,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,144,145,146,147,148,149,150,151,152,153].includes(count),'Only pinned historical or current schemas are admitted')
   const base=readJSON(join(backend,'test-support/c04-c05-migrations.json'));assert.equal(base.length,83)
   assert.equal(new Set(base.map(f=>f.name)).size,83);assert.equal(base.at(-1).name,'1763825000000_offer_comparison_terms')
   assert.deepEqual(base.map(f=>f.name),base.map(f=>f.name).sort())
@@ -230,12 +230,42 @@ export function reviewedMigrationPins(count){
   if(count===136)return priceHistory
   const manualOrderHistory=[...priceHistory,{name:'1765610000000_service_plan_manual_orders',sha256:'870F222DCB889EDFB16D929BBA425B551DFAB011A5676ACFC30EC3762155F1FF'}]
   if(count===137)return manualOrderHistory
-  return [...manualOrderHistory,{name:'1765620000000_guest_accommodation_notes',sha256:'A8DA1D24CECA8369A1CF0AB0A8FAE3212ABBF414FBCDD64048000D4CE3E37375'}]
+  const guestNotesHistory=[...manualOrderHistory,{name:'1765620000000_guest_accommodation_notes',sha256:'A8DA1D24CECA8369A1CF0AB0A8FAE3212ABBF414FBCDD64048000D4CE3E37375'}]
+  if(count===138)return guestNotesHistory
+  const calendarFeedHistory=[...guestNotesHistory,{name:'1765630000000_vendor_calendar_feeds',sha256:'C480A3A21A5AF3AA798396D41ABFBEC538C6E46F62C421EFD39EEB2DFEE448C4'}]
+  if(count===139)return calendarFeedHistory
+  const micrositeHistory= [...calendarFeedHistory,{name:'1765640000000_wedding_microsites',sha256:'CFA89BDFC64D16DC885FCB051137B7F18D1BAEB68C12F864031909C03B4578CA'}]
+  if(count===140)return micrositeHistory
+  const artistHistory=[...micrositeHistory,{name:'1765650000000_vendor_artist_profile',sha256:'28327468756BC3F35673AC7A72EDC31F4BCD87BAEE7550D511C045A389A8CF6C'}]
+  if(count===141)return artistHistory
+  const giftHistory=[...artistHistory,{name:'1765660000000_received_wedding_gifts',sha256:'78C466E38D2F02035159B82C339847FE8EE4E6C5B77A7B9924F7B72B9E22CC68'}]
+  if(count===142)return giftHistory
+  const familySideHistory=[...giftHistory,{name:'1765670000000_budget_family_contribution_sides',sha256:'6027BE9662740F8C2FEC1F21987EC7019C7AD59BB710D5C6AF5EB514CC88CCEE'}]
+  if(count===143)return familySideHistory
+  const telegramHistory=[...familySideHistory,{name:'1765680000000_telegram_guest_notices',sha256:'E5AD82E29D604E00BC8F80DDA402F180A84B8BDB44D2E33508CFE537BF207B80'}]
+  if(count===144)return telegramHistory
+  const storageHistory = [...telegramHistory,{name:'1765690000000_account_recovery',sha256:'2E583A1C06EAEF25FE171DAFC7F09FCC103BF5D5D0E003F9AA0DE8106BE1660F'}]
+  if(count===145)return storageHistory
+  const queueHistory=[...storageHistory,{name:'1765720000000_account_recovery_request_queue',sha256:'804F6E7CEC51DE67BD15C5F6654E515CC187A734E72A84C59C01045A6EBEDAC8'}]
+  if(count===146)return queueHistory
+  const arrivalsHistory=[...queueHistory,{name:'1765730000000_guest_arrivals',sha256:'693EE4FF3E39669C79C10729AD2F51509920A77698FC8287787905CFB3545FF7'}]
+  if(count===147)return arrivalsHistory
+  const prePartyHistory=[...arrivalsHistory,{name:'1765740000000_wedding_pre_party_plans',sha256:'CDBE85878863514AAF095EE52069B1E302BA75CF8341C7B3F3AE8CC4F16E7CB5'}]
+  if(count===148)return prePartyHistory
+  const hallPlansHistory=[...prePartyHistory,{name:'1765750000000_vendor_hall_plans',sha256:'8507225C7F8BE092C45734088F5E047513C63FB887CEE3D02513ABC383C03E19'}]
+  if(count===149)return hallPlansHistory
+  const hallPlacementHistory=[...hallPlansHistory,{name:'1765760000000_seating_hall_placement',sha256:'4E9FCE6D10DCCBAF8138BDEA2FAFBE908F40A926BC3021DD4BCF84AF07E493AA'}]
+  if(count===150)return hallPlacementHistory
+  const rentalReturnHistory=[...hallPlacementHistory,{name:'1765770000000_wedding_rental_return_details',sha256:'0C5F284CE1E6E79061C2C91AC5AA337BA1F950C3DCDF75AA450D6549E09EB62F'}]
+  if(count===151)return rentalReturnHistory
+  const eventMenuHistory=[...rentalReturnHistory,{name:'1765780000000_event_banquet_menus',sha256:'3FC290FBAAB43982A52EFEA47AA3FAEA66F89E3CF9C5BF3F19F95708658307C9'}]
+  if(count===152)return eventMenuHistory
+  return [...eventMenuHistory,{name:'1765790000000_venue_banquet_menu_agreements',sha256:'5A1245C2D095BC8D88899952890CA3231CD8B21C1BD3BE5E0A35E73952C603AA'}]
 }
 export function assertJournal(actual,expected){const pins=reviewedMigrationPins(expected.length);assert.equal(new Set(expected).size,pins.length);assert.deepEqual(expected,pins.map(f=>f.name));assert.deepEqual(actual,expected)}
 export function inside(root,name){assert.equal(typeof name,'string');assert(!isAbsolute(name));const path=resolve(root,name),rel=relative(realpathSync(root),realpathSync(path));assert(rel&&!rel.startsWith('..')&&!isAbsolute(rel));return path}
 export function verifySource(source){
-  const kinds={c04_c05_current_source83_v1:83,c04_c05_current_source85_v1:85,c04_c05_current_source86_v1:86,c04_c05_current_source87_v1:87,c04_c05_current_source88_v1:88,c04_c05_current_source89_v1:89,c04_c05_current_source90_v1:90,c04_c05_current_source91_v1:91,c04_c05_current_source92_v1:92,c04_c05_current_source93_v1:93,c04_c05_current_source94_v1:94,c04_c05_current_source95_v1:95,c04_c05_current_source96_v1:96,c04_c05_current_source97_v1:97,c04_c05_current_source98_v1:98,c04_c05_current_source99_v1:99,c04_c05_current_source100_v1:100,c04_c05_current_source101_v1:101,c04_c05_current_source102_v1:102,c04_c05_current_source103_v1:103,c04_c05_current_source104_v1:104,c04_c05_current_source105_v1:105,c04_c05_current_source106_v1:106,c04_c05_current_source107_v1:107,c04_c05_current_source108_v1:108,c04_c05_current_source109_v1:109,c04_c05_current_source110_v1:110,c04_c05_current_source111_v1:111,c04_c05_current_source112_v1:112,c04_c05_current_source113_v1:113,c04_c05_current_source114_v1:114,c04_c05_current_source115_v1:115,c04_c05_current_source116_v1:116,c04_c05_current_source117_v1:117,c04_c05_current_source118_v1:118,c04_c05_current_source119_v1:119,c04_c05_current_source120_v1:120,c04_c05_current_source121_v1:121,c04_c05_current_source122_v1:122,c04_c05_current_source123_v1:123,c04_c05_current_source124_v1:124,c04_c05_current_source125_v1:125,c04_c05_current_source126_v1:126,c04_c05_current_source127_v1:127,c04_c05_current_source128_v1:128,c04_c05_current_source129_v1:129,c04_c05_current_source130_v1:130,c04_c05_current_source131_v1:131,c04_c05_current_source132_v1:132,c04_c05_current_source133_v1:133,c04_c05_current_source134_v1:134,c04_c05_current_source135_v1:135,c04_c05_current_source136_v1:136,c04_c05_current_source137_v1:137,c04_c05_current_source138_v1:138};assert(Object.hasOwn(kinds,source.kind));const count=kinds[source.kind];assert.equal(source.backend,realpathSync(backend));assert.equal(source.repo,realpathSync(repo));assert(source.files.length>100)
+  const kinds={c04_c05_current_source83_v1:83,c04_c05_current_source85_v1:85,c04_c05_current_source86_v1:86,c04_c05_current_source87_v1:87,c04_c05_current_source88_v1:88,c04_c05_current_source89_v1:89,c04_c05_current_source90_v1:90,c04_c05_current_source91_v1:91,c04_c05_current_source92_v1:92,c04_c05_current_source93_v1:93,c04_c05_current_source94_v1:94,c04_c05_current_source95_v1:95,c04_c05_current_source96_v1:96,c04_c05_current_source97_v1:97,c04_c05_current_source98_v1:98,c04_c05_current_source99_v1:99,c04_c05_current_source100_v1:100,c04_c05_current_source101_v1:101,c04_c05_current_source102_v1:102,c04_c05_current_source103_v1:103,c04_c05_current_source104_v1:104,c04_c05_current_source105_v1:105,c04_c05_current_source106_v1:106,c04_c05_current_source107_v1:107,c04_c05_current_source108_v1:108,c04_c05_current_source109_v1:109,c04_c05_current_source110_v1:110,c04_c05_current_source111_v1:111,c04_c05_current_source112_v1:112,c04_c05_current_source113_v1:113,c04_c05_current_source114_v1:114,c04_c05_current_source115_v1:115,c04_c05_current_source116_v1:116,c04_c05_current_source117_v1:117,c04_c05_current_source118_v1:118,c04_c05_current_source119_v1:119,c04_c05_current_source120_v1:120,c04_c05_current_source121_v1:121,c04_c05_current_source122_v1:122,c04_c05_current_source123_v1:123,c04_c05_current_source124_v1:124,c04_c05_current_source125_v1:125,c04_c05_current_source126_v1:126,c04_c05_current_source127_v1:127,c04_c05_current_source128_v1:128,c04_c05_current_source129_v1:129,c04_c05_current_source130_v1:130,c04_c05_current_source131_v1:131,c04_c05_current_source132_v1:132,c04_c05_current_source133_v1:133,c04_c05_current_source134_v1:134,c04_c05_current_source135_v1:135,c04_c05_current_source136_v1:136,c04_c05_current_source137_v1:137,c04_c05_current_source138_v1:138,c04_c05_current_source139_v1:139,c04_c05_current_source140_v1:140,c04_c05_current_source141_v1:141,c04_c05_current_source142_v1:142,c04_c05_current_source143_v1:143,c04_c05_current_source144_v1:144,c04_c05_current_source145_v1:145,c04_c05_current_source146_v1:146,c04_c05_current_source147_v1:147,c04_c05_current_source148_v1:148,c04_c05_current_source149_v1:149,c04_c05_current_source150_v1:150,c04_c05_current_source151_v1:151,c04_c05_current_source152_v1:152,c04_c05_current_source153_v1:153};assert(Object.hasOwn(kinds,source.kind));const count=kinds[source.kind];assert.equal(source.backend,realpathSync(backend));assert.equal(source.repo,realpathSync(repo));assert(source.files.length>100)
   const paths=new Set()
   for(const f of source.files){assert(!paths.has(f.path));paths.add(f.path)}
   for(const path of ['Тили-тили/backend/test-support/c04-c05-native-admission.mjs','Тили-тили/backend/test-support/c04-c05-native-admission.d.mts','Тили-тили/backend/test-support/c04-c05-migrations.json','Тили-тили/backend/test-support/c04-c05-test-inverse.json','Тили-тили/backend/vitest.c04-isolated.config.ts','Тили-тили/backend/vitest.c05-worker-isolated.config.ts','Тили-тили/backend/scripts/c04-c05-isolated-lane.mjs','Тили-тили/backend/scripts/c04-c05-receipt-barrier-control.mjs','Тили-тили/backend/test-isolated/c04FanoutAdmission.test.ts','Тили-тили/backend/test-isolated/c05WorkerFinalBatch.test.ts','.github/workflows/ci.yml','init.sh'])assert(paths.has(path))
@@ -554,6 +584,21 @@ export function verifySource(source){
     'Тили-тили/backend/test/servicePlanBilling.test.ts',
   ])assert(paths.has(path))
   if(count>=138)assert(paths.has('Тили-тили/backend/migrations/1765620000000_guest_accommodation_notes.cjs'))
+  if(count>=139)assert(paths.has('Тили-тили/backend/migrations/1765630000000_vendor_calendar_feeds.cjs'))
+  if(count>=140)assert(paths.has('Тили-тили/backend/migrations/1765640000000_wedding_microsites.cjs'))
+  if(count>=141)assert(paths.has('Тили-тили/backend/migrations/1765650000000_vendor_artist_profile.cjs'))
+  if(count>=142)assert(paths.has('Тили-тили/backend/migrations/1765660000000_received_wedding_gifts.cjs'))
+  if(count>=143)assert(paths.has('Тили-тили/backend/migrations/1765670000000_budget_family_contribution_sides.cjs'))
+  if(count>=144)assert(paths.has('Тили-тили/backend/migrations/1765680000000_telegram_guest_notices.cjs'))
+  if(count>=145)assert(paths.has('Тили-тили/backend/migrations/1765690000000_account_recovery.cjs'))
+  if(count>=146)assert(paths.has('Тили-тили/backend/migrations/1765720000000_account_recovery_request_queue.cjs'))
+  if(count>=147)assert(paths.has('Тили-тили/backend/migrations/1765730000000_guest_arrivals.cjs'))
+  if(count>=148)assert(paths.has('Тили-тили/backend/migrations/1765740000000_wedding_pre_party_plans.cjs'))
+  if(count>=149)assert(paths.has('Тили-тили/backend/migrations/1765750000000_vendor_hall_plans.cjs'))
+  if(count>=150)assert(paths.has('Тили-тили/backend/migrations/1765760000000_seating_hall_placement.cjs'))
+  if(count>=151)assert(paths.has('Тили-тили/backend/migrations/1765770000000_wedding_rental_return_details.cjs'))
+  if(count>=152)assert(paths.has('Тили-тили/backend/migrations/1765780000000_event_banquet_menus.cjs'))
+  if(count>=153)assert(paths.has('Тили-тили/backend/migrations/1765790000000_venue_banquet_menu_agreements.cjs'))
   const expected=reviewedMigrationPins(count)
   verifyMigrationDirectory(join(backend,'migrations'),expected)
   // Reject incomplete or mismatched schema receipts before hashing the whole checkout.

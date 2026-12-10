@@ -28,6 +28,14 @@ export const markNotificationRead = (id: string, options?: SessionOptions) =>
 /** «Прочитать все» одним запросом (план миграции §2.3): ответ — сколько стало прочитанными. */
 export const markAllNotificationsRead = (options?: SessionOptions) => api.post('/notifications/read-all', {}, options)
 
+export const cateringPath = '/wedding/catering'
+export const unscopedCateringNoticePath = `${cateringPath}?notice=legacy`
+
+export function cateringNoticeWedding(link: string): string | undefined {
+  return /^\/wedding\/catering\?wedding=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
+    .exec(link)?.[1]?.toLowerCase()
+}
+
 /**
  * Куда ведёт уведомление.
  *
@@ -45,6 +53,8 @@ export function notificationRoute(link?: string | null, opts: { vendor?: boolean
   const task = /^\/wedding\/checklist\?task=([0-9a-f-]{36})&wedding=([0-9a-f-]{36})$/i.exec(link)
   // The target wedding is resolved by the task API's membership check, not by active UI mode.
   if (task) return link
+  if (cateringNoticeWedding(link)) return link
+  if (link === '/catering') return unscopedCateringNoticePath
   const chat = /^\/chats\/([\w-]+)$/.exec(link)
   /* У подрядчика переписка живёт в кабинете (`/vendor-app/chats`, фича 007):
      маршрут пары открывал ему экран с чужой навигацией (ревью 015). */
@@ -72,11 +82,10 @@ export function notificationRoute(link?: string | null, opts: { vendor?: boolean
   if (/^\/vendor-app\/[\w/-]+$/.test(link)) return link
   // Консьерж подобрал варианты — в поиск, откуда заявка и ушла (ревью 015, V5).
   if (link === '/search') return vendor ? null : '/search'
-  /* Фоновые задачи «после свадьбы» и сводка кейтерингу (план бэкенда §5,
+  /* Фоновые задачи «после свадьбы» (план бэкенда §5,
      сверка планов 2026-09-18) называют разделы коротко, как `/guests`. */
   if (link === '/after') return vendor ? null : '/after'
   if (link === '/album') return vendor ? null : '/wedding/album'
-  if (link === '/catering') return vendor ? null : '/wedding/catering'
   if (link === '/home') return vendor ? '/vendor-app' : '/home'
   /* `/deal` без идентификатора приходит от старых записей: конкретную сделку
      по нему не открыть, поэтому ведём в мозаику — там все сделки видны. */

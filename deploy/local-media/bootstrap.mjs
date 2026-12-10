@@ -47,13 +47,14 @@ try {
   atomic(join(root, 'phase.json'), { format: 1, project, instance: identity.instance, generation, stage: 'pending' }, { mode: 0o444 })
   atomic('/local-api-auth/phase.json', { format: 1, project, instance: identity.instance, generation, stage: 'pending' }, { mode: 0o444 })
   const rootUser = 'TL' + randomBytes(9).toString('hex').toUpperCase(), rootPassword = secret()
+  const publicWebOrigin = `http://127.0.0.1:${webPort}`
   const env = { NODE_ENV: 'development', HOST: '0.0.0.0', PORT: '3001',
     DATABASE_URL: `postgres://tili_local:${identity.dbPassword}@127.0.0.1:15432/tili_local?application_name=tili-local-api`,
     REDIS_URL: 'redis://127.0.0.1:56379', JWT_ACCESS_SECRET: identity.accessSecret, JWT_REFRESH_SECRET: identity.refreshSecret,
-    POLICY_VERSION: '2026-09-02', TRUST_PROXY: '1', CORS_ORIGINS: `http://127.0.0.1:${webPort}`,
+    POLICY_VERSION: '2026-09-02', TRUST_PROXY: '1', PUBLIC_WEB_ORIGIN: publicWebOrigin, CORS_ORIGINS: publicWebOrigin,
     MEDIA_S3_ENDPOINT: `http://127.0.0.1:${s3Port}`, MEDIA_S3_REGION: 'us-east-1', MEDIA_S3_BUCKET: portfolioBucket,
     MEDIA_S3_ACCESS_KEY: applicationAccessKey(identity.instance), MEDIA_S3_SECRET_KEY: secret(),
-    MEDIA_DELIVERY_BASE_URL: `http://127.0.0.1:${webPort}/api`,
+    MEDIA_DELIVERY_BASE_URL: `${publicWebOrigin}/api`,
     MEDIA_SCAN_HOST: '127.0.0.1', MEDIA_SCAN_PORT: '3310', MEDIA_LOCAL_UNBOUNDED_POST: '1', MEDIA_S3_POST_MAX_SECONDS: '' }
   atomic(join(root, 'api.json'), { instance: identity.instance, generation, env })
   atomic('/local-api-auth/api.json', { instance: identity.instance, generation, env }, { uid: 1000 })

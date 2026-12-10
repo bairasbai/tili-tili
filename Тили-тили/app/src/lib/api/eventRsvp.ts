@@ -51,7 +51,7 @@ function badCouplePerson(p: EventRsvpCouplePerson): boolean {
 
 /** Дополнительные мероприятия семьи гостя со сроком ответа и текущими ответами (T012). */
 export const getGuestEventRsvp = async (token: string): Promise<GuestRsvpEvent[]> => {
-  const data = await api.get(url('/rsvp/{guestToken}/events', { guestToken: token }))
+  const data = await api.get(url('/rsvp/{guestToken}/events', { guestToken: token }), { auth: false })
   const events = data.events
   if (!Array.isArray(events) || events.some(e => !e.event || typeof e.event.id !== 'string' || typeof e.event.name !== 'string'
     || typeof e.event.isMain !== 'boolean' || badDeadline(e.deadline) || !Array.isArray(e.people) || e.people.some(badPerson)))
