@@ -261,8 +261,8 @@ export async function getGuestEventDaySnapshot(token: string, selector: GuestEve
  * `chat_closed_for_guests`, и его текст годится на экран как есть.
  */
 export const getGuestDayMessages = (token: string, limit = 50) =>
-  api.get(`${url('/join/{guestToken}/day-chat/messages', { guestToken: token })}?limit=${limit}` as '/join/{guestToken}/day-chat/messages')
+  api.get(`${url('/join/{guestToken}/day-chat/messages', { guestToken: token })}?limit=${limit}` as '/join/{guestToken}/day-chat/messages', { auth: false })
 
 /** Реплика гостя в общий чат дня: сервер подписывает её именем гостя (`guestName`). */
 export const postGuestDayMessage = (token: string, text: string) =>
-  api.post(url('/join/{guestToken}/day-chat/messages', { guestToken: token }), { text })
+  api.post(url('/join/{guestToken}/day-chat/messages', { guestToken: token }), { text }, { auth: false })

@@ -19,7 +19,8 @@ import { render, cleanup, waitFor, fireEvent, screen } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import App from '@/App'
-import Invite, { GuestDayChat } from '@/pages/Invite'
+import Invite from '@/pages/Invite'
+import GuestDayChat from '@/pages/GuestDayChat'
 
 vi.mock('@/lib/api/chats', async (orig) => ({
   ...await orig<object>(),

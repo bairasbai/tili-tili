@@ -24,7 +24,9 @@ import { render, cleanup, waitFor, fireEvent, screen, act } from '@testing-libra
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { StoreProvider } from './store'
-import Invite, { GuestDayChat } from '@/pages/Invite'
+import Invite from '@/pages/Invite'
+import GuestDayChat from '@/pages/GuestDayChat'
+import { saveGuestToken } from './api/guest'
 import { Timeline } from '@/pages/Wedding'
 import { setI18nLang } from './i18n'
 import { Chat } from '@/pages/Us'
@@ -74,6 +76,7 @@ function serve(routes: Routes): Call[] {
       })
     }
     if (reply instanceof Response) return Promise.resolve(reply)
+    if (reply instanceof Promise) return reply
     if (isStatus(reply)) return Promise.resolve(json(reply.body, reply.__status, reply.headers))
     const version: Record<string, string> = /\/timeline(?:\/autogen)?$/.test(path) ? { etag: '"1"' } : {}
     return Promise.resolve(json(reply, 200, version))
@@ -272,7 +275,7 @@ describe('T1: раздел «День свадьбы» на /invite — с ка�
 
 describe('T2: чат дня глазами гостя — лента, имена, отправка, опрос, 423/410, «Назад»', () => {
   beforeEach(guest)
-  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers() })
+  afterEach(() => { cleanup(); saveGuestToken(null); vi.unstubAllGlobals(); vi.useRealTimers() })
 
   const msg = (n: number, body: string, over: Record<string, unknown> = {}) =>
     ({ id: `m${n}`, chatId: 'ch1', senderId: null, text: body, attachmentUrl: null, sentAt: `2027-06-14T10:00:0${n}.000Z`, system: false, guestName: null, ...over })
@@ -330,12 +333,71 @@ describe('T2: чат дня глазами гостя — лента, имена
     expect(text(r)).not.toContain('Загружаем…')
   })
 
+  it('скрывает чат без сети и возвращает черновик только после свежего чтения', async () => {
+    const calls = serve(guestRoutes({ [MSGS]: { items: ITEMS } }))
+    openChat()
+    const field = await screen.findByPlaceholderText<HTMLInputElement>('Сообщение…')
+    fireEvent.change(field, { target: { value: 'Черновик гостя' } })
+    fireEvent(window, new Event('offline'))
+
+    expect(screen.queryByText('Мы на месте')).toBeNull()
+    expect(screen.queryByPlaceholderText('Сообщение…')).toBeNull()
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(posts(calls, MSGS)).toHaveLength(0)
+
+    fireEvent(window, new Event('online'))
+    expect((await screen.findByPlaceholderText<HTMLInputElement>('Сообщение…')).value).toBe('Черновик гостя')
+    expect(gets(calls, MSGS)).toHaveLength(2)
+    expect(posts(calls, MSGS)).toHaveLength(0)
+  })
+
+  it('после отказа доступа скрывает и свежую ленту, и локально подтверждённое сообщение', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let revoked = false
+    const calls = serve(guestRoutes({ [MSGS]: (call: Call) => {
+      if (call.method === 'POST') return msg(9, 'Моя реплика', { mine: true })
+      return revoked ? withStatus(410, 'gone', 'Ссылка отозвана') : { items: ITEMS }
+    } }))
+    openChat()
+    const field = await screen.findByPlaceholderText('Сообщение…')
+    fireEvent.change(field, { target: { value: 'Моя реплика' } })
+    fireEvent.click(screen.getByLabelText('Отправить'))
+    await screen.findByText('Моя реплика')
+    field.focus()
+    revoked = true
+    await act(async () => { vi.advanceTimersByTime(30_000) })
+
+    expect(await screen.findByText('Ссылка недействительна')).toBeTruthy()
+    expect(screen.queryByText('Моя реплика')).toBeNull()
+    expect(screen.queryByText('Мы на месте')).toBeNull()
+    expect(screen.queryByPlaceholderText('Сообщение…')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Чат дня свадьбы' }))
+    expect(posts(calls, MSGS)).toHaveLength(1)
+  })
+
   it('423 на чтение — текст сервера, поля ввода нет', async () => {
     serve(guestRoutes({ [MSGS]: withStatus(423, 'chat_closed_for_guests', 'Чат дня откроется 2027-06-13T04:00:00.000Z — накануне свадьбы в 09:00', { opensAt: '2027-06-13T04:00:00.000Z', closesAt: null }) }))
     const r = openChat()
     await waitFor(() => expect(text(r)).toContain('накануне свадьбы в 09:00'), { timeout: 4000 })
     expect(screen.queryByPlaceholderText('Сообщение…'), 'поле ввода открыто при закрытом окне').toBeNull()
     expect(text(r)).not.toContain('Сервер недоступен')
+  })
+
+  it('сохраняет сообщение о закрытом окне, пока фоновый опрос ждёт ответа', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let reads = 0
+    const closed = 'Чат дня откроется накануне свадьбы'
+    const calls = serve(guestRoutes({ [MSGS]: () => ++reads === 1
+      ? withStatus(423, 'chat_closed_for_guests', closed)
+      : PENDING }))
+    openChat()
+    await screen.findByText(closed)
+
+    await act(async () => { vi.advanceTimersByTime(30_000) })
+    expect(gets(calls, MSGS)).toHaveLength(2)
+    expect(screen.getByText(closed)).toBeTruthy()
+    expect(screen.queryByText('Проверяем доступ…')).toBeNull()
+    expect(screen.queryByPlaceholderText('Сообщение…')).toBeNull()
   })
 
   it('423 на отправку — текст сервера, поле закрывается', async () => {
@@ -349,6 +411,33 @@ describe('T2: чат дня глазами гостя — лента, имена
     await waitFor(() => expect(text(r)).toContain('Чат дня закрыт — свадьба прошла'), { timeout: 4000 })
     expect(screen.queryByPlaceholderText('Сообщение…')).toBeNull()
     expect(text(r)).toContain('Мы на месте')
+  })
+
+  it.each([403, 423])('не открывает отправку из чтения, начатого до отказа POST %s', async (status) => {
+    let finishRead!: (reply: Response) => void, finishWrite!: (reply: Response) => void
+    const pendingRead = new Promise<Response>(done => { finishRead = done })
+    const pendingWrite = new Promise<Response>(done => { finishWrite = done })
+    const pendingNewRead = new Promise<Response>(() => {})
+    let reads = 0
+    const calls = serve(guestRoutes({ [MSGS]: (call: Call) => {
+      if (call.method === 'POST') return pendingWrite
+      reads += 1
+      if (reads === 2) return pendingRead
+      if (reads > 2) return pendingNewRead
+      return { items: ITEMS }
+    } }))
+    openChat()
+    fireEvent.change(await screen.findByPlaceholderText('Сообщение…'), { target: { value: 'Черновик' } })
+    fireEvent.click(screen.getByLabelText('Отправить'))
+    await waitFor(() => expect(posts(calls, MSGS)).toHaveLength(1))
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(reads).toBe(2))
+
+    await act(async () => finishWrite(Response.json({ error: { code: 'closed', message: 'Отправка недоступна' } }, { status })))
+    await act(async () => finishRead(Response.json({ items: ITEMS })))
+    expect(screen.queryByPlaceholderText('Сообщение…')).toBeNull()
+    if (status === 403) expect(reads).toBe(3)
+    expect(posts(calls, MSGS)).toHaveLength(1)
   })
 
   it('410 — «Ссылка недействительна», без поля ввода', async () => {
