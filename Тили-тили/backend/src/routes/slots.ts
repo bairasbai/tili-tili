@@ -468,7 +468,7 @@ export async function slotRoutes(app: FastifyInstance): Promise<void> {
       )
       return {
         token,
-        url: `https://tili-tili.ru/guest-vendor/${token}`,
+        url: `${app.appConfig.publicWebOrigin}/guest-vendor/${token}`,
         expiresAt: rows[0]!.expires_at.toISOString(),
       }
     })
