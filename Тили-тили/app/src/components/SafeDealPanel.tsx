@@ -2,27 +2,11 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { getSafeDeal, updateSafeDeal, type SafeDealView } from '@/lib/api/safeDeal'
 import { useApi } from '@/lib/api/useApi'
-import { getI18nLang, t } from '@/lib/i18n'
+import { t } from '@/lib/i18n'
+import { formatSafeDealTime, safeDealPhaseLabels } from '@/lib/safeDealPresentation'
 import { fmt, parsePaymentRubles } from '@/lib/money'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { useLegacyActionScope } from '@/lib/useLegacyActionScope'
-
-const phases: Record<SafeDealView['phase'], string> = {
-  unavailable: 'Пилот пока недоступен',
-  unpaid: 'Оплата ещё не начата',
-  payment_pending: 'Ожидается подтверждение оплаты',
-  payment_canceled: 'Оплата отменена',
-  held: 'Средства зарезервированы',
-  review: 'Результат на семидневной приёмке',
-  manual_review: 'Срок приёмки истёк, начата ручная проверка',
-  disputed: 'Спор рассматривается',
-  release_ready: 'Средства готовы к выплате',
-  refund_ready: 'Средства готовы к возврату',
-  payout_processing: 'Выплата обрабатывается',
-  refund_processing: 'Возврат обрабатывается',
-  paid_out: 'Средства выплачены',
-  refunded: 'Средства возвращены',
-}
 
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]'
 const actionClass = 'press card-s px-3 py-2 disabled:opacity-50 ' + focus
@@ -33,13 +17,6 @@ function sandboxCheckoutUrl(value: string | null | undefined) {
   if (!link || link.protocol !== 'https:' || link.port || link.username || link.password ||
       !['yookassa.ru', 'yoomoney.ru'].includes(link.hostname)) return null
   return link.href
-}
-
-function displayDateTime(value: string) {
-  const date = new Date(value)
-  return new Intl.DateTimeFormat(getI18nLang() === 'en' ? 'en-GB' : 'ru-RU', {
-    dateStyle: 'medium', timeStyle: 'short',
-  }).format(date)
 }
 
 type Action = Parameters<typeof updateSafeDeal>[1]
@@ -136,16 +113,16 @@ export function SafeDealPanel({ dealId, claimPaymentReturn, onPhaseChanged }: Sa
       {online && q.refreshing && <p role="status">{t('Обновляем…')}</p>}
       {view && (
         <>
-          <p role="status">{t(phases[view.phase])}</p>
+          <p role="status">{t(safeDealPhaseLabels[view.phase])}</p>
           <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1">
             {view.amountMinor !== null && <><dt>{t('Сумма безопасной сделки')}</dt><dd>{fmt(view.amountMinor)}</dd></>}
             <dt>{t('Возвращено по безопасной сделке')}</dt><dd>{fmt(view.refundedMinor)}</dd>
             {view.plannedDeliveryAt && <><dt>{t('Срок сдачи')}</dt><dd><time dateTime={view.plannedDeliveryAt}>
-              {displayDateTime(view.plannedDeliveryAt)}</time></dd></>}
+              {formatSafeDealTime(view.plannedDeliveryAt)}</time></dd></>}
             {view.reviewDeadline && <><dt>{t('Срок приёмки')}</dt><dd><time dateTime={view.reviewDeadline}>
-              {displayDateTime(view.reviewDeadline)}</time></dd></>}
+              {formatSafeDealTime(view.reviewDeadline)}</time></dd></>}
             {view.processorExpiresAt && <><dt>{t('Срок резерва у платёжного сервиса')}</dt><dd><time dateTime={view.processorExpiresAt}>
-              {displayDateTime(view.processorExpiresAt)}</time></dd></>}
+              {formatSafeDealTime(view.processorExpiresAt)}</time></dd></>}
             {view.disputeReason && view.disputeReason !== view.customerStatement && view.disputeReason !== view.vendorStatement &&
               <><dt>{t('Первичная причина спора')}</dt><dd className="min-w-0 break-words">{view.disputeReason}</dd></>}
             {view.ownPartialConsentMinor != null && <><dt>{t('Сумма частичного возврата, на которую вы согласились')}</dt>
