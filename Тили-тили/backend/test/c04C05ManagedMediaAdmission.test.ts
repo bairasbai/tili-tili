@@ -122,6 +122,7 @@ const required = [
   'migrations/1765830000000_complaint_reason_detail.cjs',
   'migrations/1765840000000_vendor_verification_declarations.cjs',
   'migrations/1765850000000_vendor_safe_deal.cjs', 'migrations/1765860000000_vendor_verification_private_upload.cjs',
+  'test-support/vendor-verification-migration-drill.mjs',
   'src/routes/servicePlanBilling.ts',
   'src/service-plans/manualOrders.ts',
   'test/servicePlanBilling.test.ts',

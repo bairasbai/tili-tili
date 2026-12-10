@@ -619,7 +619,7 @@ export function verifySource(source){
   if(count>=157)assert(paths.has('Тили-тили/backend/migrations/1765830000000_complaint_reason_detail.cjs'))
   if(count>=158)assert(paths.has('Тили-тили/backend/migrations/1765840000000_vendor_verification_declarations.cjs'))
   if(count>=159)assert(paths.has('Тили-тили/backend/migrations/1765850000000_vendor_safe_deal.cjs'))
-  if(count>=160)assert(paths.has('Тили-тили/backend/migrations/1765860000000_vendor_verification_private_upload.cjs'))
+  if(count>=160)for(const path of ['Тили-тили/backend/migrations/1765860000000_vendor_verification_private_upload.cjs','Тили-тили/backend/test-support/vendor-verification-migration-drill.mjs'])assert(paths.has(path))
   const expected=reviewedMigrationPins(count)
   verifyMigrationDirectory(join(backend,'migrations'),expected)
   // Reject incomplete or mismatched schema receipts before hashing the whole checkout.

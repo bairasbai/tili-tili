@@ -18,8 +18,9 @@ import { COMPLAINT_REASON_DETAIL_MIGRATION,
   runComplaintReasonCycle, runComplaintReasonDetailCycle } from '../test-support/complaint-public-reason-migration-drill.mjs'
 import { VENDOR_VERIFICATION_DECLARATIONS_MIGRATION,
   runVendorVerificationDeclarationsCycle } from '../test-support/vendor-verification-declarations-migration-drill.mjs'
-import { VENDOR_SAFE_DEAL_LATEST, VENDOR_SAFE_DEAL_MIGRATION,
-  runVendorSafeDealCycle } from '../test-support/vendor-safe-deal-migration-drill.mjs'
+import { VENDOR_SAFE_DEAL_MIGRATION, runVendorSafeDealCycle } from '../test-support/vendor-safe-deal-migration-drill.mjs'
+import { VENDOR_VERIFICATION_UPLOAD_LATEST, VENDOR_VERIFICATION_UPLOAD_MIGRATION,
+  runVendorVerificationUploadCycle } from '../test-support/vendor-verification-migration-drill.mjs'
 import { runComplaintAppealCycle } from '../test-support/complaint-appeals-migration-drill.mjs'
 import { HOME_TIP_DECISIONS_MIGRATION, runHomeTipDecisionsCycle } from '../test-support/home-tip-decisions-migration-drill.mjs'
 import { TASK_APPLICABILITY_MIGRATION, runTaskApplicabilityCycle } from '../test-support/task-applicability-migration-drill.mjs'
@@ -921,6 +922,7 @@ const expectedOwn = [
   COMPLAINT_REASON_DETAIL_MIGRATION,
   VENDOR_VERIFICATION_DECLARATIONS_MIGRATION,
   VENDOR_SAFE_DEAL_MIGRATION,
+  VENDOR_VERIFICATION_UPLOAD_MIGRATION,
 ]
 function validateUrl(raw) {
   assert(raw, 'Both explicit database URLs are required')
@@ -1508,8 +1510,8 @@ function assertMigrationInventory(entries, approved) {
   assert.equal(entries.filter(row => row.kind === 'migration').length, 160)
   assert.equal(entries.filter(row => row.kind === 'data').length, 2)
   const files = entries.filter(row => row.kind === 'migration')
-  assert.equal(files.at(-1).name, `${VENDOR_SAFE_DEAL_MIGRATION}.cjs`)
-  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= VENDOR_SAFE_DEAL_LATEST))
+  assert.equal(files.at(-1).name, `${VENDOR_VERIFICATION_UPLOAD_MIGRATION}.cjs`)
+  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= VENDOR_VERIFICATION_UPLOAD_LATEST))
 }
 function migrationManifest() {
   assert(lstatSync(migrationsDir).isDirectory() && !lstatSync(migrationsDir).isSymbolicLink())
@@ -4491,6 +4493,7 @@ try {
   await runComplaintReasonDetailCycle({ db, migrate, snapshot, expectAtomicRefusal }, f.owner)
   await runVendorVerificationDeclarationsCycle({ db, migrate, snapshot, expectAtomicRefusal }, f.vendor)
   await runVendorSafeDealCycle({ db, migrate, snapshot, expectAtomicRefusal }, f)
+  await runVendorVerificationUploadCycle({ db, migrate, snapshot, expectAtomicRefusal }, f)
   // Current application erasure requires the complete schema.
   await eraseCurrentVendorFixture()
   assert.equal((await db.query(`${totalSql} and deal_id=$1`, [f.deal])).rows[0].paid, '24000000', 'Original 20m + 7m - 3m remains intact after the additional erasure fixture')
@@ -4503,7 +4506,7 @@ try {
   console.log(`Resource-plan checks passed: ${planNegativeCount} actual SQL refusals including deferred orphan COMMIT; immutable bytes, safe projection, scoped heads/schema2 terms, no inferred/reserved capacity and rollback-contained whole-wedding cascade`)
   console.log(`Resource-commitment checks passed: ${commitmentNegativeCount} actual SQL refusals; distinct synthetic historical proof, immutable origin/replacement/member/allocation facts, inherited baseline/shared whole-window counters, one-way matching release, foreign conflict and rollback-contained complete wedding cascade; no real human or public booking acceptance claim`)
   console.log(`Guarded-down checks passed: ${atomicDownCount} actual CLI failures with exact guard messages and complete row/journal/schema preservation`)
-  console.log(`Verified ${expectedOwn.length} own migrations through ${VENDOR_SAFE_DEAL_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
+  console.log(`Verified ${expectedOwn.length} own migrations through ${VENDOR_VERIFICATION_UPLOAD_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
   console.log(`Evidence source SHA-256: ${createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex')}; migration manifest SHA-256: ${createHash('sha256').update(JSON.stringify(manifest)).digest('hex')}`)
   console.log('Snapshot covers public rows/journal and relation/column/type/constraint/index/trigger/function/sequence-definition metadata, extension ownership/members/operator classes/families/operators, ACLs and comments; runtime sequence counters are nontransactional and excluded')
   console.log('ECOSYSTEM_MIGRATION_DRILL_PASSED')
