@@ -13480,10 +13480,12 @@ paths:
         Паспорт или реквизиты ИП для сверки с ФНС. Документы не публикуются
         никогда — публична только галочка «Проверен» (План §18.2, §8.2).
 
-        Заявка при неразобранной первой — 409 `verification_pending`: это не
-        второй документ, а второе нажатие.
+        Заявка при неразобранной первой — 409 `verification_pending`.
+        Для защищённой загрузки передайте Idempotency-Key. Повтор возвращает исходное подтверждение.
       security:
         - bearerAuth: []
+      parameters:
+        - {name: Idempotency-Key, in: header, required: false, schema: {type: string, minLength: 1, maxLength: 200}}
       requestBody:
         required: true
         content:
@@ -13493,6 +13495,14 @@ paths:
       responses:
         '201':
           description: Отправлено на проверку
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [pending]}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -13501,6 +13511,76 @@ paths:
           $ref: '#/components/responses/Conflict'
         '422':
           $ref: '#/components/responses/Validation'
+  /vendor/verification/uploads:
+    post:
+      tags: [vendor]
+      summary: Запросить защищённую загрузку документа
+      description: Владелец анкеты получает ограниченную по сроку форму для одного PDF или изображения до 10 МиБ.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/VerificationUploadWrite'}
+      responses:
+        '201':
+          description: Подписанная форма для приватной загрузки
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MediaUploadGrant'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/QuotaExceeded'}
+        '501': {$ref: '#/components/responses/NotConfigured'}
+        '503': {description: Хранилище или проверка файлов недоступны}
+  /vendor/verification/uploads/{uploadId}:
+    parameters:
+      - {name: uploadId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [vendor]
+      summary: Проверить состояние своего черновика документа
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Состояние проверки без ссылки на файл
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MediaUpload'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {description: Хранилище временно недоступно}
+  /vendor/verification/uploads/{uploadId}/complete:
+    parameters:
+      - {name: uploadId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [vendor]
+      summary: Проверить загруженный документ
+      description: Проверенный PDF хранится в исходном виде, изображение сохраняется в WebP.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Состояние проверки без ссылки на файл
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MediaUpload'}
+        '202':
+          description: Проверка продолжается
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MediaUpload'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '501': {$ref: '#/components/responses/NotConfigured'}
+        '503': {description: Хранилище или сканер временно недоступны}
   /admin/moderation/vendors:
     get:
       tags:
@@ -13628,6 +13708,25 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /admin/verifications/{requestId}/document:
+    get:
+      tags: [admin]
+      summary: Скачать документ из защищённого хранилища
+      description: Доступ проверяется перед чтением и перед выдачей файла. Скачивание записывается в журнал действий.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: requestId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Вложение с Cache-Control private, no-store
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/QuotaExceeded'}
+        '503': {description: Хранилище временно недоступно}
   /admin/verifications/{requestId}:
     get:
       tags:
@@ -13635,7 +13734,7 @@ paths:
       summary: Карточка заявки на верификацию
       description: |
         Сотрудник видит вид документа, ИНН и заявленные подрядчиком сведения.
-        Ссылка на документ доступна в карточке сотрудника и ведёт в хранилище.
+        Защищённый документ скачивается через API со служебными правами. Старые заявки могут содержать ссылку.
 
         Каждое чтение пишется в журнал действий (`verification.view`): кто,
         когда и какую заявку открыл. Запись делается ДО ответа — просмотр,
@@ -24830,12 +24929,25 @@ components:
         - self_employed
         - ip
         - ooo
+    VerificationUploadWrite:
+      type: object
+      required: [contentType, sizeBytes]
+      additionalProperties: false
+      properties:
+        contentType:
+          type: string
+          enum: [application/pdf, image/jpeg, image/png, image/webp]
+        sizeBytes:
+          type: integer
+          minimum: 1
+          maximum: 10485760
     VerificationSubmit:
       type: object
-      description: 'Тело подачи документов на верификацию (фича 014: одна схема — и контракту, и обработчику).'
-      required:
-        - kind
-        - fileUrl
+      description: Один проверенный файл в защищённом хранилище или ссылка для прежних клиентов.
+      required: [kind]
+      oneOf:
+        - required: [fileUrl]
+        - required: [uploadId]
       additionalProperties: false
       properties:
         kind:
@@ -24852,6 +24964,10 @@ components:
             Ссылка на скан. Только `https` — сотрудник открывает её в новой
             вкладке из карточки заявки, и `http`, `javascript:` или `file:`
             здесь были бы не документом, а тем, что сотруднику подсунули.
+        uploadId:
+          type: string
+          format: uuid
+          description: Идентификатор готового файла владельца анкеты.
         inn:
           type: string
           pattern: ^[0-9]{10}$|^[0-9]{12}$
@@ -25220,7 +25336,7 @@ components:
     VerificationRequest:
       type: object
       description: |
-        Карточка сотрудника со ссылкой на документ, ИНН и заявленными данными.
+        Карточка сотрудника с признаком защищённого документа, ИНН и заявленными данными.
       properties:
         id:
           type: string
@@ -25243,7 +25359,10 @@ components:
         fileUrl:
           type: string
           nullable: true
-          description: Ссылка на документ во внешнем хранилище. Пусто — документ не приложен.
+          description: Ссылка на документ из исторической заявки, если она есть.
+        hasManagedDocument:
+          type: boolean
+          description: Для скачивания защищённого документа используйте служебный путь карточки.
         inn:
           type: string
           nullable: true
@@ -25283,6 +25402,9 @@ components:
         Состояние последней заявки подрядчика. `none` — заявок не было.
         Причины отказа здесь нет: она приходит уведомлением.
       properties:
+        managedUploadEnabled:
+          type: boolean
+          description: Владелец анкеты может загрузить документ, когда последняя заявка отклонена или заявок ещё нет.
         status:
           type: string
           enum:

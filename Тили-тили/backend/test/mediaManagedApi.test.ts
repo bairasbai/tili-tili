@@ -153,6 +153,143 @@ describe.skipIf(!DB)('managed portfolio through registered authenticated APIs', 
     const token = encodeURIComponent(invite.json().guestToken as string)
     return { token, path: `/join/${token}/album` }
   }
+  describe('managed vendor verification', () => {
+    const base = '/vendor/verification'
+    const uploadPath = (id: string) => `${base}/uploads/${id}`
+    const submission = { kind: 'ip', inn: '500100732259', declaredEntityType: 'ip', declaredLegalName: 'Synthetic company' }
+
+    function grant(actor: Actor, bytes: Buffer, mime: string, key = randomUUID()) {
+      return app.inject({ ...command(actor, 'POST', `${base}/uploads`),
+        headers: { authorization: actor.authorization, 'idempotency-key': key },
+        payload: { contentType: mime, sizeBytes: bytes.length } })
+    }
+
+    async function send(granted: { uploadUrl: string; fields: Record<string, string> }, bytes: Buffer, mime: string) {
+      const data = new FormData()
+      for (const [key, value] of Object.entries(granted.fields)) data.append(key, value)
+      data.append('file', new Blob([new Uint8Array(bytes)], { type: mime }), 'synthetic')
+      const response = await fetch(granted.uploadUrl, { method: 'POST', body: data, redirect: 'error', credentials: 'omit' })
+      await response.arrayBuffer()
+      expect(response.status).toBe(204)
+    }
+
+    function submit(actor: Actor, uploadId: string, key = randomUUID(), extra = {}) {
+      return app.inject({ ...command(actor, 'POST', base), payload: { ...submission, uploadId, ...extra },
+        headers: { authorization: actor.authorization, 'idempotency-key': key } })
+    }
+
+    it('files are isolated, submission survives a lost response, and disclosure follows live staff authority', async () => {
+      const vendor = await owner(false), outsider = await owner(false), staff = await owner(false, false)
+      await app.db!.query('update users set is_staff=true where id=$1', [staff.id])
+      const status = await app.inject(command(vendor, 'GET', base))
+      expect(status.headers['cache-control']).toContain('no-store')
+      expect(status.json()).toMatchObject({ status: 'none', managedUploadEnabled: true })
+
+      const pdf = syntheticPdf(), key = randomUUID()
+      const response = await grant(vendor, pdf, 'application/pdf', key)
+      expect(response.statusCode, response.body).toBe(201)
+      expect(response.headers['cache-control']).toContain('no-store')
+      const signed = response.json()
+      const uploadId = signed.uploadId as string
+      expect((await grant(vendor, pdf, 'application/pdf', key)).json().uploadId).toBe(uploadId)
+      expect((await grant(vendor, Buffer.concat([pdf, pdf]), 'application/pdf', key)).statusCode).toBe(409)
+      expect((await app.inject(command(outsider, 'GET', uploadPath(uploadId)))).statusCode).toBe(404)
+      expect((await submit(vendor, uploadId)).statusCode).toBe(409)
+
+      await send(signed, pdf, 'application/pdf')
+      const complete = await app.inject(command(vendor, 'POST', `${uploadPath(uploadId)}/complete`))
+      expect(complete.statusCode, complete.body).toBe(200)
+      expect(complete.json()).toMatchObject({ state: 'ready', fileUrl: null })
+      await app.db!.query('update vendors set media_rights_at=now() where id=$1', [vendor.vendor])
+      expect((await app.inject(command(vendor, 'GET', `/media/uploads/${uploadId}`))).statusCode).toBe(404)
+      expect((await app.inject({ url: `/media/photos/${uploadId}` })).statusCode).toBe(404)
+      expect((await submit(outsider, uploadId)).statusCode).toBe(409)
+      expect((await submit(vendor, uploadId, randomUUID(), { fileUrl: 'https://external.example.test/scan' })).statusCode).toBe(422)
+
+      const submitKey = randomUUID()
+      expect((await submit(vendor, uploadId, submitKey)).statusCode).toBe(201)
+      const replay = await submit(vendor, uploadId, submitKey)
+      expect(replay.statusCode, replay.body).toBe(201)
+      expect(replay.headers['idempotent-replay']).toBe('true')
+      expect(replay.json()).toEqual({ status: 'pending' })
+      expect((await app.inject(command(vendor, 'GET', base))).json()).toEqual({
+        status: 'pending', kind: 'ip', submittedAt: expect.any(String), checkedAt: null, managedUploadEnabled: true,
+      })
+      expect((await app.inject(command(vendor, 'GET', '/users/me/export'))).body).not.toContain(uploadId)
+
+      const stored = await app.db!.query<{ id: string; file_url: string | null }>(
+        'select id,file_url from vendor_verifications where vendor_id=$1 and verification_upload_id=$2', [vendor.vendor, uploadId])
+      expect(stored.rowCount).toBe(1)
+      const request = stored.rows[0]!
+      expect(request.file_url).toBeNull()
+      const staffPath = `/admin/verifications/${request.id}`
+      const details = await app.inject(command(staff, 'GET', staffPath))
+      expect(details.statusCode, details.body).toBe(200)
+      expect(details.json()).toMatchObject({ hasManagedDocument: true, fileUrl: null, declaredEntityType: 'ip' })
+      expect(details.body).not.toContain(uploadId)
+      const document = `${staffPath}/document`
+      expect((await app.inject(command(vendor, 'GET', document))).statusCode).toBe(403)
+      const downloaded = await app.inject(command(staff, 'GET', document))
+      expect(downloaded.statusCode, downloaded.body).toBe(200)
+      expect(downloaded.headers['cache-control']).toBe('private, no-store')
+      expect(downloaded.headers['x-content-type-options']).toBe('nosniff')
+      expect(downloaded.headers['content-disposition']).toMatch(/^attachment;.*\.pdf/)
+      expect(downloaded.rawPayload).toEqual(pdf)
+
+      const approvalDuringRead = { ...command(staff, 'POST', staffPath),
+        payload: { action: 'reject', reason: 'Synthetic retry' } }
+      provider.controls.beforeRead = async () => {
+        expect((await app.inject(approvalDuringRead)).statusCode).toBe(200)
+      }
+      expect((await app.inject(command(staff, 'GET', document))).statusCode).toBe(200)
+      provider.controls.beforeRead = null
+      expect((await submit(vendor, uploadId, submitKey)).headers['idempotent-replay']).toBe('true')
+      expect((await submit(vendor, uploadId)).statusCode).toBe(409)
+      provider.controls.beforeRead = async () => {
+        await app.db!.query('update users set is_staff=false where id=$1', [staff.id])
+      }
+      const revoked = await app.inject(command(staff, 'GET', document))
+      expect(revoked.statusCode, revoked.body).toBe(403)
+      expect(revoked.rawPayload).not.toEqual(pdf)
+      provider.controls.beforeRead = null
+      await app.db!.query('update users set is_staff=true where id=$1', [staff.id])
+      await app.db!.query('update users set deleted_at=now() where id=$1', [vendor.id])
+      expect((await app.inject(command(staff, 'GET', document))).statusCode).toBe(404)
+      const audit = await app.db!.query(`select actor_id,diff from audit_log where action='verification.document_download'
+        and entity='verification' and entity_id=$1`, [request.id])
+      expect(audit.rows).toEqual([{ actor_id: staff.id, diff: {} }, { actor_id: staff.id, diff: {} }])
+    })
+
+    it('quarantines an infected image and collects an expired unattached clean derivative', async () => {
+      const vendor = await owner(false)
+      const first = await grant(vendor, png, 'image/png')
+      expect(first.statusCode, first.body).toBe(201)
+      const infected = first.json()
+      await send(infected, png, 'image/png')
+      provider.controls.infected = true
+      const rejected = await app.inject(command(vendor, 'POST', `${uploadPath(infected.uploadId)}/complete`))
+      expect(rejected.statusCode, rejected.body).toBe(422)
+      expect((await submit(vendor, infected.uploadId)).statusCode).toBe(409)
+      provider.controls.infected = false
+
+      const second = await grant(vendor, png, 'image/png')
+      expect(second.statusCode, second.body).toBe(201)
+      const valid = second.json()
+      await send(valid, png, 'image/png')
+      const ready = await app.inject(command(vendor, 'POST', `${uploadPath(valid.uploadId)}/complete`))
+      expect(ready.statusCode, ready.body).toBe(200)
+      const asset = (await app.db!.query<{ clean_key: string }>(
+        "update media_uploads set ready_at=clock_timestamp()-interval '25 hours' where id=$1 returning clean_key",
+        [valid.uploadId])).rows[0]!
+      expect(provider.objects.has(asset.clean_key)).toBe(true)
+      await app.db!.query("update media_objects set not_before=clock_timestamp()-interval '1 minute' where key=$1", [asset.clean_key])
+      expect((await submit(vendor, valid.uploadId)).statusCode).toBe(409)
+      await app.managedMedia!.collect()
+      expect(provider.objects.has(asset.clean_key)).toBe(false)
+      expect((await app.db!.query('select state from media_uploads where id=$1', [valid.uploadId])).rows[0]).toEqual({ state: 'deleted' })
+    })
+  })
+
   it('SC-012: changed order terms preserve prior approvals and their PDF through archive and account erasure', async () => {
     const couple = await owner(false, false), vendor = await owner(), helper = await owner(false, false), outsider = await owner(false, false)
     const wedding = await app.inject({ ...command(couple, 'POST', '/weddings'),

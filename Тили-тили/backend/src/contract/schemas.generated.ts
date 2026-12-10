@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 404. */
+ * Схем: 405. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -17318,7 +17318,7 @@ export const CONTRACT_SCHEMAS = {
       },
       "VerificationRequest": {
           "type": "object",
-          "description": "Карточка сотрудника со ссылкой на документ, ИНН и заявленными данными.\n",
+          "description": "Карточка сотрудника с признаком защищённого документа, ИНН и заявленными данными.\n",
           "properties": {
               "id": {
                   "type": "string"
@@ -17346,7 +17346,11 @@ export const CONTRACT_SCHEMAS = {
                       "string",
                       "null"
                   ],
-                  "description": "Ссылка на документ во внешнем хранилище. Пусто — документ не приложен."
+                  "description": "Ссылка на документ из исторической заявки, если она есть."
+              },
+              "hasManagedDocument": {
+                  "type": "boolean",
+                  "description": "Для скачивания защищённого документа используйте служебный путь карточки."
               },
               "inn": {
                   "type": [
@@ -17387,6 +17391,10 @@ export const CONTRACT_SCHEMAS = {
           "type": "object",
           "description": "Состояние последней заявки подрядчика. `none` — заявок не было.\nПричины отказа здесь нет: она приходит уведомлением.\n",
           "properties": {
+              "managedUploadEnabled": {
+                  "type": "boolean",
+                  "description": "Владелец анкеты может загрузить документ, когда последняя заявка отклонена или заявок ещё нет."
+              },
               "status": {
                   "type": "string",
                   "enum": [
@@ -17427,10 +17435,21 @@ export const CONTRACT_SCHEMAS = {
       },
       "VerificationSubmit": {
           "type": "object",
-          "description": "Тело подачи документов на верификацию (фича 014: одна схема — и контракту, и обработчику).",
+          "description": "Один проверенный файл в защищённом хранилище или ссылка для прежних клиентов.",
           "required": [
-              "kind",
-              "fileUrl"
+              "kind"
+          ],
+          "oneOf": [
+              {
+                  "required": [
+                      "fileUrl"
+                  ]
+              },
+              {
+                  "required": [
+                      "uploadId"
+                  ]
+              }
           ],
           "additionalProperties": false,
           "properties": {
@@ -17448,6 +17467,11 @@ export const CONTRACT_SCHEMAS = {
                   "pattern": "^https://[^ ]+$",
                   "description": "Ссылка на скан. Только `https` — сотрудник открывает её в новой\nвкладке из карточки заявки, и `http`, `javascript:` или `file:`\nздесь были бы не документом, а тем, что сотруднику подсунули.\n"
               },
+              "uploadId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "Идентификатор готового файла владельца анкеты."
+              },
               "inn": {
                   "type": "string",
                   "pattern": "^[0-9]{10}$|^[0-9]{12}$",
@@ -17462,6 +17486,30 @@ export const CONTRACT_SCHEMAS = {
                   "maxLength": 200,
                   "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f-\\u009f]+$",
                   "description": "Юридическое имя, указанное подрядчиком для сверки с документом."
+              }
+          }
+      },
+      "VerificationUploadWrite": {
+          "type": "object",
+          "required": [
+              "contentType",
+              "sizeBytes"
+          ],
+          "additionalProperties": false,
+          "properties": {
+              "contentType": {
+                  "type": "string",
+                  "enum": [
+                      "application/pdf",
+                      "image/jpeg",
+                      "image/png",
+                      "image/webp"
+                  ]
+              },
+              "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10485760
               }
           }
       },
@@ -19858,6 +19906,7 @@ export type ContractSchemaName =
   | "VerificationRequest"
   | "VerificationStatus"
   | "VerificationSubmit"
+  | "VerificationUploadWrite"
   | "Wedding"
   | "WeddingAttention"
   | "WeddingCompletion"

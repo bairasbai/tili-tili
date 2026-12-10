@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.146.0).
- * Операций: 459. Путей: 370. */
+ * Операций: 463. Путей: 374. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -46,6 +46,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/admin/verifications","url":"/admin/verifications","operationId":null,"summary":"Очередь заявок на верификацию","tag":"admin"},
   {"method":"GET","openapi":"/admin/verifications/{requestId}","url":"/admin/verifications/:requestId","operationId":null,"summary":"Карточка заявки на верификацию","tag":"admin"},
   {"method":"POST","openapi":"/admin/verifications/{requestId}","url":"/admin/verifications/:requestId","operationId":null,"summary":"Решение по заявке на верификацию","tag":"admin"},
+  {"method":"GET","openapi":"/admin/verifications/{requestId}/document","url":"/admin/verifications/:requestId/document","operationId":null,"summary":"Скачать документ из защищённого хранилища","tag":"admin"},
   {"method":"GET","openapi":"/admin/weddings/{weddingId}","url":"/admin/weddings/:weddingId","operationId":null,"summary":"Просмотр проекта поддержкой","tag":"admin"},
   {"method":"GET","openapi":"/admin/weddings/{weddingId}/deals","url":"/admin/weddings/:weddingId/deals","operationId":null,"summary":"Сделки свадьбы для поддержки (только чтение, с причиной и записью в журнал)","tag":"admin"},
   {"method":"GET","openapi":"/auth/oauth/{provider}","url":"/auth/oauth/:provider","operationId":null,"summary":"OAuth-вход (VK, Yandex, Google, Telegram)","tag":"auth"},
@@ -275,6 +276,9 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/vendor/updates/{updateId}/ack","url":"/vendor/updates/:updateId/ack","operationId":null,"summary":"Подтвердить получение обновления","tag":"vendor"},
   {"method":"GET","openapi":"/vendor/verification","url":"/vendor/verification","operationId":null,"summary":"Состояние моей заявки на верификацию","tag":"vendor"},
   {"method":"POST","openapi":"/vendor/verification","url":"/vendor/verification","operationId":null,"summary":"Подать документы на верификацию","tag":"vendor"},
+  {"method":"POST","openapi":"/vendor/verification/uploads","url":"/vendor/verification/uploads","operationId":null,"summary":"Запросить защищённую загрузку документа","tag":"vendor"},
+  {"method":"GET","openapi":"/vendor/verification/uploads/{uploadId}","url":"/vendor/verification/uploads/:uploadId","operationId":null,"summary":"Проверить состояние своего черновика документа","tag":"vendor"},
+  {"method":"POST","openapi":"/vendor/verification/uploads/{uploadId}/complete","url":"/vendor/verification/uploads/:uploadId/complete","operationId":null,"summary":"Проверить загруженный документ","tag":"vendor"},
   {"method":"GET","openapi":"/vendor/weddings/{weddingId}/timeline","url":"/vendor/weddings/:weddingId/timeline","operationId":null,"summary":"Разрешённый снимок программы для ознакомления","tag":"vendor"},
   {"method":"POST","openapi":"/vendor/weddings/{weddingId}/timeline/ack","url":"/vendor/weddings/:weddingId/timeline/ack","operationId":null,"summary":"Подтвердить ознакомление с точным снимком программы","tag":"vendor"},
   {"method":"GET","openapi":"/vendors/{vendorId}/availability-policy","url":"/vendors/:vendorId/availability-policy","operationId":"getVendorAvailabilityPolicy","summary":"Прочитать стратегию занятости и старые обязательства","tag":"vendor"},

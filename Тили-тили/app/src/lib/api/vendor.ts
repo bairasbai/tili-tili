@@ -217,13 +217,4 @@ export const getVendorAnalytics = (period: 'month' | 'season' | 'year' = 'season
  * Без анкеты — 403, как и остальные пути кабинета: заявки просто не может
  * быть. Экран читает это как «заявки нет», а не как поломку.
  */
-export const getVerificationStatus = () => api.get('/vendor/verification')
-
-/*
- * Отправки документов на верификацию здесь пока нет намеренно.
- *
- * `POST /vendor/verification` требует ссылку на файл, а файл кладётся в
- * объектное хранилище, которого нет. Запрос без ссылки отвечает «не прошёл
- * проверку» — правда про формат и ложь про причину. Экран верификации
- * объясняет словами, чего ждать; функция появится вместе с хранилищем.
- */
+export const getVerificationStatus = (options?: { assertCurrent?: () => void }) => api.get('/vendor/verification', options)

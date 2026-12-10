@@ -1491,6 +1491,7 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765830000000_complaint_reason_detail.cjs","kind":"migration","sha256":"d47ed582d42dc8ce44366072866fc39213376c9783a3cc273bb71d2624109796"},
   {"name":"1765840000000_vendor_verification_declarations.cjs","kind":"migration","sha256":"5b6c3cee40701da58c34e8d307b0fb964770d922b88fcc4cbfa40c3e0208316b"},
   {"name":"1765850000000_vendor_safe_deal.cjs","kind":"migration","sha256":"f754d7383717887bf265c66e55bcb1510e6069b69db390bf879e6b19b9c987dc"},
+  {"name":"1765860000000_vendor_verification_private_upload.cjs","kind":"migration","sha256":"9d765b1a0cc67a94cc37b10956009e24efee0967ce457920e0d43f720e9df601"},
   {
     "name": "data/categories.json",
     "kind": "data",
@@ -1503,8 +1504,8 @@ const APPROVED_MIGRATION_INPUTS = [
   }
 ]
 function assertMigrationInventory(entries, approved) {
-  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 159 regular CJS files and data/ with exactly two pinned regular JSON inputs')
-  assert.equal(entries.filter(row => row.kind === 'migration').length, 159)
+  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 160 regular CJS files and data/ with exactly two pinned regular JSON inputs')
+  assert.equal(entries.filter(row => row.kind === 'migration').length, 160)
   assert.equal(entries.filter(row => row.kind === 'data').length, 2)
   const files = entries.filter(row => row.kind === 'migration')
   assert.equal(files.at(-1).name, `${VENDOR_SAFE_DEAL_MIGRATION}.cjs`)
