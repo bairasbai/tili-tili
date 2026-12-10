@@ -1,0 +1,71 @@
+'use strict'
+
+exports.up = pgm => pgm.sql(`
+  create table vendor_safe_deals (
+    deal_id uuid primary key references deals(id) on delete cascade,
+    wedding_id uuid not null,
+    terms_id uuid not null,
+    vendor_id uuid references vendors(id) on delete set null,
+    buyer_id uuid references users(id) on delete set null,
+    reviewer_id uuid references users(id) on delete set null,
+    amount_minor bigint not null check (amount_minor between 1 and 9007199254740991),
+    planned_delivery_at timestamptz not null,
+    phase text not null default 'unpaid' check (phase in
+      ('unpaid', 'payment_pending', 'payment_canceled', 'held', 'review', 'disputed',
+       'release_ready', 'refund_ready', 'payout_processing', 'refund_processing', 'paid_out', 'refunded')),
+    provider_deal_id text unique,
+    provider_payment_id text unique,
+    provider_expires_at timestamptz,
+    checkout_url text,
+    delivery_revision integer check (delivery_revision > 0),
+    review_due_at timestamptz,
+    dispute_reason text,
+    customer_refund_minor bigint check (customer_refund_minor > 0 and customer_refund_minor < amount_minor),
+    vendor_refund_minor bigint check (vendor_refund_minor > 0 and vendor_refund_minor < amount_minor),
+    planned_refund_minor bigint check (planned_refund_minor > 0 and planned_refund_minor <= amount_minor),
+    refunded_minor bigint not null default 0 check (refunded_minor between 0 and amount_minor),
+    resolution_reason text,
+    resolved_by uuid references users(id) on delete set null,
+    created_at timestamptz not null default clock_timestamp(),
+    foreign key (wedding_id, deal_id, terms_id)
+      references deal_terms_versions(wedding_id, deal_id, id) on delete cascade,
+    check ((provider_deal_id is null) = (provider_expires_at is null)),
+    check (provider_payment_id is null or provider_deal_id is not null),
+    check (checkout_url is null or phase = 'payment_pending'),
+    check (phase <> 'review' or (delivery_revision is not null and review_due_at is not null)),
+    check (phase not in ('refund_ready', 'refund_processing') or planned_refund_minor is not null)
+  );
+  create index vendor_safe_deals_review_queue
+    on vendor_safe_deals (phase, review_due_at, deal_id) where phase in ('review', 'disputed');
+
+  create table vendor_safe_deal_operations (
+    deal_id uuid not null references vendor_safe_deals(deal_id) on delete cascade,
+    kind text not null check (kind in ('deal', 'payment', 'payout', 'refund')),
+    operation_id uuid not null unique,
+    amount_minor bigint check (amount_minor between 1 and 9007199254740991),
+    destination_digest text check (destination_digest ~ '^[0-9a-f]{64}$'),
+    result text not null default 'unconfirmed'
+      check (result in ('unconfirmed', 'pending', 'succeeded', 'canceled')),
+    provider_id text,
+    first_attempt_at timestamptz not null default clock_timestamp(),
+    lease_id uuid,
+    lease_until timestamptz,
+    primary key (deal_id, kind),
+    unique (kind, provider_id),
+    check ((kind = 'deal') = (amount_minor is null)),
+    check ((kind = 'payout') = (destination_digest is not null)),
+    check ((lease_id is null) = (lease_until is null)),
+    check (result = 'unconfirmed' or provider_id is not null)
+  );
+`)
+
+exports.down = pgm => pgm.sql(`
+  lock table vendor_safe_deals, vendor_safe_deal_operations in access exclusive mode;
+  do $$
+  begin
+    if exists (select from vendor_safe_deals) then
+      raise exception 'vendor safe deals exist; use a preserving forward migration';
+    end if;
+  end $$;
+  drop table vendor_safe_deal_operations, vendor_safe_deals;
+`)
