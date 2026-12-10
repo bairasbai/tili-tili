@@ -47,6 +47,7 @@ import { contractPdfBody } from '@/lib/documentPdf'
 import { InvitationDesigner } from '@/components/InvitationDesigner'
 import { GuestInviteQr } from '@/components/GuestInviteQr'
 import { GuestInviteCopy } from '@/components/GuestInviteCopy'
+import { GuestInviteShare } from '@/components/GuestInviteShare'
 import { WeddingMicrositeSettings } from '@/components/WeddingMicrositeSettings'
 import { slotEventContext, slotEventPrecondition } from '@/lib/slotEventContext'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
@@ -1409,9 +1410,12 @@ function InviteEditorContent() {
                     <span role="alert" className="text-[10.5px] text-[var(--rose-ink)]">{t('Не удалось проверить именную ссылку.')}</span>
                   ) : url ? (
                     <>
-                    {weddingId && id && g.inviteUrl && ready(gq) && !gq.refreshing && ready(mine) && !mine.refreshing &&
+                    {weddingId && id && g.inviteUrl && ready(gq) && !gq.refreshing && ready(mine) && !mine.refreshing && <>
                       <GuestInviteQr weddingId={weddingId} guestId={id} guestName={g.name} issuedUrl={g.inviteUrl}
-                        onAccessCheckFailed={invalidateInvite} />}
+                        onAccessCheckFailed={invalidateInvite} />
+                      <GuestInviteShare weddingId={weddingId} guestId={id} issuedUrl={g.inviteUrl}
+                        onAccessCheckFailed={invalidateInvite} />
+                    </>}
                     {weddingId && id && <GuestInviteCopy weddingId={weddingId} guestId={id} url={url} onCopyStarted={startCopy} />}
                     </>
                   ) : g.inviteUrlUsed ? (

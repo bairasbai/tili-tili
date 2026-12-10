@@ -17,6 +17,7 @@
 import { act, render, cleanup, waitFor, fireEvent, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { getI18nLang, setI18nLang } from '@/lib/i18n'
 import { projectFile } from '@/test/projectFiles'
 import App from '@/App'
 
@@ -164,6 +165,105 @@ describe('D3-01 обмен именной ссылки при сохранённ
 
     fireEvent.click(screen.getByRole('button', { name: 'Открыть его' }))
     await waitFor(() => expect(calls.some(call => call.path === '/rsvp/stored-invite')).toBe(true))
+  })
+})
+
+describe('Открытие приглашения из мессенджера', () => {
+  const code = 'ABCD-EFGH'
+  const exchange = '/invite/' + code
+
+  beforeEach(() => {
+    localStorage.clear()
+    localStorage.setItem('tt_guest_token', 'stored-invite')
+  })
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  it('применяет английскую локаль и тему документа без запроса к API', async () => {
+    const html = document.documentElement
+    const previousLang = html.lang
+    const previousTheme = html.dataset.theme
+    const previousI18nLang = getI18nLang()
+    localStorage.setItem('tt_lang', 'en')
+    localStorage.setItem('tt_theme', 'dark')
+    // The i18n module reads the preference on load, before this test runs.
+    setI18nLang('en')
+    html.lang = 'ru'
+    html.dataset.theme = 'light'
+    try {
+      const calls = serve({})
+      await open('/i/shared#' + code, 'Wedding invitation')
+      expect(html.lang).toBe('en')
+      expect(html.dataset.theme).toBe('dark')
+      expect(screen.getByRole('button', { name: 'Open the invitation' })).toBeTruthy()
+      expect(calls).toEqual([])
+    } finally {
+      setI18nLang(previousI18nLang)
+      html.lang = previousLang
+      if (previousTheme === undefined) delete html.dataset.theme
+      else html.dataset.theme = previousTheme
+    }
+  })
+
+  it('при загрузке страницы не обращается к API, нажатие вызывает один обмен', async () => {
+    const calls = serve({ [exchange]: { guestToken: 'from-share' }, '/rsvp/from-share': DOWN })
+    await open('/i/shared#' + code, 'Открыть приглашение')
+
+    expect(calls).toEqual([])
+    expect(localStorage.getItem('tt_guest_token')).toBe('stored-invite')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Открыть приглашение' }))
+    await waitFor(() => expect(calls.some(call => call.path === '/rsvp/from-share')).toBe(true))
+    expect(calls.filter(call => call.path === exchange).map(call => call.method)).toEqual(['GET'])
+    expect(localStorage.getItem('tt_guest_token')).toBe('from-share')
+  })
+
+  it.each(['', '#invalid', '#https://example.test/i/ABCD-EFGH'])('не открывает приглашение с фрагментом %s', async fragment => {
+    const calls = serve({})
+    await open('/i/shared' + fragment, 'Попросите пару прислать новую ссылку.')
+
+    expect(screen.queryByRole('button', { name: 'Открыть приглашение' })).toBeNull()
+    expect(calls).toEqual([])
+    expect(localStorage.getItem('tt_guest_token')).toBe('stored-invite')
+  })
+
+  it('ждёт сеть на посадочной странице и не обменивает код при её возврате', async () => {
+    const online = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false)
+    try {
+      const calls = serve({})
+      await open('/i/shared#' + code, 'Нет связи с сервером')
+      const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Открыть приглашение' })
+      expect(button.disabled).toBe(true)
+      fireEvent.click(button)
+      online.mockReturnValue(true)
+      fireEvent(window, new Event('online'))
+      expect(button.disabled).toBe(false)
+      expect(calls).toEqual([])
+      expect(localStorage.getItem('tt_guest_token')).toBe('stored-invite')
+    } finally {
+      online.mockRestore()
+    }
+  })
+
+  it('оставляет фрагмент восстановления на посадочной странице с ошибкой ссылки', async () => {
+    const previousUrl = window.location.href
+    const path = '/i/shared/#recovery=bad'
+    window.history.replaceState(null, '', path)
+    try {
+      const calls = serve({})
+      await open(path, 'Попросите пару прислать новую ссылку.')
+      expect(screen.queryByText('Восстановление доступа')).toBeNull()
+      expect(calls).toEqual([])
+    } finally {
+      window.history.replaceState(null, '', previousUrl)
+    }
+  })
+
+  it('сохраняет прямой обмен именной ссылки', async () => {
+    const calls = serve({ [exchange]: { guestToken: 'from-direct' }, '/rsvp/from-direct': DOWN })
+    await open('/i/' + code, SERVER_DOWN)
+
+    expect(calls.filter(call => call.path === exchange).map(call => call.method)).toEqual(['GET'])
+    expect(localStorage.getItem('tt_guest_token')).toBe('from-direct')
   })
 })
 
@@ -711,6 +811,57 @@ describe('D3-05 именные ссылки: выданная копируетс
     expect(calls.some(c => c.method === 'POST')).toBe(false)
   })
 
+  it('показывает действия мессенджеров только в строке основного гостя с выданной ссылкой', async () => {
+    const member = { ...guests[1], id: 'g4', name: 'Член семьи', isPrimary: false, partyPosition: 2 }
+    const calls = serve(base({ '/weddings/w1/guests': [...guests, member] }))
+    await open('/wedding/invites', 'Член семьи')
+
+    for (const name of ['Открыть WhatsApp', 'Открыть Telegram']) {
+      const button = await screen.findByRole('button', { name })
+      expect(within(screen.getByText('Ссылка выдана').parentElement!).getByRole('button', { name })).toBe(button)
+      expect(button.hasAttribute('href')).toBe(false)
+    }
+    expect(calls.some(call => call.method === 'POST')).toBe(false)
+  })
+
+  it.each([
+    { reason: 'отозвана', patch: { inviteUrl: null } },
+    { reason: 'заменена', patch: { inviteUrl: 'https://tili-tili.ru/i/AAAA-CCCC' } },
+    { reason: 'запись больше не основная', patch: { isPrimary: false } },
+    { reason: 'позиция в семье изменилась', patch: { partyPosition: 2 } },
+  ])('перечитывает ссылку при нажатии без смены фокуса: $reason', async ({ patch }) => {
+    let currentGuests = guests
+    const calls = serve(base({ '/weddings/w1/guests': () => currentGuests }))
+    await open('/wedding/invites', 'Ссылка выдана')
+    const button = await screen.findByRole('button', { name: 'Открыть WhatsApp' })
+    const before = calls.length
+
+    currentGuests = guests.map(guest => guest.id === 'g2' ? { ...guest, ...patch } : guest)
+    fireEvent.click(button)
+
+    await screen.findByText('Именная ссылка изменилась.')
+    const checked = calls.slice(before).filter(call => ['/weddings', '/weddings/w1/guests'].includes(call.path))
+    expect(checked.slice(0, 2).map(call => [call.method, call.path])).toEqual([
+      ['GET', '/weddings'], ['GET', '/weddings/w1/guests'],
+    ])
+    expect(calls.some(call => call.method === 'POST' || call.path.startsWith('/invite/'))).toBe(false)
+  })
+
+  it('проверяет отозванную роль нажатием в той же вкладке', async () => {
+    let role = 'couple'
+    const calls = serve(base({ '/weddings': () => [{ ...WEDDING, role }], '/weddings/w1/guests': guests }))
+    await open('/wedding/invites', 'Ссылка выдана')
+    const button = await screen.findByRole('button', { name: 'Открыть Telegram' })
+    const before = calls.length
+
+    role = 'helper'
+    fireEvent.click(button)
+
+    await screen.findByText('Отправка именного приглашения доступна паре.')
+    expect(calls.slice(before).find(call => ['/weddings', '/weddings/w1/guests'].includes(call.path))?.path).toBe('/weddings')
+    expect(calls.some(call => call.method === 'POST' || call.path.startsWith('/invite/'))).toBe(false)
+  })
+
   it.each(['focus', 'visibilitychange', 'pageshow'])('прячет ручную копию без сети и перепроверяет доступ при %s', async event => {
     let role = 'couple'
     const online = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true)
@@ -726,18 +877,22 @@ describe('D3-05 именные ссылки: выданная копируетс
       expect(screen.queryByRole('textbox', { name: label })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Копировать' })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Выдать ссылку' })).toBeNull()
+      expect(screen.queryAllByRole('button', { name: /^Открыть (WhatsApp|Telegram)$/ })).toHaveLength(0)
 
       online.mockReturnValue(true)
       fireEvent(window, new Event('online'))
       fireEvent.click(await screen.findByRole('button', { name: 'Копировать' }))
       await screen.findByRole('textbox', { name: label })
+      expect(screen.getAllByRole('button', { name: /^Открыть (WhatsApp|Telegram)$/ })).toHaveLength(2)
       role = 'helper'
       if (event === 'focus') fireEvent.focus(window)
       else if (event === 'visibilitychange') fireEvent(document, new Event(event))
       else fireEvent(window, Object.assign(new Event(event), { persisted: true }))
       expect(screen.queryByRole('textbox', { name: label })).toBeNull()
+      expect(screen.queryAllByRole('button', { name: /^Открыть (WhatsApp|Telegram)$/ })).toHaveLength(0)
       await screen.findByText('Оформление и ссылки — у пары')
       expect(screen.queryByRole('button', { name: 'Копировать' })).toBeNull()
+      expect(screen.queryAllByRole('button', { name: /^Открыть (WhatsApp|Telegram)$/ })).toHaveLength(0)
       expect(calls.some(call => call.method === 'POST')).toBe(false)
     } finally {
       online.mockRestore()
@@ -751,6 +906,7 @@ describe('D3-05 именные ссылки: выданная копируетс
     await screen.findByText('Не удалось проверить именную ссылку.')
     expect(screen.queryByRole('button', { name: 'Копировать' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Показать QR: Ссылка выдана' })).toBeNull()
+    expect(screen.queryAllByRole('button', { name: /^Открыть (WhatsApp|Telegram)$/ })).toHaveLength(0)
     expect(screen.queryByRole('button', { name: 'Выдать ссылку' })).toBeNull()
     expect(calls.some(call => call.method === 'POST')).toBe(false)
   })
