@@ -3204,6 +3204,8 @@ Object.assign(EN, {
   'Загрузить список из файла': 'Load guest list from a file',
   'CSV или TXT в UTF-8. Файл заменит текст в поле списка.': 'Use a UTF-8 CSV or TXT file. It replaces the text in the guest list field.',
   'Для групп гостей добавьте в CSV колонку «Группа» или «Сторона».': 'For guest groups, add a “Group” or “Side” column to the CSV.',
+  'Таблицу с заголовками можно вставить из буфера.': 'You can paste a table with column headers.',
+  'В заголовке смешаны разделители. Используйте один для всех столбцов.': 'The header uses mixed delimiters. Use one delimiter for all columns.',
   'группа длиннее 60 символов': 'group exceeds 60 characters',
   'Группа': 'Group',
   'Читаем список гостей…': 'Reading the guest list…',
