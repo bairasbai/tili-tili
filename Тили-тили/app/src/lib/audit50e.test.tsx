@@ -15,7 +15,7 @@
  * доходит до «Договор готов» только через настоящие маршруты и сделку.
  * Фикстуры латиницей — кириллица в них смешалась бы с проверяемыми ключами.
  */
-import { render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
+import { render, cleanup, waitFor, fireEvent, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import App from '@/App'
@@ -192,9 +192,17 @@ describe('R-257: английский интерфейс без русских �
       city: 'Казань', date: '2027-07-16', sort: 'price_asc',
     })))
     fireEvent.click(await screen.findByText('Studio Iris'))
-    expect(await screen.findByRole('button', { name: /Add to wedding.*14 June/ })).toBeTruthy()
+    const book = await screen.findByRole('button', { name: /Book now.*14 June/ }) as HTMLButtonElement
     expect(await screen.findByText('Confirm the time with the vendor before booking.')).toBeTruthy()
     expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/v2/availability?month=2027-07'))).toBe(true)
+    await waitFor(() => expect(book.disabled).toBe(false))
+    fireEvent.click(book)
+    const confirmation = await screen.findByRole('alertdialog', { name: 'Book now' })
+    expect(within(confirmation).getByText('Service date')).toBeTruthy()
+    expect(within(confirmation).getByText('14 June 2027')).toBeTruthy()
+    expect(within(confirmation).getByRole('button', { name: 'Confirm' })).toBeTruthy()
+    expect(vi.mocked(fetch).mock.calls.some(([url, init]) =>
+      String(url).endsWith('/book') && init?.method === 'POST')).toBe(false)
   })
 
   it('Мастер договора (contractTemplates): шаблоны, «Договор готов», заголовок PDF и DOCX переведены', async () => {
