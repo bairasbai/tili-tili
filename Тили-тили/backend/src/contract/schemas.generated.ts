@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 391. */
+ * Схем: 404. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -7857,6 +7857,25 @@ export const CONTRACT_SCHEMAS = {
               "uploadEnabled": {
                   "type": "boolean"
               },
+              "safeDealEnabled": {
+                  "type": "boolean"
+              },
+              "safeDealActions": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                      "canSubmit",
+                      "canReview"
+                  ],
+                  "properties": {
+                      "canSubmit": {
+                          "type": "boolean"
+                      },
+                      "canReview": {
+                          "type": "boolean"
+                      }
+                  }
+              },
               "drafts": {
                   "type": "array",
                   "items": {
@@ -15713,6 +15732,465 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "VendorSafeDealActivation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "mode",
+              "status",
+              "acceptingNew",
+              "canManage",
+              "revision"
+          ],
+          "properties": {
+              "mode": {
+                  "type": "string",
+                  "enum": [
+                      "unconfigured",
+                      "sandbox",
+                      "live"
+                  ]
+              },
+              "status": {
+                  "type": "string",
+                  "enum": [
+                      "unconfigured",
+                      "configured",
+                      "verified",
+                      "unreachable"
+                  ]
+              },
+              "acceptingNew": {
+                  "type": "boolean"
+              },
+              "canManage": {
+                  "type": "boolean"
+              },
+              "revision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+              }
+          }
+      },
+      "VendorSafeDealActivationChange": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "enabled",
+              "expectedRevision"
+          ],
+          "properties": {
+              "enabled": {
+                  "type": "boolean"
+              },
+              "expectedRevision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+              }
+          }
+      },
+      "VendorSafeDealAdminQueue": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "items"
+          ],
+          "properties": {
+              "mode": {
+                  "type": "string",
+                  "enum": [
+                      "sandbox",
+                      "live"
+                  ]
+              },
+              "items": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                          "dealId",
+                          "weddingId",
+                          "phase",
+                          "amountMinor",
+                          "processorExpiresAt",
+                          "reviewDeadline",
+                          "disputeReason",
+                          "resolutionReason",
+                          "customerRefundMinor",
+                          "vendorRefundMinor",
+                          "deliveryRevision",
+                          "requiresProcessorReview"
+                      ],
+                      "properties": {
+                          "dealId": {
+                              "type": "string",
+                              "format": "uuid"
+                          },
+                          "weddingId": {
+                              "type": "string",
+                              "format": "uuid"
+                          },
+                          "phase": {
+                              "$ref": "contract#/definitions/VendorSafeDealPhase"
+                          },
+                          "amountMinor": {
+                              "type": "string"
+                          },
+                          "processorExpiresAt": {
+                              "type": [
+                                  "string",
+                                  "null"
+                              ],
+                              "format": "date-time"
+                          },
+                          "reviewDeadline": {
+                              "type": [
+                                  "string",
+                                  "null"
+                              ],
+                              "format": "date-time"
+                          },
+                          "disputeReason": {
+                              "type": [
+                                  "string",
+                                  "null"
+                              ]
+                          },
+                          "customerStatement": {
+                              "type": [
+                                  "string",
+                                  "null"
+                              ]
+                          },
+                          "vendorStatement": {
+                              "type": [
+                                  "string",
+                                  "null"
+                              ]
+                          },
+                          "resolutionReason": {
+                              "type": [
+                                  "string",
+                                  "null"
+                              ]
+                          },
+                          "customerRefundMinor": {
+                              "type": [
+                                  "string",
+                                  "null"
+                              ]
+                          },
+                          "vendorRefundMinor": {
+                              "type": [
+                                  "string",
+                                  "null"
+                              ]
+                          },
+                          "deliveryRevision": {
+                              "type": [
+                                  "integer",
+                                  "null"
+                              ]
+                          },
+                          "requiresProcessorReview": {
+                              "type": "boolean"
+                          },
+                          "checkoutCancellationRequestedAt": {
+                              "type": [
+                                  "string",
+                                  "null"
+                              ],
+                              "format": "date-time"
+                          },
+                          "plannedRefundMinor": {
+                              "type": [
+                                  "string",
+                                  "null"
+                              ]
+                          }
+                      }
+                  }
+              }
+          }
+      },
+      "VendorSafeDealAdminReceipt": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "ok"
+          ],
+          "properties": {
+              "ok": {
+                  "type": "boolean",
+                  "enum": [
+                      true
+                  ]
+              }
+          }
+      },
+      "VendorSafeDealCheckout": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+              "reviewerId": {
+                  "type": "string",
+                  "format": "uuid"
+              }
+          }
+      },
+      "VendorSafeDealDispute": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "reason"
+          ],
+          "properties": {
+              "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+              }
+          }
+      },
+      "VendorSafeDealPartialConsent": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "refundMinor"
+          ],
+          "properties": {
+              "refundMinor": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+              }
+          }
+      },
+      "VendorSafeDealPayout": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "payoutToken"
+          ],
+          "properties": {
+              "payoutToken": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048
+              }
+          }
+      },
+      "VendorSafeDealPhase": {
+          "type": "string",
+          "enum": [
+              "unavailable",
+              "unpaid",
+              "payment_pending",
+              "payment_canceled",
+              "held",
+              "review",
+              "manual_review",
+              "disputed",
+              "release_ready",
+              "refund_ready",
+              "payout_processing",
+              "refund_processing",
+              "paid_out",
+              "refunded"
+          ]
+      },
+      "VendorSafeDealReconciliation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+              "providerPaymentId": {
+                  "type": "string",
+                  "format": "uuid"
+              }
+          }
+      },
+      "VendorSafeDealRefundCommand": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+              "confirmLive": {
+                  "type": "boolean"
+              }
+          }
+      },
+      "VendorSafeDealResolution": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "decision",
+              "reason"
+          ],
+          "properties": {
+              "decision": {
+                  "type": "string",
+                  "enum": [
+                      "release",
+                      "refund"
+                  ]
+              },
+              "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+              },
+              "refundMinor": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+              }
+          }
+      },
+      "VendorSafeDealView": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "phase",
+              "amountMinor",
+              "refundedMinor",
+              "plannedDeliveryAt",
+              "reviewDeadline",
+              "processorExpiresAt",
+              "canCheckout",
+              "canDispute",
+              "canPayout",
+              "canConsentToPartialRefund"
+          ],
+          "properties": {
+              "mode": {
+                  "type": "string",
+                  "enum": [
+                      "sandbox",
+                      "live"
+                  ]
+              },
+              "payoutAccountId": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "pattern": "^[0-9]{3,20}$"
+              },
+              "phase": {
+                  "$ref": "contract#/definitions/VendorSafeDealPhase"
+              },
+              "amountMinor": {
+                  "type": [
+                      "integer",
+                      "null"
+                  ],
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+              },
+              "refundedMinor": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+              },
+              "plannedDeliveryAt": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date-time"
+              },
+              "reviewDeadline": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date-time"
+              },
+              "processorExpiresAt": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date-time"
+              },
+              "checkoutUrl": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "uri",
+                  "maxLength": 2048
+              },
+              "canCheckout": {
+                  "type": "boolean"
+              },
+              "canCancelCheckout": {
+                  "type": "boolean"
+              },
+              "checkoutCancellationPending": {
+                  "type": "boolean"
+              },
+              "canDispute": {
+                  "type": "boolean"
+              },
+              "canPayout": {
+                  "type": "boolean"
+              },
+              "canConsentToPartialRefund": {
+                  "type": "boolean"
+              },
+              "canSync": {
+                  "type": "boolean"
+              },
+              "ownPartialConsentMinor": {
+                  "type": [
+                      "integer",
+                      "null"
+                  ],
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+              },
+              "agreedPartialRefundMinor": {
+                  "type": [
+                      "integer",
+                      "null"
+                  ],
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+              },
+              "disputeReason": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "maxLength": 2000
+              },
+              "customerStatement": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "maxLength": 2000
+              },
+              "vendorStatement": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "maxLength": 2000
+              },
+              "resolutionReason": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "maxLength": 2000
+              }
+          }
+      },
       "VendorStaffDutiesPage": {
           "type": "object",
           "additionalProperties": false,
@@ -19334,6 +19812,19 @@ export type ContractSchemaName =
   | "VendorResource"
   | "VendorResourceCreate"
   | "VendorResourceOptions"
+  | "VendorSafeDealActivation"
+  | "VendorSafeDealActivationChange"
+  | "VendorSafeDealAdminQueue"
+  | "VendorSafeDealAdminReceipt"
+  | "VendorSafeDealCheckout"
+  | "VendorSafeDealDispute"
+  | "VendorSafeDealPartialConsent"
+  | "VendorSafeDealPayout"
+  | "VendorSafeDealPhase"
+  | "VendorSafeDealReconciliation"
+  | "VendorSafeDealRefundCommand"
+  | "VendorSafeDealResolution"
+  | "VendorSafeDealView"
   | "VendorStaffDutiesPage"
   | "VendorStaffDuty"
   | "VendorStaffDutyInput"

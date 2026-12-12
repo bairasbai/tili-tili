@@ -1,8 +1,10 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { randomInt, randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { buildApp } from '../src/app.js'
 import { hashCode } from '../src/auth/otp.js'
+import { signAccessToken } from '../src/auth/tokens.js'
+import type { Db } from '../src/plugins/db.js'
 import { CONTRACT_OPERATIONS } from '../src/contract/paths.generated.js'
 
 /**
@@ -19,8 +21,11 @@ const MANUAL_PURCHASE_RECORDS = new Set([
   'PUT /weddings/{weddingId}/purchases/{purchaseId}',
   'GET /weddings/{weddingId}/purchases/{purchaseId}/history',
 ])
+const SAFE_DEAL_PAYOUT = '/deals/{dealId}/order/safe-deal/payout'
 const isUnimplementedCommerce = (method: string, path: string) =>
-  /buy|purchase|payout|withdraw/i.test(path) && !MANUAL_PURCHASE_RECORDS.has(`${method} ${path}`)
+  /buy|purchase|payout|withdraw/i.test(path) &&
+  !MANUAL_PURCHASE_RECORDS.has(`${method} ${path}`) &&
+  !(method === 'POST' && path === SAFE_DEAL_PAYOUT)
 
 const SECRET_A = 'a'.repeat(48)
 const SECRET_R = 'b'.repeat(48)
@@ -40,6 +45,56 @@ describe('состав этапа 6 — без базы', () => {
       '/gifts/{guestToken}/funds/{fundId}',
     ]) {
       expect(paths).toContain(p)
+    }
+  })
+
+  it('объявляет только одну выплату подрядчику по пилотной безопасной сделке', () => {
+    expect(CONTRACT_OPERATIONS.filter(operation => operation.openapi.endsWith('/payout'))).toEqual([
+      expect.objectContaining({
+        method: 'POST', openapi: SAFE_DEAL_PAYOUT, operationId: 'payoutVendorSafeDeal', tag: 'bookings',
+      }),
+    ])
+    expect(isUnimplementedCommerce('POST', SAFE_DEAL_PAYOUT)).toBe(false)
+    expect(isUnimplementedCommerce('GET', SAFE_DEAL_PAYOUT)).toBe(true)
+    expect(isUnimplementedCommerce('POST', '/deals/{dealId}/order/payout')).toBe(true)
+  })
+
+  it('проверяет сессию и согласие и блокирует выплату без настроенного магазина', async () => {
+    const app = await buildApp({
+      env: 'test', databaseUrl: null, redisUrl: null, corsOrigins: [],
+      jwtAccessSecret: SECRET_A, jwtRefreshSecret: SECRET_R, policyVersion: '2026-09-02',
+      safeDealSandbox: undefined, safeDealLive: undefined,
+    })
+    try {
+      await app.ready()
+      const user = randomUUID()
+      const url = SAFE_DEAL_PAYOUT.replace('{dealId}', randomUUID())
+      const request = { method: 'POST' as const, url, payload: { payoutToken: 'synthetic-payout-token' } }
+      const query = vi.fn<Db['query']>()
+      const tx = vi.fn<Db['tx']>()
+      app.db = { query, tx, ping: async () => true, close: async () => {} }
+
+      const unauthorized = await app.inject(request)
+      expect(unauthorized.statusCode).toBe(401)
+      expect(query).not.toHaveBeenCalled()
+
+      const token = await signAccessToken(SECRET_A, { sub: user, sid: randomUUID() })
+      const authorizedRequest = { ...request, headers: { authorization: 'Bearer ' + token } }
+      const session = { command: 'SELECT', rowCount: 1, oid: 0, fields: [], rows: [{ user_id: user, deleted_at: null }] }
+      query.mockResolvedValueOnce(session)
+        .mockResolvedValueOnce({ ...session, rows: [{ current: false, any: false }] })
+      const withoutConsent = await app.inject(authorizedRequest)
+      expect(withoutConsent.statusCode).toBe(403)
+
+      query.mockResolvedValueOnce(session)
+        .mockResolvedValueOnce({ ...session, rows: [{ current: true, any: true }] })
+      const unconfigured = await app.inject(authorizedRequest)
+      expect(unconfigured.statusCode).toBe(503)
+      expect(unconfigured.json().error.code).toBe('safe_deal_sandbox_disabled')
+      expect(tx).not.toHaveBeenCalled()
+    } finally {
+      app.db = null
+      await app.close()
     }
   })
 
