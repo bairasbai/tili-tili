@@ -19339,6 +19339,124 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/safe-deals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Очередь ручной проверки и сверки */
+        get: operations["listVendorSafeDealReview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/safe-deals/activation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Прочитать состояние подключения и приёма новых сделок */
+        get: operations["getVendorSafeDealActivation"];
+        put?: never;
+        /**
+         * Начать или остановить приём новых безопасных сделок
+         * @description Остановка приёма сохраняет доступ к уже начатым сделкам. 409 `safe_deal_intake_changed` — настройки изменились после чтения. 409 `safe_deal_provider_unverified` — подключение текущего магазина не подтверждено. 409 `safe_deal_provider_changed` — остаются открытые сделки предыдущего магазина.
+         */
+        post: operations["setVendorSafeDealActivation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/safe-deals/activation/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Проверить подключение к ЮKassa запросами на чтение
+         * @description 409 `safe_deal_provider_unconfigured` — магазин ЮKassa не настроен. 409 `safe_deal_intake_changed` — настройки изменились во время проверки.
+         */
+        post: operations["verifyVendorSafeDealActivation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/safe-deals/{dealId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Зафиксировать решение по тестовой сделке
+         * @description 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_unavailable` — сделка ещё не подлежит ручному решению. 409 `safe_deal_missing_delivery` — выдача средств требует сданного результата. 409 `safe_deal_partial_refund_requires_consent` — стороны должны подтвердить одну сумму частичного возврата.
+         */
+        post: operations["resolveVendorSafeDeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/safe-deals/{dealId}/reconcile-payment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Сверить потерянный ответ по номеру платежа или по самой сделке
+         * @description 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_unavailable` — операция не подходит для ручной сверки. 409 `safe_deal_checkout_review_too_early` — поиск без номера доступен после запроса отмены и окончания срока повтора. 409 `safe_deal_operation_in_progress` — платёж обрабатывается. 409 `safe_deal_needs_reconciliation` — сведения не совпали, нужна сверка.
+         */
+        post: operations["reconcileVendorSafeDealPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/safe-deals/{dealId}/refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Исполнить согласованный возврат
+         * @description 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_unavailable` — на текущем этапе возврат недоступен. 409 `safe_deal_operation_in_progress` — возврат обрабатывается. 409 `safe_deal_needs_reconciliation` — статус возврата не подтверждён, нужна сверка.
+         */
+        post: operations["refundVendorSafeDeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/complaints": {
         parameters: {
             query?: never;
@@ -21971,6 +22089,146 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/deals/{dealId}/order/safe-deal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Статус тестовой безопасной сделки
+         * @description 409 `safe_deal_provider_changed` — требуется исходный магазин сделки.
+         */
+        get: operations["getVendorSafeDeal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/order/safe-deal/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Начать тестовое удержание
+         * @description 409 `safe_deal_unavailable` — приём остановлен или заказ не подходит для безопасной сделки. 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_reviewer_fixed` — представитель пары уже выбран. 409 `safe_deal_processor_expiring` — срок хранения средств слишком короткий для приёмки. 409 `safe_deal_operation_in_progress` — операция обрабатывается. 409 `safe_deal_needs_reconciliation` — статус оплаты не подтверждён, нужна сверка.
+         */
+        post: operations["checkoutVendorSafeDeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/order/safe-deal/cancel-checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Запросить отмену тестовой оплаты
+         * @description 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_unavailable` — этап оплаты не допускает отмену. 409 `safe_deal_operation_in_progress` — операция ещё обрабатывается. 409 `safe_deal_needs_reconciliation` — статус оплаты не подтверждён, нужна сверка.
+         */
+        post: operations["cancelVendorSafeDealCheckout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/order/safe-deal/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Сверить статус тестовой операции
+         * @description 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_operation_in_progress` — операция ещё обрабатывается. 409 `safe_deal_needs_reconciliation` — статус операции не подтверждён, нужна сверка.
+         */
+        post: operations["syncVendorSafeDeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/order/safe-deal/dispute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Открыть спор по тестовой сделке
+         * @description 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_unavailable` — спор недоступен на текущем этапе.
+         */
+        post: operations["disputeVendorSafeDeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/order/safe-deal/partial-consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Согласовать сумму частичного возврата
+         * @description 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_unavailable` — сумму можно согласовать только при открытом споре.
+         */
+        post: operations["consentVendorSafeDealPartialRefund"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/order/safe-deal/payout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Запросить выплату подрядчику по безопасной сделке
+         * @description Выплату запрашивает владелец действующей, проверенной анкеты подрядчика по своей сделке после разрешения выплаты. В тестовом режиме используется тестовый магазин. Для реальных выплат серверу нужен боевой магазин ЮKassa, а подрядчику — токен из платёжного виджета. Остановка приёма новых сделок позволяет завершить уже начатую сделку в её магазине. 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_unavailable` — выплата недоступна на текущем этапе. 409 `safe_deal_operation_in_progress` — выплата обрабатывается. 409 `safe_deal_needs_reconciliation` — статус выплаты не подтверждён, нужна сверка. 409 `safe_deal_payout_token_changed` — для повтора неподтверждённой выплаты нужен исходный токен.
+         */
+        post: operations["payoutVendorSafeDeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/deals/{dealId}/order/delivery": {
         parameters: {
             query?: never;
@@ -21988,7 +22246,7 @@ export interface paths {
         put?: never;
         /**
          * Сдать материал, запросить правки или принять результат
-         * @description Исполнитель сдаёт, пара запрашивает правки или принимает. Действие привязано к прочитанной редакции. Бронь и оплата не меняются. 409: order_delivery_unavailable, order_delivery_stale или order_delivery_transition. 409 order_delivery_file_unavailable — проверьте состояние выбранных файлов. 422: order_delivery_invalid_link, order_delivery_text_required или order_delivery_material_required.
+         * @description Исполнитель сдаёт, пара запрашивает правки или принимает. Действие привязано к прочитанной редакции. Бронь и сумма оплаты не меняются. 409: order_delivery_unavailable, order_delivery_stale или order_delivery_transition. 409 order_delivery_file_unavailable — проверьте состояние выбранных файлов. Для заказа с безопасной сделкой сдача и приёмка обновляют этап выдачи удержанных средств. 409 safe_deal_delivery_unavailable — текущее состояние безопасной сделки не допускает действие. 409 safe_deal_unavailable — исходный магазин сделки недоступен. 409 safe_deal_processor_expired — срок хранения средств закончился. 409 safe_deal_processor_expiring — срок хранения средств заканчивается до конца проверки. 422: order_delivery_invalid_link, order_delivery_text_required или order_delivery_material_required.
          */
         post: operations["appendOrderDeliveryStep"];
         delete?: never;
@@ -27838,12 +28096,118 @@ export interface components {
             revision: number;
             kind: components["schemas"]["OrderDeliveryKind"];
         };
+        VendorSafeDealActivation: {
+            /** @enum {string} */
+            mode: "unconfigured" | "sandbox" | "live";
+            /** @enum {string} */
+            status: "unconfigured" | "configured" | "verified" | "unreachable";
+            acceptingNew: boolean;
+            canManage: boolean;
+            revision: number;
+        };
+        VendorSafeDealActivationChange: {
+            enabled: boolean;
+            expectedRevision: number;
+        };
+        /** @enum {string} */
+        VendorSafeDealPhase: "unavailable" | "unpaid" | "payment_pending" | "payment_canceled" | "held" | "review" | "manual_review" | "disputed" | "release_ready" | "refund_ready" | "payout_processing" | "refund_processing" | "paid_out" | "refunded";
+        VendorSafeDealView: {
+            /** @enum {string} */
+            mode?: "sandbox" | "live";
+            payoutAccountId?: string | null;
+            phase: components["schemas"]["VendorSafeDealPhase"];
+            amountMinor: number | null;
+            refundedMinor: number;
+            /** Format: date-time */
+            plannedDeliveryAt: string | null;
+            /** Format: date-time */
+            reviewDeadline: string | null;
+            /** Format: date-time */
+            processorExpiresAt: string | null;
+            /** Format: uri */
+            checkoutUrl?: string | null;
+            canCheckout: boolean;
+            canCancelCheckout?: boolean;
+            checkoutCancellationPending?: boolean;
+            canDispute: boolean;
+            canPayout: boolean;
+            canConsentToPartialRefund: boolean;
+            canSync?: boolean;
+            ownPartialConsentMinor?: number | null;
+            agreedPartialRefundMinor?: number | null;
+            disputeReason?: string | null;
+            customerStatement?: string | null;
+            vendorStatement?: string | null;
+            resolutionReason?: string | null;
+        };
+        VendorSafeDealCheckout: {
+            /** Format: uuid */
+            reviewerId?: string;
+        };
+        VendorSafeDealDispute: {
+            reason: string;
+        };
+        VendorSafeDealPartialConsent: {
+            refundMinor: number;
+        };
+        VendorSafeDealPayout: {
+            payoutToken: string;
+        };
+        VendorSafeDealResolution: {
+            /** @enum {string} */
+            decision: "release" | "refund";
+            reason: string;
+            refundMinor?: number;
+        };
+        VendorSafeDealReconciliation: {
+            /** Format: uuid */
+            providerPaymentId?: string;
+        };
+        VendorSafeDealAdminReceipt: {
+            /** @enum {boolean} */
+            ok: true;
+        };
+        VendorSafeDealRefundCommand: {
+            confirmLive?: boolean;
+        };
+        VendorSafeDealAdminQueue: {
+            /** @enum {string} */
+            mode?: "sandbox" | "live";
+            items: {
+                /** Format: uuid */
+                dealId: string;
+                /** Format: uuid */
+                weddingId: string;
+                phase: components["schemas"]["VendorSafeDealPhase"];
+                amountMinor: string;
+                /** Format: date-time */
+                processorExpiresAt: string | null;
+                /** Format: date-time */
+                reviewDeadline: string | null;
+                disputeReason: string | null;
+                customerStatement?: string | null;
+                vendorStatement?: string | null;
+                resolutionReason: string | null;
+                customerRefundMinor: string | null;
+                vendorRefundMinor: string | null;
+                deliveryRevision: number | null;
+                requiresProcessorReview: boolean;
+                /** Format: date-time */
+                checkoutCancellationRequestedAt?: string | null;
+                plannedRefundMinor?: string | null;
+            }[];
+        };
         OrderDeliveryView: {
             /** @enum {string} */
             actorRole: "couple" | "vendor";
             available: boolean;
             revision: number;
             uploadEnabled: boolean;
+            safeDealEnabled?: boolean;
+            safeDealActions?: {
+                canSubmit: boolean;
+                canReview: boolean;
+            };
             drafts: {
                 /** Format: uuid */
                 uploadId: string;
@@ -28482,7 +28846,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Конфликт (уже существует) */
+        /** @description Конфликт с текущим состоянием. При изменении цены, подрядчика, согласованных условий, статуса заказа или обычной отметки об оплате для защищённой сделки сервер может вернуть safe_deal_in_progress. */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -29107,6 +29471,249 @@ export interface operations {
             422: components["responses"]["Validation"];
         };
     };
+    listVendorSafeDealReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealAdminQueue"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getVendorSafeDealActivation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealActivation"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Настройки активации недоступны */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    setVendorSafeDealActivation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorSafeDealActivationChange"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealActivation"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Настройки активации недоступны */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    verifyVendorSafeDealActivation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealActivation"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Настройки активации недоступны */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    resolveVendorSafeDeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorSafeDealResolution"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealAdminReceipt"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    reconcileVendorSafeDealPayment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorSafeDealReconciliation"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealAdminReceipt"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    refundVendorSafeDeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorSafeDealRefundCommand"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealAdminReceipt"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getVendorOrderNextAction: {
         parameters: {
             query?: never;
@@ -29129,6 +29736,260 @@ export interface operations {
             };
             /** @description Заказ недоступен текущему подрядчику. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getVendorSafeDeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    checkoutVendorSafeDeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorSafeDealCheckout"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    cancelVendorSafeDealCheckout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    syncVendorSafeDeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    disputeVendorSafeDeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorSafeDealDispute"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    consentVendorSafeDealPartialRefund: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorSafeDealPartialConsent"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    payoutVendorSafeDeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorSafeDealPayout"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -13787,6 +13787,201 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Validation'}
+  /admin/safe-deals:
+    get:
+      tags: [admin]
+      operationId: listVendorSafeDealReview
+      summary: Очередь ручной проверки и сверки
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealAdminQueue' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: 'safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина.'
+  /admin/safe-deals/activation:
+    get:
+      tags: [admin]
+      operationId: getVendorSafeDealActivation
+      summary: Прочитать состояние подключения и приёма новых сделок
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealActivation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: Настройки активации недоступны
+    post:
+      tags: [admin]
+      operationId: setVendorSafeDealActivation
+      summary: Начать или остановить приём новых безопасных сделок
+      description: >-
+        Остановка приёма сохраняет доступ к уже начатым сделкам.
+        409 `safe_deal_intake_changed` — настройки изменились после чтения.
+        409 `safe_deal_provider_unverified` — подключение текущего магазина не подтверждено.
+        409 `safe_deal_provider_changed` — остаются открытые сделки предыдущего магазина.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorSafeDealActivationChange' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealActivation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: Настройки активации недоступны
+  /admin/safe-deals/activation/verify:
+    post:
+      tags: [admin]
+      operationId: verifyVendorSafeDealActivation
+      summary: Проверить подключение к ЮKassa запросами на чтение
+      description: >-
+        409 `safe_deal_provider_unconfigured` — магазин ЮKassa не настроен.
+        409 `safe_deal_intake_changed` — настройки изменились во время проверки.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealActivation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: Настройки активации недоступны
+  /admin/safe-deals/{dealId}/resolve:
+    post:
+      tags: [admin]
+      operationId: resolveVendorSafeDeal
+      summary: Зафиксировать решение по тестовой сделке
+      description: >-
+        409 `safe_deal_provider_changed` — требуется исходный магазин сделки.
+        409 `safe_deal_unavailable` — сделка ещё не подлежит ручному решению.
+        409 `safe_deal_missing_delivery` — выдача средств требует сданного результата.
+        409 `safe_deal_partial_refund_requires_consent` — стороны должны подтвердить одну сумму частичного возврата.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorSafeDealResolution' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealAdminReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: 'safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина.'
+  /admin/safe-deals/{dealId}/reconcile-payment:
+    post:
+      tags: [admin]
+      operationId: reconcileVendorSafeDealPayment
+      summary: Сверить потерянный ответ по номеру платежа или по самой сделке
+      description: >-
+        409 `safe_deal_provider_changed` — требуется исходный магазин сделки.
+        409 `safe_deal_unavailable` — операция не подходит для ручной сверки.
+        409 `safe_deal_checkout_review_too_early` — поиск без номера доступен после запроса отмены и окончания срока повтора.
+        409 `safe_deal_operation_in_progress` — платёж обрабатывается.
+        409 `safe_deal_needs_reconciliation` — сведения не совпали, нужна сверка.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorSafeDealReconciliation' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealAdminReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: 'safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина.'
+  /admin/safe-deals/{dealId}/refund:
+    post:
+      tags: [admin]
+      operationId: refundVendorSafeDeal
+      summary: Исполнить согласованный возврат
+      description: >-
+        409 `safe_deal_provider_changed` — требуется исходный магазин сделки.
+        409 `safe_deal_unavailable` — на текущем этапе возврат недоступен.
+        409 `safe_deal_operation_in_progress` — возврат обрабатывается.
+        409 `safe_deal_needs_reconciliation` — статус возврата не подтверждён, нужна сверка.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorSafeDealRefundCommand' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealAdminReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: 'safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина.'
   /admin/complaints:
     get:
       tags:
@@ -15967,6 +16162,234 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
+  /deals/{dealId}/order/safe-deal:
+    get:
+      tags: [bookings]
+      operationId: getVendorSafeDeal
+      summary: Статус тестовой безопасной сделки
+      description: >-
+        409 `safe_deal_provider_changed` — требуется исходный магазин сделки.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: 'safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина.'
+  /deals/{dealId}/order/safe-deal/checkout:
+    post:
+      tags: [bookings]
+      operationId: checkoutVendorSafeDeal
+      summary: Начать тестовое удержание
+      description: >-
+        409 `safe_deal_unavailable` — приём остановлен или заказ не подходит для безопасной сделки.
+        409 `safe_deal_provider_changed` — требуется исходный магазин сделки.
+        409 `safe_deal_reviewer_fixed` — представитель пары уже выбран.
+        409 `safe_deal_processor_expiring` — срок хранения средств слишком короткий для приёмки.
+        409 `safe_deal_operation_in_progress` — операция обрабатывается.
+        409 `safe_deal_needs_reconciliation` — статус оплаты не подтверждён, нужна сверка.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorSafeDealCheckout' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: 'safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина.'
+  /deals/{dealId}/order/safe-deal/cancel-checkout:
+    post:
+      tags: [bookings]
+      operationId: cancelVendorSafeDealCheckout
+      summary: Запросить отмену тестовой оплаты
+      description: >-
+        409 `safe_deal_provider_changed` — требуется исходный магазин сделки.
+        409 `safe_deal_unavailable` — этап оплаты не допускает отмену.
+        409 `safe_deal_operation_in_progress` — операция ещё обрабатывается.
+        409 `safe_deal_needs_reconciliation` — статус оплаты не подтверждён, нужна сверка.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: 'safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина.'
+  /deals/{dealId}/order/safe-deal/sync:
+    post:
+      tags: [bookings]
+      operationId: syncVendorSafeDeal
+      summary: Сверить статус тестовой операции
+      description: >-
+        409 `safe_deal_provider_changed` — требуется исходный магазин сделки.
+        409 `safe_deal_operation_in_progress` — операция ещё обрабатывается.
+        409 `safe_deal_needs_reconciliation` — статус операции не подтверждён, нужна сверка.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: 'safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина.'
+  /deals/{dealId}/order/safe-deal/dispute:
+    post:
+      tags: [bookings]
+      operationId: disputeVendorSafeDeal
+      summary: Открыть спор по тестовой сделке
+      description: >-
+        409 `safe_deal_provider_changed` — требуется исходный магазин сделки.
+        409 `safe_deal_unavailable` — спор недоступен на текущем этапе.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorSafeDealDispute' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: 'safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина.'
+  /deals/{dealId}/order/safe-deal/partial-consent:
+    post:
+      tags: [bookings]
+      operationId: consentVendorSafeDealPartialRefund
+      summary: Согласовать сумму частичного возврата
+      description: >-
+        409 `safe_deal_provider_changed` — требуется исходный магазин сделки.
+        409 `safe_deal_unavailable` — сумму можно согласовать только при открытом споре.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorSafeDealPartialConsent' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: 'safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина.'
+  /deals/{dealId}/order/safe-deal/payout:
+    post:
+      tags: [bookings]
+      operationId: payoutVendorSafeDeal
+      summary: Запросить выплату подрядчику по безопасной сделке
+      description: >-
+        Выплату запрашивает владелец действующей, проверенной анкеты подрядчика по своей сделке после разрешения выплаты.
+        В тестовом режиме используется тестовый магазин. Для реальных выплат серверу нужен боевой магазин ЮKassa, а подрядчику — токен из платёжного виджета.
+        Остановка приёма новых сделок позволяет завершить уже начатую сделку в её магазине.
+        409 `safe_deal_provider_changed` — требуется исходный магазин сделки.
+        409 `safe_deal_unavailable` — выплата недоступна на текущем этапе.
+        409 `safe_deal_operation_in_progress` — выплата обрабатывается.
+        409 `safe_deal_needs_reconciliation` — статус выплаты не подтверждён, нужна сверка.
+        409 `safe_deal_payout_token_changed` — для повтора неподтверждённой выплаты нужен исходный токен.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorSafeDealPayout' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: 'safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина.'
   /deals/{dealId}/order/delivery:
     parameters:
       - name: dealId
@@ -16003,8 +16426,13 @@ paths:
       summary: Сдать материал, запросить правки или принять результат
       description: >-
         Исполнитель сдаёт, пара запрашивает правки или принимает. Действие привязано к прочитанной редакции.
-        Бронь и оплата не меняются. 409: order_delivery_unavailable, order_delivery_stale или order_delivery_transition.
+        Бронь и сумма оплаты не меняются. 409: order_delivery_unavailable, order_delivery_stale или order_delivery_transition.
         409 order_delivery_file_unavailable — проверьте состояние выбранных файлов.
+        Для заказа с безопасной сделкой сдача и приёмка обновляют этап выдачи удержанных средств.
+        409 safe_deal_delivery_unavailable — текущее состояние безопасной сделки не допускает действие.
+        409 safe_deal_unavailable — исходный магазин сделки недоступен.
+        409 safe_deal_processor_expired — срок хранения средств закончился.
+        409 safe_deal_processor_expiring — срок хранения средств заканчивается до конца проверки.
         422: order_delivery_invalid_link, order_delivery_text_required или order_delivery_material_required.
       security:
         - bearerAuth: []
@@ -18092,7 +18520,10 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     Conflict:
-      description: Конфликт (уже существует)
+      description: >-
+        Конфликт с текущим состоянием.
+        При изменении цены, подрядчика, согласованных условий, статуса заказа или обычной отметки об оплате
+        для защищённой сделки сервер может вернуть safe_deal_in_progress.
       content:
         application/json:
           schema:
@@ -27379,6 +27810,130 @@ components:
         revision: { type: integer, minimum: 1, maximum: 2147483647 }
         kind:
           $ref: '#/components/schemas/OrderDeliveryKind'
+    VendorSafeDealActivation:
+      type: object
+      additionalProperties: false
+      required: [mode, status, acceptingNew, canManage, revision]
+      properties:
+        mode: { type: string, enum: [unconfigured, sandbox, live] }
+        status: { type: string, enum: [unconfigured, configured, verified, unreachable] }
+        acceptingNew: { type: boolean }
+        canManage: { type: boolean }
+        revision: { type: integer, minimum: 0, maximum: 2147483647 }
+    VendorSafeDealActivationChange:
+      type: object
+      additionalProperties: false
+      required: [enabled, expectedRevision]
+      properties:
+        enabled: { type: boolean }
+        expectedRevision: { type: integer, minimum: 0, maximum: 2147483647 }
+    VendorSafeDealPhase:
+      type: string
+      enum: [unavailable, unpaid, payment_pending, payment_canceled, held, review, manual_review, disputed, release_ready, refund_ready, payout_processing, refund_processing, paid_out, refunded]
+    VendorSafeDealView:
+      type: object
+      additionalProperties: false
+      required: [phase, amountMinor, refundedMinor, plannedDeliveryAt, reviewDeadline, processorExpiresAt, canCheckout, canDispute, canPayout, canConsentToPartialRefund]
+      properties:
+        mode: { type: string, enum: [sandbox, live] }
+        payoutAccountId: { type: string, pattern: '^[0-9]{3,20}$', nullable: true }
+        phase: { $ref: '#/components/schemas/VendorSafeDealPhase' }
+        amountMinor: { type: integer, minimum: 1, maximum: 9007199254740991, nullable: true }
+        refundedMinor: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        plannedDeliveryAt: { type: string, format: date-time, nullable: true }
+        reviewDeadline: { type: string, format: date-time, nullable: true }
+        processorExpiresAt: { type: string, format: date-time, nullable: true }
+        checkoutUrl: { type: string, format: uri, maxLength: 2048, nullable: true }
+        canCheckout: { type: boolean }
+        canCancelCheckout: { type: boolean }
+        checkoutCancellationPending: { type: boolean }
+        canDispute: { type: boolean }
+        canPayout: { type: boolean }
+        canConsentToPartialRefund: { type: boolean }
+        canSync: { type: boolean }
+        ownPartialConsentMinor: { type: integer, minimum: 1, maximum: 9007199254740991, nullable: true }
+        agreedPartialRefundMinor: { type: integer, minimum: 1, maximum: 9007199254740991, nullable: true }
+        disputeReason: { type: string, maxLength: 2000, nullable: true }
+        customerStatement: { type: string, maxLength: 2000, nullable: true }
+        vendorStatement: { type: string, maxLength: 2000, nullable: true }
+        resolutionReason: { type: string, maxLength: 2000, nullable: true }
+    VendorSafeDealCheckout:
+      type: object
+      additionalProperties: false
+      properties:
+        reviewerId: { type: string, format: uuid }
+    VendorSafeDealDispute:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 2000 }
+    VendorSafeDealPartialConsent:
+      type: object
+      additionalProperties: false
+      required: [refundMinor]
+      properties:
+        refundMinor: { type: integer, minimum: 1, maximum: 9007199254740991 }
+    VendorSafeDealPayout:
+      type: object
+      additionalProperties: false
+      required: [payoutToken]
+      properties:
+        payoutToken: { type: string, minLength: 1, maxLength: 2048 }
+    VendorSafeDealResolution:
+      type: object
+      additionalProperties: false
+      required: [decision, reason]
+      properties:
+        decision: { type: string, enum: [release, refund] }
+        reason: { type: string, minLength: 1, maxLength: 2000 }
+        refundMinor: { type: integer, minimum: 1, maximum: 9007199254740991 }
+    VendorSafeDealReconciliation:
+      type: object
+      additionalProperties: false
+      properties:
+        providerPaymentId: { type: string, format: uuid }
+    VendorSafeDealAdminReceipt:
+      type: object
+      additionalProperties: false
+      required: [ok]
+      properties:
+        ok: { type: boolean, enum: [true] }
+    VendorSafeDealRefundCommand:
+      type: object
+      additionalProperties: false
+      properties:
+        confirmLive: { type: boolean }
+    VendorSafeDealAdminQueue:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        mode: { type: string, enum: [sandbox, live] }
+        items:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [dealId, weddingId, phase, amountMinor, processorExpiresAt, reviewDeadline, disputeReason, resolutionReason, customerRefundMinor, vendorRefundMinor, deliveryRevision, requiresProcessorReview]
+            properties:
+              dealId: { type: string, format: uuid }
+              weddingId: { type: string, format: uuid }
+              phase: { $ref: '#/components/schemas/VendorSafeDealPhase' }
+              amountMinor: { type: string }
+              processorExpiresAt: { type: string, format: date-time, nullable: true }
+              reviewDeadline: { type: string, format: date-time, nullable: true }
+              disputeReason: { type: string, nullable: true }
+              customerStatement: { type: string, nullable: true }
+              vendorStatement: { type: string, nullable: true }
+              resolutionReason: { type: string, nullable: true }
+              customerRefundMinor: { type: string, nullable: true }
+              vendorRefundMinor: { type: string, nullable: true }
+              deliveryRevision: { type: integer, nullable: true }
+              requiresProcessorReview: { type: boolean }
+              checkoutCancellationRequestedAt: { type: string, format: date-time, nullable: true }
+              plannedRefundMinor: { type: string, nullable: true }
     OrderDeliveryView:
       type: object
       additionalProperties: false
@@ -27388,6 +27943,14 @@ components:
         available: { type: boolean }
         revision: { type: integer, minimum: 0, maximum: 2147483647 }
         uploadEnabled: { type: boolean }
+        safeDealEnabled: { type: boolean }
+        safeDealActions:
+          type: object
+          additionalProperties: false
+          required: [canSubmit, canReview]
+          properties:
+            canSubmit: { type: boolean }
+            canReview: { type: boolean }
         drafts:
           type: array
           items:

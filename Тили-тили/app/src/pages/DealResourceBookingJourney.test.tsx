@@ -2,7 +2,7 @@
 /* Independent controlled DOM witnesses: registered Deal, real store, router and
  * HTTP wrappers. Synthetic HTTP receipts do not prove PG or human consent. */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Deal } from '@/pages/Tools'
 import { StoreProvider, useStore } from '@/lib/store'
@@ -95,6 +95,44 @@ beforeEach(() => {
   saveTokens({ accessToken: 'synthetic-couple-session', refreshToken: 'synthetic-refresh' })
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); sessionStorage.clear(); setI18nLang('ru'); expect(unexpected).toEqual([]) })
+
+function SearchProbe() {
+  return <output aria-label="Параметры сделки">{useLocation().search}</output>
+}
+
+it('открывает раздел после возврата и сверяет платёж только один раз после ответа сервера', async () => {
+  const { routes } = fixtures('booked')
+  const path = PATCH + '/order/safe-deal'
+  const panelReader = deferred<unknown>()
+  const view = { phase: 'payment_pending', canSync: true, amountMinor: 300000,
+    refundedMinor: 0, plannedDeliveryAt: null, reviewDeadline: null, processorExpiresAt: null,
+    canCheckout: false, canDispute: false, canPayout: false, canConsentToPartialRefund: false }
+  let phase = view.phase
+  const calls = serve({
+    ...routes,
+    [PATCH + '/order/delivery']: { safeDealEnabled: true, available: true, actorRole: 'couple',
+      revision: 0, uploadEnabled: false, drafts: [], steps: [] },
+    [path]: () => phase === 'payment_pending' ? panelReader.promise : { ...view, phase },
+    ['POST ' + path + '/sync']: () => {
+      phase = 'held'
+      return { ...view, phase }
+    },
+  })
+  render(<MemoryRouter initialEntries={['/deal/' + D + '?safeDealReturn=1&source=fixture']}><StoreProvider>
+    <SearchProbe /><Routes><Route path="/deal/:id" element={<Deal />} /></Routes>
+  </StoreProvider></MemoryRouter>)
+  const section = await screen.findByRole('button', { name: 'Материалы по сделке', expanded: true })
+  await waitFor(() => expect(calls.some(call => call.path === path && call.method === 'GET')).toBe(true))
+  expect(writes(calls)).toEqual([])
+  expect(screen.queryByText('Средства зарезервированы')).toBeNull()
+  await act(async () => { panelReader.resolve(view) })
+  await screen.findByText('Средства зарезервированы')
+  expect(screen.getByLabelText('Параметры сделки').textContent).toBe('?source=fixture')
+  fireEvent.click(section)
+  fireEvent.click(section)
+  await screen.findByText('Средства зарезервированы')
+  expect(writes(calls).map(call => [call.method, call.path])).toEqual([['POST', path + '/sync']])
+})
 
 describe('ordinary financial card reaches deliberate resource booking', () => {
   it('keeps optional readers collapsed and performs no policy polling, writes or automatic agreement on arrival', async () => {

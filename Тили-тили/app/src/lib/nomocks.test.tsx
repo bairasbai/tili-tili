@@ -57,7 +57,7 @@ const ROUTES = [
   '/vendor-app/chats', '/vendor-app/chats/c1', '/vendor-app/settings', '/vendor-app/notifications',
   '/admin', '/admin/moderation', '/admin/moderation/v1',
   '/admin/verifications', '/admin/verifications/r1',
-  '/admin/complaints', '/admin/appeals', '/admin/appeals/c1', '/admin/support', '/admin/support/c1', '/admin/concierge', '/admin/categories', '/admin/wedding', '/admin/service-plans',
+  '/admin/complaints', '/admin/appeals', '/admin/appeals/c1', '/admin/support', '/admin/support/c1', '/admin/concierge', '/admin/categories', '/admin/wedding', '/admin/service-plans', '/admin/safe-deals',
 ]
 
 /*
@@ -156,6 +156,7 @@ const FORBIDDEN_WHEN_DOWN: Record<string, string[]> = {
      заявке, которой с сервера не пришло. */
   '/admin/verifications/r1': ['Документ не приложен', 'ИНН не указан', 'Анкета не опубликована'],
   '/admin/complaints': ['Нерассмотренных жалоб нет', 'просрочено'],
+  '/admin/safe-deals': ['В очереди безопасных сделок нет заявок', 'Подключение проверено', 'Приём новых сделок включён'],
   /* Очередь консьержа (ревью 015, V5): «заявок нет» без ответа — пара ждёт звонка, которого не будет. */
   '/admin/concierge': ['Открытых заявок нет', 'просрочено'],
   '/admin/categories': ['Словарь пуст — поиск ищет только по названиям'],
