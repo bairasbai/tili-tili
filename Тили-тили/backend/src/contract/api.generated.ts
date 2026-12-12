@@ -19366,7 +19366,10 @@ export interface paths {
         /** Прочитать состояние подключения и приёма новых сделок */
         get: operations["getVendorSafeDealActivation"];
         put?: never;
-        /** Начать или остановить приём новых безопасных сделок */
+        /**
+         * Начать или остановить приём новых безопасных сделок
+         * @description Остановка приёма сохраняет доступ к уже начатым сделкам. 409 `safe_deal_intake_changed` — настройки изменились после чтения. 409 `safe_deal_provider_unverified` — подключение текущего магазина не подтверждено. 409 `safe_deal_provider_changed` — остаются открытые сделки предыдущего магазина.
+         */
         post: operations["setVendorSafeDealActivation"];
         delete?: never;
         options?: never;
@@ -19383,7 +19386,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Проверить подключение к ЮKassa запросами на чтение */
+        /**
+         * Проверить подключение к ЮKassa запросами на чтение
+         * @description 409 `safe_deal_provider_unconfigured` — магазин ЮKassa не настроен. 409 `safe_deal_intake_changed` — настройки изменились во время проверки.
+         */
         post: operations["verifyVendorSafeDealActivation"];
         delete?: never;
         options?: never;
@@ -19400,7 +19406,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Зафиксировать решение по тестовой сделке */
+        /**
+         * Зафиксировать решение по тестовой сделке
+         * @description 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_unavailable` — сделка ещё не подлежит ручному решению. 409 `safe_deal_missing_delivery` — выдача средств требует сданного результата. 409 `safe_deal_partial_refund_requires_consent` — стороны должны подтвердить одну сумму частичного возврата.
+         */
         post: operations["resolveVendorSafeDeal"];
         delete?: never;
         options?: never;
@@ -19417,7 +19426,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Сверить потерянный ответ по номеру платежа или по самой сделке */
+        /**
+         * Сверить потерянный ответ по номеру платежа или по самой сделке
+         * @description 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_unavailable` — операция не подходит для ручной сверки. 409 `safe_deal_checkout_review_too_early` — поиск без номера доступен после запроса отмены и окончания срока повтора. 409 `safe_deal_operation_in_progress` — платёж обрабатывается. 409 `safe_deal_needs_reconciliation` — сведения не совпали, нужна сверка.
+         */
         post: operations["reconcileVendorSafeDealPayment"];
         delete?: never;
         options?: never;
@@ -19434,7 +19446,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Исполнить согласованный возврат */
+        /**
+         * Исполнить согласованный возврат
+         * @description 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_unavailable` — на текущем этапе возврат недоступен. 409 `safe_deal_operation_in_progress` — возврат обрабатывается. 409 `safe_deal_needs_reconciliation` — статус возврата не подтверждён, нужна сверка.
+         */
         post: operations["refundVendorSafeDeal"];
         delete?: never;
         options?: never;
@@ -22081,7 +22096,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Статус тестовой безопасной сделки */
+        /**
+         * Статус тестовой безопасной сделки
+         * @description 409 `safe_deal_provider_changed` — требуется исходный магазин сделки.
+         */
         get: operations["getVendorSafeDeal"];
         put?: never;
         post?: never;
@@ -22100,7 +22118,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Начать тестовое удержание */
+        /**
+         * Начать тестовое удержание
+         * @description 409 `safe_deal_unavailable` — приём остановлен или заказ не подходит для безопасной сделки. 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_reviewer_fixed` — представитель пары уже выбран. 409 `safe_deal_processor_expiring` — срок хранения средств слишком короткий для приёмки. 409 `safe_deal_operation_in_progress` — операция обрабатывается. 409 `safe_deal_needs_reconciliation` — статус оплаты не подтверждён, нужна сверка.
+         */
         post: operations["checkoutVendorSafeDeal"];
         delete?: never;
         options?: never;
@@ -22117,7 +22138,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Запросить отмену тестовой оплаты */
+        /**
+         * Запросить отмену тестовой оплаты
+         * @description 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_unavailable` — этап оплаты не допускает отмену. 409 `safe_deal_operation_in_progress` — операция ещё обрабатывается. 409 `safe_deal_needs_reconciliation` — статус оплаты не подтверждён, нужна сверка.
+         */
         post: operations["cancelVendorSafeDealCheckout"];
         delete?: never;
         options?: never;
@@ -22134,7 +22158,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Сверить статус тестовой операции */
+        /**
+         * Сверить статус тестовой операции
+         * @description 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_operation_in_progress` — операция ещё обрабатывается. 409 `safe_deal_needs_reconciliation` — статус операции не подтверждён, нужна сверка.
+         */
         post: operations["syncVendorSafeDeal"];
         delete?: never;
         options?: never;
@@ -22151,7 +22178,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Открыть спор по тестовой сделке */
+        /**
+         * Открыть спор по тестовой сделке
+         * @description 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_unavailable` — спор недоступен на текущем этапе.
+         */
         post: operations["disputeVendorSafeDeal"];
         delete?: never;
         options?: never;
@@ -22168,7 +22198,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Согласовать сумму частичного возврата */
+        /**
+         * Согласовать сумму частичного возврата
+         * @description 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_unavailable` — сумму можно согласовать только при открытом споре.
+         */
         post: operations["consentVendorSafeDealPartialRefund"];
         delete?: never;
         options?: never;
@@ -22185,7 +22218,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Запросить тестовую выплату */
+        /**
+         * Запросить выплату подрядчику по безопасной сделке
+         * @description Выплату запрашивает владелец действующей, проверенной анкеты подрядчика по своей сделке после разрешения выплаты. В тестовом режиме используется тестовый магазин. Для реальных выплат серверу нужен боевой магазин ЮKassa, а подрядчику — токен из платёжного виджета. Остановка приёма новых сделок позволяет завершить уже начатую сделку в её магазине. 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_unavailable` — выплата недоступна на текущем этапе. 409 `safe_deal_operation_in_progress` — выплата обрабатывается. 409 `safe_deal_needs_reconciliation` — статус выплаты не подтверждён, нужна сверка. 409 `safe_deal_payout_token_changed` — для повтора неподтверждённой выплаты нужен исходный токен.
+         */
         post: operations["payoutVendorSafeDeal"];
         delete?: never;
         options?: never;
@@ -22210,7 +22246,7 @@ export interface paths {
         put?: never;
         /**
          * Сдать материал, запросить правки или принять результат
-         * @description Исполнитель сдаёт, пара запрашивает правки или принимает. Действие привязано к прочитанной редакции. Бронь и оплата не меняются. 409: order_delivery_unavailable, order_delivery_stale или order_delivery_transition. 409 order_delivery_file_unavailable — проверьте состояние выбранных файлов. 422: order_delivery_invalid_link, order_delivery_text_required или order_delivery_material_required.
+         * @description Исполнитель сдаёт, пара запрашивает правки или принимает. Действие привязано к прочитанной редакции. Бронь и сумма оплаты не меняются. 409: order_delivery_unavailable, order_delivery_stale или order_delivery_transition. 409 order_delivery_file_unavailable — проверьте состояние выбранных файлов. Для заказа с безопасной сделкой сдача и приёмка обновляют этап выдачи удержанных средств. 409 safe_deal_delivery_unavailable — текущее состояние безопасной сделки не допускает действие. 409 safe_deal_unavailable — исходный магазин сделки недоступен. 409 safe_deal_processor_expired — срок хранения средств закончился. 409 safe_deal_processor_expiring — срок хранения средств заканчивается до конца проверки. 422: order_delivery_invalid_link, order_delivery_text_required или order_delivery_material_required.
          */
         post: operations["appendOrderDeliveryStep"];
         delete?: never;
@@ -28810,7 +28846,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Конфликт (уже существует) */
+        /** @description Конфликт с текущим состоянием. При изменении цены, подрядчика, согласованных условий, статуса заказа или обычной отметки об оплате для защищённой сделки сервер может вернуть safe_deal_in_progress. */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -29458,7 +29494,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Безопасная сделка недоступна */
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29593,7 +29629,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Безопасная сделка недоступна */
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29631,7 +29667,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Безопасная сделка недоступна */
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29669,7 +29705,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Безопасная сделка недоступна */
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29732,7 +29768,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Безопасная сделка недоступна */
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29770,7 +29806,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Безопасная сделка недоступна */
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29804,7 +29840,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Безопасная сделка недоступна */
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29838,7 +29874,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Безопасная сделка недоступна */
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29876,7 +29912,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Безопасная сделка недоступна */
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29914,7 +29950,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Безопасная сделка недоступна */
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -29952,7 +29988,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
-            /** @description Безопасная сделка недоступна */
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
             503: {
                 headers: {
                     [name: string]: unknown;
