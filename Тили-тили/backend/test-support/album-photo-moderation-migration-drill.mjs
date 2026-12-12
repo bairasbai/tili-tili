@@ -42,8 +42,14 @@ export async function runAlbumPhotoModerationCycle({ db, migrate, snapshot, expe
   await expectAtomicRefusal('Album photo moderation metadata exists', ALBUM_PHOTO_MODERATION_MIGRATION, true)
 
   await db.query('delete from album_photos where id=$1', [legacyPhoto])
+  const current = await snapshot()
+  const belongsToModerationFixture = row => row.kind === 'person' && row.identity === photoModerator
+  assert.deepEqual(current.data.resource_identity_tombstones.filter(belongsToModerationFixture), [
+    { kind: 'person', identity: photoModerator },
+  ])
+  const remainingTombstones = current.data.resource_identity_tombstones.filter(row => !belongsToModerationFixture(row))
   const expected = { ...reinstalled, data: {
     ...reinstalled.data, album_photos: reinstalled.data.album_photos.filter(row => row.id !== legacyPhoto),
   } }
-  assert.deepEqual(await snapshot(), expected)
+  assert.deepEqual({ ...current, data: { ...current.data, resource_identity_tombstones: remainingTombstones } }, expected)
 }
