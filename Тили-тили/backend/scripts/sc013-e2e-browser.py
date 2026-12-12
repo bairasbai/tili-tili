@@ -4,7 +4,7 @@ import re
 import sys
 from datetime import date, timedelta
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
@@ -115,6 +115,14 @@ def wait_guest_day(page, *, reload=True):
     expect(page.get_by_role('heading', name='День свадьбы')).to_be_visible()
 
 
+def refresh_guest_day(page):
+    with page.expect_response(lambda reply: reply.request.method == 'GET'
+                              and urlparse(reply.url).path.endswith('/day')) as programme:
+        page.bring_to_front()
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+    assert programme.value.status == 200
+
+
 def run(browser, errors):
     owner_tokens, coordinator_tokens, helper_tokens = (FIXTURE[role] for role in ('owner', 'coordinator', 'helper'))
     owner = page_for(browser, errors, owner_tokens)
@@ -211,8 +219,14 @@ def run(browser, errors):
     expect(preview.get_by_label('Текст для гостей')).to_have_value('План Б включён. Новая точка сбора: ' + ADDRESS)
     preview.get_by_role('button', name='Показать адрес подтвердившим гостям').click()
     expect(preview.get_by_text('Адрес открыт подтвердившим гостям основного дня.')).to_be_visible()
-    wait_guest_day(confirmed)
-    expect(confirmed.get_by_text(ADDRESS, exact=False)).to_be_visible()
+    confirmed.evaluate("window.sc013OriginalInvite = true")
+    refresh_guest_day(confirmed)
+    expect(confirmed.get_by_text('Новая точка сбора · ' + ADDRESS, exact=True)).to_be_visible()
+    route = confirmed.get_by_role('link', name='Построить маршрут', exact=True)
+    expect(route).to_be_visible()
+    destination = route.get_attribute('href')
+    assert destination and parse_qs(urlparse(destination).query).get('text') == [ADDRESS]
+    assert confirmed.evaluate("window.sc013OriginalInvite === true")
     expect(confirmed.get_by_text(CONTACT, exact=False)).to_have_count(0)
     wait_guest_day(pending)
     expect(pending.get_by_text('План Б включён', exact=True)).to_have_count(0)
@@ -228,10 +242,12 @@ def run(browser, errors):
     preview.get_by_role('button', name='Скрыть адрес в приглашениях').click()
     expect(message).to_have_value('План Б включён. Уточните детали у организаторов.')
     expect(preview.get_by_role('button', name='Показать адрес подтвердившим гостям')).to_have_count(0)
-    wait_guest_day(confirmed)
+    refresh_guest_day(confirmed)
     expect(confirmed.get_by_text('План Б включён', exact=True)).to_be_visible()
+    expect(confirmed.get_by_role('link', name='Построить маршрут', exact=True)).to_have_count(0)
     expect(confirmed.get_by_text(ADDRESS, exact=False)).to_have_count(0)
     expect(confirmed.get_by_text(draft_address, exact=False)).to_have_count(0)
+    assert confirmed.evaluate("window.sc013OriginalInvite === true")
 
 
 def main():
