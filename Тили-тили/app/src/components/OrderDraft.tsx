@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefCallback } from 'react'
 import { ApiError, newIdempotencyKey, onSessionChanged, onSessionExpired } from '@/lib/api/client'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { getSlots, getWeddingEvents } from '@/lib/api/weddingData'
 import { beginOrderAction, cancelOrderAssignment, cancelOrderPart, createOrderAssignment, createOrderPart, getOrder, getOrderCatalog, patchOrderBrief, patchOrderExternalContact, patchOrderPart, type OrderRequestOptions, type OrderBriefField, type OrderCatalog, type WeddingOrder } from '@/lib/api/orders'
 import { formatOrderLocal, parseOrderLocal } from '@/lib/orderTime'
 import { useLiveAccess, useProgramOnline } from '@/lib/offlineProgramHooks'
+import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { getI18nLang, key, t } from '@/lib/i18n'
 import { AsyncState, ready } from './AsyncState'
 import { LegacyCalendarBoundsHolder } from './LegacyCalendarBounds'
@@ -79,6 +80,8 @@ function OrderEditor({ dealId, initial, open, onExternalContactChanged, onChange
   const [needsRefresh, setNeedsRefresh] = useState(false), [review, setReview] = useState(false), [epochs, setEpochs] = useState<Record<string, number>>({})
   const [savedAwaitingRefresh, setSavedAwaitingRefresh] = useState<Command | null>(null)
   const [adding, setAdding] = useState(false), [editing, setEditing] = useState<string | null>(null), [assigning, setAssigning] = useState(false)
+  const addFocus = useInlineFormFocus<HTMLSelectElement>(adding)
+  const assignmentFocus = useInlineFormFocus<HTMLSelectElement>(assigning)
   const alive = useRef(true), inFlight = useRef(false), reader = useRef<ReturnType<typeof beginOrderAction> | null>(null)
   const accessVersion = useRef(0)
   const [requestedAccess, setRequestedAccess] = useState(0), [checkedAccess, setCheckedAccess] = useState(0)
@@ -212,17 +215,10 @@ function OrderEditor({ dealId, initial, open, onExternalContactChanged, onChange
     <div className="min-w-0 space-y-2">
       <h3 className="text-sm font-semibold">{t('Работы и результаты')}</h3>
       {!order.parts.length && <p className="text-xs text-[var(--soft)]">{t('Работы пока не описаны')}</p>}
-      {order.parts.map(part => <div key={part.id} className="min-w-0 rounded-xl border border-[var(--line)] p-3 space-y-2">
-        <p className="text-sm break-words"><strong>{part.title}</strong> · {t(kindLabels[part.kind])}</p>
-        <details className="min-w-0"><summary className="min-h-11 py-2 cursor-pointer text-xs">{t('Подробности работы')}</summary><PartDescription part={part} catalog={catalog} /></details>
-        {part.cancelledAt ? <p className="text-xs">{t('Отменено в черновике')}</p> : catalog.draftEditable && <>
-          <div className="flex flex-wrap gap-2"><button type="button" disabled={blocked} onClick={() => { setEditing(part.id); setAdding(false) }} className={button}>{t('Изменить работу')}</button>
-            <button type="button" disabled={blocked} onClick={() => send((key, options) => cancelOrderPart(dealId, part.id, { expectedVersion: order.version, expectedPartVersion: part.version }, key, options))} className={button}>{t('Убрать работу из черновика')}</button></div>
-          {editing === part.id && <PartForm key={`${part.id}-${epochs[`part:${part.id}`] ?? 0}`} part={part} order={order} catalog={catalog} disabled={blocked} send={send} dealId={dealId} />}
-        </>}
-      </div>)}
-      {catalog.draftEditable && <button type="button" disabled={blocked} onClick={() => { setAdding(!adding); setEditing(null) }} className={button}>{t(adding ? 'Закрыть добавление' : 'Добавить работу или результат')}</button>}
-      {adding && catalog.draftEditable && <PartForm key={`new-${epochs.new ?? 0}`} order={order} catalog={catalog} disabled={blocked} send={send} dealId={dealId} />}
+      {order.parts.map(part => <OrderPart key={part.id} part={part} order={order} catalog={catalog} dealId={dealId} disabled={blocked} send={send}
+        editing={editing === part.id} epoch={epochs[`part:${part.id}`] ?? 0} onEdit={() => { setEditing(part.id); setAdding(false) }} />)}
+      {catalog.draftEditable && <button ref={addFocus.triggerRef} type="button" disabled={blocked} onClick={() => { setAdding(!adding); setEditing(null) }} className={button}>{t(adding ? 'Закрыть добавление' : 'Добавить работу или результат')}</button>}
+      {adding && catalog.draftEditable && <PartForm key={`new-${epochs.new ?? 0}`} order={order} catalog={catalog} disabled={blocked} send={send} dealId={dealId} kindRef={addFocus.fieldRef} />}
     </div>
     <div className="min-w-0 space-y-2">
       <h3 className="text-sm font-semibold">{t('Мероприятия этого заказа')}</h3>
@@ -232,12 +228,28 @@ function OrderEditor({ dealId, initial, open, onExternalContactChanged, onChange
       </div>)}
       {catalog.actorRole === 'couple' && catalog.draftEditable && <>
         <p className="text-xs text-[var(--soft)]">{t('Отмена назначения убирает связанные работы из черновика; финансовая сделка сохраняется.')}</p>
-        <button type="button" disabled={blocked} onClick={() => setAssigning(!assigning)} className={button}>{t('Назначить на мероприятие')}</button>
-        {assigning && <AssignmentForm key={epochs.assignment ?? 0} order={order} catalog={catalog} disabled={blocked} send={send} dealId={dealId} onDenied={deny} assertParentCurrent={assertReader} />}
+        <button ref={assignmentFocus.triggerRef} type="button" disabled={blocked} onClick={() => setAssigning(!assigning)} className={button}>{t('Назначить на мероприятие')}</button>
+        {assigning && <AssignmentForm key={epochs.assignment ?? 0} order={order} catalog={catalog} disabled={blocked} send={send} dealId={dealId} onDenied={deny} assertParentCurrent={assertReader} fieldRef={assignmentFocus.fieldRef} />}
       </>}
     </div>
     </div>
   </>
+}
+
+function OrderPart({ part, order, catalog, dealId, disabled, send, editing, epoch, onEdit }: {
+  part: Part; order: WeddingOrder; catalog: OrderCatalog; dealId: string; disabled: boolean; send: Send;
+  editing: boolean; epoch: number; onEdit: () => void;
+}) {
+  const { triggerRef, fieldRef: focusTitle } = useInlineFormFocus<HTMLInputElement>(editing)
+  return <div className="min-w-0 rounded-xl border border-[var(--line)] p-3 space-y-2">
+    <p className="text-sm break-words"><strong>{part.title}</strong> · {t(kindLabels[part.kind])}</p>
+    <details className="min-w-0"><summary className="min-h-11 py-2 cursor-pointer text-xs">{t('Подробности работы')}</summary><PartDescription part={part} catalog={catalog} /></details>
+    {part.cancelledAt ? <p className="text-xs">{t('Отменено в черновике')}</p> : catalog.draftEditable && <>
+      <div className="flex flex-wrap gap-2"><button ref={triggerRef} type="button" disabled={disabled} onClick={onEdit} className={button}>{t('Изменить работу')}</button>
+        <button type="button" disabled={disabled} onClick={() => send((key, options) => cancelOrderPart(dealId, part.id, { expectedVersion: order.version, expectedPartVersion: part.version }, key, options))} className={button}>{t('Убрать работу из черновика')}</button></div>
+      {editing && <PartForm key={`${part.id}-${epoch}`} part={part} order={order} catalog={catalog} disabled={disabled} send={send} dealId={dealId} titleRef={focusTitle} />}
+    </>}
+  </div>
 }
 
 function PartDescription({ part, catalog }: { part: Part; catalog: OrderCatalog }) {
@@ -375,7 +387,10 @@ function BriefForm({ order, catalog, disabled, send }: { order: WeddingOrder; ca
   </form>
 }
 
-function PartForm({ part, order, catalog, disabled, send, dealId }: { part?: Part; order: WeddingOrder; catalog: OrderCatalog; disabled: boolean; send: Send; dealId: string }) {
+function PartForm({ part, order, catalog, disabled, send, dealId, kindRef, titleRef }: {
+  part?: Part; order: WeddingOrder; catalog: OrderCatalog; disabled: boolean; send: Send; dealId: string;
+  kindRef?: RefCallback<HTMLSelectElement>; titleRef?: RefCallback<HTMLInputElement>;
+}) {
   const [kind, setKind] = useState<Kind>(part?.kind ?? catalog.category.suggestedKinds[0] ?? 'deliverable')
   const [title, setTitle] = useState(part?.title ?? ''), [titleEdited, setTitleEdited] = useState(false), [titleBaseline, setTitleBaseline] = useState(part?.title ?? '')
   if (titleBaseline !== (part?.title ?? '')) { setTitleBaseline(part?.title ?? ''); if (!titleEdited) setTitle(part?.title ?? '') }
@@ -401,8 +416,8 @@ function PartForm({ part, order, catalog, disabled, send, dealId }: { part?: Par
     } catch (error) { setError(error instanceof Error ? error.message : explainError(error)) }
   }}>
     <fieldset disabled={disabled} className="min-w-0 space-y-3">
-      {!part && <><label htmlFor={`${id}-kind`} className="block text-xs font-semibold">{t('Вид работы')}</label><select id={`${id}-kind`} className={control} value={kind} onChange={event => setKind(event.target.value as Kind)}>{catalog.executionKinds.map(value => <option key={value} value={value}>{t(kindLabels[value])}</option>)}</select></>}
-      <label htmlFor={`${id}-title`} className="block text-xs font-semibold">{t('Название работы')}</label><input id={`${id}-title`} className={control} value={title} maxLength={200} onChange={event => { setTitle(event.target.value); setTitleEdited(true) }} />
+      {!part && <><label htmlFor={`${id}-kind`} className="block text-xs font-semibold">{t('Вид работы')}</label><select ref={kindRef} id={`${id}-kind`} className={control} value={kind} onChange={event => setKind(event.target.value as Kind)}>{catalog.executionKinds.map(value => <option key={value} value={value}>{t(kindLabels[value])}</option>)}</select></>}
+      <label htmlFor={`${id}-title`} className="block text-xs font-semibold">{t('Название работы')}</label><input ref={titleRef} id={`${id}-title`} className={control} value={title} maxLength={200} onChange={event => { setTitle(event.target.value); setTitleEdited(true) }} />
       {!part && <><label htmlFor={`${id}-assignment`} className="block text-xs font-semibold">{t('Мероприятие для работы')}</label><select id={`${id}-assignment`} value={assignmentId} onChange={event => setAssignmentId(event.target.value)} className={control}><option value="">{t(kind === 'deliverable' ? 'Без привязки к мероприятию' : 'Выберите назначенное мероприятие')}</option>{assignments.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></>}
       {!available && <p className="text-xs" role="status">{t('Для этой работы нужно действующее назначение на мероприятие.')}</p>}
       <Fields fields={fields} draft={values} zone={zone} />
@@ -412,7 +427,7 @@ function PartForm({ part, order, catalog, disabled, send, dealId }: { part?: Par
   </form>
 }
 
-function AssignmentForm({ order, catalog, disabled, send, dealId, onDenied, assertParentCurrent }: { order: WeddingOrder; catalog: OrderCatalog; disabled: boolean; send: Send; dealId: string; onDenied: (error: unknown) => void; assertParentCurrent: () => void }) {
+function AssignmentForm({ order, catalog, disabled, send, dealId, onDenied, assertParentCurrent, fieldRef }: { order: WeddingOrder; catalog: OrderCatalog; disabled: boolean; send: Send; dealId: string; onDenied: (error: unknown) => void; assertParentCurrent: () => void; fieldRef: RefCallback<HTMLSelectElement> }) {
   const alive = useRef(false), reader = useRef<ReturnType<typeof beginOrderAction> | null>(null)
   useEffect(() => {
     alive.current = true
@@ -436,7 +451,7 @@ function AssignmentForm({ order, catalog, disabled, send, dealId, onDenied, asse
   }}>
     <fieldset disabled={disabled} className="min-w-0 space-y-3">
       <p className="text-xs text-[var(--soft)]">{t('Выберите существующую позицию. Новая бронь здесь не создаётся.')}</p>
-      <label htmlFor={`${id}-event`} className="block text-xs font-semibold">{t('Мероприятие')}</label><select id={`${id}-event`} className={control} value={eventId} onChange={event => { setEventId(event.target.value); setSlotId('') }}><option value="">{t('Выберите мероприятие')}</option>{q.data.events.map(event => <option key={event.id} value={event.id}>{event.name}</option>)}</select>
+      <label htmlFor={`${id}-event`} className="block text-xs font-semibold">{t('Мероприятие')}</label><select ref={fieldRef} id={`${id}-event`} className={control} value={eventId} onChange={event => { setEventId(event.target.value); setSlotId('') }}><option value="">{t('Выберите мероприятие')}</option>{q.data.events.map(event => <option key={event.id} value={event.id}>{event.name}</option>)}</select>
       <label htmlFor={`${id}-slot`} className="block text-xs font-semibold">{t('Позиция заказа')}</label><select id={`${id}-slot`} className={control} value={slotId} onChange={event => setSlotId(event.target.value)}><option value="">{t('Выберите позицию')}</option>{positions.map(position => <option key={position.slotId} value={position.slotId}>{position.label}</option>)}</select>
       {slotId && !selectionValid && <p role="status" className="text-xs">{t('Выбранная позиция больше недоступна. Выберите действующую позицию.')}</p>}
       <label htmlFor={`${id}-label`} className="block text-xs font-semibold">{t('Название назначения')}</label><input id={`${id}-label`} className={control} value={label} maxLength={200} onChange={event => setLabel(event.target.value)} />

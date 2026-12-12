@@ -11,6 +11,7 @@ import { t } from '@/lib/i18n'
 import { lodgingSourceLabel } from '@/lib/lodging'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
+import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 
 const input = 'block w-full min-h-10 mt-1 rounded-xl bg-[var(--bg)] px-3 text-[13px]'
 const label = 'block text-[12px] font-medium'
@@ -47,12 +48,14 @@ function ScopedLodgingPanel({ weddingId, hotelIds, onRoomsChanged, scope }: Lodg
   const { reload } = q
   const heading = useRef<HTMLHeadingElement>(null)
   const section = useRef<HTMLElement>(null)
-  const form = useRef<HTMLFormElement>(null)
   const accessPending = useRef(true)
   const inHistory = useRef(false)
   const inFlight = useRef(false)
   const [suspended, setSuspended] = useState(() => document.visibilityState === 'hidden')
   const [editor, setEditor] = useState<Editor | null>(null)
+  const [editorTrigger, setEditorTrigger] = useState<string | null>(null)
+  const [editorRevision, setEditorRevision] = useState(0)
+  const { triggerRef, fieldRef } = useInlineFormFocus<HTMLInputElement | HTMLSelectElement>(editor !== null, editorRevision)
   const [confirm, setConfirm] = useState<string | null>(null)
   const [writing, setWriting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -107,12 +110,13 @@ function ScopedLodgingPanel({ weddingId, hotelIds, onRoomsChanged, scope }: Lodg
 
   const cannotAct = () => busy || inFlight.current || accessPending.current || !navigator.onLine
 
-  const start = (next: Editor) => {
+  const start = (next: Editor, trigger: string) => {
     if (cannotAct()) return
     setError(null)
     setConfirm(null)
+    setEditorTrigger(trigger)
+    setEditorRevision(revision => revision + 1)
     setEditor(next)
-    requestAnimationFrame(() => form.current?.focus())
   }
 
   const write = async (perform: (owner: LegacyAction) => Promise<unknown>, roomChanged: boolean) => {
@@ -177,13 +181,13 @@ function ScopedLodgingPanel({ weddingId, hotelIds, onRoomsChanged, scope }: Lodg
           {t('Обновить план размещения')}
         </button>
       </div>}
-      {editor && <form ref={form} tabIndex={-1} className="space-y-3 border border-[var(--line)] rounded-xl p-3" onSubmit={save}>
+      {editor && <form className="space-y-3 border border-[var(--line)] rounded-xl p-3" onSubmit={save}>
         {staleDraft && <p role="alert" className="text-[12px]">{t('План размещения изменился. Откройте запись заново.')}</p>}
         <fieldset className="space-y-3 min-w-0" disabled={busy || staleDraft}>
           <legend className="text-[13px] font-semibold">{room ? t('Номер в отеле') : t('Размещение гостя')}</legend>
           {room && <>
             <label className={label}>{t('Номер или название комнаты')}
-              <input required maxLength={120} className={input} value={room.draft.label} onChange={e => updateRoom({ label: e.target.value })} />
+              <input ref={fieldRef} required maxLength={120} className={input} value={room.draft.label} onChange={e => updateRoom({ label: e.target.value })} />
             </label>
             <label className={label}>{t('Вместимость номера')}
               <input required type="number" min={1} max={500} className={input} value={room.draft.capacity || ''}
@@ -200,7 +204,7 @@ function ScopedLodgingPanel({ weddingId, hotelIds, onRoomsChanged, scope }: Lodg
           </>}
           {placement && <>
             <label className={label}>{t('Номер в отеле')}
-              <select aria-label={t('Номер в отеле')} className={input} value={placement.draft.roomId} onChange={e => updatePlacement({ roomId: e.target.value })}>
+              <select ref={fieldRef} aria-label={t('Номер в отеле')} className={input} value={placement.draft.roomId} onChange={e => updatePlacement({ roomId: e.target.value })}>
                 {data.rooms.map(r => <option key={r.id} value={r.id}>{data.hotels.find(h => h.id === r.hotelId)?.name} · {r.label}</option>)}
               </select>
             </label>
@@ -243,21 +247,21 @@ function ScopedLodgingPanel({ weddingId, hotelIds, onRoomsChanged, scope }: Lodg
         <div key={h.id} className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-[13px] font-semibold">{h.name} <span className="font-normal text-[var(--soft)]">· {h.used}/{h.rooms} {t('номеров')}</span></h3>
-            <button className={action} disabled={busy} onClick={() => start({
+            <button ref={editorTrigger === `add-room:${h.id}` ? triggerRef : undefined} className={action} disabled={busy} onClick={() => start({
               kind: 'room', id: crypto.randomUUID(), draft: { hotelId: h.id, label: '', capacity: 1, version: 0 },
-            })}>{t('Добавить номер')}</button>
+            }, `add-room:${h.id}`)}>{t('Добавить номер')}</button>
           </div>
           {data.rooms.filter(r => r.hotelId === h.id).map(r => (
             <article key={r.id} className="rounded-xl border border-[var(--line)] px-3 py-2 space-y-2">
               <h4 className="text-[13px] font-semibold">{r.label} <span className="font-normal text-[var(--soft)]">· {t('Вместимость')} {r.capacity}</span></h4>
               <div className="flex flex-wrap gap-2">
-                <button className={action} disabled={busy || !data.guests.length} onClick={() => start({
+                <button ref={editorTrigger === `add-placement:${r.id}` ? triggerRef : undefined} className={action} disabled={busy || !data.guests.length} onClick={() => start({
                   kind: 'placement', id: crypto.randomUUID(), draft: { version: 0, roomId: r.id, guestId: '', checkIn: '',
                     checkOut: '', responsibleId: null, source: 'organizer' },
-                })}>{t('Разместить гостя')}</button>
-                <button className={action} disabled={busy} onClick={() => start({
+                }, `add-placement:${r.id}`)}>{t('Разместить гостя')}</button>
+                <button ref={editorTrigger === `edit-room:${r.id}` ? triggerRef : undefined} className={action} disabled={busy} onClick={() => start({
                   kind: 'room', id: r.id, draft: { hotelId: r.hotelId, label: r.label, capacity: r.capacity, version: r.version },
-                })}>{t('Изменить номер')}</button>
+                }, `edit-room:${r.id}`)}>{t('Изменить номер')}</button>
                 <button className={action} disabled={busy} onClick={() =>
                   requestDelete(r.id, owner => deleteLodgingRoom(weddingId, r.id, r.version, owner), true)}>
                   {confirm === r.id ? t('Подтвердить удаление') : t('Удалить номер')}
@@ -270,10 +274,10 @@ function ScopedLodgingPanel({ weddingId, hotelIds, onRoomsChanged, scope }: Lodg
                     {lodgingSourceLabel(p.source)}{p.responsibleId && ` · ${data.team.find(m => m.id === p.responsibleId)?.label ?? ''}`}
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    <button className={action} disabled={busy} onClick={() => start({ kind: 'placement', id: p.id, draft: {
+                    <button ref={editorTrigger === `edit-placement:${p.id}` ? triggerRef : undefined} className={action} disabled={busy} onClick={() => start({ kind: 'placement', id: p.id, draft: {
                       version: p.version, roomId: p.roomId, guestId: p.guestId, checkIn: p.checkIn, checkOut: p.checkOut,
                       responsibleId: p.responsibleId, source: p.source,
-                    } })}>{t('Изменить размещение')}</button>
+                    } }, `edit-placement:${p.id}`)}>{t('Изменить размещение')}</button>
                     <button className={action} disabled={busy} onClick={() =>
                       requestDelete(p.id, owner => deleteLodgingPlacement(weddingId, p.id, p.version, owner), false)}>
                       {confirm === p.id ? t('Подтвердить удаление') : t('Убрать размещение')}

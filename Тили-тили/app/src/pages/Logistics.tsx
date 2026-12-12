@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { Bus, Hotel, Plus, Send, Copy, Check, Trash2, MapPin, Clock3 } from 'lucide-react'
 import { Bar, SectionHead, TopBar } from '@/components/chrome'
@@ -21,6 +21,7 @@ import { parseWholeRubles } from '@/lib/paymentAmount'
 import { type ApiError } from '@/lib/api/client'
 import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
 import { usePrivateRead } from '@/lib/usePrivateRead'
+import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 
 type BusRoute = components['schemas']['BusRoute']
 
@@ -71,19 +72,20 @@ type EventsQuery = ReturnType<typeof useApi<Awaited<ReturnType<typeof getWedding
  * выбор из транспортных сделок мозаики; подсказка «сделок нет» — только по
  * её ответу: без него «нет» было бы утверждением о том, чего не видели.
  */
-function BusFields({ draft, onChange, slots, slotsState, events, scopeLocked }: {
+function BusFields({ draft, onChange, slots, slotsState, events, scopeLocked, nameRef }: {
   draft: BusDraft
   onChange: (d: BusDraft) => void
   slots: Slot[]
   slotsState: 'idle' | 'loading' | 'ready' | 'error'
   events: EventsQuery
   scopeLocked?: boolean
+  nameRef: (node: HTMLInputElement | null) => void
 }) {
   const set = (patch: Partial<BusDraft>) => onChange({ ...draft, ...patch })
   const deals = carriers(slots)
   return (
     <>
-      <input value={draft.name} onChange={e => set({ name: e.target.value })} placeholder={t('Название (Автобус №3)')} aria-label={t('Название маршрута')} className="w-full h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
+      <input ref={nameRef} value={draft.name} onChange={e => set({ name: e.target.value })} placeholder={t('Название (Автобус №3)')} aria-label={t('Название маршрута')} className="w-full h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
       <div className="grid grid-cols-2 gap-2">
         <select value={draft.eventId} disabled={scopeLocked} onChange={e => set({ eventId: e.target.value })}
           aria-label={t('Мероприятие')} className="min-w-0 h-11 px-3 rounded-xl bg-[var(--bg)] text-[13px]">
@@ -175,7 +177,13 @@ function ScopedLogistics({ scope }: { scope: string }) {
   const [busForm, setBusForm] = useState(() => preDeal !== null)
   const [showShuttleRequests, setShowShuttleRequests] = useState(false)
   const [editId, setEditId] = useState<string | null>(null)
+  const [editTriggerId, setEditTriggerId] = useState<string | null>(null)
   const [hotelForm, setHotelForm] = useState(false)
+  const createBusFocus = useInlineFormFocus(busForm)
+  const editBusFocus = useInlineFormFocus(editId !== null, editId)
+  const hotelFocus = useInlineFormFocus(hotelForm)
+  const createBusEditor = useRef<HTMLDivElement>(null)
+  const editBusEditor = useRef<HTMLDivElement>(null)
   const [lodgingOpen, setLodgingOpen] = useState(false)
   const [draft, setDraft] = useState<BusDraft>(() => ({ ...EMPTY_BUS, dealId: preDeal ?? '' }))
   const [hn, setHn] = useState(''); const [hr, setHr] = useState(''); const [hp, setHp] = useState('')
@@ -203,15 +211,17 @@ function ScopedLogistics({ scope }: { scope: string }) {
   const buses = trips.data ?? []
   const hotels = hotelsQ.data ?? []
 
-  const write = async (fn: () => Promise<unknown>, action?: LegacyAction) => {
+  const write = async (fn: () => Promise<HTMLElement | null | void>, action?: LegacyAction) => {
     if (!weddingId) { setErr(t('Сначала создайте свадьбу — логистика живёт в ней')); return }
     if (busy) return // второй запрос, пока идёт первый (Enter, двойной тап) — ревью 015
     setBusy(true)
     setErr(null)
     try {
-      await fn()
+      const closedEditor = await fn()
       if (action && !action.isCurrent()) return
-      trips.refresh()
+      // The focus hook restores the opener after the private list is available again.
+      if (closedEditor?.contains(document.activeElement)) busesQ.reload()
+      else trips.refresh()
       hotelsQ.reload()
     } catch (cause) {
       if (action && !action.isCurrent()) return
@@ -222,7 +232,7 @@ function ScopedLogistics({ scope }: { scope: string }) {
     }
   }
 
-  const writeTrip = (fn: (action: LegacyAction) => Promise<unknown>) => {
+  const writeTrip = (fn: (action: LegacyAction) => Promise<HTMLElement | null | void>) => {
     if (!canManageTrips || !navigator.onLine || document.visibilityState === 'hidden') return
     const action = capture()
     if (action.isCurrent()) void write(() => fn(action), action)
@@ -238,6 +248,7 @@ function ScopedLogistics({ scope }: { scope: string }) {
       await addBus(weddingId!, draft.name.trim(), draft.from.trim(), draft.time.trim(), seats, draft.dealId || null, tripChanges(draft), action)
       action.assertCurrent()
       setDraft({ ...EMPTY_BUS, dealId: preDeal ?? '' }); setBusForm(false)
+      return createBusEditor.current
     })
   }
   const removeBus = (busId: string) => writeTrip(async action => {
@@ -277,6 +288,7 @@ function ScopedLogistics({ scope }: { scope: string }) {
     const current = draftOf(route)
     setPickupNotified(null)
     setEditId(route.id ?? null)
+    setEditTriggerId(route.id ?? null)
     setEditDraft(current)
     setEditBase(current)
     setEditErr(null)
@@ -311,6 +323,7 @@ function ScopedLogistics({ scope }: { scope: string }) {
         setPickupNotified(updated?.pickupNotified ?? null)
       } catch (cause) { if (action.isCurrent()) setEditErr(explainError(cause)); return }
       closeEdit()
+      return editBusEditor.current
     })
   }
 
@@ -414,7 +427,7 @@ function ScopedLogistics({ scope }: { scope: string }) {
               </div>
               <span className="text-[11px] font-bold text-[var(--ink2)]">{b.taken}/{b.seats}</span>
               {editId !== b.id && (
-                <button disabled={busy} onClick={() => openEdit(b)} className="press text-[10.5px] font-semibold px-2.5 h-8 rounded-full bg-[var(--bg)] text-[var(--ink2)] disabled:opacity-50">{t('Изменить')}</button>
+                <button ref={editTriggerId === b.id ? editBusFocus.triggerRef : undefined} disabled={busy} onClick={() => openEdit(b)} className="press text-[10.5px] font-semibold px-2.5 h-8 rounded-full bg-[var(--bg)] text-[var(--ink2)] disabled:opacity-50">{t('Изменить')}</button>
               )}
               {confirmDel === b.id ? (
                 <button disabled={busy} onClick={() => removeBus(b.id ?? '')} className="press text-[10.5px] font-bold px-3 py-1.5 rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight disabled:opacity-50">
@@ -433,8 +446,8 @@ function ScopedLogistics({ scope }: { scope: string }) {
             </details>}
             {(b.seats ?? 0) - (b.taken ?? 0) <= 5 && <p className="text-[10px] text-[var(--rose-deep)] font-semibold mt-2">{t('Осталось мало мест — добавьте ещё один автобус')}</p>}
             {editId === b.id && (
-              <div className="mt-3 space-y-2">
-                <BusFields draft={editDraft} onChange={setEditDraft} slots={slots} slotsState={slotsState} events={eventsQ} scopeLocked={(b.taken ?? 0) > 0} />
+              <div ref={editBusEditor} className="mt-3 space-y-2">
+                <BusFields nameRef={editBusFocus.fieldRef} draft={editDraft} onChange={setEditDraft} slots={slots} slotsState={slotsState} events={eventsQ} scopeLocked={(b.taken ?? 0) > 0} />
                 <div className="flex gap-2 pt-1">
                   <button onClick={closeEdit} className="press flex-1 h-11 rounded-full bg-[var(--bg)] text-[12px] font-semibold">{t('Отмена')}</button>
                   <button disabled={busy || editConflict(b) || !editDraft.name.trim()} onClick={() => saveBus(b)} className="press flex-1 h-11 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold disabled:opacity-50">{busy ? t('Сохраняем…') : t('Сохранить')}</button>
@@ -449,15 +462,15 @@ function ScopedLogistics({ scope }: { scope: string }) {
           </div>
         ))}
         {busForm && canManageTrips ? (
-          <div className="card p-4 space-y-2 fade-up">
-            <BusFields draft={draft} onChange={setDraft} slots={slots} slotsState={slotsState} events={eventsQ} />
+          <div ref={createBusEditor} className="card p-4 space-y-2 fade-up">
+            <BusFields nameRef={createBusFocus.fieldRef} draft={draft} onChange={setDraft} slots={slots} slotsState={slotsState} events={eventsQ} />
             <div className="flex gap-2 pt-1">
               <button onClick={() => setBusForm(false)} className="press flex-1 h-11 rounded-full bg-[var(--bg)] text-[12px] font-semibold">{t('Отмена')}</button>
               <button disabled={busy} onClick={addBusRoute} className="press flex-1 h-11 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold disabled:opacity-50">{t('Добавить автобус')}</button>
             </div>
           </div>
         ) : (
-          <button disabled={!canManageTrips} onClick={() => setBusForm(true)} className="press w-full card-s py-3.5 text-[12.5px] font-semibold flex items-center justify-center gap-2 disabled:opacity-50"><Plus size={15} />{t('Добавить автобус')}</button>
+          <button ref={createBusFocus.triggerRef} disabled={!canManageTrips} onClick={() => setBusForm(true)} className="press w-full card-s py-3.5 text-[12.5px] font-semibold flex items-center justify-center gap-2 disabled:opacity-50"><Plus size={15} />{t('Добавить автобус')}</button>
         )}
       </div>
       <div className="px-5 mt-2 space-y-2.5">
@@ -524,7 +537,7 @@ function ScopedLogistics({ scope }: { scope: string }) {
         ))}
         {hotelForm ? (
           <div className="card p-4 space-y-2 fade-up">
-            <input value={hn} onChange={e => setHn(e.target.value)} placeholder={t('Название отеля')} className="w-full h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
+            <input ref={hotelFocus.fieldRef} value={hn} onChange={e => setHn(e.target.value)} placeholder={t('Название отеля')} className="w-full h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
             <div className="flex gap-2">
               <input value={hr} onChange={e => setHr(e.target.value)} placeholder={t('Номеров')} inputMode="numeric" className="flex-1 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
               <input value={hp} onChange={e => setHp(e.target.value)} placeholder={t('₽/ночь')} inputMode="numeric" className="flex-1 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
@@ -539,7 +552,7 @@ function ScopedLogistics({ scope }: { scope: string }) {
             </div>
           </div>
         ) : (
-          <button onClick={() => setHotelForm(true)} className="press w-full card-s py-3.5 text-[12.5px] font-semibold flex items-center justify-center gap-2"><Plus size={15} />{t('Добавить отельный блок')}</button>
+          <button ref={hotelFocus.triggerRef} onClick={() => setHotelForm(true)} className="press w-full card-s py-3.5 text-[12.5px] font-semibold flex items-center justify-center gap-2"><Plus size={15} />{t('Добавить отельный блок')}</button>
         )}
         {weddingId && <>
           <button aria-expanded={lodgingOpen} onClick={() => setLodgingOpen(open => !open)}

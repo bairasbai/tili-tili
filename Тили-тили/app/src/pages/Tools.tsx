@@ -51,6 +51,7 @@ import { GuestInviteShare } from '@/components/GuestInviteShare'
 import { WeddingMicrositeSettings } from '@/components/WeddingMicrositeSettings'
 import { slotEventContext, slotEventPrecondition } from '@/lib/slotEventContext'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { legacyCommandAttempt, uncertainLegacyCommand, type LegacyCommandAttempt } from '@/lib/legacyCommandAttempt'
 
 /*
@@ -956,11 +957,14 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
    * «без стола» на сервере, экран после ответа перечитывает оба списка.
    */
   const [editId, setEditId] = useState<string | null>(null)
+  const [editOpenerId, setEditOpenerId] = useState<string | null>(null)
+  const editFocus = useInlineFormFocus(editId !== null, editId)
   const [nameDraft, setNameDraft] = useState('')
   const [capDraft, setCapDraft] = useState('')
   const [editErr, setEditErr] = useState<string | null>(null)
   const [confirmDel, setConfirmDel] = useState<string | null>(null)
   const openEdit = (tb: { id: string; name: string; capacity: number }) => {
+    setEditOpenerId(tb.id)
     setEditId(tb.id); setNameDraft(tb.name); setCapDraft(String(tb.capacity)); setEditErr(null); setConfirmDel(null)
   }
   const saveTable = (tableId: string) => {
@@ -1058,7 +1062,7 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
             {editId === tb.id ? (
               /* Клики в форме не сажают выбранного гостя за этот стол. */
               <div className="space-y-1.5" onClick={e => e.stopPropagation()}>
-                <input autoFocus value={nameDraft} onChange={e => setNameDraft(e.target.value.slice(0, 60))} onKeyDown={e => e.key === 'Enter' && saveTable(tb.id)} aria-label={t('Название стола')} className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg)] text-[12px] font-semibold outline-none" />
+                <input ref={editFocus.fieldRef} value={nameDraft} onChange={e => setNameDraft(e.target.value.slice(0, 60))} onKeyDown={e => e.key === 'Enter' && saveTable(tb.id)} aria-label={t('Название стола')} className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg)] text-[12px] font-semibold outline-none" />
                 <div className="flex items-center gap-1.5">
                   <Armchair size={10} className="text-[var(--soft)]" />
                   <input value={capDraft} onChange={e => setCapDraft(e.target.value.replace(/\D/g, '').slice(0, 3))} onKeyDown={e => e.key === 'Enter' && saveTable(tb.id)} inputMode="numeric" aria-label={t('Мест за столом')} className="w-12 h-7 px-2 rounded-lg bg-[var(--bg)] text-[11px] outline-none tabular" />
@@ -1083,7 +1087,7 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
                 <div className="flex items-center gap-1.5 min-h-9">
                 <span className="text-[9px] text-[var(--soft)] flex items-center gap-1 shrink-0"><Armchair size={10} /> {tb.seated}/{tb.capacity}</span>
                 <span className="flex-1" />
-                <button onClick={e => { e.stopPropagation(); openEdit(tb) }} className="press h-9 w-9 flex items-center justify-center text-[var(--soft)] shrink-0" aria-label={t('Переименовать стол')} title={t('Переименовать стол')}><Pencil size={15} /></button>
+                <button ref={editOpenerId === tb.id ? editFocus.triggerRef : undefined} onClick={e => { e.stopPropagation(); openEdit(tb) }} className="press h-9 w-9 flex items-center justify-center text-[var(--soft)] shrink-0" aria-label={t('Переименовать стол')} title={t('Переименовать стол')}><Pencil size={15} /></button>
                 {confirmDel === tb.id ? (
                   <button disabled={busy} onClick={e => { e.stopPropagation(); removeTable(tb.id) }} className="press text-[9px] font-bold px-2 py-0.5 rounded-full bg-[var(--rose-deep)] text-[var(--card)] shrink-0 disabled:opacity-50">{t('Удалить?')}</button>
                 ) : (

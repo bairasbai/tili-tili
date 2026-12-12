@@ -40,6 +40,7 @@ import { getCategories } from '@/lib/api/catalog'
 import { getChats } from '@/lib/api/chats'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { cn, currentMonth, plural } from '@/lib/utils'
 import { getI18nLang, t } from '@/lib/i18n'
 import { fmt, parseWholeRubles, rub } from '@/lib/money'
@@ -707,6 +708,8 @@ function ScopedVendorProfileWizard() {
   /* Форма пакета: `null` — закрыта, `'new'` — новый пакет, иначе `key` правимого. Правка —
      тот же пакет с тем же id: брони называют его и после правки (019, FR-006). */
   const [pkgForm, setPkgForm] = useState<string | null>(null)
+  const [pkgOpener, setPkgOpener] = useState('new')
+  const pkgFocus = useInlineFormFocus(pkgForm !== null && step === 2, pkgForm)
   const [pkgName, setPkgName] = useState('')
   const [pkgPrice, setPkgPrice] = useState('')
   const [pkgIncludes, setPkgIncludes] = useState('')
@@ -830,6 +833,7 @@ function ScopedVendorProfileWizard() {
 
   const openPkg = (pkg: DraftPackage | null) => {
     setErr(null)
+    setPkgOpener(pkg?.key ?? 'new')
     setPkgForm(pkg ? pkg.key : 'new')
     setPkgName(pkg?.name ?? '')
     setPkgPrice(priceText(pkg?.price ?? null))
@@ -1038,13 +1042,13 @@ function ScopedVendorProfileWizard() {
                 </div>
                 {/* Состав — то, что пара сравнивает между кандидатами (019, FR-005). */}
                 {pkg.includes.length > 0 && <p className="text-[11px] text-[var(--soft)] mt-1.5 leading-relaxed">{pkg.includes.join(' · ')}</p>}
-                <button onClick={() => openPkg(pkg)} className="press text-[10.5px] font-bold text-[var(--rose-deep)] mt-2" aria-label={`${t('Изменить пакет')} ${pkg.name}`}>{t('Изменить')}</button>
+                <button ref={pkgOpener === pkg.key ? pkgFocus.triggerRef : undefined} onClick={() => openPkg(pkg)} className="press text-[10.5px] font-bold text-[var(--rose-deep)] mt-2" aria-label={`${t('Изменить пакет')} ${pkg.name}`}>{t('Изменить')}</button>
               </div>
             ))}
             {pkgForm !== null ? (
               <div className="card-s p-4 space-y-2.5 fade-up">
                 {pkgForm !== 'new' && <p className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('Правка пакета')}</p>}
-                <input value={pkgName} onChange={e => setPkgName(e.target.value)} maxLength={120} placeholder={t('Название пакета')} className="w-full h-11 px-4 rounded-full bg-[var(--card)] text-[13px] outline-none" />
+                <input ref={pkgFocus.fieldRef} value={pkgName} onChange={e => setPkgName(e.target.value)} maxLength={120} placeholder={t('Название пакета')} className="w-full h-11 px-4 rounded-full bg-[var(--card)] text-[13px] outline-none" />
                 <input value={pkgPrice} onChange={e => setPkgPrice(e.target.value)} inputMode="numeric" placeholder={t('Цена, ₽')} className="w-full h-11 px-4 rounded-full bg-[var(--card)] text-[13px] outline-none" />
                 <textarea value={pkgIncludes} onChange={e => setPkgIncludes(e.target.value)} rows={4} placeholder={t('Что входит — по пункту в строке')} aria-label={t('Что входит')}
                   className="w-full px-4 py-3 rounded-[18px] bg-[var(--card)] text-[12.5px] outline-none resize-none" />
@@ -1054,7 +1058,7 @@ function ScopedVendorProfileWizard() {
                 </div>
               </div>
             ) : (
-              <button onClick={() => openPkg(null)} className="press w-full card-s py-4 text-[13px] font-semibold flex items-center justify-center gap-2"><Plus size={15} />{t('Добавить пакет')}</button>
+              <button ref={pkgOpener === 'new' ? pkgFocus.triggerRef : undefined} onClick={() => openPkg(null)} className="press w-full card-s py-4 text-[13px] font-semibold flex items-center justify-center gap-2"><Plus size={15} />{t('Добавить пакет')}</button>
             )}
           </div>
         )}
