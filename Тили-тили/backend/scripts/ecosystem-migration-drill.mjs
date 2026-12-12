@@ -19,8 +19,10 @@ import { COMPLAINT_REASON_DETAIL_MIGRATION,
 import { VENDOR_VERIFICATION_DECLARATIONS_MIGRATION,
   runVendorVerificationDeclarationsCycle } from '../test-support/vendor-verification-declarations-migration-drill.mjs'
 import { VENDOR_SAFE_DEAL_MIGRATION, runVendorSafeDealCycle } from '../test-support/vendor-safe-deal-migration-drill.mjs'
-import { VENDOR_VERIFICATION_UPLOAD_LATEST, VENDOR_VERIFICATION_UPLOAD_MIGRATION,
+import { VENDOR_VERIFICATION_UPLOAD_MIGRATION,
   runVendorVerificationUploadCycle } from '../test-support/vendor-verification-migration-drill.mjs'
+import { ALBUM_PHOTO_MODERATION_LATEST, ALBUM_PHOTO_MODERATION_MIGRATION,
+  runAlbumPhotoModerationCycle } from '../test-support/album-photo-moderation-migration-drill.mjs'
 import { runComplaintAppealCycle } from '../test-support/complaint-appeals-migration-drill.mjs'
 import { HOME_TIP_DECISIONS_MIGRATION, runHomeTipDecisionsCycle } from '../test-support/home-tip-decisions-migration-drill.mjs'
 import { TASK_APPLICABILITY_MIGRATION, runTaskApplicabilityCycle } from '../test-support/task-applicability-migration-drill.mjs'
@@ -923,6 +925,7 @@ const expectedOwn = [
   VENDOR_VERIFICATION_DECLARATIONS_MIGRATION,
   VENDOR_SAFE_DEAL_MIGRATION,
   VENDOR_VERIFICATION_UPLOAD_MIGRATION,
+  ALBUM_PHOTO_MODERATION_MIGRATION,
 ]
 function validateUrl(raw) {
   assert(raw, 'Both explicit database URLs are required')
@@ -1494,6 +1497,7 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765840000000_vendor_verification_declarations.cjs","kind":"migration","sha256":"5b6c3cee40701da58c34e8d307b0fb964770d922b88fcc4cbfa40c3e0208316b"},
   {"name":"1765850000000_vendor_safe_deal.cjs","kind":"migration","sha256":"f754d7383717887bf265c66e55bcb1510e6069b69db390bf879e6b19b9c987dc"},
   {"name":"1765860000000_vendor_verification_private_upload.cjs","kind":"migration","sha256":"9d765b1a0cc67a94cc37b10956009e24efee0967ce457920e0d43f720e9df601"},
+  {"name":"1765870000000_album_photo_moderation_receipt.cjs","kind":"migration","sha256":"d5f7804feb53806c4b56e2f5b78b28bf494e3ab7d28229163098e0e2fd42d104"},
   {
     "name": "data/categories.json",
     "kind": "data",
@@ -1506,12 +1510,12 @@ const APPROVED_MIGRATION_INPUTS = [
   }
 ]
 function assertMigrationInventory(entries, approved) {
-  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 160 regular CJS files and data/ with exactly two pinned regular JSON inputs')
-  assert.equal(entries.filter(row => row.kind === 'migration').length, 160)
+  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 161 regular CJS files and data/ with exactly two pinned regular JSON inputs')
+  assert.equal(entries.filter(row => row.kind === 'migration').length, 161)
   assert.equal(entries.filter(row => row.kind === 'data').length, 2)
   const files = entries.filter(row => row.kind === 'migration')
-  assert.equal(files.at(-1).name, `${VENDOR_VERIFICATION_UPLOAD_MIGRATION}.cjs`)
-  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= VENDOR_VERIFICATION_UPLOAD_LATEST))
+  assert.equal(files.at(-1).name, `${ALBUM_PHOTO_MODERATION_MIGRATION}.cjs`)
+  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= ALBUM_PHOTO_MODERATION_LATEST))
 }
 function migrationManifest() {
   assert(lstatSync(migrationsDir).isDirectory() && !lstatSync(migrationsDir).isSymbolicLink())
@@ -4494,6 +4498,7 @@ try {
   await runVendorVerificationDeclarationsCycle({ db, migrate, snapshot, expectAtomicRefusal }, f.vendor)
   await runVendorSafeDealCycle({ db, migrate, snapshot, expectAtomicRefusal }, f)
   await runVendorVerificationUploadCycle({ db, migrate, snapshot, expectAtomicRefusal }, f)
+  await runAlbumPhotoModerationCycle({ db, migrate, snapshot, expectAtomicRefusal }, f)
   // Current application erasure requires the complete schema.
   await eraseCurrentVendorFixture()
   assert.equal((await db.query(`${totalSql} and deal_id=$1`, [f.deal])).rows[0].paid, '24000000', 'Original 20m + 7m - 3m remains intact after the additional erasure fixture')
@@ -4506,7 +4511,7 @@ try {
   console.log(`Resource-plan checks passed: ${planNegativeCount} actual SQL refusals including deferred orphan COMMIT; immutable bytes, safe projection, scoped heads/schema2 terms, no inferred/reserved capacity and rollback-contained whole-wedding cascade`)
   console.log(`Resource-commitment checks passed: ${commitmentNegativeCount} actual SQL refusals; distinct synthetic historical proof, immutable origin/replacement/member/allocation facts, inherited baseline/shared whole-window counters, one-way matching release, foreign conflict and rollback-contained complete wedding cascade; no real human or public booking acceptance claim`)
   console.log(`Guarded-down checks passed: ${atomicDownCount} actual CLI failures with exact guard messages and complete row/journal/schema preservation`)
-  console.log(`Verified ${expectedOwn.length} own migrations through ${VENDOR_VERIFICATION_UPLOAD_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
+  console.log(`Verified ${expectedOwn.length} own migrations through ${ALBUM_PHOTO_MODERATION_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
   console.log(`Evidence source SHA-256: ${createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex')}; migration manifest SHA-256: ${createHash('sha256').update(JSON.stringify(manifest)).digest('hex')}`)
   console.log('Snapshot covers public rows/journal and relation/column/type/constraint/index/trigger/function/sequence-definition metadata, extension ownership/members/operator classes/families/operators, ACLs and comments; runtime sequence counters are nontransactional and excluded')
   console.log('ECOSYSTEM_MIGRATION_DRILL_PASSED')
