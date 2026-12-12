@@ -18900,19 +18900,13 @@ export interface paths {
         };
         put?: never;
         /**
-         * Подать документы на верификацию
-         * @description Паспорт или реквизиты ИП для сверки с ФНС. Документы не публикуются
-         *     никогда — публична только галочка «Проверен» (План §18.2, §8.2).
-         *
-         *     Заявка при неразобранной первой — 409 `verification_pending`.
-         *     Для защищённой загрузки передайте Idempotency-Key. Повтор возвращает исходное подтверждение.
+         * Подать заявку на верификацию по внешней ссылке
+         * @description Маршрут прежних клиентов. При неразобранной заявке сервер возвращает 409 `verification_pending`.
          */
         post: {
             parameters: {
                 query?: never;
-                header?: {
-                    "Idempotency-Key"?: string;
-                };
+                header?: never;
                 path?: never;
                 cookie?: never;
             };
@@ -18928,10 +18922,60 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": {
-                            /** @enum {string} */
-                            status: "pending";
-                        };
+                        "application/json": components["schemas"]["VerificationSubmissionReceipt"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                409: components["responses"]["Conflict"];
+                422: components["responses"]["Validation"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vendor/verification/submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Подать заявку с проверенным документом из защищённого хранилища
+         * @description Владелец анкеты передаёт идентификатор проверенного черновика.
+         *     Повтор с прежним ключом и телом возвращает исходное подтверждение.
+         *     `verification_pending` — заявка уже рассматривается.
+         *     `verification_already_approved` — документы уже одобрены.
+         *     `verification_file_unavailable` — черновик недоступен для прикрепления.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "Idempotency-Key": string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["VerificationManagedSubmit"];
+                };
+            };
+            responses: {
+                /** @description Отправлено на проверку */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VerificationSubmissionReceipt"];
                     };
                 };
                 400: components["responses"]["BadRequest"];
@@ -18959,6 +19003,8 @@ export interface paths {
         /**
          * Запросить защищённую загрузку документа
          * @description Владелец анкеты получает ограниченную по сроку форму для одного PDF или изображения до 10 МиБ.
+         *     Код `verification_upload_ready` означает, что черновик по этому ключу уже проверен.
+         *     Код `verification_upload_limit` (429) означает, что исчерпан лимит черновиков с учётом очистки.
          */
         post: {
             parameters: {
@@ -19015,7 +19061,10 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Проверить состояние своего черновика документа */
+        /**
+         * Проверить состояние своего черновика документа
+         * @description Код `media_upload_expired` означает, что срок хранения готового черновика истёк.
+         */
         get: {
             parameters: {
                 query?: never;
@@ -19039,6 +19088,7 @@ export interface paths {
                 401: components["responses"]["Unauthorized"];
                 403: components["responses"]["Forbidden"];
                 404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
                 /** @description Хранилище временно недоступно */
                 503: {
                     headers: {
@@ -27015,32 +27065,39 @@ export interface components {
             contentType: "application/pdf" | "image/jpeg" | "image/png" | "image/webp";
             sizeBytes: number;
         };
-        /** @description Один проверенный файл в защищённом хранилище или ссылка для прежних клиентов. */
+        /** @enum {string} */
+        VerificationDocumentKind: "passport" | "ip" | "company";
+        /**
+         * @description ИНН из 10 или 12 цифр. При подаче заявки сервер проверяет контрольные
+         *     цифры и отклоняет номера из одних нулей. Ошибка указывается в
+         *     `error.fields.inn` (422). Принадлежность ИНН проверяет сотрудник по документам.
+         */
+        VerificationInn: string;
+        /** @description Юридическое имя, указанное подрядчиком для сверки с документом. */
+        VerificationLegalName: string;
         VerificationSubmit: {
-            /** @enum {string} */
-            kind: "passport" | "ip" | "company";
-            /**
-             * @description Ссылка на скан. Только `https` — сотрудник открывает её в новой
-             *     вкладке из карточки заявки, и `http`, `javascript:` или `file:`
-             *     здесь были бы не документом, а тем, что сотруднику подсунули.
-             */
-            fileUrl?: string;
+            kind: components["schemas"]["VerificationDocumentKind"];
+            inn?: components["schemas"]["VerificationInn"];
+            declaredEntityType?: components["schemas"]["VerificationDeclaredEntityType"];
+            declaredLegalName?: components["schemas"]["VerificationLegalName"];
+            /** @description Внешняя ссылка на документ (HTTPS). */
+            fileUrl: string;
+        };
+        VerificationManagedSubmit: {
+            kind: components["schemas"]["VerificationDocumentKind"];
+            inn?: components["schemas"]["VerificationInn"];
+            declaredEntityType?: components["schemas"]["VerificationDeclaredEntityType"];
+            declaredLegalName?: components["schemas"]["VerificationLegalName"];
             /**
              * Format: uuid
              * @description Идентификатор готового файла владельца анкеты.
              */
-            uploadId?: string;
-            /**
-             * @description Необязательный ИНН из 10 или 12 цифр. При подаче заявки сервер
-             *     проверяет контрольные цифры и отклоняет номера из одних нулей.
-             *     Ошибка возвращается в `error.fields.inn` с HTTP 422. Проверку
-             *     принадлежности ИНН выполняют отдельно при рассмотрении документов.
-             */
-            inn?: string;
-            declaredEntityType?: components["schemas"]["VerificationDeclaredEntityType"];
-            /** @description Юридическое имя, указанное подрядчиком для сверки с документом. */
-            declaredLegalName?: string;
-        } & (unknown | unknown);
+            uploadId: string;
+        };
+        VerificationSubmissionReceipt: {
+            /** @enum {string} */
+            status: "pending";
+        };
         /** @description Тело правки справочника категорий (фича 014: одна схема — и контракту, и обработчику). */
         AdminCategoriesUpdate: {
             /** @description до 200 категорий — справочник шлётся целиком (сейчас 35) */

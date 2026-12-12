@@ -8,6 +8,7 @@ import { setI18nLang } from '@/lib/i18n'
 
 const root = '/vendor/verification'
 const uploads = root + '/uploads'
+const submission = root + '/submissions'
 const uploadId = '0d72567a-cf6d-4343-9274-a04670651d4e'
 const storageUrl = 'https://uploads.example.invalid/private-verification'
 const button = 'Отправить заявку на верификацию'
@@ -39,7 +40,7 @@ function serve(override?: (call: Call) => Response | Promise<Response> | undefin
       fields: { key: 'quarantine/verification' }, expiresAt: '2027-01-01T12:00:00Z' }, 201))
     if (route === storageUrl) return Promise.resolve(new Response(null, { status: 204 }))
     if (route === uploads + '/' + uploadId + '/complete') return Promise.resolve(json(media))
-    if (route === root && call.method === 'POST') {
+    if (route === submission && call.method === 'POST') {
       submitted = true
       return Promise.resolve(json({ status: 'pending' }, 201))
     }
@@ -83,7 +84,7 @@ it('отправляет приватный файл под нейтральны
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Submit verification application' })).toBeNull())
   expect(await screen.findByText(/under review/)).toBeTruthy()
   const writes = calls.filter(call => call.method === 'POST')
-  expect(writes.map(call => call.route)).toEqual([uploads, storageUrl, uploads + '/' + uploadId + '/complete', root])
+  expect(writes.map(call => call.route)).toEqual([uploads, storageUrl, uploads + '/' + uploadId + '/complete', submission])
   expect(writes[0]?.body).toEqual({ contentType: 'application/pdf', sizeBytes: 9 })
   const storage = writes[1]?.body as FormData
   expect((storage.get('file') as File).name).toBe('material')
@@ -98,7 +99,7 @@ it('повторяет потерянный ответ grant и финально
   let grants = 0, submits = 0
   const calls = serve(call => {
     if (call.route === uploads && call.method === 'POST' && ++grants === 1) return Promise.reject(new TypeError('Lost grant'))
-    if (call.route === root && call.method === 'POST' && ++submits === 1) return Promise.reject(new TypeError('Lost receipt'))
+    if (call.route === submission && call.method === 'POST' && ++submits === 1) return Promise.reject(new TypeError('Lost receipt'))
   })
   open()
   const submit = await screen.findByRole('button', { name: button })
@@ -111,7 +112,7 @@ it('повторяет потерянный ответ grant и финально
   const grantsSent = calls.filter(call => call.route === uploads)
   expect(grantsSent).toHaveLength(2)
   expect(grantsSent[0]?.headers.get('Idempotency-Key')).toBe(grantsSent[1]?.headers.get('Idempotency-Key'))
-  const submissions = calls.filter(call => call.route === root && call.method === 'POST')
+  const submissions = calls.filter(call => call.route === submission && call.method === 'POST')
   expect(submissions).toHaveLength(2)
   expect(submissions[0]?.headers.get('Idempotency-Key')).toBe(submissions[1]?.headers.get('Idempotency-Key'))
   expect(submissions[0]?.body).toEqual({ kind: 'passport', uploadId })
@@ -171,7 +172,7 @@ it('при потере связи между grant и загрузкой не �
   fireEvent(window, new Event('online'))
   await screen.findByText('Загрузка документов пока не подключена')
   expect(screen.queryByRole('button', { name: retry })).toBeNull()
-  expect(calls.some(call => call.route === root && call.method === 'POST')).toBe(false)
+  expect(calls.some(call => call.route === submission && call.method === 'POST')).toBe(false)
 })
 
 it('после отключения хранилища перечитывает право подачи и закрывает загрузку', async () => {
@@ -199,7 +200,7 @@ it('не отправляет заявку после необратимого �
   attach()
   fireSubmit(submit)
   await screen.findByText('Документ не прошёл проверку. Выберите другой файл.')
-  expect(calls.some(call => call.route === root && call.method === 'POST')).toBe(false)
+  expect(calls.some(call => call.route === submission && call.method === 'POST')).toBe(false)
   expect(screen.queryByRole('button', { name: retry })).toBeNull()
 })
 

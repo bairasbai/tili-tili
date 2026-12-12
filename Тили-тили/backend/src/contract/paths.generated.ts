@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.146.0).
- * Операций: 463. Путей: 374. */
+ * Операций: 464. Путей: 375. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -275,7 +275,8 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/vendor/updates","url":"/vendor/updates","operationId":null,"summary":"Обновления от пар","tag":"vendor"},
   {"method":"POST","openapi":"/vendor/updates/{updateId}/ack","url":"/vendor/updates/:updateId/ack","operationId":null,"summary":"Подтвердить получение обновления","tag":"vendor"},
   {"method":"GET","openapi":"/vendor/verification","url":"/vendor/verification","operationId":null,"summary":"Состояние моей заявки на верификацию","tag":"vendor"},
-  {"method":"POST","openapi":"/vendor/verification","url":"/vendor/verification","operationId":null,"summary":"Подать документы на верификацию","tag":"vendor"},
+  {"method":"POST","openapi":"/vendor/verification","url":"/vendor/verification","operationId":null,"summary":"Подать заявку на верификацию по внешней ссылке","tag":"vendor"},
+  {"method":"POST","openapi":"/vendor/verification/submissions","url":"/vendor/verification/submissions","operationId":null,"summary":"Подать заявку с проверенным документом из защищённого хранилища","tag":"vendor"},
   {"method":"POST","openapi":"/vendor/verification/uploads","url":"/vendor/verification/uploads","operationId":null,"summary":"Запросить защищённую загрузку документа","tag":"vendor"},
   {"method":"GET","openapi":"/vendor/verification/uploads/{uploadId}","url":"/vendor/verification/uploads/:uploadId","operationId":null,"summary":"Проверить состояние своего черновика документа","tag":"vendor"},
   {"method":"POST","openapi":"/vendor/verification/uploads/{uploadId}/complete","url":"/vendor/verification/uploads/:uploadId/complete","operationId":null,"summary":"Проверить загруженный документ","tag":"vendor"},

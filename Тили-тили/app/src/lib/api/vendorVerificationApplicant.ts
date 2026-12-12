@@ -3,10 +3,10 @@ import { assertUploadPhoto, awaitMediaProcessing, sendSignedFile, type MediaActi
 import type { components } from './schema'
 
 type Schema = components['schemas']
-export type ApplicantVerificationFields = Omit<Schema['VerificationSubmit'], 'fileUrl' | 'uploadId'>
-type ApplicantVerificationWrite = ApplicantVerificationFields & { uploadId: string }
+type ApplicantVerificationWrite = Schema['VerificationManagedSubmit']
+export type ApplicantVerificationFields = Omit<ApplicantVerificationWrite, 'uploadId'>
 
-const root = '/vendor/verification'
+const submission = '/vendor/verification/submissions'
 const uploads = '/vendor/verification/uploads'
 export async function uploadApplicantVerification(file: File, contentType: MediaUpload['contentType'],
   idempotencyKey: string, options: MediaActionOptions) {
@@ -24,7 +24,7 @@ export async function completeApplicantVerification(uploadId: string, options: M
 }
 
 export const submitApplicantVerification = (fields: ApplicantVerificationWrite, idempotencyKey: string, options: MediaActionOptions) =>
-  api.post(root, fields, { ...options, idempotencyKey })
+  api.post(submission, fields, { ...options, idempotencyKey })
 
 export function applicantVerificationContentType(file: File): MediaUpload['contentType'] {
   if (file.type === 'application/pdf' || (!file.type && file.name.toLowerCase().endsWith('.pdf'))) {

@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 405. */
+ * Схем: 410. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -17266,6 +17266,19 @@ export const CONTRACT_SCHEMAS = {
               "ooo"
           ]
       },
+      "VerificationDocumentKind": {
+          "type": "string",
+          "enum": [
+              "passport",
+              "ip",
+              "company"
+          ]
+      },
+      "VerificationInn": {
+          "type": "string",
+          "pattern": "^[0-9]{10}$|^[0-9]{12}$",
+          "description": "ИНН из 10 или 12 цифр. При подаче заявки сервер проверяет контрольные\nцифры и отклоняет номера из одних нулей. Ошибка указывается в\n`error.fields.inn` (422). Принадлежность ИНН проверяет сотрудник по документам.\n"
+      },
       "VerificationItem": {
           "type": "object",
           "description": "Заявка в очереди. Ни ссылки на документ, ни ИНН здесь нет — только\nпризнак `hasFile`: документы отдаются в карточке одному сотруднику\nи с записью в журнал, а не страницами всем подряд.\n",
@@ -17296,6 +17309,40 @@ export const CONTRACT_SCHEMAS = {
                   "type": "string",
                   "format": "date-time",
                   "description": "когда подана"
+              }
+          }
+      },
+      "VerificationLegalName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "description": "Юридическое имя, указанное подрядчиком для сверки с документом."
+      },
+      "VerificationManagedSubmit": {
+          "type": "object",
+          "required": [
+              "kind",
+              "uploadId"
+          ],
+          "additionalProperties": false,
+          "properties": {
+              "kind": {
+                  "$ref": "contract#/definitions/VerificationDocumentKind"
+              },
+              "inn": {
+                  "$ref": "contract#/definitions/VerificationInn"
+              },
+              "declaredEntityType": {
+                  "$ref": "contract#/definitions/VerificationDeclaredEntityType"
+              },
+              "declaredLegalName": {
+                  "$ref": "contract#/definitions/VerificationLegalName"
+              },
+              "uploadId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "Идентификатор готового файла владельца анкеты."
               }
           }
       },
@@ -17433,59 +17480,45 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
-      "VerificationSubmit": {
+      "VerificationSubmissionReceipt": {
           "type": "object",
-          "description": "Один проверенный файл в защищённом хранилище или ссылка для прежних клиентов.",
           "required": [
-              "kind"
+              "status"
           ],
-          "oneOf": [
-              {
-                  "required": [
-                      "fileUrl"
-                  ]
-              },
-              {
-                  "required": [
-                      "uploadId"
+          "properties": {
+              "status": {
+                  "type": "string",
+                  "enum": [
+                      "pending"
                   ]
               }
+          }
+      },
+      "VerificationSubmit": {
+          "type": "object",
+          "required": [
+              "kind",
+              "fileUrl"
           ],
           "additionalProperties": false,
           "properties": {
               "kind": {
-                  "type": "string",
-                  "enum": [
-                      "passport",
-                      "ip",
-                      "company"
-                  ]
-              },
-              "fileUrl": {
-                  "type": "string",
-                  "maxLength": 2000,
-                  "pattern": "^https://[^ ]+$",
-                  "description": "Ссылка на скан. Только `https` — сотрудник открывает её в новой\nвкладке из карточки заявки, и `http`, `javascript:` или `file:`\nздесь были бы не документом, а тем, что сотруднику подсунули.\n"
-              },
-              "uploadId": {
-                  "type": "string",
-                  "format": "uuid",
-                  "description": "Идентификатор готового файла владельца анкеты."
+                  "$ref": "contract#/definitions/VerificationDocumentKind"
               },
               "inn": {
-                  "type": "string",
-                  "pattern": "^[0-9]{10}$|^[0-9]{12}$",
-                  "description": "Необязательный ИНН из 10 или 12 цифр. При подаче заявки сервер\nпроверяет контрольные цифры и отклоняет номера из одних нулей.\nОшибка возвращается в `error.fields.inn` с HTTP 422. Проверку\nпринадлежности ИНН выполняют отдельно при рассмотрении документов.\n"
+                  "$ref": "contract#/definitions/VerificationInn"
               },
               "declaredEntityType": {
                   "$ref": "contract#/definitions/VerificationDeclaredEntityType"
               },
               "declaredLegalName": {
+                  "$ref": "contract#/definitions/VerificationLegalName"
+              },
+              "fileUrl": {
                   "type": "string",
-                  "minLength": 1,
-                  "maxLength": 200,
-                  "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f-\\u009f]+$",
-                  "description": "Юридическое имя, указанное подрядчиком для сверки с документом."
+                  "maxLength": 2000,
+                  "pattern": "^https://[^ ]+$",
+                  "description": "Внешняя ссылка на документ (HTTPS)."
               }
           }
       },
@@ -19901,10 +19934,15 @@ export type ContractSchemaName =
   | "VenueHallTable"
   | "VerificationDecision"
   | "VerificationDeclaredEntityType"
+  | "VerificationDocumentKind"
+  | "VerificationInn"
   | "VerificationItem"
+  | "VerificationLegalName"
+  | "VerificationManagedSubmit"
   | "VerificationPage"
   | "VerificationRequest"
   | "VerificationStatus"
+  | "VerificationSubmissionReceipt"
   | "VerificationSubmit"
   | "VerificationUploadWrite"
   | "Wedding"

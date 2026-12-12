@@ -13473,49 +13473,63 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
     post:
-      tags:
-        - vendor
-      summary: Подать документы на верификацию
+      tags: [vendor]
+      summary: Подать заявку на верификацию по внешней ссылке
       description: |
-        Паспорт или реквизиты ИП для сверки с ФНС. Документы не публикуются
-        никогда — публична только галочка «Проверен» (План §18.2, §8.2).
-
-        Заявка при неразобранной первой — 409 `verification_pending`.
-        Для защищённой загрузки передайте Idempotency-Key. Повтор возвращает исходное подтверждение.
-      security:
-        - bearerAuth: []
-      parameters:
-        - {name: Idempotency-Key, in: header, required: false, schema: {type: string, minLength: 1, maxLength: 200}}
+        Маршрут прежних клиентов. При неразобранной заявке сервер возвращает 409 `verification_pending`.
+      security: [{bearerAuth: []}]
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              $ref: '#/components/schemas/VerificationSubmit'
+            schema: {$ref: '#/components/schemas/VerificationSubmit'}
       responses:
         '201':
           description: Отправлено на проверку
           content:
             application/json:
-              schema:
-                type: object
-                required: [status]
-                properties:
-                  status: {type: string, enum: [pending]}
+              schema: {$ref: '#/components/schemas/VerificationSubmissionReceipt'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+  /vendor/verification/submissions:
+    post:
+      tags: [vendor]
+      summary: Подать заявку с проверенным документом из защищённого хранилища
+      description: |
+        Владелец анкеты передаёт идентификатор проверенного черновика.
+        Повтор с прежним ключом и телом возвращает исходное подтверждение.
+        `verification_pending` — заявка уже рассматривается.
+        `verification_already_approved` — документы уже одобрены.
+        `verification_file_unavailable` — черновик недоступен для прикрепления.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 200}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/VerificationManagedSubmit'}
+      responses:
+        '201':
+          description: Отправлено на проверку
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/VerificationSubmissionReceipt'}
         '400': {$ref: '#/components/responses/BadRequest'}
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '422':
-          $ref: '#/components/responses/Validation'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Validation'}
   /vendor/verification/uploads:
     post:
       tags: [vendor]
       summary: Запросить защищённую загрузку документа
-      description: Владелец анкеты получает ограниченную по сроку форму для одного PDF или изображения до 10 МиБ.
+      description: |
+        Владелец анкеты получает ограниченную по сроку форму для одного PDF или изображения до 10 МиБ.
+        Код `verification_upload_ready` означает, что черновик по этому ключу уже проверен.
+        Код `verification_upload_limit` (429) означает, что исчерпан лимит черновиков с учётом очистки.
       security: [{bearerAuth: []}]
       parameters:
         - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
@@ -13544,6 +13558,7 @@ paths:
     get:
       tags: [vendor]
       summary: Проверить состояние своего черновика документа
+      description: Код `media_upload_expired` означает, что срок хранения готового черновика истёк.
       security: [{bearerAuth: []}]
       responses:
         '200':
@@ -13554,6 +13569,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '503': {description: Хранилище временно недоступно}
   /vendor/verification/uploads/{uploadId}/complete:
     parameters:
@@ -24941,49 +24957,62 @@ components:
           type: integer
           minimum: 1
           maximum: 10485760
+    VerificationDocumentKind:
+      type: string
+      enum: [passport, ip, company]
+    VerificationInn:
+      type: string
+      pattern: ^[0-9]{10}$|^[0-9]{12}$
+      description: |
+        ИНН из 10 или 12 цифр. При подаче заявки сервер проверяет контрольные
+        цифры и отклоняет номера из одних нулей. Ошибка указывается в
+        `error.fields.inn` (422). Принадлежность ИНН проверяет сотрудник по документам.
+    VerificationLegalName:
+      type: string
+      minLength: 1
+      maxLength: 200
+      pattern: '^(?=.*\S)[^\u0000-\u001f\u007f-\u009f]+$'
+      description: Юридическое имя, указанное подрядчиком для сверки с документом.
     VerificationSubmit:
       type: object
-      description: Один проверенный файл в защищённом хранилище или ссылка для прежних клиентов.
-      required: [kind]
-      oneOf:
-        - required: [fileUrl]
-        - required: [uploadId]
+      required: [kind, fileUrl]
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-            - passport
-            - ip
-            - company
+          $ref: '#/components/schemas/VerificationDocumentKind'
+        inn:
+          $ref: '#/components/schemas/VerificationInn'
+        declaredEntityType:
+          $ref: '#/components/schemas/VerificationDeclaredEntityType'
+        declaredLegalName:
+          $ref: '#/components/schemas/VerificationLegalName'
         fileUrl:
           type: string
           maxLength: 2000
           pattern: ^https://[^ ]+$
-          description: |
-            Ссылка на скан. Только `https` — сотрудник открывает её в новой
-            вкладке из карточки заявки, и `http`, `javascript:` или `file:`
-            здесь были бы не документом, а тем, что сотруднику подсунули.
+          description: Внешняя ссылка на документ (HTTPS).
+    VerificationManagedSubmit:
+      type: object
+      required: [kind, uploadId]
+      additionalProperties: false
+      properties:
+        kind:
+          $ref: '#/components/schemas/VerificationDocumentKind'
+        inn:
+          $ref: '#/components/schemas/VerificationInn'
+        declaredEntityType:
+          $ref: '#/components/schemas/VerificationDeclaredEntityType'
+        declaredLegalName:
+          $ref: '#/components/schemas/VerificationLegalName'
         uploadId:
           type: string
           format: uuid
           description: Идентификатор готового файла владельца анкеты.
-        inn:
-          type: string
-          pattern: ^[0-9]{10}$|^[0-9]{12}$
-          description: |
-            Необязательный ИНН из 10 или 12 цифр. При подаче заявки сервер
-            проверяет контрольные цифры и отклоняет номера из одних нулей.
-            Ошибка возвращается в `error.fields.inn` с HTTP 422. Проверку
-            принадлежности ИНН выполняют отдельно при рассмотрении документов.
-        declaredEntityType:
-          $ref: '#/components/schemas/VerificationDeclaredEntityType'
-        declaredLegalName:
-          type: string
-          minLength: 1
-          maxLength: 200
-          pattern: '^(?=.*\S)[^\u0000-\u001f\u007f-\u009f]+$'
-          description: Юридическое имя, указанное подрядчиком для сверки с документом.
+    VerificationSubmissionReceipt:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [pending]}
     AdminCategoriesUpdate:
       type: object
       description: 'Тело правки справочника категорий (фича 014: одна схема — и контракту, и обработчику).'

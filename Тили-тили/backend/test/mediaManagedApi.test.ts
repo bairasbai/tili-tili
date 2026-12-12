@@ -155,6 +155,7 @@ describe.skipIf(!DB)('managed portfolio through registered authenticated APIs', 
   }
   describe('managed vendor verification', () => {
     const base = '/vendor/verification'
+    const submitPath = base + '/submissions'
     const uploadPath = (id: string) => `${base}/uploads/${id}`
     const submission = { kind: 'ip', inn: '500100732259', declaredEntityType: 'ip', declaredLegalName: 'Synthetic company' }
 
@@ -174,7 +175,7 @@ describe.skipIf(!DB)('managed portfolio through registered authenticated APIs', 
     }
 
     function submit(actor: Actor, uploadId: string, key = randomUUID(), extra = {}) {
-      return app.inject({ ...command(actor, 'POST', base), payload: { ...submission, uploadId, ...extra },
+      return app.inject({ ...command(actor, 'POST', submitPath), payload: { ...submission, uploadId, ...extra },
         headers: { authorization: actor.authorization, 'idempotency-key': key } })
     }
 
@@ -195,6 +196,8 @@ describe.skipIf(!DB)('managed portfolio through registered authenticated APIs', 
       expect((await grant(vendor, Buffer.concat([pdf, pdf]), 'application/pdf', key)).statusCode).toBe(409)
       expect((await app.inject(command(outsider, 'GET', uploadPath(uploadId)))).statusCode).toBe(404)
       expect((await submit(vendor, uploadId)).statusCode).toBe(409)
+      expect((await app.inject({ ...command(vendor, 'POST', submitPath), payload: { ...submission, uploadId } })).statusCode).toBe(400)
+      expect((await app.inject({ ...command(vendor, 'POST', base), payload: { ...submission, uploadId } })).statusCode).toBe(422)
 
       await send(signed, pdf, 'application/pdf')
       const complete = await app.inject(command(vendor, 'POST', `${uploadPath(uploadId)}/complete`))
@@ -283,6 +286,9 @@ describe.skipIf(!DB)('managed portfolio through registered authenticated APIs', 
         [valid.uploadId])).rows[0]!
       expect(provider.objects.has(asset.clean_key)).toBe(true)
       await app.db!.query("update media_objects set not_before=clock_timestamp()-interval '1 minute' where key=$1", [asset.clean_key])
+      const expired = await app.inject(command(vendor, 'GET', uploadPath(valid.uploadId)))
+      expect(expired.statusCode, expired.body).toBe(409)
+      expect(expired.json().error.code).toBe('media_upload_expired')
       expect((await submit(vendor, valid.uploadId)).statusCode).toBe(409)
       await app.managedMedia!.collect()
       expect(provider.objects.has(asset.clean_key)).toBe(false)

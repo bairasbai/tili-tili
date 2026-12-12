@@ -10,7 +10,9 @@ import { lockOrderPrincipal } from '../orders/context.js'
 import { isUniqueViolation, type Queryable } from '../plugins/db.js'
 import { hasValidInnChecksum } from '../vendor/inn.js'
 
-type Submission = components['schemas']['VerificationSubmit']
+type LegacySubmission = components['schemas']['VerificationSubmit']
+type ManagedSubmission = components['schemas']['VerificationManagedSubmit']
+type Submission = LegacySubmission | ManagedSubmission
 type UploadInput = components['schemas']['VerificationUploadWrite']
 const route = '/vendor/verification'
 const uploads = `${route}/uploads`
@@ -92,7 +94,8 @@ export function registerVendorVerification(app: FastifyInstance, myVendorId: (us
     return reply.code(result.state === 'processing' ? 202 : 200).header('Cache-Control', noStore).send(result)
   })
 
-  async function submit(q: Queryable, request: FastifyRequest, body: Submission, vendorId: string, uploadId: string | null) {
+  async function submit(q: Queryable, request: FastifyRequest, body: Submission, vendorId: string) {
+    const uploadId = 'uploadId' in body ? body.uploadId : null
     if (uploadId) await lockApplicant(q, request, vendorId, true)
     await assertCanSubmit(q, vendorId, uploadId !== null)
     if (body.inn !== undefined && !hasValidInnChecksum(body.inn)) {
@@ -113,7 +116,7 @@ export function registerVendorVerification(app: FastifyInstance, myVendorId: (us
         `insert into vendor_verifications
           (id,vendor_id,kind,file_url,inn,declared_entity_type,declared_legal_name,verification_upload_id)
           values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-        [uuidv7(), vendorId, body.kind, body.fileUrl ?? null, body.inn ?? null,
+        [uuidv7(), vendorId, body.kind, 'fileUrl' in body ? body.fileUrl : null, body.inn ?? null,
           body.declaredEntityType ?? null, body.declaredLegalName?.trim() ?? null, uploadId],
       )
     } catch (error) {
@@ -126,32 +129,33 @@ export function registerVendorVerification(app: FastifyInstance, myVendorId: (us
     return { status: 201, body: { status: 'pending' as const } }
   }
 
-  app.post(route, {
-    preValidation: async request => {
-      const body = request.body as { inn?: unknown; declaredLegalName?: unknown; uploadId?: unknown } | null
-      if (body?.inn !== undefined && typeof body.inn !== 'string') {
-        throw validationFailed({ inn: 'Укажите ИНН строкой из цифр' })
-      }
-      if (body?.declaredLegalName !== undefined && typeof body.declaredLegalName !== 'string') {
-        throw validationFailed({ declaredLegalName: 'Укажите юридическое имя текстом' })
-      }
-      if (body?.uploadId !== undefined && typeof body.uploadId !== 'string') {
-        throw validationFailed({ uploadId: 'Выберите проверенный файл для этой заявки' })
-      }
-    },
-    preHandler: app.requireConsent,
-    schema: { body: ref('VerificationSubmit') },
-  }, async (request, reply) => {
-    reply.header('Cache-Control', noStore)
-    const vendorId = await myVendorId(request.caller!.userId)
-    const body = request.body as Submission
-    const { uploadId } = body
-    if (uploadId) {
-      return withIdempotency(db(), request, reply, 'vendor.verification.submit',
-        run => run(q => submit(q, request, body, vendorId, uploadId)), true,
-        q => lockApplicant(q, request, vendorId))
+  async function validateSubmissionFields(request: FastifyRequest) {
+    const body = request.body as { inn?: unknown; declaredLegalName?: unknown; uploadId?: unknown } | null
+    if (body?.inn !== undefined && typeof body.inn !== 'string') {
+      throw validationFailed({ inn: 'Укажите ИНН строкой из цифр' })
     }
-    const result = await submit(db(), request, body, vendorId, null)
-    return reply.code(result.status).send(result.body)
+    if (body?.declaredLegalName !== undefined && typeof body.declaredLegalName !== 'string') {
+      throw validationFailed({ declaredLegalName: 'Укажите юридическое имя текстом' })
+    }
+    if (body?.uploadId !== undefined && typeof body.uploadId !== 'string') {
+      throw validationFailed({ uploadId: 'Выберите проверенный файл для этой заявки' })
+    }
+  }
+
+  const submissionOptions = { preValidation: validateSubmissionFields, preHandler: app.requireConsent }
+  app.post(route, { ...submissionOptions, schema: { body: ref('VerificationSubmit') } }, async (request, reply) => {
+    const vendorId = await myVendorId(request.caller!.userId)
+    const result = await submit(db(), request, request.body as LegacySubmission, vendorId)
+    return reply.code(result.status).header('Cache-Control', noStore).send(result.body)
   })
+  app.post('/vendor/verification/submissions',
+    { ...submissionOptions, schema: { body: ref('VerificationManagedSubmit') } },
+    async (request, reply) => {
+      reply.header('Cache-Control', noStore)
+      const vendorId = await myVendorId(request.caller!.userId)
+      const body = request.body as ManagedSubmission
+      return withIdempotency(db(), request, reply, 'vendor.verification.submit',
+        run => run(q => submit(q, request, body, vendorId)), true,
+        q => lockApplicant(q, request, vendorId))
+    })
 }
