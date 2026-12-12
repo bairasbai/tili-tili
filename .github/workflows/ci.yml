@@ -2,11 +2,68 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  growth-tests:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify code growth checks without skips
+        shell: python
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+          PYTHONUTF8: '1'
+        run: |
+          import unittest
+
+          suite = unittest.defaultTestLoader.discover('tools/tests', pattern='test_code_growth.py')
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.testsRun or result.skipped or not result.wasSuccessful():
+              raise SystemExit('Expected a non-empty suite with no failures or skips')
+
+  tili-ci-acceptance:
+    if: always()
+    needs: [frontend, backend, growth-tests]
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Require successful results for every CI job
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        shell: python
+        run: |
+          import json
+          import os
+
+          jobs = json.loads(os.environ['RESULTS'])
+          required = {'frontend', 'backend', 'growth-tests'}
+          failed = sorted(name for name in required if jobs.get(name, {}).get('result') != 'success')
+          if failed:
+              raise SystemExit('Missing or unsuccessful jobs: ' + ', '.join(failed))
+
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: Тили-тили/app
@@ -32,6 +89,7 @@ jobs:
 
   backend:
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     defaults:
       run:
         working-directory: Тили-тили/backend
