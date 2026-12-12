@@ -1608,8 +1608,10 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
         if (approved && app.appConfig.servicePlanAccessEnforced) {
           await assertServicePlanAccess(client, 'wedding', request.member!.weddingId)
         }
-        const res = await client.query(`update album_photos set approved=$2 where wedding_id=$1
-          and approved<>$2 and ($3 or media_upload_id is null)`, [request.member!.weddingId, approved, role === 'couple'])
+        const res = await client.query(`update album_photos
+          set approved=$2, moderated_by=$4, moderated_at=statement_timestamp()
+          where wedding_id=$1 and approved<>$2 and ($3 or media_upload_id is null)`,
+          [request.member!.weddingId, approved, role === 'couple', request.caller!.userId])
         await assertSeatingToken(request)
         return { updated: res.rowCount ?? 0 }
       })
@@ -1643,13 +1645,20 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
           await assertServicePlanAccess(client, 'wedding', weddingId)
         }
         const { rows } = await client.query<Parameters<typeof albumPhotoDto>[0]>(
-          `update album_photos set approved=$3 where id=$1 and wedding_id=$2 and ($4 or media_upload_id is null)
+          `update album_photos set approved=$3, moderated_by=$5, moderated_at=statement_timestamp()
+           where id=$1 and wedding_id=$2 and approved<>$3 and ($4 or media_upload_id is null)
            returning id,url,approved,created_at,media_upload_id`,
-          [photoId, weddingId, approved, role === 'couple'],
+          [photoId, weddingId, approved, role === 'couple', request.caller!.userId],
         )
-        if (!rows[0]) throw notFound('Кадр не найден')
+        // A replay still returns the visible photo, with its original moderation receipt.
+        const photo = rows[0] ?? (await client.query<Parameters<typeof albumPhotoDto>[0]>(
+          `select id,url,approved,created_at,media_upload_id from album_photos
+           where id=$1 and wedding_id=$2 and ($3 or media_upload_id is null)`,
+          [photoId, weddingId, role === 'couple'],
+        )).rows[0]
+        if (!photo) throw notFound('Кадр не найден')
         await assertSeatingToken(request)
-        return albumPhotoDto(rows[0])
+        return albumPhotoDto(photo)
       })
     },
   )

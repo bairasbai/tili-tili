@@ -827,6 +827,84 @@ describe.skipIf(!DB)('managed portfolio through registered authenticated APIs', 
       finally { if (useLocal) await runtime.close() }
     }
   })
+  it('records the last album photo moderation only when an authorized request changes visibility', async () => {
+    const [couple, helper, outsider] = await Promise.all([owner(false, false), owner(false, false), owner(false, false)])
+    const created = await app.inject({ ...command(couple, 'POST', '/weddings'),
+      payload: { partnerName: 'Album moderation fixture', city: { name: 'Уфа', region: 'Башкортостан' }, date: '2027-06-14' } })
+    expect(created.statusCode, created.body).toBe(201)
+    const weddingId = created.json().id as string
+    const db = app.db!
+    const album = `/weddings/${weddingId}/album`
+    const change = (actor: Actor, approved: boolean, photoId?: string) => app.inject({
+      method: 'PATCH', url: photoId ? `${album}/${photoId}` : album,
+      headers: { authorization: actor.authorization }, payload: { approved },
+    })
+    const receipt = async (id: string) => (await db.query<{
+      approved: boolean; moderated_by: string | null; moderated_at: string | null
+    }>('select approved,moderated_by,moderated_at::text from album_photos where id=$1', [id])).rows[0]
+    try {
+      await db.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'helper')", [weddingId, helper.id])
+      const visible = randomUUID(), hidden = randomUUID()
+      await db.query(`insert into album_photos(id,wedding_id,url,approved)
+        values($1,$3,'https://example.invalid/legacy-visible.jpg',true),
+          ($2,$3,'https://example.invalid/legacy-hidden.jpg',false)`, [visible, hidden, weddingId])
+      const guest = await guestAlbumFor(couple, weddingId)
+      const upload = await app.inject({ method: 'POST', url: `${guest.path}/uploads`,
+        headers: { 'idempotency-key': randomUUID() }, payload: { contentType: 'image/png', sizeBytes: png.length, consent: true } })
+      expect(upload.statusCode, upload.body).toBe(201)
+      const grant = upload.json() as Awaited<ReturnType<typeof issue>>
+      const managed = grant.uploadId
+      expect(await post(grant)).toBe(204)
+      expect((await app.inject({ method: 'POST', url: `${guest.path}/uploads/${managed}/complete` })).statusCode).toBe(200)
+
+      expect(await receipt(visible)).toEqual({ approved: true, moderated_by: null, moderated_at: null })
+      expect(await receipt(managed)).toEqual({ approved: false, moderated_by: null, moderated_at: null })
+      expect((await change(helper, true, managed)).statusCode).toBe(404)
+      expect((await change(outsider, false, visible)).statusCode).toBe(404)
+      expect(await receipt(visible)).toEqual({ approved: true, moderated_by: null, moderated_at: null })
+
+      expect((await change(helper, false, visible)).statusCode).toBe(200)
+      const hiddenByHelper = await receipt(visible)
+      expect(hiddenByHelper).toEqual({ approved: false, moderated_by: helper.id, moderated_at: expect.any(String) })
+      expect((await change(helper, false, visible)).statusCode).toBe(200)
+      expect(await receipt(visible)).toEqual(hiddenByHelper)
+
+      const legacyBulk = await change(helper, true)
+      expect(legacyBulk.statusCode, legacyBulk.body).toBe(200)
+      expect(legacyBulk.json()).toEqual({ updated: 2 })
+      const helperReceipt = await receipt(visible)
+      expect(helperReceipt).toEqual({ approved: true, moderated_by: helper.id, moderated_at: expect.any(String) })
+      expect(await receipt(hidden)).toEqual(helperReceipt)
+      expect(await receipt(managed)).toEqual({ approved: false, moderated_by: null, moderated_at: null })
+      expect((await change(helper, true)).json()).toEqual({ updated: 0 })
+      expect(await receipt(visible)).toEqual(helperReceipt)
+
+      await db.tx(client => eraseUser(client, helper.id))
+      expect(await receipt(visible)).toEqual({ ...helperReceipt, moderated_by: null })
+      expect((await change(helper, false, visible)).statusCode).toBe(401)
+
+      const restored = await change(couple, true, managed)
+      expect(restored.statusCode, restored.body).toBe(200)
+      expect(restored.json()).toEqual({
+        id: managed, url: expect.any(String), approved: true, createdAt: expect.any(String), managed: true,
+      })
+      const coupleReceipt = await receipt(managed)
+      expect(coupleReceipt).toEqual({ approved: true, moderated_by: couple.id, moderated_at: expect.any(String) })
+      expect((await change(couple, true, managed)).statusCode).toBe(200)
+      expect(await receipt(managed)).toEqual(coupleReceipt)
+
+      const coupleBulk = await change(couple, false)
+      expect(coupleBulk.statusCode, coupleBulk.body).toBe(200)
+      expect(coupleBulk.json()).toEqual({ updated: 3 })
+      const bulkReceipt = await receipt(managed)
+      expect(bulkReceipt).toEqual({ approved: false, moderated_by: couple.id, moderated_at: expect.any(String) })
+      expect(await receipt(visible)).toEqual(bulkReceipt)
+      expect(await receipt(hidden)).toEqual(bulkReceipt)
+      expect((await app.inject(command(couple, 'DELETE', `${album}/${managed}`))).statusCode).toBe(204)
+      expect(await receipt(managed)).toBeUndefined()
+    } finally { await db.query('delete from weddings where id=$1', [weddingId]) }
+  })
+
   it('local unbounded mode advertises uploads and retains SQL infinity through delete, cascade and a bounded-mode GC', async () => {
     const actor = await owner(), local = await unboundedApp()
     try {
