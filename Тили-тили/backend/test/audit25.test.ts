@@ -381,6 +381,8 @@ describe.skipIf(!live)('верификация: очередь, решения �
     expect(body.kind).toBe('ip')
     expect(body.fileUrl).toBe(fileUrl)
     expect(body.inn).toBe('1234567894')
+    expect(body).not.toHaveProperty('declaredEntityType')
+    expect(body).not.toHaveProperty('declaredLegalName')
     expect(body.status).toBe('pending')
     expect(body.checkedAt).toBeNull()
     expect(typeof body.createdAt).toBe('string')
@@ -397,6 +399,58 @@ describe.skipIf(!live)('верификация: очередь, решения �
     // Второй просмотр — вторая запись: журнал считает открытия, а не людей.
     expect((await card(staff.token, requestId)).statusCode).toBe(200)
     expect((await logOf(requestId)).filter((r) => r.action === 'verification.view')).toHaveLength(2)
+  })
+
+  it('сохраняет заявленные данные в документной заявке и открывает их сотруднику и владельцу в выгрузке', async () => {
+    const staff = await newStaff()
+    const vendor = await newVendor('Заявленные сведения')
+    const other = await newVendor('Другой подрядчик')
+    const declaredLegalName = `ООО «Тестовая анкета ${RUN}-${counter++}»`
+    const fileUrl = `https://cdn.tili-tili.ru/declaration-${RUN}.pdf`
+    const fields = { kind: 'company', declaredEntityType: 'ooo', declaredLegalName }
+    const send = (payload: object) => app.inject({
+      method: 'POST', url: '/vendor/verification', headers: auth(vendor.token), payload,
+    })
+
+    expect((await send(fields)).statusCode).toBe(422)
+    for (const invalid of [
+      { declaredEntityType: 'unknown' },
+      { declaredLegalName: '   ' },
+      { declaredLegalName: 123 },
+      { declaredLegalName: 'a'.repeat(201) },
+      { declaredLegalName: 'имя\u0085имя' },
+    ]) {
+      expect((await send({ ...fields, fileUrl, ...invalid })).statusCode).toBe(422)
+    }
+    const submitted = await send({ ...fields, fileUrl, declaredLegalName: ` ${declaredLegalName} ` })
+    expect(submitted.statusCode, submitted.body).toBe(201)
+    expect(submitted.json()).toEqual({ status: 'pending' })
+    expect((await vendorRow(vendor.vendorId)).verified_at).toBeNull()
+    const status = await app.inject({ method: 'GET', url: '/vendor/verification', headers: auth(vendor.token) })
+    expect(status.statusCode).toBe(200)
+    expect(status.json()).not.toHaveProperty('declaredLegalName')
+    expect(status.json()).not.toHaveProperty('declaredEntityType')
+
+    const queueEntry = (await queueAll(staff.token)).find(item => item.vendorId === vendor.vendorId)!
+    expect(queueEntry).not.toHaveProperty('declaredEntityType')
+    expect(queueEntry).not.toHaveProperty('declaredLegalName')
+    expect((await card(other.token, queueEntry.id)).statusCode).toBe(403)
+    const detail = await card(staff.token, queueEntry.id)
+    expect(detail.statusCode).toBe(200)
+    expect(detail.headers['cache-control']).toBe('no-store')
+    expect(detail.json()).toMatchObject({ declaredEntityType: 'ooo', declaredLegalName, fileUrl, status: 'pending' })
+
+    const own = await app.inject({ method: 'GET', url: '/users/me/export', headers: auth(vendor.token) })
+    expect(own.statusCode, own.body.slice(0, 200)).toBe(200)
+    const [verification] = own.json().vendorVerifications
+    expect(verification).toMatchObject({ declared_entity_type: 'ooo', declared_legal_name: declaredLegalName })
+    expect(verification).not.toHaveProperty('file_url')
+    const stranger = await app.inject({ method: 'GET', url: '/users/me/export', headers: auth(other.token) })
+    expect(stranger.statusCode).toBe(200)
+    expect(stranger.json().vendorVerifications).toEqual([])
+
+    await app.db!.query('delete from users where id=$1', [vendor.userId])
+    expect(await requestRow(queueEntry.id)).toBeUndefined()
   })
 
   it('карточка по снятой с публикации анкете открывается и говорит об этом', async () => {

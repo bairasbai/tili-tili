@@ -1,6 +1,7 @@
 import { PAID_SUM } from '../deals/repo.js'
 import { createHash } from 'node:crypto'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { components } from '../contract/api.generated.js'
 import { AppError, conflict, forbidden, notFound, validationFailed } from '../errors.js'
 import { buildPage, encodeCursor, parsePageQuery, timestampKey } from '../pagination.js'
 import { VENDOR_COLUMNS, toVendor, type VendorRow } from '../catalog/vendors.js'
@@ -455,12 +456,14 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       kind: string
       file_url: string | null
       inn: string | null
+      declared_entity_type: components['schemas']['VerificationDeclaredEntityType'] | null
+      declared_legal_name: string | null
       status: string
       created_at: Date
       checked_at: Date | null
     }>(
       `select r.id, r.vendor_id, v.name as vendor_name, r.kind, r.file_url, r.inn,
-              r.status, r.created_at, r.checked_at,
+              r.declared_entity_type, r.declared_legal_name, r.status, r.created_at, r.checked_at,
               (v.published_at is not null and v.blocked_at is null) as vendor_published
          from vendor_verifications r
          join vendors v on v.id = r.vendor_id
@@ -485,6 +488,8 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       kind: r.kind,
       fileUrl: r.file_url,
       inn: r.inn,
+      ...(r.declared_entity_type === null ? {} : { declaredEntityType: r.declared_entity_type }),
+      ...(r.declared_legal_name === null ? {} : { declaredLegalName: r.declared_legal_name }),
       status: r.status,
       createdAt: r.created_at.toISOString(),
       checkedAt: r.checked_at?.toISOString() ?? null,

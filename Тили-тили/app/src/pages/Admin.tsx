@@ -624,6 +624,12 @@ export function AdminVerifications() {
  */
 const HTTPS_DOC = /^https:\/\//
 
+const DECLARED_ENTITY_LABELS = {
+  self_employed: 'Самозанятый',
+  ip: 'ИП',
+  ooo: 'ООО',
+} as const
+
 export function AdminVerification() {
   const nav = useNavigate()
   const { requestId } = useParams()
@@ -678,6 +684,22 @@ export function AdminVerification() {
             <p className="text-[12.5px] text-[var(--ink2)]">
               {r.inn ? `${t('ИНН')} ${r.inn}` : t('ИНН не указан')}
             </p>
+            {(r.declaredEntityType || r.declaredLegalName) && (
+              <dl className="space-y-2 text-[12.5px] text-[var(--ink2)]">
+                {r.declaredEntityType && (
+                  <div>
+                    <dt className="text-[var(--soft)]">{t('Заявленный тип заявителя')}</dt>
+                    <dd>{t(DECLARED_ENTITY_LABELS[r.declaredEntityType])}</dd>
+                  </div>
+                )}
+                {r.declaredLegalName && (
+                  <div>
+                    <dt className="text-[var(--soft)]">{t('Заявленное имя или наименование')}</dt>
+                    <dd className="break-words">{r.declaredLegalName}</dd>
+                  </div>
+                )}
+              </dl>
+            )}
             {/* Ссылка ведёт в хранилище и открывается отдельно от приложения:
                 документ — чужой файл, а не экран панели. Схему проверяем
                 здесь (см. `HTTPS_DOC`): недопустимый адрес называется словами

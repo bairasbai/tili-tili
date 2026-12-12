@@ -2,6 +2,7 @@ import { normalizeComparisonTerms, type OfferComparisonTerms } from '../offers/c
 import { normalizeOfferPriceComponents, offerPriceBreakdown, type OfferPriceComponent, type OfferPricingRow } from '../offers/price-breakdown.js'
 import { runEnrolledFanout, finishEnrolledFanoutAfterReceipt, locateVendorReplyFanout } from '../notify/enrolled.js'
 import type { FastifyInstance } from 'fastify'
+import type { components } from '../contract/api.generated.js'
 import { ref } from '../contract/schemas.generated.js'
 import { withIdempotency } from '../deals/idempotency.js'
 import type { SlotProgramContext } from '../deals/program-event-context.js'
@@ -991,9 +992,12 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
     {
       preValidation: async (request) => {
         // Сохраняем ИНН строкой до приведения типов Ajv, включая ведущие нули.
-        const body = request.body as { inn?: unknown } | null | undefined
+        const body = request.body as { inn?: unknown; declaredLegalName?: unknown } | null | undefined
         if (body?.inn !== undefined && typeof body.inn !== 'string') {
           throw validationFailed({ inn: 'Укажите ИНН строкой из цифр' })
+        }
+        if (body?.declaredLegalName !== undefined && typeof body.declaredLegalName !== 'string') {
+          throw validationFailed({ declaredLegalName: 'Укажите юридическое имя текстом' })
         }
       },
       preHandler: app.requireConsent,
@@ -1009,7 +1013,7 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
     },
     async (request, reply) => {
       const vendorId = await myVendorId(request.caller!.userId)
-      const body = request.body as { kind: string; fileUrl: string; inn?: string }
+      const body = request.body as components['schemas']['VerificationSubmit']
 
       const { rows: pending } = await db().query(
         "select 1 from vendor_verifications where vendor_id = $1 and status = 'pending'",
@@ -1024,8 +1028,10 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
 
       try {
         await db().query(
-          'insert into vendor_verifications (id, vendor_id, kind, file_url, inn) values ($1,$2,$3,$4,$5)',
-          [uuidv7(), vendorId, body.kind, body.fileUrl, body.inn ?? null],
+          `insert into vendor_verifications (id, vendor_id, kind, file_url, inn, declared_entity_type, declared_legal_name)
+            values ($1,$2,$3,$4,$5,$6,$7)`,
+          [uuidv7(), vendorId, body.kind, body.fileUrl, body.inn ?? null,
+            body.declaredEntityType ?? null, body.declaredLegalName?.trim() ?? null],
         )
       } catch (error) {
         /* Два нажатия одновременно проходят проверку выше оба; «одна заявка
