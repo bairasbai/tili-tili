@@ -905,9 +905,9 @@ describe.skipIf(!DB)('WP10/A13: actual PostgreSQL Plan B initialization and curr
     const date = (await rawDb.query<{ date: string }>("select (clock_timestamp() at time zone 'Europe/Moscow')::date::text as date")).rows[0]!.date
     const f = await fixture('coordinator', date), other = await fixture('couple', date), helper = await actor()
     await rawDb.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'helper')", [f.weddingId, helper.userId])
-    async function guestDay(wedding: Fixture, status: 'yes' | 'pending') {
+    async function guestDay(wedding: Fixture, status: 'yes' | 'pending', plusOne = false) {
       const path = `/weddings/${wedding.weddingId}/guests`, headers = auth(wedding.owner.token)
-      const created = await app.inject({ method: 'POST', url: path, headers, payload: { name: 'Synthetic guest' } })
+      const created = await app.inject({ method: 'POST', url: path, headers, payload: { name: 'Synthetic guest', plusOne } })
       expect(created.statusCode, created.body).toBe(201)
       if (status === 'yes') {
         const rsvp = await app.inject({ method: 'PATCH', url: `${path}/${created.json().id}`, headers, payload: { status } })
@@ -919,14 +919,36 @@ describe.skipIf(!DB)('WP10/A13: actual PostgreSQL Plan B initialization and curr
       const invitation = await app.inject({ method: 'GET', url: `/invite/${code}` })
       expect(invitation.statusCode, invitation.body).toBe(200)
       const token = invitation.json().guestToken
-      return async () => {
+      const read = async () => {
         const response = await app.inject({ method: 'GET', url: `/join/${token}/day` })
         expect(response.statusCode, response.body).toBe(200)
         expect(response.headers['cache-control']).toBe('no-store')
         return response.json()
       }
+      return { read, token }
     }
-    const readConfirmed = await guestDay(f, 'yes'), readPending = await guestDay(f, 'pending'), readOther = await guestDay(other, 'yes')
+    const confirmed = await guestDay(f, 'yes'), pending = await guestDay(f, 'pending'), otherWedding = await guestDay(other, 'yes')
+    const family = await guestDay(f, 'pending', true)
+    const familyRsvp = `/rsvp/${family.token}`
+    const invited = await app.inject({ method: 'GET', url: familyRsvp })
+    expect(invited.statusCode, invited.body).toBe(200)
+    const [primary, companion] = invited.json().members as [{ guestId: string }, { guestId: string }]
+    const answerFamily = async (companionStatus: 'yes' | 'no') => {
+      const result = await app.inject({ method: 'POST', url: familyRsvp, payload: { members: [
+        { guestId: primary.guestId, status: 'no' }, { guestId: companion.guestId, status: companionStatus },
+      ] } })
+      expect(result.statusCode, result.body).toBe(200)
+    }
+    await answerFamily('yes')
+    expect((await app.inject({ method: 'GET', url: familyRsvp })).json()).toMatchObject({
+      status: 'no', members: [{ ...primary, status: 'no' }, { ...companion, status: 'yes' }],
+    })
+    const seating = await app.inject({ method: 'POST', url: `/weddings/${f.weddingId}/tables`,
+      headers: auth(f.owner.token), payload: { name: 'Синтетический стол второго участника' } })
+    expect(seating.statusCode, seating.body).toBe(201)
+    const seat = await app.inject({ method: 'PATCH', url: `/weddings/${f.weddingId}/guests/${companion.guestId}`,
+      headers: auth(f.owner.token), payload: { tableId: seating.json().id } })
+    expect(seat.statusCode, seat.body).toBe(200)
     const token = f.requester.token, initial = savedPlan(f.owner.userId)
     const stored = await save(f, token, initial)
     expect(stored.statusCode, stored.body).toBe(200)
@@ -936,15 +958,24 @@ describe.skipIf(!DB)('WP10/A13: actual PostgreSQL Plan B initialization and curr
     const setVisibility = (userToken: string, visible: boolean, id = activationId) =>
       app.inject({ method: 'POST', url: `/weddings/${f.weddingId}/planb/guest-address`,
         headers: auth(userToken), payload: { activationId: id, visible } })
-    expect((await readConfirmed()).planB).toEqual({ reserveAddress: null })
+    expect((await confirmed.read()).planB).toEqual({ reserveAddress: null })
     expect((await setVisibility(helper.token, true)).statusCode).toBe(403)
     expect((await setVisibility(other.owner.token, true)).statusCode).toBe(404)
     const opened = await setVisibility(token, true)
     expect(opened.statusCode, opened.body).toBe(200)
     expect((await setVisibility(token, true)).json()).toEqual({ published: true })
-    expect((await readConfirmed()).planB).toEqual({ reserveAddress: initial.reserveAddress })
-    expect(await readPending()).not.toHaveProperty('planB')
-    expect(await readOther()).not.toHaveProperty('planB')
+    expect((await confirmed.read()).planB).toEqual({ reserveAddress: initial.reserveAddress })
+    expect(await family.read()).toMatchObject({ planB: { reserveAddress: initial.reserveAddress },
+      table: { name: 'Синтетический стол второго участника' } })
+    expect((await pending.read()).table).toBeNull()
+    await answerFamily('no')
+    const declined = await family.read()
+    expect(declined).not.toHaveProperty('planB')
+    expect(declined).not.toHaveProperty('arrival')
+    expect(declined).toMatchObject({ date: null, venue: null, timeline: [], table: null, bus: null, coordinator: null,
+      chat: { open: false, opensAt: null, closesAt: null } })
+    expect(await pending.read()).not.toHaveProperty('planB')
+    expect(await otherWedding.read()).not.toHaveProperty('planB')
 
     const changed = await save(f, token, { ...initial, expectedRevision: stored.json().plan.revision, reserveAddress: 'Новый черновик' })
     expect(changed.statusCode, changed.body).toBe(200)
@@ -955,9 +986,9 @@ describe.skipIf(!DB)('WP10/A13: actual PostgreSQL Plan B initialization and curr
     expect(pendingRevision.json()).toMatchObject({ alreadyActive: false, reserveAddress: 'Новый черновик',
       guestPublication: { activationId, canPublish: false, published: true, publishedAddress: initial.reserveAddress } })
     expect((await setVisibility(token, true)).statusCode).toBe(409)
-    expect((await readConfirmed()).planB).toEqual({ reserveAddress: initial.reserveAddress })
+    expect((await confirmed.read()).planB).toEqual({ reserveAddress: initial.reserveAddress })
     expect((await setVisibility(token, false)).json()).toEqual({ published: false })
-    expect((await readConfirmed()).planB).toEqual({ reserveAddress: null })
+    expect((await confirmed.read()).planB).toEqual({ reserveAddress: null })
     expect((await readPreview()).json().guestPublication).toEqual({
       activationId, canPublish: false, published: false, publishedAddress: null,
     })
@@ -965,7 +996,7 @@ describe.skipIf(!DB)('WP10/A13: actual PostgreSQL Plan B initialization and curr
     expect(replacement.statusCode, replacement.body).toBe(200)
     expect(replacement.json().activationId).not.toBe(activationId)
     expect((await setVisibility(token, false)).statusCode).toBe(409)
-    expect((await readConfirmed()).planB).toEqual({ reserveAddress: null })
+    expect((await confirmed.read()).planB).toEqual({ reserveAddress: null })
     expect((await rawDb.query('select id from notifications where broadcast_id=any($1::uuid[])',
       [[activationId, replacement.json().activationId]])).rowCount).toBe(0)
   })

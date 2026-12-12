@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { webcrypto } from 'node:crypto'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Invite from '@/pages/Invite'
 import { saveTokens } from './api/client'
-import { getGuestDay, saveGuestToken } from './api/guest'
+import { getGuestDay, saveGuestToken, type FamilyRsvpMember } from './api/guest'
 import type { components } from './api/schema'
 import { setI18nLang } from './i18n'
 import type { InvitationDesign } from './invitationDesign'
@@ -33,9 +33,14 @@ const rsvp = {
   wedding: { title: 'PRIVATE WEDDING TITLE', date: '2027-06-14', tz: 'Asia/Yekaterinburg', venue: VENUE, city: { name: 'PRIVATE CITY' }, inviteText: 'PRIVATE INVITATION TEXT', inviteThemeId: 0 },
   events: [{ id: 'additional', name: 'PRIVATE ADDITIONAL EVENT', isMain: false, date: '2027-06-15', timeZone: 'Asia/Yekaterinburg' }],
 }
-type Call = { path: string; method: string; headers: Headers }
+const family = [
+  { guestId: 'a231e845-24e7-4b0f-bb77-42d61e3ec356', name: 'Виктор', status: 'no' },
+  { guestId: '2ae8a48d-911e-47b8-ada4-f7366dffc130', name: 'Мария', status: 'yes' },
+] satisfies (FamilyRsvpMember & { name: string })[]
+type Call = { path: string; method: string; headers: Headers; body?: unknown }
 type InviteFixture = {
-  status?: 'yes'
+  status?: 'yes' | 'no'
+  members?: (FamilyRsvpMember & { name: string })[]
   weddingDate?: string
   invitationDesign?: InvitationDesign
   mainEvent?: components['schemas']['GuestInvitedEvent']
@@ -43,6 +48,7 @@ type InviteFixture = {
 }
 function serve(fixture: InviteFixture = {}) {
   const calls: Call[] = []
+  let members = fixture.members
   let weddingDate = fixture.weddingDate ?? rsvp.wedding.date
   const events = fixture.mainEvent ? [fixture.mainEvent, ...rsvp.events] : rsvp.events
   let down = false, code = 200, dayCode: number | null = null, current = day(), hold: Promise<Response> | null = null
@@ -52,16 +58,23 @@ function serve(fixture: InviteFixture = {}) {
   let rsvpHold: Promise<Response> | null = null
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(/^\/api/, '').split('?')[0]!
-    calls.push({ path, method: init?.method ?? 'GET', headers: new Headers(init?.headers) })
+    const method = init?.method ?? 'GET'
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+    calls.push({ path, method, headers: new Headers(init?.headers), ...(body ? { body } : {}) })
     if (down) throw new TypeError('Failed to fetch')
     if (path === '/rsvp/' + TOKEN || path === '/join/' + TOKEN + '/day') {
       const status = path.endsWith('/day') ? dayCode ?? code : code
       if (status === 410) return denied()
       if (status === 503) return json({ error: { code: 'unavailable', message: 'Temporarily unavailable' } }, 503)
       if (path.endsWith('/day')) return hold ?? json({ ...current, arrival: fixture.dayArrival, planB }, 200, { etag: `"${current.sourceVersion}"` })
+      if (method === 'POST' && members) {
+        const submitted = (body as { members: FamilyRsvpMember[] }).members
+        members = members.map(member => ({ ...member, ...submitted.find(answer => answer.guestId === member.guestId) }))
+        return json({ ok: true })
+      }
       if (future) return rsvpHold ?? json({ ...rsvp, status: 'yes', wedding: { ...rsvp.wedding, date: '2027-07-14' } })
       return json({
-        ...rsvp, status: fixture.status ?? rsvp.status, events, thanks,
+        ...rsvp, status: members?.[0]?.status ?? fixture.status ?? rsvp.status, members, events, thanks,
         wedding: { ...rsvp.wedding, date: weddingDate, invitationDesign: fixture.invitationDesign },
       })
     }
@@ -297,6 +310,99 @@ describe('T009 guest MAIN day offline lifecycle through the real Invite and API 
     control.online()
     await screen.findByText('Уточните детали у организаторов.')
     expect(screen.queryAllByText(/Synthetic backup address/)).toHaveLength(0)
+  })
+  it('opens the family programme and published backup route when the primary guest declines but another attends', async () => {
+    const control = serve({ members: family })
+    const reserveAddress = 'Казань, резервная точка встречи семьи'
+    control.planB(reserveAddress)
+    await warm(control)
+    expect(await screen.findByText('Новая точка сбора · ' + reserveAddress)).toBeTruthy()
+    expect(mapQueries()).toContain(reserveAddress)
+    expect(mapQueries().every(query => query === reserveAddress)).toBe(true)
+    expect(localStorage.getItem('tt_guest_token')).toBe(TOKEN)
+    expect(storedValues(['tt_guest_token'])).not.toContain(reserveAddress)
+
+    control.status(410)
+    fireEvent.focus(window)
+    await screen.findByText('Ссылка больше не действует')
+    expect(screen.queryByText(NAME)).toBeNull()
+    expect(mapQueries()).toHaveLength(0)
+  })
+  it('saves separate family answers and discards the old programme after the last attendee declines', async () => {
+    const authored = 'Программа из шаблона для семьи'
+    const control = serve({ members: [
+      { ...family[0]!, status: 'yes' },
+      { ...family[1]!, status: 'no' },
+    ], invitationDesign: { schemaVersion: 1, content: [
+      { type: 'Program', props: { id: 'authored', items: [{ time: '12:00', label: authored }] } },
+    ] } })
+    const reserveAddress = 'Казань, прежняя точка встречи семьи'
+    control.planB(reserveAddress)
+    await warm(control)
+    await waitFor(() => expect(storedValues()).toContain(SOURCE))
+    fireEvent.click(screen.getByRole('button', { name: 'Открыть приглашение' }))
+    const primary = within(screen.getByRole('group', { name: 'Виктор' }))
+    const other = within(screen.getByRole('group', { name: 'Мария' }))
+    expect(primary.getByRole('button', { name: 'Приду' }).getAttribute('aria-pressed')).toBe('true')
+    expect(other.getByRole('button', { name: 'Не смогу' }).getAttribute('aria-pressed')).toBe('true')
+    let finish!: (response: Response) => void
+    control.hold(new Promise(resolve => { finish = resolve }))
+    const stale = getGuestDay(TOKEN)
+    const initialDayReads = control.calls.filter(call => call.path === '/join/' + TOKEN + '/day').length
+    fireEvent.click(primary.getByRole('button', { name: 'Не смогу' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ответы семьи' }))
+
+    await screen.findByText('Ответы семьи сохранены')
+    expect(control.calls.filter(call => call.method === 'POST')).toEqual([
+      expect.objectContaining({ path: '/rsvp/' + TOKEN, body: {
+        members: family.map(({ guestId }) => ({ guestId, status: 'no' })),
+      } }),
+    ])
+    await waitFor(() => {
+      expect(screen.queryByText(NAME)).toBeNull()
+      expect(storedValues()).not.toContain(SOURCE)
+    })
+    await act(async () => { finish(json(day(), 200, { etag: `"${SOURCE}"` })); await stale })
+    expect(storedValues()).not.toContain(SOURCE)
+    expect(screen.queryByText(authored)).toBeNull()
+    expect(mapQueries()).toHaveLength(0)
+    expect(control.calls.filter(call => call.path === '/join/' + TOKEN + '/day')).toHaveLength(initialDayReads)
+    expect(localStorage.getItem('tt_guest_token')).toBe(TOKEN)
+    cleanup()
+    control.offline()
+    const previous = control.calls.length
+    open()
+    await act(async () => { await Promise.resolve() })
+    expect(screen.queryByText(NAME)).toBeNull()
+    expect(screen.queryByText('Офлайн-копия')).toBeNull()
+    expect(control.calls).toHaveLength(previous)
+  })
+  it('discards a saved programme when the fresh day reply is empty despite an older RSVP', async () => {
+    const control = serve({ members: family })
+    await warm(control)
+    await waitFor(() => expect(storedValues()).toContain(SOURCE))
+    control.hold(Promise.resolve(json({ ...day(), date: null, venue: null, timeline: [], table: null, bus: null,
+      coordinator: null, chat: { open: false, opensAt: null, closesAt: null } }, 200, { etag: `"${SOURCE}"` })))
+    fireEvent.focus(window)
+    await waitFor(() => expect(storedValues()).not.toContain(SOURCE))
+    control.offline(); cleanup(); open()
+    await screen.findByText('Нет связи. Сохранённой программы на этом устройстве нет.')
+    expect(screen.queryByText(NAME)).toBeNull()
+  })
+  it('keeps the newer copy when an earlier empty day reply arrives late', async () => {
+    const control = serve({ members: family })
+    let finish!: (response: Response) => void
+    control.hold(new Promise(resolve => { finish = resolve }))
+    const stale = getGuestDay(TOKEN)
+    await waitFor(() => expect(control.calls).toContainEqual(expect.objectContaining({ path: '/join/' + TOKEN + '/day' })))
+    control.hold(null)
+    await getGuestDay(TOKEN)
+    expect(storedValues()).toContain(SOURCE)
+    finish(json({ ...day(), date: null, capturedAt: '2027-06-13T05:00:00.000Z', timeline: [] }, 200, { etag: `"${SOURCE}"` }))
+    await stale
+    control.offline(); open()
+    await screen.findByText(NAME)
+    readonlyCopy()
   })
   it.each(['anonymous', 'registered'] as const)('%s cold offline reload restores only saved MAIN program beyond RSVP gate, without HTTP or authority', async kind => {
     if (kind === 'registered') saveTokens({ accessToken: 'e30.' + btoa(JSON.stringify({ sub: 'registered-user', sid: 'registered-session' })) + '.test', refreshToken: 'registered-refresh' })

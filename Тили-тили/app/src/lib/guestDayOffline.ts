@@ -9,6 +9,7 @@ const GUEST_DAY_COPY_PREFIX = GUEST_DAY_OFFLINE_KEY + ':'
 export const GUEST_EVENT_OFFLINE_KEY = 'tt_guest_event_offline'
 export const GUEST_EVENT_COPY_PREFIX = GUEST_EVENT_OFFLINE_KEY + ':'
 const LINK_FENCE_KEY = 'tt_guest_link_fence'
+const MAIN_COPY_FENCE_KEY = 'tt_guest_day_copy_fence'
 const EVENT_FENCE_PREFIX = 'tt_guest_event_fence:'
 const EVENT_RESET_FENCE_KEY = EVENT_FENCE_PREFIX + 'all'
 const PENDING_READ_PREFIX = 'tt_guest_read:'
@@ -109,7 +110,7 @@ interface StoredGuestEventCopy extends GuestEventCopy {
   scopeFence?: string
   readPermit?: string
 }
-interface StoredGuestDayCopy extends GuestDayCopy { linkFence?: string; readPermit?: string }
+interface StoredGuestDayCopy extends GuestDayCopy { linkFence?: string; mainCopyFence?: string; readPermit?: string }
 
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const text = (value: unknown): value is string => typeof value === 'string'
@@ -298,6 +299,28 @@ export function forgetGuestDay(): void {
   notify()
 }
 
+export const guestMainCopyFence = () => safeGet(MAIN_COPY_FENCE_KEY)
+
+/** Согласованный отказ всей семьи снимает копию основного дня и сохраняет копии других мероприятий. */
+export function forgetGuestMainCopy(through?: string): void {
+  const keys = guestDayCopyKeys()
+  if (through !== undefined) {
+    const receivedAt = instant(through)
+    if (receivedAt === null) return
+    const copies = [readStoredCopy(GUEST_DAY_OFFLINE_KEY, parseStoredGuestDayCopy), ...keys.map(readGuestDayCopy)]
+    if (copies.some(copy => {
+      const storedAt = instant(copy?.capturedAt)
+      return copy && storedAt !== null && (storedAt > receivedAt || (storedAt === receivedAt && copy.capturedAt > through))
+    })) return
+  }
+  const stamped = bumpFence(MAIN_COPY_FENCE_KEY)
+  for (const key of keys) removeGuestStorageKey(key)
+  // Удаление старого ключа читается другими вкладками как отзыв гостевой ссылки.
+  if (safeGet(GUEST_DAY_OFFLINE_KEY) !== null) safeSet(GUEST_DAY_OFFLINE_KEY, 'null')
+  if (!stamped && !bumpFence(MAIN_COPY_FENCE_KEY)) revokeGuestReads(guestStorageKeys(PENDING_READ_PREFIX + 'main:'), false)
+  notify()
+}
+
 export function guestDayTokenChanged(previous: string | null, next: string | null): void {
   if (tokenValue(previous) !== tokenValue(next)) { refusal = null; forgetGuestDay() }
 }
@@ -349,6 +372,8 @@ export function subscribeGuestDayChanges(listener: () => void): () => void {
       else if (event.key === EVENT_READ_FENCE || event.key === UNSCOPED_READ_FENCE) {
         if (event.key === EVENT_READ_FENCE) invalidateEventStore()
       } else invalidateEventNamespace(event.key.slice(READ_FENCE_PREFIX.length))
+      notify()
+    } else if (event.key === MAIN_COPY_FENCE_KEY) {
       notify()
     } else if (event.key === GUEST_DAY_OFFLINE_KEY) {
       if (event.newValue === null) generation += 1
@@ -618,11 +643,12 @@ export function parseGuestDayCopy(value: unknown): GuestDayCopy | null {
 export function parseStoredGuestDayCopy(value: unknown): StoredGuestDayCopy | null {
   const copy = parseGuestDayCopy(value)
   if (!copy || !object(value) || !validMetadata(value.linkFence, stampPattern)
-    || !validMetadata(value.readPermit, mainPermitPattern)) return null
+    || !validMetadata(value.mainCopyFence, stampPattern) || !validMetadata(value.readPermit, mainPermitPattern)) return null
   const fence = text(value.linkFence) ? value.linkFence : undefined
+  const mainCopyFence = text(value.mainCopyFence) ? value.mainCopyFence : undefined
   const readPermit = text(value.readPermit) ? value.readPermit : undefined
-  if (!matchesLinkFence(fence) || (readPermit && !hasGuestPermit(readPermit))) return null
-  return { ...copy, ...(fence ? { linkFence: fence } : {}), ...(readPermit ? { readPermit } : {}) }
+  if (!matchesLinkFence(fence) || (mainCopyFence ?? null) !== guestMainCopyFence() || (readPermit && !hasGuestPermit(readPermit))) return null
+  return { ...copy, ...(fence ? { linkFence: fence } : {}), ...(mainCopyFence ? { mainCopyFence } : {}), ...(readPermit ? { readPermit } : {}) }
 }
 
 function readGuestDayCopy(key: string): StoredGuestDayCopy | null {
@@ -644,6 +670,7 @@ export function purgeInvalidGuestSnapshots(): void {
 export async function rememberGuestDay(token: string, data: unknown, etag: string | null, expectedGeneration: number,
   currentRead?: () => boolean, readPermit?: string): Promise<void> {
   if (!guestDayIsCurrent(token, expectedGeneration) || currentRead?.() === false) return
+  const mainCopyFence = guestMainCopyFence()
   const namespace = await externalProgramNamespace(token)
   if (!namespace || !guestDayIsCurrent(token, expectedGeneration) || !object(data) || !Array.isArray(data.timeline)) return
   const copy = parseGuestDayCopy({
@@ -654,9 +681,10 @@ export async function rememberGuestDay(token: string, data: unknown, etag: strin
   })
   if (!copy || !guestDayIsCurrent(token, expectedGeneration)) return
   const linkFence = safeGet(LINK_FENCE_KEY)
-  const raw = JSON.stringify({ ...copy, ...(linkFence ? { linkFence } : {}), ...(readPermit ? { readPermit } : {}) })
+  const raw = JSON.stringify({ ...copy, ...(linkFence ? { linkFence } : {}),
+    ...(mainCopyFence ? { mainCopyFence } : {}), ...(readPermit ? { readPermit } : {}) })
   const key = readPermit ? snapshotKeyForPermit(readPermit) : GUEST_DAY_OFFLINE_KEY
-  const current = () => guestDayIsCurrent(token, expectedGeneration) && currentRead?.() !== false
+  const current = () => guestDayIsCurrent(token, expectedGeneration) && mainCopyFence === guestMainCopyFence() && currentRead?.() !== false
   if (key && writeGuestCopy(key, raw, current, !!readPermit) && readPermit) {
     newestGuestCopy(guestDayCopyKeys(), readGuestDayCopy, true)
   }
