@@ -13,6 +13,7 @@ import { broadcastSummary } from '@/lib/broadcastSummary'
 import { t } from '@/lib/i18n'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { useStore } from '@/lib/store'
+import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
 import { pct, plural } from '@/lib/utils'
 
@@ -57,6 +58,7 @@ function CateringPoll({ weddingId, session, requireCurrentSelection, verifiedAct
     }
   }, [captureLocal, verifiedAction])
   const [adding, setAdding] = useState(false)
+  const addFocus = useInlineFormFocus(adding)
   const [optName, setOptName] = useState('')
   /* Итог напоминания — словами из ответа сервера (см. `remind`). */
   const [reminded, setReminded] = useState<{ text: string; accessRevision: number } | null>(null)
@@ -202,12 +204,12 @@ function CateringPoll({ weddingId, session, requireCurrentSelection, verifiedAct
         </div>
         {adding ? (
           <div className="mt-4 flex gap-2">
-            <input value={optName} onChange={e => setOptName(e.target.value)} placeholder={t('Название блюда')} className="flex-1 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
+            <input ref={addFocus.fieldRef} value={optName} onChange={e => setOptName(e.target.value)} placeholder={t('Название блюда')} className="flex-1 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
             {/* Для записи нужна версия опроса из последнего принятого ответа. */}
             <button disabled={busy || q.refreshing || !editablePoll?.revision} onClick={addOption} className="press h-11 px-5 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold disabled:opacity-50">{t('Добавить')}</button>
           </div>
         ) : (
-          <button onClick={() => setAdding(true)} className="press mt-4 w-full card-s py-3 text-[12px] font-semibold flex items-center justify-center gap-2"><Plus size={14} />{t('Добавить вариант блюда')}</button>
+          <button ref={addFocus.triggerRef} onClick={() => setAdding(true)} className="press mt-4 w-full card-s py-3 text-[12px] font-semibold flex items-center justify-center gap-2"><Plus size={14} />{t('Добавить вариант блюда')}</button>
         )}
       </div>
 

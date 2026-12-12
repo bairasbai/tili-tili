@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useRef, useState, type RefCallback } from 'react'
 import type { components } from '@/lib/api/schema'
 import { t } from '@/lib/i18n'
 
@@ -14,13 +14,14 @@ interface FieldsProps {
   membersReady: boolean
   hasWeddingDate: boolean
   disabled?: boolean
+  firstFieldRef?: RefCallback<HTMLElement>
 }
 
 const canScheduleReminder = (value: TaskPlanningValue, hasWeddingDate: boolean) =>
   Boolean(value.assigneeId && (value.due || (value.dueMode === 'relative' && hasWeddingDate)))
 
 /** Одна форма только для чек-листа; черновик не пишет в API на каждый ввод цифры даты. */
-export function TaskPlanningFields({ value, onChange, members, membersReady, hasWeddingDate, disabled = false }: FieldsProps) {
+export function TaskPlanningFields({ value, onChange, members, membersReady, hasWeddingDate, disabled = false, firstFieldRef }: FieldsProps) {
   const id = useId()
   const eligible = members.filter(m => m.user?.id && ['couple', 'helper', 'coordinator'].includes(m.role ?? ''))
   const missingAssignee = value.assigneeId && !eligible.some(m => m.user?.id === value.assigneeId)
@@ -35,7 +36,7 @@ export function TaskPlanningFields({ value, onChange, members, membersReady, has
   }
   return <div className="grid grid-cols-1 gap-2.5 mt-2.5">
     <label htmlFor={`${id}-assignee`} className="text-[11px] text-[var(--soft)]">{t('Ответственный')}</label>
-    <select id={`${id}-assignee`} value={value.assigneeId} disabled={disabled || !membersReady}
+    <select ref={membersReady ? firstFieldRef : undefined} id={`${id}-assignee`} value={value.assigneeId} disabled={disabled || !membersReady}
       onChange={e => update({ assigneeId: e.target.value })}
       className="w-full bg-[var(--bg)] rounded-xl px-3 py-3 text-[12px] outline-none disabled:opacity-50">
       <option value="">{t('Без ответственного')}</option>
@@ -44,7 +45,7 @@ export function TaskPlanningFields({ value, onChange, members, membersReady, has
     </select>
     {!membersReady && <p className="text-[11px] text-[var(--soft)]">{t('Команда не загружена — назначение не изменится')}</p>}
     <label htmlFor={`${id}-due`} className="text-[11px] text-[var(--soft)]">{t('Дата выполнения')}</label>
-    <input id={`${id}-due`} type="date" value={value.due} disabled={disabled} onChange={e => update({
+    <input ref={membersReady ? undefined : firstFieldRef} id={`${id}-due`} type="date" value={value.due} disabled={disabled} onChange={e => update({
       due: e.target.value,
       // Снятие даты — явное отсутствие срока, не просьба вернуть шаблон при переносе.
       ...(!e.target.value || !value.due ? { dueMode: 'fixed' as const } : {}),

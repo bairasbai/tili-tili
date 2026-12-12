@@ -7,6 +7,7 @@ import { t } from '@/lib/i18n'
 import { fmt } from '@/lib/money'
 import { parsePaymentRubles, paymentRubles } from '@/lib/paymentAmount'
 import { useLegacyActionScope, type LegacyAction } from '@/lib/useLegacyActionScope'
+import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { copyText } from '@/lib/utils'
 
 type Draft = {
@@ -55,13 +56,13 @@ function GiftJournal({ weddingId, checkingAccess, onAccessReady }: JournalProps)
   const capture = useLegacyActionScope(JSON.stringify([weddingId, checkingAccess]), weddingId)
   const q = useApi(() => checkingAccess ? Promise.resolve(null) : getReceivedGifts(weddingId, capture()), [weddingId, capture, checkingAccess])
   const [draft, setDraft] = useState<Draft | null>(null)
+  const [triggerGiftId, setTriggerGiftId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
   const pending = useRef(false)
   const retry = useRef<{ fingerprint: string; operationId: string } | null>(null)
   const journal = useRef<HTMLDivElement>(null)
-  const giverInput = useRef<HTMLInputElement>(null)
   const statusTarget = useRef<HTMLParagraphElement>(null)
   const focusAfterSave = useRef(false)
   const data = ready(q) ? q.data : null
@@ -77,17 +78,14 @@ function GiftJournal({ weddingId, checkingAccess, onAccessReady }: JournalProps)
     focusAfterSave.current = false
     if (document.activeElement === document.body) statusTarget.current?.focus()
   }, [status])
+  const { triggerRef, fieldRef, fallbackRef } = useInlineFormFocus(draft !== null)
 
   function openDraft(gift?: ReceivedGift) {
+    setTriggerGiftId(gift?.id ?? null)
     setDraft(draftOf(gift))
     setError(null)
     setStatus(null)
   }
-
-  const draftId = draft?.id
-  useLayoutEffect(() => {
-    if (draftId) giverInput.current?.focus()
-  }, [draftId])
 
   async function run(action: (scope: LegacyAction) => Promise<void>) {
     if (disabled || pending.current) return
@@ -166,7 +164,7 @@ function GiftJournal({ weddingId, checkingAccess, onAccessReady }: JournalProps)
       <p className="break-words">{[gift.giftName, gift.cash ? fmt(gift.cash.amount) : null].filter(Boolean).join(' · ')}</p>
       <p>{t(gift.thanked ? 'Благодарность отмечена' : 'Благодарность не отмечена')}</p>
       <div className="mt-2 flex flex-wrap gap-2">
-        <button type="button" className={actionClass} disabled={disabled || !!draft} onClick={() => openDraft(gift)}>{t('Редактировать')}</button>
+        <button ref={triggerGiftId === gift.id ? triggerRef : undefined} type="button" className={actionClass} disabled={disabled || !!draft} onClick={() => openDraft(gift)}>{t('Редактировать')}</button>
         <button type="button" className={actionClass} disabled={disabled || !!draft}
           onClick={() => save({ ...draftOf(gift), archived: !gift.archived })}>{t(gift.archived ? 'Вернуть запись' : 'В архив')}</button>
         {!gift.archived && <button type="button" className={actionClass} disabled={disabled || !!draft}
@@ -187,7 +185,7 @@ function GiftJournal({ weddingId, checkingAccess, onAccessReady }: JournalProps)
       </dl>
       {draft ? (
         <form className="grid gap-2" onSubmit={event => { event.preventDefault(); if (!staleDraft) save(draft) }}>
-          <label>{t('От кого подарок')}<input id={fieldId + '-giver'} ref={giverInput} className={inputClass} required maxLength={120} value={draft.giverName} disabled={disabled}
+          <label>{t('От кого подарок')}<input id={fieldId + '-giver'} ref={fieldRef} className={inputClass} required maxLength={120} value={draft.giverName} disabled={disabled}
             onChange={event => setDraft({ ...draft, giverName: event.target.value })} /></label>
           <label>{t('Что подарили')}<input id={fieldId + '-gift'} className={inputClass} maxLength={200} value={draft.giftName} disabled={disabled}
             onChange={event => setDraft({ ...draft, giftName: event.target.value })} /></label>
@@ -201,11 +199,11 @@ function GiftJournal({ weddingId, checkingAccess, onAccessReady }: JournalProps)
             <button type="button" className={actionClass} disabled={busy} onClick={() => { setDraft(null); setError(null) }}>{t('Отмена')}</button>
           </div>
         </form>
-      ) : <button type="button" className={actionClass} disabled={disabled} onClick={() => openDraft()}>{t('Записать подарок')}</button>}
+      ) : <button ref={triggerGiftId === null ? triggerRef : undefined} type="button" className={actionClass} disabled={disabled} onClick={() => openDraft()}>{t('Записать подарок')}</button>}
       {data.activeCount === 0 && <p>{t('Полученные подарки пока не записаны')}</p>}
       <ul>{data.items.filter(gift => !gift.archived).map(renderGift)}</ul>
       {data.items.some(gift => gift.archived) && <details>
-        <summary className="cursor-pointer font-semibold">{t('Архив полученных подарков')}</summary>
+        <summary ref={fallbackRef} className="cursor-pointer font-semibold">{t('Архив полученных подарков')}</summary>
         <ul>{data.items.filter(gift => gift.archived).map(renderGift)}</ul>
       </details>}
     </>}

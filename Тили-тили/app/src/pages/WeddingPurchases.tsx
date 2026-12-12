@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
@@ -76,7 +76,8 @@ function PurchaseScreen({ weddingId, focused, returnsView }: {
   const region = useRef<HTMLDivElement>(null)
   const editor = useRef<HTMLFormElement>(null)
   const latestButton = useRef<HTMLButtonElement>(null)
-  const nextFocus = useRef<{ target: 'editor' | 'latest' | 'region'; origin: Element | null } | null>(null)
+  const nextFocus = useRef<{ target: 'editor' | 'latest' | 'region' | 'opener'; origin: Element | null } | null>(null)
+  const openerId = useRef('')
   const begin = useLegacyActionScope(weddingId ?? '', weddingId)
   const q = useApi(() => weddingId ? getPurchases(weddingId) : noWedding(), [weddingId])
   const online = useLiveAccess(q.reload)
@@ -91,14 +92,23 @@ function PurchaseScreen({ weddingId, focused, returnsView }: {
   const focusItem = rentals.find(purchase => purchase.id === focused)
   const visible = focusItem ? [focusItem, ...rentals.filter(purchase => purchase.id !== focused)] : rentals
 
+  useEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      if (nextFocus.current && event.target !== nextFocus.current.origin) nextFocus.current = null
+    }
+    document.addEventListener('focusin', onFocusIn)
+    return () => document.removeEventListener('focusin', onFocusIn)
+  }, [])
+
   useLayoutEffect(() => {
     const request = nextFocus.current
-    if (!request || busy || (request.target === 'editor' && q.refreshing)) return
+    if (!request || busy || ((request.target === 'editor' || request.target === 'opener') && q.refreshing)) return
     nextFocus.current = null
     if (document.activeElement !== request.origin && document.activeElement !== document.body) return
     if (request.target === 'editor') (editor.current?.querySelector('input') ?? region.current)?.focus()
     if (request.target === 'latest') latestButton.current?.focus()
     if (request.target === 'region') region.current?.focus()
+    if (request.target === 'opener') (document.getElementById(openerId.current) ?? region.current)?.focus()
   }, [draft, conflict, busy, q.refreshing])
 
   function focusAfterChange(target: NonNullable<typeof nextFocus.current>['target']) {
@@ -109,6 +119,7 @@ function PurchaseScreen({ weddingId, focused, returnsView }: {
     if (!list) return
     setError(null)
     setConflict(false)
+    openerId.current = rental ? 'purchase-add-rental' : 'purchase-add-item'
     focusAfterChange('editor')
     setDraft({ id: crypto.randomUUID(), version: 0, title: '', quantity: '1', unit: '',
       categoryId: list.categories[0]?.id ?? '', estimated: '', agreed: '', seller: '', sellerUrl: '', dueOn: '',
@@ -118,6 +129,7 @@ function PurchaseScreen({ weddingId, focused, returnsView }: {
   const edit = (purchase: Purchase, markReturned = false) => {
     if (busy || draft || !list || list.readOnly) return
     setError(null)
+    openerId.current = (markReturned ? 'purchase-return-' : 'purchase-edit-') + purchase.id
     focusAfterChange('editor')
     const next = draftOf(purchase)
     setDraft(markReturned && next.statusOptions.includes('returned') ? { ...next, status: 'returned' } : next)
@@ -206,8 +218,8 @@ function PurchaseScreen({ weddingId, focused, returnsView }: {
       </nav>}
       {list && error && <p role="alert" className="text-sm text-[var(--rose-ink)]">{error}</p>}
       {list && !list.readOnly && !draft && <div className="flex flex-wrap gap-2">
-        {!returnsView && <button onClick={() => create(false)} className="press grad rounded-xl px-4 py-2.5 font-semibold text-[var(--on-grad)]">{t('Добавить покупку')}</button>}
-        <button onClick={() => create(true)} className={`press card-s rounded-xl px-4 py-2.5 font-semibold ${focus}`}>{t('Добавить аренду')}</button>
+        {!returnsView && <button id="purchase-add-item" onClick={() => create(false)} className="press grad rounded-xl px-4 py-2.5 font-semibold text-[var(--on-grad)]">{t('Добавить покупку')}</button>}
+        <button id="purchase-add-rental" onClick={() => create(true)} className={`press card-s rounded-xl px-4 py-2.5 font-semibold ${focus}`}>{t('Добавить аренду')}</button>
       </div>}
       {draft && list && !list.readOnly && <>
         {conflict && <div className="card p-4 text-sm">
@@ -218,7 +230,7 @@ function PurchaseScreen({ weddingId, focused, returnsView }: {
         </div>}
         <PurchaseEditor formRef={editor} draft={draft} list={list} setDraft={value => {
           if (!value) {
-            if (editor.current?.contains(document.activeElement)) focusAfterChange('region')
+            if (editor.current?.contains(document.activeElement)) focusAfterChange('opener')
             setConflict(false); setError(null); q.reload()
           }
           setDraft(value)
@@ -244,11 +256,11 @@ function PurchaseScreen({ weddingId, focused, returnsView }: {
         {purchase.sellerUrl && <a href={purchase.sellerUrl} target="_blank" rel="noopener noreferrer" className="text-sm underline">{t('Открыть ссылку продавца')}</a>}
         {purchase.linkedDealId && <p className="text-xs"><Link to={'/deal/' + purchase.linkedDealId} className="underline">{t('Связано со сделкой')}</Link></p>}
         <div className="flex flex-wrap gap-2 text-sm">
-          {!list?.readOnly && <button disabled={busy || !!draft} onClick={() => edit(purchase)}
+          {!list?.readOnly && <button id={'purchase-edit-' + purchase.id} disabled={busy || !!draft} onClick={() => edit(purchase)}
             aria-label={`${t(purchase.rental ? 'Изменить аренду' : 'Изменить покупку')} · ${purchase.title}`}
             className={`press rounded-lg bg-[var(--bg)] px-3 py-2 ${focus}`}>{t(purchase.rental ? 'Изменить аренду' : 'Изменить покупку')}</button>}
           {returnsView && !list?.readOnly && purchase.nextStatuses.includes('returned') && <button
-            disabled={busy || !!draft} onClick={() => edit(purchase, true)}
+            id={'purchase-return-' + purchase.id} disabled={busy || !!draft} onClick={() => edit(purchase, true)}
             aria-label={`${t('Отметить возврат аренды')} · ${purchase.title}`}
             className={`press rounded-lg bg-[var(--bg)] px-3 py-2 ${focus}`}>{t('Отметить возврат аренды')}</button>}
           <button aria-expanded={history === purchase.id} onClick={() => setHistory(history === purchase.id ? null : purchase.id)}

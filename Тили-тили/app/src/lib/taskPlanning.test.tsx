@@ -80,6 +80,41 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); setI18nLang('ru') })
 
 describe('017: планирование задач через интерфейс и API', () => {
+  it('переводит фокус в название задачи и возвращает его после отмены', async () => {
+    open()
+    await screen.findByRole('button', { name: /^Выбрать площадку/ })
+    const trigger = screen.getByRole('button', { name: '+ Задача' })
+    trigger.focus()
+    fireEvent.click(trigger)
+    const form = screen.getByRole('group', { name: 'Новая задача' })
+    expect(document.activeElement).toBe(within(form).getByPlaceholderText('Новая задача…'))
+    const cancel = within(form).getByRole('button', { name: 'Отмена' })
+    cancel.focus()
+    fireEvent.click(cancel)
+    expect(document.activeElement).toBe(trigger)
+    expect(writes).toHaveLength(0)
+  })
+
+  it('возвращает фокус в ту же задачу после отмены переименования и срока', async () => {
+    open()
+    await screen.findByRole('button', { name: /^Выбрать площадку/ })
+    clickTask('Выбрать площадку')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Переименовать' }))
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Название задачи' }))
+    screen.getByRole('button', { name: 'Отмена' }).focus()
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Переименовать' }))
+
+    const plan = screen.getByRole('button', { name: 'Ответственный и срок' })
+    fireEvent.click(plan)
+    expect(document.activeElement).toBe(screen.getByLabelText('Ответственный'))
+    screen.getByRole('button', { name: 'Отмена' }).focus()
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    expect(document.activeElement).toBe(plan)
+    expect(writes).toHaveLength(0)
+  })
+
   it('показывает препятствие и даёт паре завершить задачу только после ввода причины', async () => {
     tasks[0]!.blockers = [{ kind: 'guest_rsvp', pendingCount: 2 }]
     open()

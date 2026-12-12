@@ -15,6 +15,7 @@ import { WishlistSbpAccess } from '@/components/WishlistSbpQr'
 import { cn, goBack, pct } from '@/lib/utils'
 import { t } from '@/lib/i18n'
 import { beginGiftContribution, finishGiftContribution, readGiftContribution } from '@/lib/giftContributionAttempt'
+import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 
 /* ── Сторона пары: управление списком желаний ── */
 
@@ -32,6 +33,7 @@ import { beginGiftContribution, finishGiftContribution, readGiftContribution } f
 export function WishlistManage() {
   const { weddingId } = useStore()
   const [adding, setAdding] = useState(false)
+  const { triggerRef, fieldRef } = useInlineFormFocus(adding)
   const [name, setName] = useState('')
   const [price, setPrice] = useState('')
   const [group, setGroup] = useState(false)
@@ -85,12 +87,12 @@ export function WishlistManage() {
         {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{err}</p>}
 
         {!adding ? (
-          <button onClick={() => setAdding(true)} className="press w-full card-s p-4 flex items-center justify-center gap-2 text-[13px] font-semibold">
+          <button ref={triggerRef} onClick={() => setAdding(true)} className="press w-full card-s p-4 flex items-center justify-center gap-2 text-[13px] font-semibold">
             <Plus size={16} />{t('Добавить желание')}
           </button>
         ) : (
           <div className="card p-4 space-y-3 fade-up">
-            <input value={name} onChange={e => setName(e.target.value)} placeholder={t('Название подарка')} className="w-full bg-[var(--track)] rounded-[14px] px-4 py-3 text-[13px] outline-none" />
+            <input ref={fieldRef} value={name} onChange={e => setName(e.target.value)} placeholder={t('Название подарка')} className="w-full bg-[var(--track)] rounded-[14px] px-4 py-3 text-[13px] outline-none" />
             <input value={price} onChange={e => setPrice(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder={t('Цена, ₽')} className="w-full bg-[var(--track)] rounded-[14px] px-4 py-3 text-[13px] outline-none" />
             <button onClick={() => setGroup(g => !g)} className="press w-full flex items-center justify-between text-[12.5px] font-medium">
               <span className="flex items-center gap-2"><Users size={15} className="text-[var(--soft)]" />{t('Можно складчину (дорогой подарок)')}</span>
@@ -141,6 +143,7 @@ function FundsManage({ weddingId, funds, busyId, write }: {
   write: WriteFn
 }) {
   const [adding, setAdding] = useState(false)
+  const { triggerRef, fieldRef } = useInlineFormFocus(adding)
   const [name, setName] = useState('')
   const [target, setTarget] = useState('')
   const submit = () => void write('fund', async () => {
@@ -181,12 +184,12 @@ function FundsManage({ weddingId, funds, busyId, write }: {
           <p className="text-[10.5px] text-[var(--soft2)] px-1 leading-relaxed">{t('Суммы — обещания гостей: деньги они передают вам сами, приложение их не принимает.')}</p>
         )}
         {!adding ? (
-          <button onClick={() => setAdding(true)} className="press w-full card-s p-4 flex items-center justify-center gap-2 text-[13px] font-semibold">
+          <button ref={triggerRef} onClick={() => setAdding(true)} className="press w-full card-s p-4 flex items-center justify-center gap-2 text-[13px] font-semibold">
             <Plus size={16} />{t('Добавить фонд')}
           </button>
         ) : (
           <div className="card p-4 space-y-3 fade-up">
-            <input value={name} onChange={e => setName(e.target.value)} placeholder={t('Название цели')} className="w-full bg-[var(--track)] rounded-[14px] px-4 py-3 text-[13px] outline-none" />
+            <input ref={fieldRef} value={name} onChange={e => setName(e.target.value)} placeholder={t('Название цели')} className="w-full bg-[var(--track)] rounded-[14px] px-4 py-3 text-[13px] outline-none" />
             <input value={target} onChange={e => setTarget(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder={t('Сумма цели, ₽')} className="w-full bg-[var(--track)] rounded-[14px] px-4 py-3 text-[13px] outline-none" />
             <div className="flex gap-2">
               <button onClick={() => setAdding(false)} className="press flex-1 card-s py-3 text-[12.5px] font-semibold">{t('Отмена')}</button>

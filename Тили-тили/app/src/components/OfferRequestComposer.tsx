@@ -6,6 +6,7 @@ import { explainError } from '@/lib/api/useApi'
 import { parseWholeRubles, rub } from '@/lib/money'
 import { t } from '@/lib/i18n'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { formatWeddingDate } from '@/lib/weddingDate'
 
 function resultFromError(error: unknown): OfferRequestResult[] | null {
@@ -54,7 +55,12 @@ type ComposerProps = {
 export function OfferRequestComposer(props: ComposerProps) {
   const scope = JSON.stringify([props.weddingId, props.slotId, props.entries, props.currentWeddingDate, props.weddingTz, props.canRequest ?? true, props.eventContextKey, props.programEventContext, props.forArtist])
   const key = useLegacySessionKey(scope)
-  return <OfferRequestForm key={key} {...props} scope={scope} />
+  const [openKey, setOpenKey] = useState<string | null>(null)
+  const open = openKey === key
+  if (openKey !== null && !open) setOpenKey(null)
+  const focus = useInlineFormFocus<HTMLTextAreaElement>(open)
+  return <OfferRequestForm key={key} {...props} scope={scope} open={open}
+    setOpen={next => setOpenKey(next ? key : null)} focus={focus} />
 }
 
 function OfferRequestForm({
@@ -68,8 +74,15 @@ function OfferRequestForm({
   disabled = false,
   scope,
   programEventContext,
-}: ComposerProps & { scope: string }) {
-  const [open, setOpen] = useState(false)
+  open,
+  setOpen,
+  focus,
+}: ComposerProps & {
+  scope: string
+  open: boolean
+  setOpen: (open: boolean) => void
+  focus: ReturnType<typeof useInlineFormFocus<HTMLTextAreaElement>>
+}) {
   const [wishes, setWishes] = useState('')
   const [budget, setBudget] = useState('')
   const [busy, setBusy] = useState(false)
@@ -126,6 +139,7 @@ function OfferRequestForm({
     <div className="mt-3" onChangeCapture={() => { busyRef.current = false; setBusy(false) }}>
       {!open && (
         <button
+          ref={focus.triggerRef}
           type="button"
           disabled={disabled || !canRequest || entries.length < 1 || entries.length > 3}
           onClick={() => { setOpen(true); setError(null); setResults([]) }}
@@ -137,6 +151,7 @@ function OfferRequestForm({
           {invitationDate && <p className="text-[12px] font-semibold">{t('Дата выступления')} · {invitationDate}</p>}
           <p className="text-[11px] text-[var(--soft)] leading-relaxed">{t('Пожелания и ориентир увидят только выбранные кандидаты')}</p>
           <textarea
+            ref={focus.fieldRef}
             value={wishes}
             onChange={event => setWishes(event.target.value)}
             maxLength={2000}
