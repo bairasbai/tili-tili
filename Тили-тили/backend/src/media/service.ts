@@ -15,8 +15,12 @@ import { assertPhotoQuota, photoOccupiesQuota, refreshPortfolioPhoto } from './p
 import { assertDeliveryActor, currentDeliveryDraft, DELIVERY_DRAFT_LIMIT } from '../orders/delivery.js'
 import type { OrderContext } from '../orders/context.js'
 
+import { assertVerificationDraft, assertVerificationQuota, withVerificationOwner, type VerificationMediaScope } from './verification.js'
+export type { VerificationMediaScope } from './verification.js'
+
 interface Asset {
   id: string; vendor_id: string | null; storage_id: string; content_type: string; size_bytes: number
+  verification_vendor_id: string | null
   delivery_deal_id: string | null; delivery_revision: number | null
   state: 'pending' | 'processing' | 'ready' | 'failed' | 'deleted' | 'expired'
   created_at: Date; expires_at: Date; quarantine_key: string; clean_key: string | null; file_url: string
@@ -66,6 +70,13 @@ function validatePhotoInput(input: PhotoInput, key: string): void {
   validateUploadKey(key)
 }
 
+function validateDocumentInput(input: PhotoInput, key: string): void {
+  if (input.contentType === 'application/pdf') {
+    if (!Number.isSafeInteger(input.sizeBytes) || input.sizeBytes < 1 || input.sizeBytes > PDF_MAX_BYTES) throw pdfInvalid()
+    validateUploadKey(key)
+  } else validatePhotoInput(input, key)
+}
+
 /** No provider operation runs while a SQL transaction or company lock is held. */
 export class ManagedMediaService {
   private readonly store: MediaStore | null
@@ -90,6 +101,7 @@ export class ManagedMediaService {
       ? environment !== 'production' && this.config.postMaxSeconds === undefined
       : this.boundedPost()
   }
+  canUploadVerification(environment: string): boolean { return this.canIssue(environment) }
   canUploadContract(environment: string): boolean { return this.canIssue(environment) }
   canUploadDelivery(environment: string): boolean { return this.canIssue(environment) }
   private enabled(): { store: MediaStore; scanner: MediaScanner; config: MediaStorageConfig } {
@@ -167,6 +179,15 @@ export class ManagedMediaService {
         and delivery_author_id=$3 for ${write ? 'update' : 'share'}`, [scope.dealId, id, scope.actorId])).rows[0]
       if (!asset) throw notFound('Загрузка не найдена')
       if (draft) await currentDeliveryDraft(q, order, asset.delivery_revision!)
+      return action(q, asset)
+    })
+  }
+  private verificationAuthor(scope: VerificationMediaScope, id: string, write: boolean): AssetTransaction {
+    return action => withVerificationOwner(this.db, scope, false, async q => {
+      const asset = (await q.query<Asset>(`select * from media_uploads where id=$1 and verification_vendor_id=$2
+        and verification_author_id=$3 for ${write ? 'update' : 'share'}`, [id, scope.vendorId, scope.authorId])).rows[0]
+      if (!asset) throw notFound('Черновик не найден')
+      await assertVerificationDraft(q, id)
       return action(q, asset)
     })
   }
@@ -260,10 +281,7 @@ export class ManagedMediaService {
     return this.signedGrant(store, a, this.contractAuthor(scope, a.id, false))
   }
   async issueDelivery(scope: DeliveryMediaScope, input: DeliveryUploadInput, key: string, environment: string) {
-    if (input.contentType === 'application/pdf') {
-      if (!Number.isSafeInteger(input.sizeBytes) || input.sizeBytes < 1 || input.sizeBytes > PDF_MAX_BYTES) throw pdfInvalid()
-      validateUploadKey(key)
-    } else validatePhotoInput(input, key)
+    validateDocumentInput(input, key)
     const { store, config } = this.enabled()
     if (!this.canIssue(environment)) throw disabled()
     const asset = await this.deliveryOwner(scope, true, async (q, order) => {
@@ -289,6 +307,28 @@ export class ManagedMediaService {
       [id, scope.dealId, input.revision, scope.actorId, key, input.contentType, input.sizeBytes, at, expires, quarantine, fileUrl, this.storageId])).rows[0]!
     })
     return this.signedGrant(store, asset, this.deliveryAuthor(scope, asset.id, false))
+  }
+  async requestVerificationUpload(scope: VerificationMediaScope, input: PhotoInput, key: string, environment: string) {
+    validateDocumentInput(input, key)
+    const { store, config } = this.enabled()
+    if (!this.canIssue(environment)) throw disabled()
+    const asset = await withVerificationOwner(this.db, scope, true, async q => {
+      const old = (await q.query<Asset>(`select * from media_uploads where verification_vendor_id=$1
+        and verification_author_id=$2 and idempotency_key=$3 for update`, [scope.vendorId, scope.authorId, key])).rows[0]
+      if (old) {
+        await assertVerificationDraft(q, old.id)
+        if (old.state === 'ready') throw conflict('verification_upload_ready', 'Документ уже проверен')
+        return this.reusableGrant(q, old, input)
+      }
+      await assertVerificationQuota(q, scope)
+      const { id, quarantine, at, expires } = await this.reserveOriginal(q, config)
+      return (await q.query<Asset>(`insert into media_uploads(id,verification_vendor_id,verification_author_id,
+        idempotency_key,content_type,size_bytes,created_at,expires_at,quarantine_key,file_url,storage_id)
+        values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning *`,
+      [id, scope.vendorId, scope.authorId, key, input.contentType, input.sizeBytes, at, expires, quarantine,
+        `verification:${id}`, this.storageId])).rows[0]!
+    })
+    return this.signedGrant(store, asset, this.verificationAuthor(scope, asset.id, false))
   }
   private async signedGrant(store: MediaStore, a: Asset, transaction: AssetTransaction) {
     // Round DOWN and verify the actual signed deadline. A delayed signer must
@@ -330,6 +370,13 @@ export class ManagedMediaService {
   }
   deliveryStatus(scope: DeliveryMediaScope, id: string) {
     return this.deliveryAuthor(scope, id, false)(async (q, a) => dto(a, await now(q)))
+  }
+  getVerificationUpload(scope: VerificationMediaScope, id: string) {
+    return this.verificationAuthor(scope, id, false)(async (q, asset) => ({ ...dto(asset, await now(q)), fileUrl: null }))
+  }
+  async completeVerificationUpload(scope: VerificationMediaScope, id: string) {
+    const result = await this.completeAsset(id, this.verificationAuthor(scope, id, true))
+    return { ...result, fileUrl: null }
   }
   removeDelivery(scope: DeliveryMediaScope, id: string) {
     return this.deliveryAuthor(scope, id, true, false)(async (q, asset) => {
@@ -557,6 +604,20 @@ export class ManagedMediaService {
       return asset
     }), Math.max(PDF_MAX_BYTES, PHOTO_MAX_BYTES), missing, storageUnavailable)
   }
+  async readVerificationDocument(id: string, vendorId: string, recheck: () => Promise<void>) {
+    const missing = () => notFound('Документ не найден')
+    const result = await this.deliverAsset(async () => {
+      await recheck()
+      const asset = (await this.db.query<Asset>(`select u.* from vendor_verifications r
+        join media_uploads u on u.id=r.verification_upload_id and u.verification_vendor_id=r.vendor_id
+        join vendors v on v.id=r.vendor_id and v.user_id=u.verification_author_id
+        join users owner on owner.id=v.user_id and owner.deleted_at is null
+        where r.vendor_id=$1 and u.id=$2 and u.state='ready'`, [vendorId, id])).rows[0]
+      if (!asset) throw missing()
+      return asset
+    }, Math.max(PDF_MAX_BYTES, PHOTO_MAX_BYTES), missing, storageUnavailable)
+    return { ...result, contentType: result.contentType === 'application/pdf' ? 'application/pdf' : 'image/webp' }
+  }
   private deliverPhoto(access: () => Promise<Asset>) {
     return this.deliverAsset(access, PHOTO_MAX_BYTES, () => notFound('Фотография не найдена'), photoInvalid)
   }
@@ -599,6 +660,11 @@ export class ManagedMediaService {
         if (a?.delivery_deal_id && a.state === 'ready' && a.ready_at!.getTime() + 86_400_000 <= at.getTime()) {
           const expired = await q.query(`update media_uploads set state='deleted',deleted_at=clock_timestamp() where id=$1
             and not exists(select 1 from order_delivery_attachments where upload_id=$1)`, [a.id])
+          if (expired.rowCount) a.state = 'deleted'
+        }
+        if (a?.verification_vendor_id && a.state === 'ready' && a.ready_at!.getTime() + 86_400_000 <= at.getTime()) {
+          const expired = await q.query(`update media_uploads set state='deleted',deleted_at=clock_timestamp() where id=$1
+            and not exists(select 1 from vendor_verifications where verification_upload_id=$1)`, [a.id])
           if (expired.rowCount) a.state = 'deleted'
         }
         if (a && ((a.state === 'ready' && a.clean_key === key)

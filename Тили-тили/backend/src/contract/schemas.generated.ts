@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 404. */
+ * Схем: 410. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -17266,6 +17266,19 @@ export const CONTRACT_SCHEMAS = {
               "ooo"
           ]
       },
+      "VerificationDocumentKind": {
+          "type": "string",
+          "enum": [
+              "passport",
+              "ip",
+              "company"
+          ]
+      },
+      "VerificationInn": {
+          "type": "string",
+          "pattern": "^[0-9]{10}$|^[0-9]{12}$",
+          "description": "ИНН из 10 или 12 цифр. При подаче заявки сервер проверяет контрольные\nцифры и отклоняет номера из одних нулей. Ошибка указывается в\n`error.fields.inn` (422). Принадлежность ИНН проверяет сотрудник по документам.\n"
+      },
       "VerificationItem": {
           "type": "object",
           "description": "Заявка в очереди. Ни ссылки на документ, ни ИНН здесь нет — только\nпризнак `hasFile`: документы отдаются в карточке одному сотруднику\nи с записью в журнал, а не страницами всем подряд.\n",
@@ -17299,6 +17312,40 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "VerificationLegalName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "description": "Юридическое имя, указанное подрядчиком для сверки с документом."
+      },
+      "VerificationManagedSubmit": {
+          "type": "object",
+          "required": [
+              "kind",
+              "uploadId"
+          ],
+          "additionalProperties": false,
+          "properties": {
+              "kind": {
+                  "$ref": "contract#/definitions/VerificationDocumentKind"
+              },
+              "inn": {
+                  "$ref": "contract#/definitions/VerificationInn"
+              },
+              "declaredEntityType": {
+                  "$ref": "contract#/definitions/VerificationDeclaredEntityType"
+              },
+              "declaredLegalName": {
+                  "$ref": "contract#/definitions/VerificationLegalName"
+              },
+              "uploadId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "Идентификатор готового файла владельца анкеты."
+              }
+          }
+      },
       "VerificationPage": {
           "type": "object",
           "properties": {
@@ -17318,7 +17365,7 @@ export const CONTRACT_SCHEMAS = {
       },
       "VerificationRequest": {
           "type": "object",
-          "description": "Карточка сотрудника со ссылкой на документ, ИНН и заявленными данными.\n",
+          "description": "Карточка сотрудника с признаком защищённого документа, ИНН и заявленными данными.\n",
           "properties": {
               "id": {
                   "type": "string"
@@ -17346,7 +17393,11 @@ export const CONTRACT_SCHEMAS = {
                       "string",
                       "null"
                   ],
-                  "description": "Ссылка на документ во внешнем хранилище. Пусто — документ не приложен."
+                  "description": "Ссылка на документ из исторической заявки, если она есть."
+              },
+              "hasManagedDocument": {
+                  "type": "boolean",
+                  "description": "Для скачивания защищённого документа используйте служебный путь карточки."
               },
               "inn": {
                   "type": [
@@ -17387,6 +17438,10 @@ export const CONTRACT_SCHEMAS = {
           "type": "object",
           "description": "Состояние последней заявки подрядчика. `none` — заявок не было.\nПричины отказа здесь нет: она приходит уведомлением.\n",
           "properties": {
+              "managedUploadEnabled": {
+                  "type": "boolean",
+                  "description": "Владелец анкеты может загрузить документ, когда последняя заявка отклонена или заявок ещё нет."
+              },
               "status": {
                   "type": "string",
                   "enum": [
@@ -17425,9 +17480,22 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "VerificationSubmissionReceipt": {
+          "type": "object",
+          "required": [
+              "status"
+          ],
+          "properties": {
+              "status": {
+                  "type": "string",
+                  "enum": [
+                      "pending"
+                  ]
+              }
+          }
+      },
       "VerificationSubmit": {
           "type": "object",
-          "description": "Тело подачи документов на верификацию (фича 014: одна схема — и контракту, и обработчику).",
           "required": [
               "kind",
               "fileUrl"
@@ -17435,33 +17503,46 @@ export const CONTRACT_SCHEMAS = {
           "additionalProperties": false,
           "properties": {
               "kind": {
-                  "type": "string",
-                  "enum": [
-                      "passport",
-                      "ip",
-                      "company"
-                  ]
-              },
-              "fileUrl": {
-                  "type": "string",
-                  "maxLength": 2000,
-                  "pattern": "^https://[^ ]+$",
-                  "description": "Ссылка на скан. Только `https` — сотрудник открывает её в новой\nвкладке из карточки заявки, и `http`, `javascript:` или `file:`\nздесь были бы не документом, а тем, что сотруднику подсунули.\n"
+                  "$ref": "contract#/definitions/VerificationDocumentKind"
               },
               "inn": {
-                  "type": "string",
-                  "pattern": "^[0-9]{10}$|^[0-9]{12}$",
-                  "description": "Необязательный ИНН из 10 или 12 цифр. При подаче заявки сервер\nпроверяет контрольные цифры и отклоняет номера из одних нулей.\nОшибка возвращается в `error.fields.inn` с HTTP 422. Проверку\nпринадлежности ИНН выполняют отдельно при рассмотрении документов.\n"
+                  "$ref": "contract#/definitions/VerificationInn"
               },
               "declaredEntityType": {
                   "$ref": "contract#/definitions/VerificationDeclaredEntityType"
               },
               "declaredLegalName": {
+                  "$ref": "contract#/definitions/VerificationLegalName"
+              },
+              "fileUrl": {
                   "type": "string",
-                  "minLength": 1,
-                  "maxLength": 200,
-                  "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f-\\u009f]+$",
-                  "description": "Юридическое имя, указанное подрядчиком для сверки с документом."
+                  "maxLength": 2000,
+                  "pattern": "^https://[^ ]+$",
+                  "description": "Внешняя ссылка на документ (HTTPS)."
+              }
+          }
+      },
+      "VerificationUploadWrite": {
+          "type": "object",
+          "required": [
+              "contentType",
+              "sizeBytes"
+          ],
+          "additionalProperties": false,
+          "properties": {
+              "contentType": {
+                  "type": "string",
+                  "enum": [
+                      "application/pdf",
+                      "image/jpeg",
+                      "image/png",
+                      "image/webp"
+                  ]
+              },
+              "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10485760
               }
           }
       },
@@ -19853,11 +19934,17 @@ export type ContractSchemaName =
   | "VenueHallTable"
   | "VerificationDecision"
   | "VerificationDeclaredEntityType"
+  | "VerificationDocumentKind"
+  | "VerificationInn"
   | "VerificationItem"
+  | "VerificationLegalName"
+  | "VerificationManagedSubmit"
   | "VerificationPage"
   | "VerificationRequest"
   | "VerificationStatus"
+  | "VerificationSubmissionReceipt"
   | "VerificationSubmit"
+  | "VerificationUploadWrite"
   | "Wedding"
   | "WeddingAttention"
   | "WeddingCompletion"

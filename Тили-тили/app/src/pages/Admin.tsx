@@ -32,6 +32,7 @@ import {
   type AdminCategory,
   type SupportDeal, type WeddingSupportCard,
 } from '@/lib/api/admin'
+import { downloadVerificationDocument } from '@/lib/api/adminVerificationDocument'
 
 /*
  * Панель сотрудника платформы (План §19.10, экраны 63–67).
@@ -631,8 +632,14 @@ const DECLARED_ENTITY_LABELS = {
 } as const
 
 export function AdminVerification() {
-  const nav = useNavigate()
   const { requestId } = useParams()
+  const key = useLegacySessionKey('admin-verification:' + (requestId ?? ''))
+  return <AdminVerificationView key={key} requestId={requestId} />
+}
+
+function AdminVerificationView({ requestId }: { requestId?: string }) {
+  const nav = useNavigate()
+  const scope = useLegacyActionScope('admin-verification:' + (requestId ?? ''))
   const q = useApi(async () => {
     if (!requestId) return null
     try { return await getVerification(requestId) }
@@ -648,7 +655,20 @@ export function AdminVerification() {
 
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
+  const [documentBusy, setDocumentBusy] = useState(false)
+  const [documentError, setDocumentError] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
+
+  const downloadDocument = () => void (async () => {
+    if (!requestId || !ready(q) || q.refreshing || !r?.hasManagedDocument || documentBusy) return
+    const action = scope()
+    if (!action.isCurrent()) return
+    setDocumentBusy(true)
+    setDocumentError(null)
+    try { await downloadVerificationDocument(requestId, action.assertCurrent) }
+    catch (e) { if (action.isCurrent()) setDocumentError(explainError(e)) }
+    finally { if (action.isCurrent()) setDocumentBusy(false) }
+  })()
 
   const decide = (action: 'approve' | 'reject') => void (async () => {
     if (!requestId) return
@@ -704,7 +724,17 @@ export function AdminVerification() {
                 документ — чужой файл, а не экран панели. Схему проверяем
                 здесь (см. `HTTPS_DOC`): недопустимый адрес называется словами
                 и ссылкой не становится. */}
-            {!r.fileUrl ? (
+            {r.hasManagedDocument ? (
+              <button
+                type="button"
+                disabled={documentBusy}
+                onClick={downloadDocument}
+                aria-label={t('Скачать документ')}
+                className="press inline-block text-[12px] font-bold text-[var(--sage-deep)] disabled:opacity-50"
+              >
+                {documentBusy ? t('Загрузка документа…') : t('Скачать документ')}
+              </button>
+            ) : !r.fileUrl ? (
               <p className="text-[12px] text-[var(--rose-ink)]">{t('Документ не приложен')}</p>
             ) : HTTPS_DOC.test(r.fileUrl) ? (
               <a
@@ -719,6 +749,7 @@ export function AdminVerification() {
             ) : (
               <p className="text-[12px] text-[var(--rose-ink)]">{t('Ссылка на документ недопустима — не https')}</p>
             )}
+            {documentError && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{documentError}</p>}
           </div>
         )}
 

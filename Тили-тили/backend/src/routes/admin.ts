@@ -11,6 +11,7 @@ import { ref } from '../contract/schemas.generated.js'
 import type { Queryable } from '../plugins/db.js'
 import { isUuid, UUID_ID } from '../ids.js'
 import { lockOrderPrincipal } from '../orders/context.js'
+import { sendManagedFile } from '../media/routes.js'
 import { assertSeatingToken } from '../wedding/access.js'
 import { authorizeSupport, lockSupportWeddingAccess } from './support.js'
 
@@ -414,7 +415,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       key: string
     }>(
       `select r.id, r.vendor_id, v.name as vendor_name, r.kind, r.created_at,
-              (r.file_url is not null and r.file_url <> '') as has_file,
+              ((r.file_url is not null and r.file_url <> '') or r.verification_upload_id is not null) as has_file,
               ${timestampKey('r.created_at')} as key
          ${VERIFICATION_QUEUE_FROM}
           and ($1::text is null or (r.created_at, r.id) > ($1::timestamptz, $2::uuid))
@@ -455,6 +456,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       vendor_published: boolean
       kind: string
       file_url: string | null
+      verification_upload_id: string | null
       inn: string | null
       declared_entity_type: components['schemas']['VerificationDeclaredEntityType'] | null
       declared_legal_name: string | null
@@ -462,7 +464,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       created_at: Date
       checked_at: Date | null
     }>(
-      `select r.id, r.vendor_id, v.name as vendor_name, r.kind, r.file_url, r.inn,
+      `select r.id, r.vendor_id, v.name as vendor_name, r.kind, r.file_url, r.verification_upload_id, r.inn,
               r.declared_entity_type, r.declared_legal_name, r.status, r.created_at, r.checked_at,
               (v.published_at is not null and v.blocked_at is null) as vendor_published
          from vendor_verifications r
@@ -487,6 +489,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       vendorPublished: r.vendor_published,
       kind: r.kind,
       fileUrl: r.file_url,
+      ...(r.verification_upload_id ? { hasManagedDocument: true as const } : {}),
       inn: r.inn,
       ...(r.declared_entity_type === null ? {} : { declaredEntityType: r.declared_entity_type }),
       ...(r.declared_legal_name === null ? {} : { declaredLegalName: r.declared_legal_name }),
@@ -494,6 +497,57 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       createdAt: r.created_at.toISOString(),
       checkedAt: r.checked_at?.toISOString() ?? null,
     }
+  })
+
+  app.get('/admin/verifications/:requestId/document', { preHandler: app.requireConsent,
+    schema: { params: { type: 'object', required: ['requestId'], additionalProperties: false,
+      properties: { requestId: UUID_ID } } } }, async (request, reply) => {
+    const staffId = await requireStaff(request)
+    const { requestId } = request.params as { requestId: string }
+    if (!isUuid(requestId)) throw notFound('Заявка не найдена')
+    const found = await db().query<{ vendor_id: string; owner_id: string; verification_upload_id: string | null }>(`
+      select r.vendor_id, v.user_id as owner_id, r.verification_upload_id
+        from vendor_verifications r
+        join vendors v on v.id=r.vendor_id
+        join users u on u.id=v.user_id and u.deleted_at is null
+       where r.id=$1`, [requestId])
+    const requestRow = found.rows[0]
+    if (!requestRow?.verification_upload_id) throw notFound('Документ не найден')
+    const { vendor_id: vendorId, owner_id: ownerId, verification_upload_id: uploadId } = requestRow
+
+    const assertDocumentAccess = async (client: Queryable) => {
+      const caller = request.caller!
+      await lockOrderPrincipal(client, { userId: caller.userId, sessionId: caller.sessionId,
+        policyVersion: app.appConfig.policyVersion })
+      const currentStaff = await client.query('select id from users where id=$1 and is_staff and deleted_at is null for share',
+        [caller.userId])
+      if (!currentStaff.rows[0]) throw forbidden('Раздел для сотрудников платформы')
+      // Keep the same lock order as account erasure and the verification decision.
+      const owner = await client.query('select id from users where id=$1 and deleted_at is null for share', [ownerId])
+      if (!owner.rowCount) throw notFound('Документ не найден')
+      const vendor = await client.query('select id from vendors where id=$1 and user_id=$2 for share', [vendorId, ownerId])
+      if (!vendor.rowCount) throw notFound('Документ не найден')
+      const current = await client.query(`select id from vendor_verifications
+        where id=$1 and vendor_id=$2 and verification_upload_id=$3 for share`, [requestId, vendorId, uploadId])
+      if (!current.rows[0]) throw notFound('Документ не найден')
+    }
+    const recheck = async () => db().tx(assertDocumentAccess)
+
+    if (!app.managedMedia) throw new AppError(503, 'db_unavailable', 'База недоступна')
+    const file = await app.managedMedia.readVerificationDocument(uploadId, vendorId, recheck)
+    try {
+      // Последняя проверка живого staff/session и связи заявки с владельцем
+      // идёт в одной транзакции с audit, до выдачи буфера клиенту.
+      await db().tx(async client => {
+        await assertDocumentAccess(client)
+        await audit(staffId, 'verification.document_download', 'verification', requestId, {}, client)
+      })
+    } catch (error) {
+      file.release()
+      throw error
+    }
+    return sendManagedFile(request, reply, file,
+      file.contentType === 'application/pdf' ? 'material.pdf' : 'material.webp')
   })
 
   app.post(

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Check, ChevronRight, MessageCircle, CalendarDays, Plus, Star } from 'lucide-react'
 import { Tile, TopBar } from '@/components/chrome'
@@ -9,6 +9,7 @@ import { VendorResources } from '@/components/VendorResources'
 import { VendorCalendarFeed } from '@/components/VendorCalendarFeed'
 import { VendorProfileShare } from '@/components/VendorProfileShare'
 import { VendorQuickStartCard } from '@/components/VendorQuickStartCard'
+import { VendorVerificationApplicant } from '@/components/VendorVerificationApplicant'
 import { PortfolioPhotos } from '@/components/PortfolioPhotos'
 import { VendorVideoEditor } from '@/components/VendorVideoEditor'
 import { ApiError, beginLocalSessionAction, onSessionChanged } from '@/lib/api/client'
@@ -38,7 +39,7 @@ import {
 import { getCategories } from '@/lib/api/catalog'
 import { getChats } from '@/lib/api/chats'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
-import { useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { cn, currentMonth, plural } from '@/lib/utils'
 import { getI18nLang, t } from '@/lib/i18n'
 import { fmt, parseWholeRubles, rub } from '@/lib/money'
@@ -1274,10 +1275,9 @@ function fmtRequestDate(iso: string | null | undefined): string {
 /*
  * Верификация.
  *
- * Галочка «Проверен» даётся за сверку документов с ФНС, и рисовать её без
- * документов нельзя. Сами файлы кладутся в объектное хранилище, которого пока
- * нет: сервер отвечает `storage_not_configured`. Экран говорит это словами и
- * показывает, что именно понадобится, — вместо кнопки, которая молча падает.
+ * Галочка «Проверен» зависит от сверки документов. Подача доступна, когда
+ * сервер подтвердил свою анкету, подходящий статус и приватное хранилище.
+ * В остальных случаях экран показывает статус и требования к документам.
  *
  * Подавший документы раньше видел ровно то же, что и не подававший: галочки
  * нет — и гадай, дошло ли. Теперь состояние заявки приходит с сервера и
@@ -1285,13 +1285,27 @@ function fmtRequestDate(iso: string | null | undefined): string {
  * появляется: «заявок нет» без ответа — такая же выдумка, как ноль (R-178).
  */
 export function VendorVerification() {
+  const key = useLegacySessionKey('vendor-verification')
+  return <VendorVerificationView key={key} />
+}
+
+function VendorVerificationView() {
   const nav = useNavigate()
-  const q = useApi(() => getVendorProfile().catch(noProfile), [])
-  const st = useApi(() => getVerificationStatus().catch(noRequest), [])
+  const capture = useLegacyActionScope('vendor-verification')
+  const q = useApi(() => getVendorProfile({ assertCurrent: capture().assertCurrent }).catch(noProfile), [capture])
+  const st = useApi(() => getVerificationStatus({ assertCurrent: capture().assertCurrent }).catch(noRequest), [capture])
+  const { reload: reloadProfile } = q
+  const { reload: reloadStatus } = st
+  const recheck = useCallback(() => { reloadProfile(); reloadStatus() }, [reloadProfile, reloadStatus])
+  const online = useLiveAccess(recheck, true)
+  const [receipt, setReceipt] = useState(false)
   const [kind, setKind] = useState<'passport' | 'ip' | 'company'>('passport')
   /* Статус читаем только из ответа: пока его нет, `status` — undefined, и ни
      одна из веток ниже не срабатывает. */
-  const status = st.data?.status
+  const status = receipt && (st.refreshing || st.data?.status === 'none') ? 'pending' : st.data?.status
+  const applicantId = (status === 'none' || status === 'rejected') && st.data?.managedUploadEnabled === true
+    ? q.data?.id : undefined
+  const canSubmit = online && ready(q) && ready(st) && !q.refreshing && !st.refreshing
   /* Галочка и одобренная заявка — одно и то же состояние с двух сторон:
      галочку могли поставить и решением по анкете, без заявки. */
   const proven = q.data?.verified === true || status === 'approved'
@@ -1317,8 +1331,8 @@ export function VendorVerification() {
                 или упал. Форма — такое же утверждение, как статус: она говорит
                 «заявок от вас не было». При 500 и лежащей сети ответа нет, и
                 подавший документы читал бы приглашение подать их заново
-                (R-178, R-180). 403 и 404 сюда не попадают: их снимает
-                `noRequest` — это ответ сервера «заявки нет», а не сбой. */}
+                (R-178, R-180). 403 и 404 оставляют прежний экран справки: их снимает
+                `noRequest` — форма загрузки требует явного положительного ответа. */}
             <AsyncState q={st} />
             {ready(st) && <>
             {/* Отказ — первым: подрядчик пришёл узнать, что с документами, а
@@ -1340,9 +1354,18 @@ export function VendorVerification() {
               /* Заявка уже в очереди: выбирать вид документа и читать, что
                  понадобится, поздно — понадобилось и ушло. */
               <div className="card p-4">
-                <p className="text-[13px] font-semibold">{t('Заявка на проверке с')} {fmtRequestDate(st.data?.submittedAt)}</p>
+                <p className="text-[13px] font-semibold">
+                   {st.data?.status === 'pending' && st.data.submittedAt
+                     ? [t('Заявка на проверке с'), fmtRequestDate(st.data.submittedAt)].join(' ') : t('Заявка на проверке')}
+                 </p>
                 <p className="text-[11.5px] text-[var(--soft)] leading-relaxed mt-1.5">{t('Решение придёт уведомлением. Документы уходят только модератору и не публикуются никогда.')}</p>
               </div>
+            ) : applicantId ? (
+              <>
+                {!canSubmit && <p role="status">{t(online ? 'Проверяем доступ…' : 'Нет связи с сервером')}</p>}
+                <VendorVerificationApplicant key={applicantId} vendorId={applicantId} enabled={canSubmit}
+                  onSubmitted={() => { setReceipt(true); reloadStatus() }} recheck={recheck} />
+              </>
             ) : (
               <>
                 <div className="card p-4">

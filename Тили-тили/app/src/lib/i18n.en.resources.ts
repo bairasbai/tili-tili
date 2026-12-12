@@ -1,5 +1,7 @@
 /** Wording only; a declared resource is not a booking or proof of availability. */
 export const EN_RESOURCES: Readonly<Record<string, string>> = {
+  'Скачать документ': 'Download document',
+  'Загрузка документа…': 'Downloading document…',
   'Подготовка до работы, минут': 'Setup before work, minutes',
   'Демонтаж после работы, минут': 'Teardown after work, minutes',
   'Доступ к плану ресурсов закрыт. Откройте заказ после входа заново.': 'Resource plan access is closed. Sign in and open the order again.',
