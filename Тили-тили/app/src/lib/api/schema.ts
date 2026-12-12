@@ -18900,12 +18900,8 @@ export interface paths {
         };
         put?: never;
         /**
-         * Подать документы на верификацию
-         * @description Паспорт или реквизиты ИП для сверки с ФНС. Документы не публикуются
-         *     никогда — публична только галочка «Проверен» (План §18.2, §8.2).
-         *
-         *     Заявка при неразобранной первой — 409 `verification_pending`: это не
-         *     второй документ, а второе нажатие.
+         * Подать заявку на верификацию по внешней ссылке
+         * @description Маршрут прежних клиентов. При неразобранной заявке сервер возвращает 409 `verification_pending`.
          */
         post: {
             parameters: {
@@ -18925,12 +18921,248 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["VerificationSubmissionReceipt"];
+                    };
                 };
                 401: components["responses"]["Unauthorized"];
                 403: components["responses"]["Forbidden"];
                 409: components["responses"]["Conflict"];
                 422: components["responses"]["Validation"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vendor/verification/submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Подать заявку с проверенным документом из защищённого хранилища
+         * @description Владелец анкеты передаёт идентификатор проверенного черновика.
+         *     Повтор с прежним ключом и телом возвращает исходное подтверждение.
+         *     `verification_pending` — заявка уже рассматривается.
+         *     `verification_already_approved` — документы уже одобрены.
+         *     `verification_file_unavailable` — черновик недоступен для прикрепления.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "Idempotency-Key": string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["VerificationManagedSubmit"];
+                };
+            };
+            responses: {
+                /** @description Отправлено на проверку */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VerificationSubmissionReceipt"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                409: components["responses"]["Conflict"];
+                422: components["responses"]["Validation"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vendor/verification/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Запросить защищённую загрузку документа
+         * @description Владелец анкеты получает ограниченную по сроку форму для одного PDF или изображения до 10 МиБ.
+         *     Код `verification_upload_ready` означает, что черновик по этому ключу уже проверен.
+         *     Код `verification_upload_limit` (429) означает, что исчерпан лимит черновиков с учётом очистки.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "Idempotency-Key": string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["VerificationUploadWrite"];
+                };
+            };
+            responses: {
+                /** @description Подписанная форма для приватной загрузки */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MediaUploadGrant"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                409: components["responses"]["Conflict"];
+                422: components["responses"]["Validation"];
+                429: components["responses"]["QuotaExceeded"];
+                501: components["responses"]["NotConfigured"];
+                /** @description Хранилище или проверка файлов недоступны */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vendor/verification/uploads/{uploadId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                uploadId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Проверить состояние своего черновика документа
+         * @description Код `media_upload_expired` означает, что срок хранения готового черновика истёк.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    uploadId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Состояние проверки без ссылки на файл */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MediaUpload"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+                /** @description Хранилище временно недоступно */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vendor/verification/uploads/{uploadId}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                uploadId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Проверить загруженный документ
+         * @description Проверенный PDF хранится в исходном виде, изображение сохраняется в WebP.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    uploadId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Состояние проверки без ссылки на файл */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MediaUpload"];
+                    };
+                };
+                /** @description Проверка продолжается */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MediaUpload"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+                422: components["responses"]["Validation"];
+                501: components["responses"]["NotConfigured"];
+                /** @description Хранилище или сканер временно недоступны */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         delete?: never;
@@ -19108,6 +19340,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/verifications/{requestId}/document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Скачать документ из защищённого хранилища
+         * @description Доступ проверяется перед чтением и перед выдачей файла. Скачивание записывается в журнал действий.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    requestId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Вложение с Cache-Control private, no-store */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/octet-stream": string;
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                429: components["responses"]["QuotaExceeded"];
+                /** @description Хранилище временно недоступно */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/verifications/{requestId}": {
         parameters: {
             query?: never;
@@ -19118,7 +19402,7 @@ export interface paths {
         /**
          * Карточка заявки на верификацию
          * @description Сотрудник видит вид документа, ИНН и заявленные подрядчиком сведения.
-         *     Ссылка на документ доступна в карточке сотрудника и ведёт в хранилище.
+         *     Защищённый документ скачивается через API со служебными правами. Старые заявки могут содержать ссылку.
          *
          *     Каждое чтение пишется в журнал действий (`verification.view`): кто,
          *     когда и какую заявку открыл. Запись делается ДО ответа — просмотр,
@@ -26812,26 +27096,43 @@ export interface components {
          * @enum {string}
          */
         VerificationDeclaredEntityType: "self_employed" | "ip" | "ooo";
-        /** @description Тело подачи документов на верификацию (фича 014: одна схема — и контракту, и обработчику). */
-        VerificationSubmit: {
+        VerificationUploadWrite: {
             /** @enum {string} */
-            kind: "passport" | "ip" | "company";
-            /**
-             * @description Ссылка на скан. Только `https` — сотрудник открывает её в новой
-             *     вкладке из карточки заявки, и `http`, `javascript:` или `file:`
-             *     здесь были бы не документом, а тем, что сотруднику подсунули.
-             */
-            fileUrl: string;
-            /**
-             * @description Необязательный ИНН из 10 или 12 цифр. При подаче заявки сервер
-             *     проверяет контрольные цифры и отклоняет номера из одних нулей.
-             *     Ошибка возвращается в `error.fields.inn` с HTTP 422. Проверку
-             *     принадлежности ИНН выполняют отдельно при рассмотрении документов.
-             */
-            inn?: string;
+            contentType: "application/pdf" | "image/jpeg" | "image/png" | "image/webp";
+            sizeBytes: number;
+        };
+        /** @enum {string} */
+        VerificationDocumentKind: "passport" | "ip" | "company";
+        /**
+         * @description ИНН из 10 или 12 цифр. При подаче заявки сервер проверяет контрольные
+         *     цифры и отклоняет номера из одних нулей. Ошибка указывается в
+         *     `error.fields.inn` (422). Принадлежность ИНН проверяет сотрудник по документам.
+         */
+        VerificationInn: string;
+        /** @description Юридическое имя, указанное подрядчиком для сверки с документом. */
+        VerificationLegalName: string;
+        VerificationSubmit: {
+            kind: components["schemas"]["VerificationDocumentKind"];
+            inn?: components["schemas"]["VerificationInn"];
             declaredEntityType?: components["schemas"]["VerificationDeclaredEntityType"];
-            /** @description Юридическое имя, указанное подрядчиком для сверки с документом. */
-            declaredLegalName?: string;
+            declaredLegalName?: components["schemas"]["VerificationLegalName"];
+            /** @description Внешняя ссылка на документ (HTTPS). */
+            fileUrl: string;
+        };
+        VerificationManagedSubmit: {
+            kind: components["schemas"]["VerificationDocumentKind"];
+            inn?: components["schemas"]["VerificationInn"];
+            declaredEntityType?: components["schemas"]["VerificationDeclaredEntityType"];
+            declaredLegalName?: components["schemas"]["VerificationLegalName"];
+            /**
+             * Format: uuid
+             * @description Идентификатор готового файла владельца анкеты.
+             */
+            uploadId: string;
+        };
+        VerificationSubmissionReceipt: {
+            /** @enum {string} */
+            status: "pending";
         };
         /** @description Тело правки справочника категорий (фича 014: одна схема — и контракту, и обработчику). */
         AdminCategoriesUpdate: {
@@ -27071,7 +27372,7 @@ export interface components {
             items?: components["schemas"]["VerificationItem"][];
             nextCursor?: string | null;
         };
-        /** @description Карточка сотрудника со ссылкой на документ, ИНН и заявленными данными. */
+        /** @description Карточка сотрудника с признаком защищённого документа, ИНН и заявленными данными. */
         VerificationRequest: {
             id?: string;
             vendorId?: string;
@@ -27084,8 +27385,10 @@ export interface components {
             vendorPublished?: boolean;
             /** @enum {string} */
             kind?: "passport" | "ip" | "company";
-            /** @description Ссылка на документ во внешнем хранилище. Пусто — документ не приложен. */
+            /** @description Ссылка на документ из исторической заявки, если она есть. */
             fileUrl?: string | null;
+            /** @description Для скачивания защищённого документа используйте служебный путь карточки. */
+            hasManagedDocument?: boolean;
             inn?: string | null;
             declaredEntityType?: components["schemas"]["VerificationDeclaredEntityType"];
             /** @description Заявленное подрядчиком юридическое имя. */
@@ -27111,6 +27414,8 @@ export interface components {
          *     Причины отказа здесь нет: она приходит уведомлением.
          */
         VerificationStatus: {
+            /** @description Владелец анкеты может загрузить документ, когда последняя заявка отклонена или заявок ещё нет. */
+            managedUploadEnabled?: boolean;
             /** @enum {string} */
             status?: "none" | "pending" | "approved" | "rejected";
             /** @enum {string|null} */

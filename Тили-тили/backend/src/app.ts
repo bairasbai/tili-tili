@@ -249,7 +249,8 @@ export async function buildApp(
     const privateFile = reply.statusCode === 200 && (route === '/media/photos/:uploadId'
       || route === '/weddings/:weddingId/album/:photoId/content' || route === '/join/:guestToken/album/:photoId/content'
       || route === '/deals/:dealId/documents/:documentId/attachments/:uploadId/content'
-      || route === '/deals/:dealId/order/delivery/files/:uploadId/content')
+      || route === '/deals/:dealId/order/delivery/files/:uploadId/content'
+      || route === '/admin/verifications/:requestId/document')
     const csp = route === '/w/:pageToken' ? micrositeContentSecurityPolicy
       : "default-src 'none'; frame-ancestors 'none'" + (privateFile ? '; sandbox' : '')
     reply.header('Content-Security-Policy', csp)

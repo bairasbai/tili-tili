@@ -2,7 +2,6 @@ import { normalizeComparisonTerms, type OfferComparisonTerms } from '../offers/c
 import { normalizeOfferPriceComponents, offerPriceBreakdown, type OfferPriceComponent, type OfferPricingRow } from '../offers/price-breakdown.js'
 import { runEnrolledFanout, finishEnrolledFanoutAfterReceipt, locateVendorReplyFanout } from '../notify/enrolled.js'
 import type { FastifyInstance } from 'fastify'
-import type { components } from '../contract/api.generated.js'
 import { ref } from '../contract/schemas.generated.js'
 import { withIdempotency } from '../deals/idempotency.js'
 import type { SlotProgramContext } from '../deals/program-event-context.js'
@@ -11,8 +10,7 @@ import { AppError, TooManyRequests, conflict, forbidden, notFound, validationFai
 import { UUID_ID, uuidv7, isUuid } from '../ids.js'
 import { sendChatMessage } from '../chats/post.js'
 import { notifyCoupleOfferEvent } from '../offers/notify.js'
-import { isUniqueViolation } from '../plugins/db.js'
-import { hasValidInnChecksum } from '../vendor/inn.js'
+import { registerVendorVerification } from './vendorVerification.js'
 import { lockVendorProgramAccess } from '../vendor/program-access.js'
 import { lockOrderPrincipal } from '../orders/context.js'
 import { assertSeatingToken } from '../wedding/access.js'
@@ -950,98 +948,5 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
     },
   )
 
-  /* ── верификация ──────────────────────────────────────────────────── */
-  /**
-   * Что стало с моими документами.
-   *
-   * Без этого пути подрядчик видит только наличие или отсутствие галочки:
-   * «дошло ли» и «отклонили ли» неотличимы от «ещё не смотрели» (FR-007).
-   *
-   * Ни `file_url`, ни `inn` не выбираются: они свои, но экрану не нужны,
-   * а лишний ответ с документом — это документ, осевший в кэше устройства.
-   * Причина отказа приходит уведомлением: своего поля у заявки нет (A3).
-   */
-  app.get('/vendor/verification', { preHandler: app.requireConsent }, async (request) => {
-    const vendorId = await myVendorId(request.caller!.userId)
-    // Последняя заявка, а не первая незакрытая: экран показывает состояние
-    // дел на сейчас, а после отказа подрядчик подаёт документы заново.
-    const { rows } = await db().query<{
-      kind: string
-      status: string
-      created_at: Date
-      checked_at: Date | null
-    }>(
-      `select kind, status, created_at, checked_at from vendor_verifications
-        where vendor_id = $1 order by created_at desc, id desc limit 1`,
-      [vendorId],
-    )
-    const last = rows[0]
-    // Заявок не было — это `none`, а не пустой объект: экран различает
-    // «не подавал» и «подал, ждём».
-    if (!last) return { status: 'none', kind: null, submittedAt: null, checkedAt: null }
-    return {
-      status: last.status,
-      kind: last.kind,
-      submittedAt: last.created_at.toISOString(),
-      checkedAt: last.checked_at?.toISOString() ?? null,
-    }
-  })
-
-  app.post(
-    '/vendor/verification',
-    {
-      preValidation: async (request) => {
-        // Сохраняем ИНН строкой до приведения типов Ajv, включая ведущие нули.
-        const body = request.body as { inn?: unknown; declaredLegalName?: unknown } | null | undefined
-        if (body?.inn !== undefined && typeof body.inn !== 'string') {
-          throw validationFailed({ inn: 'Укажите ИНН строкой из цифр' })
-        }
-        if (body?.declaredLegalName !== undefined && typeof body.declaredLegalName !== 'string') {
-          throw validationFailed({ declaredLegalName: 'Укажите юридическое имя текстом' })
-        }
-      },
-      preHandler: app.requireConsent,
-      schema: {
-        /* Тело — схема контракта `VerificationSubmit` (фича 014): одна на
-         * контракт и обработчик. Правило `https` живёт в ней: ссылка
-         * открывается сотрудником в новой вкладке из карточки заявки, и
-         * `http`, `javascript:` или `file:` были бы не документом, а тем, что
-         * подсунули сотруднику. Раньше схема тела была объявлена в самом пути,
-         * `ref()` до неё не доставал, и правила жили второй копией здесь. */
-        body: ref('VerificationSubmit'),
-      },
-    },
-    async (request, reply) => {
-      const vendorId = await myVendorId(request.caller!.userId)
-      const body = request.body as components['schemas']['VerificationSubmit']
-
-      const { rows: pending } = await db().query(
-        "select 1 from vendor_verifications where vendor_id = $1 and status = 'pending'",
-        [vendorId],
-      )
-      // Вторая заявка при неразобранной первой — это не второй документ,
-      // а второе нажатие: очередь модератора от этого только растёт.
-      if (pending.length > 0) throw conflict('verification_pending', 'Заявка уже на проверке')
-      if (body.inn !== undefined && !hasValidInnChecksum(body.inn)) {
-        throw validationFailed({ inn: 'Проверьте контрольные цифры ИНН' })
-      }
-
-      try {
-        await db().query(
-          `insert into vendor_verifications (id, vendor_id, kind, file_url, inn, declared_entity_type, declared_legal_name)
-            values ($1,$2,$3,$4,$5,$6,$7)`,
-          [uuidv7(), vendorId, body.kind, body.fileUrl, body.inn ?? null,
-            body.declaredEntityType ?? null, body.declaredLegalName?.trim() ?? null],
-        )
-      } catch (error) {
-        /* Два нажатия одновременно проходят проверку выше оба; «одна заявка
-         * на проверке» держит частичный уникальный индекс (фича 005), и
-         * второму приходит тот же 409, а не 500. */
-        if (isUniqueViolation(error)) throw conflict('verification_pending', 'Заявка уже на проверке')
-        throw error
-      }
-      // Документ наружу не выходит никогда — в ответе только факт подачи.
-      return reply.code(201).send({ status: 'pending' })
-    },
-  )
+  registerVendorVerification(app, myVendorId)
 }
