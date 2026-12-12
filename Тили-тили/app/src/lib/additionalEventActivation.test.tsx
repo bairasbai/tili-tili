@@ -3,7 +3,7 @@
 // Only fetch and Date.now are controlled; this proves no native ACL or booking.
 import type { ReactNode } from 'react'
 import { useEffect } from 'react'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StoreProvider, useStore } from './store'
@@ -162,6 +162,11 @@ async function clickEnabled(name: string | RegExp) {
   await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(button)
 }
+async function confirmDayBooking() {
+  await clickEnabled('Забронировать')
+  const dialog = await screen.findByRole('alertdialog')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Подтвердить' }))
+}
 async function startPage(door: Door) {
   await readyStore()
   if (door === 'external') {
@@ -174,8 +179,9 @@ async function startPage(door: Door) {
     await clickEnabled('Добавить в команду')
   } else if (door === 'request') {
     await clickEnabled(/^Запросить предложение/); await clickEnabled('Отправить запрос')
-  } else if (door === 'accept') await clickEnabled(/^Принять предложение:/)
-  else await clickEnabled(door === 'advance' ? 'Согласовать бронирование' : door === 'replace' ? 'Заменить в свадьбе' : 'Добавить в свадьбу')
+  } else if (door === 'book') await confirmDayBooking()
+  else if (door === 'accept') await clickEnabled(/^Принять предложение:/)
+  else await clickEnabled(door === 'advance' ? 'Согласовать бронирование' : 'Заменить в свадьбе')
 }
 function assertWrite(call: Call, h: Network, expected: Context | null) {
   expect(call.path).toBe(h.path); expect(call.query).toBe('')
@@ -234,7 +240,13 @@ describe('additional activation context through real components/Store/client', (
     const h = mountOffer(kind, false); await h.click(); await waitFor(() => expect(h.writes()).toHaveLength(1))
     assertWrite(h.writes()[0]!, h, null); await waitFor(() => expect(h.changed).toHaveBeenCalledTimes(1))
   })
-  it.each(['book', 'external', 'advance'] as const)('old implicit/main %s has no extra-event header', async door => {
+  it('explicit main catalog booking binds the displayed date and time zone from the selected slot', async () => {
+    const h = mountPage('book', true); await startPage('book')
+    await waitFor(() => expect(h.writes()).toHaveLength(1))
+    assertWrite(h.writes()[0]!, h, serverMainEvent())
+    expect(h.mainReads()).toHaveLength(0)
+  })
+  it.each(['external', 'advance'] as const)('main %s retains no-header compatibility', async door => {
     const h = mountPage(door, true); await startPage(door)
     await waitFor(() => expect(h.writes()).toHaveLength(1)); assertWrite(h.writes()[0]!, h, null)
   })
@@ -355,7 +367,7 @@ describe('additional activation context through real components/Store/client', (
     assertWrite(h.writes()[0]!, h, null); expect(JSON.parse(h.writes()[0]!.rawBody!)).toEqual({})
     await waitFor(() => expect(changed).toHaveBeenCalledTimes(1))
   })
-  it('P2a explicit-main NULL-date public DTO keeps catalog booking actionable without an extra header or a calendar date', async () => {
+  it('P2a explicit main catalog booking binds the NULL date and keeps the undated route actionable', async () => {
     const h = mountPage('book', true, undefined, null)
     await readyStore()
     await waitFor(() => {
@@ -369,10 +381,11 @@ describe('additional activation context through real components/Store/client', (
     expect(screen.queryByText('Проверяем выбранную позицию…')).toBeNull()
     expect(JSON.parse(localStorage.getItem('tt_wedding_date')!)).toBeNull()
     expect(screen.getByText('Дата не задана')).toBeTruthy()
-    const add = screen.getByRole('button', { name: 'Добавить в свадьбу' }) as HTMLButtonElement
+    const add = screen.getByRole('button', { name: 'Забронировать' }) as HTMLButtonElement
     expect(add.disabled, 'Current own-main NULL date must not block its established legacy acquisition').toBe(false)
-    fireEvent.click(add); await waitFor(() => expect(h.writes()).toHaveLength(1))
-    assertWrite(h.writes()[0]!, h, null)
+    await confirmDayBooking(); await waitFor(() => expect(h.writes()).toHaveLength(1))
+    assertWrite(h.writes()[0]!, h, { ...serverMainEvent(), date: null })
+    expect(h.mainReads()).toHaveLength(0)
     expect(h.calls.some(c => /(?:^|[?&])date=/.test(c.query))).toBe(false)
     expect(JSON.parse(localStorage.getItem('tt_wedding_date')!)).toBeNull()
   })
@@ -420,7 +433,7 @@ describe('additional activation context through real components/Store/client', (
     const h = mountPage('book', false, event({ date: null, timeZone: null }))
     await readyStore()
     await screen.findByText('Укажите часовой пояс дополнительного мероприятия перед бронированием')
-    const add = screen.getByRole('button', { name: 'Добавить в свадьбу' }) as HTMLButtonElement
+    const add = screen.getByRole('button', { name: 'Забронировать' }) as HTMLButtonElement
     expect(add.disabled).toBe(true); fireEvent.click(add)
     expect(h.writes()).toHaveLength(0); expect(h.refreshes()).toHaveLength(0)
   })
@@ -430,7 +443,7 @@ describe('additional activation context through real components/Store/client', (
     const first = h.writes()[0]!
     await act(async () => { h.pending.reject(new TypeError('Synthetic lost undated booking response')) })
     await screen.findByText('Сервер недоступен. Попробуйте позже')
-    await clickEnabled('Добавить в свадьбу'); await waitFor(() => expect(h.writes()).toHaveLength(2))
+    await confirmDayBooking(); await waitFor(() => expect(h.writes()).toHaveLength(2))
     const retry = h.writes()[1]!
     expect(retry.rawBody).toBe(first.rawBody)
     expect(retry.headers.get('x-program-event-context')).toBe(first.headers.get('x-program-event-context'))

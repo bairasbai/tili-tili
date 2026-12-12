@@ -2,7 +2,7 @@
 /*
  * Фича 014 «Хвосты до прода» — фронт.
  *
- *  A1  анкета подрядчика вне шаблона мозаики: «Добавить в свадьбу» заводит слот
+ *  A1  анкета подрядчика вне шаблона мозаики: «Забронировать» заводит слот
  *      (`POST /weddings/{id}/slots`) и бронирует в него; 409 `slot_exists` —
  *      бронь в названный сервером слот. Красный без фикса: надпись «категория не
  *      входит в мозаику», запроса нет.
@@ -15,7 +15,7 @@
  *      прежней версии с устройства одной кнопкой (по запросу на каждую).
  * Харнесс `serve` — из audit36: проверяется то, что ушло на сервер и что видно.
  */
-import { render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
+import { render, cleanup, waitFor, fireEvent, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import App from '@/App'
@@ -188,20 +188,31 @@ describe('фича 014: слот вне шаблона при брони (A1) и
     // These A1 witnesses exercise the existing day-booking strategy. Unknown
     // policy now correctly refuses the write rather than guessing legacy.
     '/vendors/v-fw/booking-policy': { mode: 'legacy_day', revision: '0' },
+    '/weddings/w1/events': [{
+      id: '82000000-0000-4000-8000-000000000005', name: 'Церемония', kind: 'ceremony',
+      date: WEDDING.date, timeZone: WEDDING.tz, location: null, isMain: true, rsvpDeadline: null,
+    }],
     '/catalog/vendors': { items: [], nextCursor: null },
     '/catalog/vendors/v-fw/availability': { busyDates: [] },
     '/catalog/vendors/v-fw/reviews': { items: [], nextCursor: null },
     ...over,
   })
 
-  it('«Добавить в свадьбу» у пиротехника: POST /slots {categoryId} → бронь в новый слот', async () => {
+  async function confirmVendorBooking() {
+    const trigger = await screen.findByRole('button', { name: 'Забронировать' })
+    await waitFor(() => expect((trigger as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(trigger)
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Подтвердить' }))
+  }
+
+  it('«Забронировать» у пиротехника: POST /slots {categoryId} → бронь в новый слот', async () => {
     const calls = serve(vendorRoutes({
       '/weddings/w1/slots': (c: Call) => (c.method === 'POST' ? { ...SLOT('s-fw', 'firework', 'Пиротехника') } : [SLOT('s-photo', 'photo', 'Фотограф')]),
       '/weddings/w1/slots/s-fw/book': SLOT('s-fw', 'firework', 'Пиротехника'),
     }))
-    await open('/vendor/v-fw', 'Добавить в свадьбу')
-    await waitFor(() => expect((screen.getByText('Добавить в свадьбу') as HTMLButtonElement).disabled).toBe(false))
-    fireEvent.click(screen.getByText('Добавить в свадьбу'))
+    await open('/vendor/v-fw', 'Забронировать')
+    await confirmVendorBooking()
     await waitFor(() => expect(posts(calls, '/weddings/w1/slots')).toHaveLength(1), { timeout: 4000 })
     expect(posts(calls, '/weddings/w1/slots')[0]!.body).toEqual({ categoryId: 'firework' })
     await waitFor(() => expect(posts(calls, '/weddings/w1/slots/s-fw/book')).toHaveLength(1), { timeout: 4000 })
@@ -218,9 +229,8 @@ describe('фича 014: слот вне шаблона при брони (A1) и
         : [SLOT('s-photo', 'photo', 'Фотограф')]),
       '/weddings/w1/slots/s-old/book': SLOT('s-old', 'firework', 'Пиротехника'),
     }))
-    await open('/vendor/v-fw', 'Добавить в свадьбу')
-    await waitFor(() => expect((screen.getByText('Добавить в свадьбу') as HTMLButtonElement).disabled).toBe(false))
-    fireEvent.click(screen.getByText('Добавить в свадьбу'))
+    await open('/vendor/v-fw', 'Забронировать')
+    await confirmVendorBooking()
     await waitFor(() => expect(posts(calls, '/weddings/w1/slots/s-old/book')).toHaveLength(1), { timeout: 4000 })
     expect(posts(calls, '/weddings/w1/slots')[0]!.body).toEqual({ categoryId: 'firework' })
     expect(posts(calls, '/weddings/w1/slots/s-old/book')[0]!.body).toEqual({ vendorId: 'v-fw', price: { amount: 3_000_000, currency: 'RUB' } })

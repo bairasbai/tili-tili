@@ -4,7 +4,7 @@
  *
  *  О1 онбординг: декоративные пятна не перехватывают нажатия — на 390 px «Далее» и «Пропустить» лежали под ними (ERR-0269).
  *  Б1 главная помощника: бюджет закрыт матрицей (403) — «ведёт пара», а не «не загрузился».
- *  В1 анкета подрядчика, который уже в слоте: CTA «открыть сделку» вместо «Добавить в свадьбу» (409 slot_taken).
+ *  В1 анкета подрядчика, который уже в слоте: CTA «открыть сделку» вместо «Забронировать» (409 slot_taken).
  *  В2 «Поделиться» без Web Share подтверждает копирование словом «Скопировано».
  * Харнесс `serve` — из audit45/46/47.
  */
@@ -589,21 +589,21 @@ describe('обход ролей: анкета подрядчика', () => {
   beforeEach(signedIn)
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-  it('В1: подрядчик уже в слоте — CTA ведёт к сделке, «Добавить в свадьбу» нет', async () => {
+  it('В1: подрядчик уже в слоте — CTA ведёт к сделке, «Забронировать» нет', async () => {
     const calls = serve(base({
       '/weddings/w1/slots': [{ id: 's-photo', categoryId: 'photo', label: 'Фотограф', deal: DEAL, tileState: 'booked' }],
       '/deals/d1/events': { items: [] },
     }))
     const r = await open('/vendor/v1', '✓ В моей свадьбе · открыть сделку')
-    expect(text(r)).not.toContain('Добавить в свадьбу')
+    expect(text(r)).not.toContain('Забронировать')
     fireEvent.click(screen.getByText('✓ В моей свадьбе · открыть сделку'))
     await waitFor(() => expect(text(r)).toContain('Сделка'), { timeout: 4000 })
     expect(calls.filter(c => c.method === 'POST' && c.path.endsWith('/book'))).toHaveLength(0)
   })
 
-  it('В1: слот пуст — прежняя кнопка «Добавить в свадьбу»', async () => {
+  it('В1: слот пуст — видна кнопка «Забронировать»', async () => {
     serve(base())
-    const r = await open('/vendor/v1', 'Добавить в свадьбу')
+    const r = await open('/vendor/v1', 'Забронировать')
     expect(text(r)).not.toContain('открыть сделку')
   })
 
