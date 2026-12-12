@@ -11,11 +11,12 @@ import { formatWeddingDate, monthGrid, monthTitle } from '@/lib/weddingDate'
 import { readReplacementSearch, replacementSearchQuery } from '@/lib/replacementSearch'
 import { ShortlistReplaceDialog, TopBar, VendorCard } from '@/components/chrome'
 import { VendorPortfolioVideos } from '@/components/VendorPortfolioVideos'
+import { VendorDayBookingDialog } from '@/components/VendorDayBookingDialog'
 import { AsyncState, ErrorState, ready } from '@/components/AsyncState'
 import { ComplaintSheet } from '@/components/ComplaintSheet'
 import { getVendorReviews } from '@/lib/api/reviews'
 import { getVendorBookingPolicy, getOrderResourceCommitments, prepareResourceOrder, type ResourceOrderPreparationWrite } from '@/lib/api/orders'
-import { getSlots, getWedding } from '@/lib/api/weddingData'
+import { getSlots, getWedding, getWeddingEvents } from '@/lib/api/weddingData'
 import { ensureSlotForCategory, replaceSlot, type ReplaceSlotWrite } from '@/lib/api/slots'
 import { addShortlistCandidate, getShortlist, type ShortlistEntry } from '@/lib/api/shortlist'
 import type { components } from '@/lib/api/schema'
@@ -686,6 +687,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
   const policyKnown = ready(bookingPolicy) && !!bookingPolicy.data && ['legacy_day', 'resources'].includes(bookingPolicy.data.mode)
     && /^(0|[1-9]\d{0,18})$/.test(bookingPolicy.data.revision)
   const resourceMode = policyKnown && bookingPolicy.data?.mode === 'resources'
+  const dayBooking = policyKnown && !resourceMode
   const cats = useApi(() => getCategories(), [])
   const v = detail.data
   const cat = (cats.data ?? []).find(c => c.id === v?.categoryId)
@@ -778,7 +780,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
    * `published`/`blocked`; у чужой этих полей нет. Этот ответ уже определяет
    * владельца без запроса к кабинету, который у пары без анкеты даёт 404.
    * Кнопки самому себе
-   * («Написать», «Добавить в свадьбу») заменяются ссылкой на мастер.
+   * («Написать», «Забронировать») заменяются ссылкой на мастер.
    */
   const mine = !!v?.id && (v.published !== undefined || v.blocked !== undefined)
   const exactSlots = useScopedApi(options => explicitSlot && weddingId ? getSlots(weddingId, options) : Promise.resolve(null), [explicitSlot, explicitId, weddingId], candidateReadScope, weddingId)
@@ -839,7 +841,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
       : !replaceEntry ? t('Этот кандидат больше не доступен для замены')
       : null
   /* Этот подрядчик уже в слоте свадьбы (кандидат, бронь, оплата): кнопка
-     «Добавить в свадьбу» вела бы в 409 `slot_taken` с советом «сначала
+     «Забронировать» вела бы в 409 `slot_taken` с советом «сначала
      отмените сделку» — про сделку с ним же. Вместо неё — путь к сделке
      (живой обход ролей). Занят ли слот другим — решает сервер, как и раньше. */
   const dealHere = candidateAccessReady && canReadShortlist && slot && slot.state !== 'empty' && slot.vendorId === v?.id && slot.dealId ? slot.dealId : null
@@ -868,7 +870,8 @@ function VendorDetailView({ id }: { id: string | undefined }) {
    * аниматора было некуда забронировать. Слот уже есть — сервер называет его
    * (409 `slot_exists`), бронь идёт в него.
    */
-  const add = async () => {
+  const add = async (dayConfirmed = false) => {
+    if (!policyKnown) return
     const price = v?.packages?.[pkg]?.price?.amount
     if (!v?.id || busy) return
     if (!candidateAccessReady || role !== 'couple') { setErr(t('Заказ выбирает пара — обновите сведения о свадьбе')); return }
@@ -887,10 +890,24 @@ function VendorDetailView({ id }: { id: string | undefined }) {
       if (!policy || !['legacy_day', 'resources'].includes(policy.mode) || !/^(0|[1-9]\d{0,18})$/.test(policy.revision)) {
         throw new BookingReviewRequired(t('Способ бронирования не подтверждён — обновите анкету'))
       }
+      if (policy.mode !== (dayConfirmed ? 'legacy_day' : 'resources')) {
+        bookingPolicy.reload()
+        throw new BookingReviewRequired(t('Данные изменились. Обновите список и повторите действие'))
+      }
       if (policy.mode === 'legacy_day' && !eventContext.acquisitionReady) {
         throw new BookingReviewRequired(t('Укажите часовой пояс дополнительного мероприятия перед бронированием'))
       }
       if (policy.mode === 'legacy_day' && price == null) { setErr(t('У этого подрядчика не указана цена пакета')); return }
+      let bookingEvent = slotEventPrecondition(slot)
+      if (dayConfirmed && !bookingEvent) {
+        const main = slot?.programEvent?.isMain ? slot.programEvent
+          : (await getWeddingEvents(weddingId, { assertCurrent }))?.find(event => event.isMain)
+        if (!current()) return
+        if (!main?.id || !main.timeZone || main.date !== eventContext.date || (eventContext.timeZone && main.timeZone !== eventContext.timeZone)) {
+          throw new BookingReviewRequired(t('Данные изменились. Обновите список и повторите действие'))
+        }
+        bookingEvent = { id: main.id, date: main.date, timeZone: main.timeZone }
+      }
       let slotId: string
       if (explicitSlot) {
         const [memberships, freshSlots] = await Promise.all([listMyWeddings({ assertCurrent }), getSlots(weddingId, { assertCurrent })])
@@ -926,7 +943,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
          а сам пакет — нет, и в кабинете подрядчика стояло «без пакета» (FB1). */
       if (booking.current?.scope !== bookingScope || booking.current?.origin !== origin) booking.current = null
       const command = booking.current ?? legacyCommandAttempt(bookingScope,
-        { slotId, vendorId: v.id, price: price!, packageId: v.packages?.[pkg]?.id }, slotEventPrecondition(slot), origin)
+        { slotId, vendorId: v.id, price: price!, packageId: v.packages?.[pkg]?.id }, bookingEvent, origin)
       booking.current = command
       sent = true
       await bookVendor(command.body.slotId, command.body.vendorId, command.body.price, command.body.packageId,
@@ -1060,6 +1077,13 @@ function VendorDetailView({ id }: { id: string | undefined }) {
         {!detail.loading && !detail.error && !detail.forbidden && <p className="text-[12.5px] text-[var(--soft)]">{t('Анкета не найдена')}</p>}
       </div>
     </div>
+  )
+
+  const acquisitionButton = (
+    <button type="button" onClick={dayBooking ? undefined : () => void add()} disabled={busy || added || !policyKnown || bookingPolicy.refreshing || !candidateAccessReady || role !== 'couple' || (!resourceMode && !eventContext.acquisitionReady)} className="press flex-[1.4] min-w-0 min-h-[52px] rounded-full grad text-[var(--on-grad)] px-2 font-semibold text-[13.5px] disabled:opacity-60" style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>
+      {added ? t('✓ В моей свадьбе!') : busy ? t(dayBooking ? 'Бронируем…' : 'Подготавливаем заказ…') : t(resourceMode ? 'Подготовить заказ' : 'Забронировать')}
+      {!added && !busy && differentEventDate && <span className="block text-[11px] font-medium">{actionDate ?? t('Дата не задана')}</span>}
+    </button>
   )
 
   return (
@@ -1420,10 +1444,16 @@ function VendorDetailView({ id }: { id: string | undefined }) {
         {!replaceIntent && (dealHere && !added ? (
           <button onClick={() => nav(`/deal/${dealHere}`)} className="press flex-[1.4] h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px]" style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>{t('✓ В моей свадьбе · открыть сделку')}</button>
         ) : (
-        <button onClick={add} disabled={busy || added || !candidateAccessReady || role !== 'couple' || (!resourceMode && !eventContext.acquisitionReady)} className="press flex-[1.4] min-w-0 min-h-[52px] rounded-full grad text-[var(--on-grad)] px-2 font-semibold text-[13.5px] disabled:opacity-60" style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>
-          {added ? t('✓ В моей свадьбе!') : busy ? t('Подготавливаем заказ…') : resourceMode ? t('Подготовить заказ') : t('Добавить в свадьбу')}
-          {!added && !busy && differentEventDate && <span className="block text-[11px] font-medium">{actionDate ?? t('Дата не задана')}</span>}
-        </button>
+          dayBooking ? (
+            <VendorDayBookingDialog
+              key={addScope}
+              trigger={acquisitionButton}
+              date={eventContext.date}
+              packageName={v.packages?.[pkg]?.name}
+              price={v.packages?.[pkg]?.price?.amount}
+              onConfirm={() => void add(true)}
+            />
+          ) : acquisitionButton
         ))}
       </div>
       )}

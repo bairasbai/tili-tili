@@ -25,6 +25,8 @@ const OLD = '50000000-0000-4000-8000-000000000002'
 const PREP = `/weddings/${W}/slots/${S}/resource-order`
 const POLICY = `/vendors/${V}/booking-policy`
 const wedding = { id: W, title: 'Анна и Борис', date: '2027-06-14', city: { name: 'Уфа', region: 'Башкортостан' }, tz: 'Asia/Yekaterinburg', members: [{ user: { id: '60000000-0000-4000-8000-000000000001', name: 'Анна' }, role: 'couple' }] }
+const mainEvent = { id: '70000000-0000-4000-8000-000000000001', date: wedding.date, timeZone: wedding.tz, isMain: true }
+const mainEventsPath = '/weddings/' + W + '/events'
 const slot = { id: S, categoryId: 'photo', label: 'Фотограф', tileState: 'empty', deal: null }
 const vendor = { id: V, name: 'Студия Анны', categoryId: 'photo', city: 'Уфа', priceFrom: { amount: 150000, currency: 'RUB' }, rating: 4.9, reviewsCount: 3, verified: false, hasVideo: false, photoUrl: null, about: 'Свадебные фотографии', phone: null, gallery: [], media: [], packages: [{ id: P, name: 'Съёмка церемонии', price: { amount: 150000, currency: 'RUB' }, includes: ['Два часа'] }, { id: P2, name: 'Съёмка праздника', price: null, includes: ['По согласованию'] }] }
 const policy = { mode: 'resources', revision: '7' } satisfies components['schemas']['VendorBookingPolicy']
@@ -51,6 +53,7 @@ function deferred<T>() { let resolve!: (value: T) => void; const promise = new P
 function serve(overrides: Network = {}) {
   const routes: Network = {
     '/weddings': [{ ...wedding, role: 'couple' }, { ...wedding, id: W2, role: 'couple' }],
+    [mainEventsPath]: [mainEvent],
     [`/weddings/${W}`]: wedding, [`/weddings/${W2}`]: { ...wedding, id: W2 },
     [`/weddings/${W}/slots`]: [slot], [`/weddings/${W2}/slots`]: [slot],
     '/me/favorites': [], '/catalog/categories': [{ id: 'photo', title: 'Фотограф', icon: '📷' }],
@@ -109,6 +112,16 @@ async function action(name = 'Подготовить заказ') {
   await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false))
   return button
 }
+async function openDayBooking() {
+  fireEvent.click(await action('Забронировать'))
+  return screen.findByRole('alertdialog', { name: 'Забронировать' })
+}
+
+async function confirmDayBooking() {
+  const confirmation = await openDayBooking()
+  fireEvent.click(within(confirmation).getByRole('button', { name: 'Подтвердить' }))
+}
+
 async function resourceError() { return screen.findByText('Сервер недоступен. Попробуйте позже') }
 beforeEach(() => {
   activeNetwork = null
@@ -300,7 +313,8 @@ describe.each(['Другая свадьба', 'Новая сессия'])('actio
     const target = kind === 'resource-order' ? PREP : kind === 'candidate-add' ? `/weddings/${W}/shortlist/${V}` : kind === 'legacy-book' ? `/weddings/${W}/slots/${S}/book` : `/weddings/${W}/slots`
     const method = kind === 'candidate-add' ? 'PUT' : 'POST'
     const view = mount({ [POLICY]: kind.startsWith('legacy-') ? { ...policy, mode: 'legacy_day' } : policy, ...(kind === 'legacy-ensure' ? { [`/weddings/${W}/slots`]: [] } : {}), [`${method} ${target}`]: () => held.promise, 'POST /auth/refresh': refreshReply }, `/vendor/${V}${kind === 'legacy-ensure' ? '' : `?slotId=${S}`}`)
-    fireEvent.click(await action(kind === 'candidate-add' ? 'В кандидаты' : kind.startsWith('legacy-') ? 'Добавить в свадьбу' : 'Подготовить заказ'))
+    if (kind.startsWith('legacy-')) await confirmDayBooking()
+    else fireEvent.click(await action(kind === 'candidate-add' ? 'В кандидаты' : 'Подготовить заказ'))
     await waitFor(() => expect(view.calls.filter(c => c.method === method && c.path === target)).toHaveLength(1))
     fireEvent.click(screen.getByRole('button', { name: boundary }))
     const currentTokens = localStorage.getItem('tt_auth'), reply = unauthorized()
@@ -484,31 +498,95 @@ describe('catalogue resource order: deliberate preparation, never a day booking'
     const book = `/weddings/${W}/slots/${S}/book`
     const view = mount({ [POLICY]: { ...policy, mode: 'legacy_day', revision: '0' }, [`POST ${book}`]: { ...slot, tileState: 'booked', deal: { id: D } } })
     expect(await screen.findByText('● Свободен на вашу дату')).toBeTruthy()
-    fireEvent.click(await action('Добавить в свадьбу'))
+    const confirmation = await openDayBooking()
+    expect(within(confirmation).getByText('Дата оказания услуги')).toBeTruthy()
+    expect(within(confirmation).getByText(/14 июня 2027/)).toBeTruthy()
+    expect(within(confirmation).getByText('Съёмка церемонии')).toBeTruthy()
+    expect(within(confirmation).getByText(/^1\s*500 ₽$/)).toBeTruthy()
+    expect(writes(view.calls)).toEqual([])
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Назад' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(writes(view.calls)).toEqual([])
+    await confirmDayBooking()
     await screen.findByText('✓ В моей свадьбе!')
     expect(writes(view.calls).map(call => ({ path: call.path, body: call.body }))).toEqual([{ path: book, body: { vendorId: V, packageId: P, price: { amount: 150000, currency: 'RUB' } } }])
     expect(prepCalls(view.calls)).toEqual([])
+    const booking = writes(view.calls)[0]
+    expect(JSON.parse(booking.headers.get('X-Program-Event-Context') ?? 'null')).toEqual({
+      id: mainEvent.id, date: mainEvent.date, timeZone: mainEvent.timeZone,
+    })
+  })
+  it('does not book or create a slot if the confirmed main date has changed', async () => {
+    const view = mount({
+      [POLICY]: { ...policy, mode: 'legacy_day' },
+      ['/weddings/' + W + '/slots']: [],
+      [mainEventsPath]: [{ ...mainEvent, date: '2027-06-21' }],
+    })
+    await confirmDayBooking()
+    await screen.findByText('Данные изменились. Обновите список и повторите действие')
+    expect(writes(view.calls)).toEqual([])
+  })
+  it('discards an open day confirmation when the session changes', async () => {
+    const view = mount({ [POLICY]: { ...policy, mode: 'legacy_day' } })
+    await openDayBooking()
+    await act(async () => saveTokens({ accessToken: 'new-session', refreshToken: 'new-refresh' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(writes(view.calls)).toEqual([])
   })
   it('does not day-book an unknown quote', async () => {
     const view = mount({ [POLICY]: { ...policy, mode: 'legacy_day' }, [`/catalog/vendors/${V}`]: { ...vendor, packages: [{ ...vendor.packages[0], price: null }] } })
-    fireEvent.click(await action('Добавить в свадьбу'))
-    await screen.findByText('У этого подрядчика не указана цена пакета')
+    const confirmation = await openDayBooking()
+    expect(within(confirmation).getByText('У этого подрядчика не указана цена пакета')).toBeTruthy()
+    expect((within(confirmation).getByRole('button', { name: 'Подтвердить' }) as HTMLButtonElement).disabled).toBe(true)
     expect(writes(view.calls)).toEqual([])
   })
   it.each([null, { ...policy, mode: 'future_mode' }, { ...policy, revision: '-1' }, { ...policy, revision: '07' }, failure(503, 'unavailable', 'Сервер недоступен')])('unknown policy %j makes no free-date claim or booking write', async reply => {
     const view = mount({ [POLICY]: reply })
     await screen.findByText('Способ бронирования пока неизвестен — свободная дата не подтверждена')
     expect(screen.queryByText('● Свободен на вашу дату')).toBeNull()
-    fireEvent.click(await action('Добавить в свадьбу'))
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Добавить в свадьбу' }) as HTMLButtonElement).disabled).toBe(false))
+    const button = screen.getByRole('button', { name: 'Забронировать' }) as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    fireEvent.click(button)
     expect(writes(view.calls)).toEqual([])
   })
-  it('rereads a changed legacy policy before acting and prepares instead of booking', async () => {
+  it('refreshes an unknown mode without creating a resource order', async () => {
+    let reads = 0
+    const view = mount({ [POLICY]: () => ++reads === 1 ? failure(503, 'unavailable', 'Сервер недоступен') : policy })
+    await waitFor(() => expect(reads).toBe(1))
+    await screen.findByText('Способ бронирования пока неизвестен — свободная дата не подтверждена')
+    fireEvent.click(screen.getByRole('button', { name: 'Забронировать' }))
+    expect(reads).toBe(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Обновить способ бронирования' }))
+    const prepare = await action()
+    expect(writes(view.calls)).toEqual([])
+    fireEvent.click(prepare)
+    await screen.findByText('Открыт заказ ' + D)
+    expect(writes(view.calls).map(call => call.path)).toEqual([PREP])
+  })
+  it('requires a separate resource action when the day booking mode changes', async () => {
     let reads = 0
     const view = mount({ [POLICY]: () => ++reads === 1 ? { ...policy, mode: 'legacy_day' } : policy })
-    fireEvent.click(await action('Добавить в свадьбу'))
+    await confirmDayBooking()
+    await screen.findByText('Данные изменились. Обновите список и повторите действие')
+    expect(writes(view.calls)).toEqual([])
+    fireEvent.click(await action())
     await screen.findByText(`Открыт заказ ${D}`)
     expect(writes(view.calls).map(call => call.path)).toEqual([PREP])
+  })
+  it('requires a separate day confirmation when the resource booking mode changes', async () => {
+    let reads = 0
+    const book = '/weddings/' + W + '/slots/' + S + '/book'
+    const view = mount({
+      [POLICY]: () => ++reads === 1 ? policy : { ...policy, mode: 'legacy_day' },
+      ['POST ' + book]: { ...slot, tileState: 'booked', deal: { id: D } },
+    })
+    fireEvent.click(await action())
+    await screen.findByText('Данные изменились. Обновите список и повторите действие')
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(writes(view.calls)).toEqual([])
+    await confirmDayBooking()
+    await screen.findByText('✓ В моей свадьбе!')
+    expect(writes(view.calls).map(call => call.path)).toEqual([book])
   })
   it.each(['helper', 'coordinator'])('a current %s can read but cannot select this order', async role => {
     const view = mount({ '/weddings': [{ ...wedding, role }] })

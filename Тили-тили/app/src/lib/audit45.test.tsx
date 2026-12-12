@@ -12,7 +12,7 @@
  *  V5  очередь консьержа в панели: телефон в карточке, «Подобрано» — POST {status: done}.
  * Харнесс `serve` — из audit36/audit41.
  */
-import { render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
+import { render, cleanup, waitFor, fireEvent, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import App from '@/App'
@@ -176,17 +176,26 @@ describe('ревью 015: анкета подрядчика (FB1, FB2) и экр
   })
 
   it('FB1: выбранный пакет уходит в бронь как packageId', async () => {
-    const calls = serve(vendorRoutes())
-    await open('/vendor/v1', 'Добавить в свадьбу')
+    const calls = serve(vendorRoutes({
+      '/weddings/w1/events': [{
+        id: '82000000-0000-4000-8000-000000000005', name: 'Церемония', kind: 'ceremony',
+        date: WEDDING.date, timeZone: WEDDING.tz, location: null, isMain: true, rsvpDeadline: null,
+      }],
+    }))
+    await open('/vendor/v1', 'Забронировать')
     fireEvent.click(screen.getByText('Полный день'))
-    fireEvent.click(screen.getByText('Добавить в свадьбу'))
+    const booking = screen.getByRole('button', { name: 'Забронировать' })
+    await waitFor(() => expect((booking as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(booking)
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Подтвердить' }))
     await waitFor(() => expect(posts(calls, '/weddings/w1/slots/s-photo/book')).toHaveLength(1), { timeout: 4000 })
     expect(posts(calls, '/weddings/w1/slots/s-photo/book')[0]!.body).toMatchObject({ vendorId: 'v1', packageId: 'p-big', price: { amount: 9_000_000 } })
   })
 
   it('FB2: дата под мягкой бронью другой пары — не «свободен на вашу дату»', async () => {
     serve(vendorRoutes({ '/catalog/vendors/v1/availability': { busyDates: [], holdDates: ['2027-06-14'] } }))
-    const r = await open('/vendor/v1', 'Добавить в свадьбу')
+    const r = await open('/vendor/v1', 'Забронировать')
     await waitFor(() => expect(text(r)).toContain('идут переговоры с другой парой'), { timeout: 4000 })
     expect(text(r)).not.toContain('Свободен на вашу дату')
   })

@@ -21,7 +21,7 @@
  *    свадьбы, со строкой «Посмотреть анкету глазами пары», «Выйти» гасит
  *    только свою сессию (T5);
  *  — `/vendor/:id` своей анкеты: плашка «не опубликована» / «заблокирована»,
- *    вместо «Написать» и «Добавить в свадьбу» — «Это ваша анкета» и
+ *    вместо «Написать» и «Забронировать» — «Это ваша анкета» и
  *    «Редактировать»; чужая анкета не меняется (T6).
  *
  * Проверяется то, что ушло на сервер и что видно на экране, а не то, что
@@ -1046,14 +1046,14 @@ describe('T6: /vendor/:id своей анкеты — плашка и «Это �
     <Route path="/vendor-app/profile" element={<Probe label="МАСТЕР" />} />
   </>)
 
-  it('published: false — плашка role=alert; «Написать» и «Добавить в свадьбу» скрыты; «Редактировать» → /vendor-app/profile', async () => {
+  it('published: false — плашка role=alert; «Написать» и «Забронировать» скрыты; «Редактировать» → /vendor-app/profile', async () => {
     signedIn()
     serve(detailRoutes({ ...DETAIL, published: false, blocked: false, phone: '+79990000001' }, { '/vendor/profile': PROFILE }))
     const r = openDetail()
     await waitFor(() => expect(text(r)).toContain('Снимаем свадьбы'), { timeout: 4000 })
     await waitFor(() => expect(alerts()).toContain('Анкета не опубликована — пары её пока не видят'), { timeout: 4000 })
     expect(screen.queryByText('Написать'), 'подрядчику предложено написать самому себе').toBeNull()
-    expect(screen.queryByText('Добавить в свадьбу'), 'подрядчику предложено забронировать самого себя').toBeNull()
+    expect(screen.queryByText('Забронировать'), 'подрядчику предложено забронировать самого себя').toBeNull()
     expect(text(r)).toContain('Это ваша анкета')
     fireEvent.click(screen.getByText('Редактировать'))
     await waitFor(() => expect(text(r)).toContain('МАСТЕР /vendor-app/profile'), { timeout: 4000 })
@@ -1077,18 +1077,18 @@ describe('T6: /vendor/:id своей анкеты — плашка и «Это �
     await waitFor(() => expect(text(r)).toContain('Это ваша анкета'), { timeout: 4000 })
     expect(alerts(), 'плашка у опубликованной анкеты').toBe('')
     expect(screen.queryByText('Написать')).toBeNull()
-    expect(screen.queryByText('Добавить в свадьбу')).toBeNull()
+    expect(screen.queryByText('Забронировать')).toBeNull()
     expect(calls.filter(c => c.path === '/vendor/profile')).toHaveLength(0)
   })
 
-  it('чужая анкета: «Написать» и «Добавить в свадьбу» на месте, плашки и «Это ваша анкета» нет (контроль)', async () => {
+  it('чужая анкета: «Написать» и «Забронировать» на месте, плашки и «Это ваша анкета» нет (контроль)', async () => {
     couple()
     serve(detailRoutes(DETAIL, { ...base(), '/vendor/profile': { ...PROFILE, id: 'v-other' } }))
     const r = openDetail()
     await waitFor(() => expect(text(r)).toContain('Снимаем свадьбы'), { timeout: 4000 })
     await settle()
     expect(screen.getByText('Написать')).toBeTruthy()
-    expect(screen.getByText('Добавить в свадьбу')).toBeTruthy()
+    expect(screen.getByText('Забронировать')).toBeTruthy()
     expect(alerts()).toBe('')
     expect(text(r)).not.toContain('Это ваша анкета')
     cleanup(); vi.unstubAllGlobals()
