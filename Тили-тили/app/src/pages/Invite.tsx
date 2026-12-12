@@ -86,7 +86,7 @@ function downloadICS(title: string, date: string, location: string) {
 const LINK_DEAD_STATUSES: ReadonlyArray<number> = [401, 410]
 
 /** Ответ вместе с тем, на какой запрос он пришёл: ответ другого запроса на экран не попадает. */
-type RsvpResult = { token: string; generation: number; tick: number; page: RsvpPage | null; error: unknown }
+type RsvpResult = { token: string; generation: number; tick: number; page: RsvpPage | null; error: unknown; checkedAt: number }
 
 function useRsvpPage(token: string | null, online: boolean, generation: number) {
   const [result, setResult] = useState<RsvpResult | null>(null)
@@ -106,9 +106,9 @@ function useRsvpPage(token: string | null, online: boolean, generation: number) 
     if (!token || !online || refusal) return
     let alive = true
     getRsvp(token)
-      .then(p => { if (alive) setResult({ token, generation, tick, page: (p ?? null) as RsvpPage | null, error: null }) })
+      .then(p => { if (alive) setResult({ token, generation, tick, page: (p ?? null) as RsvpPage | null, error: null, checkedAt: Date.now() }) })
       /* При отказе страницы нет: рядом с ошибкой она утверждала бы, что актуальна. */
-      .catch((e: unknown) => { if (alive) setResult({ token, generation, tick, page: null, error: e }) })
+      .catch((e: unknown) => { if (alive) setResult({ token, generation, tick, page: null, error: e, checkedAt: Date.now() }) })
     return () => { alive = false }
   }, [token, tick, online, generation, refusal])
 
@@ -155,7 +155,9 @@ function useRsvpPage(token: string | null, online: boolean, generation: number) 
     // Событие фокуса может начать перечитывание до обновления props кнопки.
     getSaveGeneration: () => token && current?.page && navigator.onLine && readSequence.current === tick
       && guestDayIsCurrent(token, generation) && !guestDayRefusal(token) ? generation : null,
-    readTick: result?.tick ?? 0, error, linkDead, reload,
+    readTick: result?.tick ?? 0,
+    checkedAt: result?.token === token && result.generation === generation ? result.checkedAt : null,
+    error, linkDead, reload,
   }
 }
 
@@ -185,15 +187,30 @@ function MainInvite() {
   const online = useProgramOnline()
   const q = useRsvpPage(token, online, generation)
   const page = q.page
-  const [now] = useState(() => Date.now())
+  const [mountedAt] = useState(() => Date.now())
+  const now = q.checkedAt ?? mountedAt
   const date = page?.wedding?.date
   const dayEnabled = !!page && !guestDayRefusal(token) && page.status !== 'no' && !!date && todayIn(page.wedding?.tz ?? EARLIEST_TZ, now) >= eveOf(date)
   const saved = useApi(async () => token ? { token, generation, copy: await recallGuestDay(token, generation) } : null, [token, generation, revision])
   const copy = saved.data?.token === token && saved.data.generation === generation ? saved.data.copy : null
-  const read = useApi(async () => token && online && dayEnabled ? { token, generation, day: await getGuestDay(token) } : null, [token, online, dayEnabled, generation])
+  const rsvpTick = q.refreshing ? null : q.readTick
+  const read = useApi(async () => token && online && dayEnabled && rsvpTick !== null
+    ? { token, generation, rsvpTick, day: await getGuestDay(token) } : null,
+  [token, online, dayEnabled, generation, rsvpTick])
   const day: AsyncData<Awaited<ReturnType<typeof getGuestDay>>> = {
-    ...read, data: read.data?.token === token && read.data.generation === generation ? read.data.day : null,
+    ...read,
+    data: !read.refreshing && read.data?.token === token && read.data.generation === generation
+      && read.data.rsvpTick === rsvpTick ? read.data.day : null,
+    loading: dayEnabled && (rsvpTick === null || read.refreshing || read.loading),
   }
+
+  // Keep the RSVP form mounted during a warm refresh. A cold page or reconnect
+  // still shows only the saved programme until both live reads succeed.
+  const [liveGeneration, setLiveGeneration] = useState<number | null>(null)
+  const dayFailed = !!day.error || day.forbidden
+  const liveInvitation = !!page && !q.refreshing && (!dayEnabled || !!day.data)
+  const checkedGeneration = !online || !page || dayFailed ? null : liveInvitation ? generation : liveGeneration
+  if (checkedGeneration !== liveGeneration) setLiveGeneration(checkedGeneration)
 
   const [opened, setOpened] = useState(false)
   const [scrollY, setScrollY] = useState(0)
@@ -220,7 +237,7 @@ function MainInvite() {
     const io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && e.target.classList.add('rv-in')), { threshold: 0.18 })
     els.forEach(el => io.observe(el))
     return () => io.disconnect()
-  }, [opened, page])
+  }, [opened, page, day.data])
 
   if (!token) return (
     <div className="min-h-dvh flex flex-col items-center justify-center px-8 text-center">
@@ -232,7 +249,8 @@ function MainInvite() {
   )
 
   // A copy bypasses only the unavailable RSVP screen. It grants no RSVP/chat access.
-  if (copy && !q.linkDead && page?.status !== 'no' && (!online || !page || (dayEnabled && (!day.data || day.refreshing || day.error)))) {
+  const keepOpen = opened && checkedGeneration === generation && !dayFailed
+  if (copy && !q.linkDead && page?.status !== 'no' && (!online || !page || (dayEnabled && !day.data && !keepOpen))) {
     return <GuestDayOfflineView copy={copy} />
   }
   // Before MAIN day, keep an already-mounted event form's existing offline guard and draft.
@@ -277,7 +295,7 @@ function MainInvite() {
     </div>
   )
 
-  return <InviteView key={token} page={page} token={token} day={day} opened={opened} setOpened={setOpened} scrollY={scrollY} progress={progress}
+  return <InviteView key={token} page={page} token={token} day={day} now={now} opened={opened} setOpened={setOpened} scrollY={scrollY} progress={progress}
     rootRef={root} onAnswered={q.reload} readTick={q.readTick} getSaveGeneration={q.getSaveGeneration}
     online={online} refreshing={q.refreshing} showThanks={online && !q.refreshing && q.error === null} />
 }
@@ -453,11 +471,12 @@ function RsvpNotesFields({ notes, change, disabled, T }: {
 /* Тело вынесено отдельно: данные нужны до первого хука блоков гостя, а хуки
    нельзя объявлять после условного возврата. */
 function InviteView({
-  page, token, day, opened, setOpened, scrollY, progress, rootRef, onAnswered, readTick, getSaveGeneration, online, refreshing, showThanks,
+  page, token, day, now, opened, setOpened, scrollY, progress, rootRef, onAnswered, readTick, getSaveGeneration, online, refreshing, showThanks,
 }: {
   page: RsvpPage
   token: string
   day: AsyncData<Awaited<ReturnType<typeof getGuestDay>>>
+  now: number
   opened: boolean
   setOpened: (v: boolean) => void
   scrollY: number
@@ -490,7 +509,6 @@ function InviteView({
   const disp = T.serif ? 'font-serif-d' : ''
   const motion = Math.min(24, Math.max(0, scrollY) * 0.055)
   const shadow = '0 18px 44px -18px rgba(46,42,38,.22)'
-  const place = [w.venue, w.city?.name].filter(Boolean).join(', ')
 
   /* Форма начинается с того, что гость уже ответил: правка — поверх своего
      ответа, а не с чистого листа. */
@@ -529,8 +547,6 @@ function InviteView({
   const dietLabel = (id: string | null | undefined) =>
     t(DIETS.find(d => d[0] === (id ?? null))?.[1] ?? 'Без ограничений')
 
-  /* «Сейчас» — на монтировании: `Date.now()` в теле рендера нечист (R-04). */
-  const [now] = useState(() => Date.now())
   /*
    * Раздел «День свадьбы» — всем, кроме ответивших «не приду», и не раньше
    * кануна (фича 014, A7: раньше — только «приду», и гость без ответа накануне
@@ -540,6 +556,10 @@ function InviteView({
    * поясе Земли. Решение о показе зависит от пояса из ответа дня.
    */
   const dayMayHaveCome = page.status !== 'no' && !!w.date && todayIn(w.tz ?? EARLIEST_TZ, now) >= eveOf(w.date)
+  const checkingPlace = !online || refreshing || (dayMayHaveCome && !day.data)
+  const planB = day.data?.planB
+  const venue = day.data ? day.data.venue : w.venue
+  const place = checkingPlace ? '' : planB ? planB.reserveAddress?.trim() ?? '' : [venue, w.city?.name].filter(Boolean).join(', ')
 
   return (
     <div ref={rootRef} className="min-h-dvh relative overflow-x-hidden" style={{ background: T.bg, color: T.ink }}>
@@ -616,7 +636,7 @@ function InviteView({
         </div>
 
         {/* Обращение пары */}
-        {w.invitationDesign && <div className="px-6 relative z-10"><InvitationBlocks design={w.invitationDesign} /></div>}
+        {w.invitationDesign && <div className="px-6 relative z-10"><InvitationBlocks design={w.invitationDesign} hideProgrammeAndPlace={checkingPlace || !!day.data} /></div>}
         {!w.invitationDesign && w.inviteText && (
           <div className="px-8 rv relative z-10">
             <p className="text-[17px] leading-relaxed text-center font-serif-d" style={{ color: T.ink }}>«{w.inviteText}»</p>
@@ -628,12 +648,12 @@ function InviteView({
         </section>}
 
         {/* Место */}
-        {!w.invitationDesign && place && (
+        {!w.invitationDesign && !day.data && place && (
           <div className="px-6 mt-12 relative z-10">
             <a href={`https://yandex.ru/maps/?text=${encodeURIComponent(place)}`} target="_blank" rel="noreferrer" className="rv press rounded-[24px] p-5 flex items-center gap-4" style={{ background: T.card, boxShadow: shadow }}>
               <MapPin size={20} style={{ color: T.accent }} />
               <div className="flex-1 text-left">
-                <b className="text-[13px]">{w.venue ?? w.city?.name}</b>
+                <b className="text-[13px]">{venue ?? w.city?.name}</b>
                 <p className="text-[10.5px]" style={{ color: T.soft }}>{t('Открыть на карте')}</p>
               </div>
               <span style={{ color: T.accent }}>→</span>
@@ -644,7 +664,7 @@ function InviteView({
         {/* День свадьбы — с кануна, всем, кроме «не приду» (фичи 009/014). Выше
             RSVP нарочно: в этот день гость открывает ссылку за программой и
             столом, а не за формой ответа. */}
-        {dayMayHaveCome && <GuestDay q={day} city={w.city?.name} now={now} T={T} shadow={shadow} />}
+        {dayMayHaveCome && <GuestDay q={day} address={place} now={now} T={T} shadow={shadow} />}
         {page.telegramGuestNotices && <GuestTelegram key={token} token={token} blocked={actionsBlocked} />}
 
         {/* Ваши мероприятия: основное — информационная карточка с указателем на
@@ -658,8 +678,8 @@ function InviteView({
               <div key={event.id} className="rounded-[24px] p-5 space-y-2 text-[13px] break-words [overflow-wrap:anywhere]" style={{ background: T.card, boxShadow: shadow }}>
                 <h3 className="text-[16px] font-semibold">{event.name}</h3>
                 <p style={{ color: T.soft }}>{event.date ? formatWeddingDate(event.date) : t('Дата не задана')}</p>
-                <p style={{ color: T.soft }}>{event.location ?? t('Место не задано')}</p>
-                <ArrivalDetails arrival={event.arrival} />
+                {!checkingPlace && (!planB || place) && <p style={{ color: T.soft }}>{planB ? place : event.location ?? t('Место не задано')}</p>}
+                {!checkingPlace && !planB && <ArrivalDetails arrival={event.arrival} />}
                 <p style={{ color: T.soft }}>{event.timeZone ? zoneLabel(event.timeZone, event.date) : t('Часовой пояс не задан')}</p>
                 <p style={{ color: T.soft }}>{familyMembers.filter(person => event.guestIds.includes(person.guestId)).map(person => person.name).join(', ')}</p>
                 <a href="#main-rsvp" className="inline-block font-semibold underline" style={{ color: T.accent }}>{t('Ответ на основную программу')} ↓</a>
@@ -821,7 +841,7 @@ function InviteView({
         {/* Календарь */}
         {w.date && (
           <div className="px-6 mt-6 relative z-10 rv">
-            <button onClick={() => downloadICS(w.title ?? t('Свадьба'), w.date!, place)} className="press w-full rounded-[24px] py-4 text-[13px] font-semibold flex items-center justify-center gap-2" style={{ background: T.card, boxShadow: shadow }}>
+            <button disabled={checkingPlace} onClick={() => downloadICS(w.title ?? t('Свадьба'), w.date!, place)} className="press w-full rounded-[24px] py-4 text-[13px] font-semibold flex items-center justify-center gap-2" style={{ background: T.card, boxShadow: shadow }}>
               <CalendarPlus size={16} style={{ color: T.accent }} /> {t('Добавить в календарь (.ics)')}
             </button>
           </div>
@@ -1767,7 +1787,7 @@ function GuestDayOfflineView({ copy }: { copy: GuestDayCopy }) {
   )
 }
 
-function GuestDay({ q, city, now, T, shadow }: { q: AsyncData<Awaited<ReturnType<typeof getGuestDay>>>; city?: string; now: number; T: Theme; shadow: string }) {
+function GuestDay({ q, address, now, T, shadow }: { q: AsyncData<Awaited<ReturnType<typeof getGuestDay>>>; address: string; now: number; T: Theme; shadow: string }) {
   const nav = useNavigate()
   const disp = T.serif ? 'font-serif-d' : ''
   if (q.error) return <GuestBlockError title={t('День свадьбы')} error={q.error} onRetry={q.reload} T={T} shadow={shadow} />
@@ -1778,7 +1798,7 @@ function GuestDay({ q, city, now, T, shadow }: { q: AsyncData<Awaited<ReturnType
       <div className="px-6 mt-12 relative z-10">
         <div className="rounded-[24px] p-5" style={{ background: T.card, boxShadow: shadow }}>
           <p className="text-[11px] font-semibold">{t('День свадьбы')}</p>
-          <p className="text-[11.5px] mt-2" style={{ color: T.soft }}>{t('Загружаем…')}</p>
+          <p role="status" className="text-[11.5px] mt-2" style={{ color: T.soft }}>{t('Загружаем…')}</p>
         </div>
       </div>
     )
@@ -1787,7 +1807,6 @@ function GuestDay({ q, city, now, T, shadow }: { q: AsyncData<Awaited<ReturnType
   const tz = day.tz
   if (!day.date || !tz || todayIn(tz, now) < eveOf(day.date)) return null
 
-  const address = [day.venue, city].filter(Boolean).join(', ')
   const palette = day.dressCode ? dressPalettes.find(x => x.id === day.dressCode) : undefined
   const closesAt = day.chat.closesAt ? Date.parse(day.chat.closesAt) : NaN
   return (
@@ -1796,12 +1815,12 @@ function GuestDay({ q, city, now, T, shadow }: { q: AsyncData<Awaited<ReturnType
         <div className="absolute inset-x-0 top-0 h-1.5" style={{ background: T.accentGrad }} />
         <h2 className={cn('text-[24px] text-center', disp)}>{t('День свадьбы')}</h2>
 
-        <ArrivalDetails arrival={day.arrival} />
+        {!day.planB && <ArrivalDetails arrival={day.arrival} />}
 
         {day.planB && (
           <div className="mt-4 space-y-1 rounded-xl border border-current p-3 text-[12.5px]" style={{ color: T.soft }}>
             <p className="font-semibold" style={{ color: T.accent }}>{t('План Б включён')}</p>
-            {day.planB.reserveAddress ? <p className="break-words">{t('Новая точка сбора')} · {day.planB.reserveAddress}</p>
+            {address ? <p className="break-words">{t('Новая точка сбора')} · {address}</p>
               : <p>{t('Уточните детали у организаторов.')}</p>}
           </div>
         )}
