@@ -6,20 +6,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Invite from '@/pages/Invite'
 import { saveTokens } from './api/client'
 import { getGuestDay, saveGuestToken } from './api/guest'
+import type { components } from './api/schema'
 import { setI18nLang } from './i18n'
+import type { InvitationDesign } from './invitationDesign'
 
 // Exercise the real Invite/client with server-shaped, version-bound response fixtures.
 const TOKEN = 'PRIVATE-GUEST-TOKEN'
 const SOURCE = '9007199254740993'
 const CAPTURED = '2027-06-13T06:00:00.123456Z'
 const NAME = 'Permitted MAIN ceremony'
+const VENUE = 'PRIVATE LIVE VENUE'
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), {
   status, headers: { 'content-type': 'application/json', ...headers },
 })
 const denied = () => json({ error: { code: 'gone', message: 'Guest link revoked' } }, 410)
 const day = (name = NAME, sourceVersion = SOURCE) => ({
   date: '2027-06-14', tz: 'Asia/Yekaterinburg', sourceVersion, capturedAt: CAPTURED,
-  venue: 'PRIVATE LIVE VENUE', dressCode: null, dressNote: 'PRIVATE DRESS NOTE',
+  venue: VENUE, dressCode: null, dressNote: 'PRIVATE DRESS NOTE',
   timeline: [{ id: 'main-block', name, startsAt: '2027-06-14T08:00:00.000Z', endsAt: '2027-06-14T08:30:00.000Z', location: 'Captured main hall', forGuests: true }],
   table: { name: 'PRIVATE TABLE' }, bus: { name: 'PRIVATE BUS', time: '12:00', carrier: 'PRIVATE CARRIER' },
   coordinator: { name: 'PRIVATE COORDINATOR', phone: '+79991234567' },
@@ -27,12 +30,21 @@ const day = (name = NAME, sourceVersion = SOURCE) => ({
 })
 const rsvp = {
   guestName: 'PRIVATE GUEST NAME', status: 'pending',
-  wedding: { title: 'PRIVATE WEDDING TITLE', date: '2027-06-14', tz: 'Asia/Yekaterinburg', city: { name: 'PRIVATE CITY' }, inviteText: 'PRIVATE INVITATION TEXT', inviteThemeId: 0 },
+  wedding: { title: 'PRIVATE WEDDING TITLE', date: '2027-06-14', tz: 'Asia/Yekaterinburg', venue: VENUE, city: { name: 'PRIVATE CITY' }, inviteText: 'PRIVATE INVITATION TEXT', inviteThemeId: 0 },
   events: [{ id: 'additional', name: 'PRIVATE ADDITIONAL EVENT', isMain: false, date: '2027-06-15', timeZone: 'Asia/Yekaterinburg' }],
 }
 type Call = { path: string; method: string; headers: Headers }
-function serve() {
+type InviteFixture = {
+  status?: 'yes'
+  weddingDate?: string
+  invitationDesign?: InvitationDesign
+  mainEvent?: components['schemas']['GuestInvitedEvent']
+  dayArrival?: components['schemas']['VenueArrival']
+}
+function serve(fixture: InviteFixture = {}) {
   const calls: Call[] = []
+  let weddingDate = fixture.weddingDate ?? rsvp.wedding.date
+  const events = fixture.mainEvent ? [fixture.mainEvent, ...rsvp.events] : rsvp.events
   let down = false, code = 200, dayCode: number | null = null, current = day(), hold: Promise<Response> | null = null
   let planB: { reserveAddress: string | null } | undefined
   let thanks: { id: string; text: string; sentAt: string }[] = []
@@ -46,9 +58,12 @@ function serve() {
       const status = path.endsWith('/day') ? dayCode ?? code : code
       if (status === 410) return denied()
       if (status === 503) return json({ error: { code: 'unavailable', message: 'Temporarily unavailable' } }, 503)
-      if (path.endsWith('/day')) return hold ?? json({ ...current, planB }, 200, { etag: `"${current.sourceVersion}"` })
+      if (path.endsWith('/day')) return hold ?? json({ ...current, arrival: fixture.dayArrival, planB }, 200, { etag: `"${current.sourceVersion}"` })
       if (future) return rsvpHold ?? json({ ...rsvp, status: 'yes', wedding: { ...rsvp.wedding, date: '2027-07-14' } })
-      return json({ ...rsvp, thanks })
+      return json({
+        ...rsvp, status: fixture.status ?? rsvp.status, events, thanks,
+        wedding: { ...rsvp.wedding, date: weddingDate, invitationDesign: fixture.invitationDesign },
+      })
     }
     if (path === '/rsvp/' + TOKEN + '/events') return json({ events: [] })
     if (path === '/join/' + TOKEN + '/menu-vote') return json({
@@ -63,7 +78,10 @@ function serve() {
   return {
     calls, status: (value: number) => { code = value },
     dayStatus: (value: number) => { dayCode = value },
-    replace: (name: string, version: string) => { current = day(name, version) },
+    replaceProgramme: (programme: ReturnType<typeof day>) => {
+      current = programme
+      weddingDate = programme.date
+    },
     planB: (reserveAddress: string | null) => { planB = { reserveAddress } },
     thanks: (text: string) => { thanks = [{ id: 'thanks-test', text, sentAt: CAPTURED }] },
     future: () => { future = true },
@@ -80,6 +98,12 @@ async function warm(control: ReturnType<typeof serve>) {
   open(); await act(async () => { await Promise.resolve() }); await screen.findByText(NAME)
   expect(control.calls.some(c => c.path === '/join/' + TOKEN + '/day')).toBe(true)
   await act(async () => { await Promise.resolve(); await Promise.resolve() })
+}
+function mapQueries() {
+  return screen.queryAllByRole('link').flatMap(link => {
+    const href = link.getAttribute('href')
+    return href?.startsWith('https://yandex.ru/maps/') ? [new URL(href).searchParams.get('text')] : []
+  })
 }
 function readonlyCopy() {
   expect(screen.getByText(NAME)).toBeTruthy()
@@ -154,18 +178,125 @@ describe('T009 guest MAIN day offline lifecycle through the real Invite and API 
     fireEvent.focus(window)
     expect(control.calls).toHaveLength(reads)
   })
+  it('refreshes the open programme and its route on focus while retaining the RSVP draft', async () => {
+    const control = serve({ status: 'yes' })
+    await warm(control)
+    fireEvent.click(screen.getByRole('button', { name: 'Открыть приглашение' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Изменить ответ' }))
+    fireEvent.click(screen.getByRole('button', { name: 'С +1' }))
+    expect(mapQueries()).toContain(VENUE + ', PRIVATE CITY')
+
+    const name = 'Церемония после переноса'
+    const address = 'Казань, улица Примерная, 24'
+    const moved = day(name, '9007199254740994')
+    moved.timeline[0] = { ...moved.timeline[0]!, location: address, startsAt: '2027-06-14T10:30:00.000Z', endsAt: '2027-06-14T11:00:00.000Z' }
+    let finish!: (response: Response) => void
+    control.hold(new Promise(resolve => { finish = resolve }))
+    const previous = control.calls.length
+    fireEvent.focus(window)
+    await waitFor(() => {
+      const refreshed = control.calls.slice(previous)
+      expect(refreshed).toContainEqual(expect.objectContaining({ method: 'GET', path: '/rsvp/' + TOKEN }))
+      expect(refreshed).toContainEqual(expect.objectContaining({ method: 'GET', path: '/join/' + TOKEN + '/day' }))
+    })
+    const routesWhileChecking = mapQueries()
+    await act(async () => { finish(json({ ...moved, planB: { reserveAddress: address } }, 200, { etag: '"9007199254740994"' })) })
+
+    expect((await screen.findByText(name)).closest('li')?.textContent).toContain('15:30')
+    expect(screen.queryByText(NAME)).toBeNull()
+    expect(routesWhileChecking).not.toContain(VENUE + ', PRIVATE CITY')
+    expect(mapQueries().length).toBeGreaterThan(0)
+    expect(mapQueries().every(query => query === address)).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Открыть приглашение' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'С +1' }).getAttribute('aria-pressed')).toBe('true')
+    expect(control.calls.every(call => call.method === 'GET')).toBe(true)
+  })
+
+  it.each([
+    { scenario: 'ordinary reschedule', planB: false },
+    { scenario: 'published backup plan', planB: true },
+  ])('replaces the authored location and schedule after $scenario reaches the programme window', async ({ planB }) => {
+    const oldAddress = 'Тестовый адрес старого зала'
+    const oldPlace = 'Зал из оформления'
+    const oldProgramme = 'Встреча из оформления'
+    const oldTime = '09:25'
+    const greeting = 'Будем рады видеть вас!'
+    const control = serve({
+      status: 'yes',
+      weddingDate: '2027-07-14',
+      invitationDesign: { schemaVersion: 1, content: [
+        { type: 'Text', props: { id: 'greeting', heading: greeting, body: 'Пара ждёт гостей.' } },
+        { type: 'Place', props: { id: 'place', name: oldPlace, address: oldAddress } },
+        { type: 'Program', props: { id: 'programme', items: [{ time: oldTime, label: oldProgramme }] } },
+      ] },
+    })
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Открыть приглашение' }))
+    expect(control.calls.some(call => call.path === '/join/' + TOKEN + '/day')).toBe(false)
+    expect(mapQueries()).toContain(oldAddress)
+    expect(screen.getByText(oldPlace)).toBeTruthy()
+    expect(screen.getByText(oldProgramme).closest('li')?.textContent).toContain(oldTime)
+
+    const newVenue = 'Тестовый зал по новому адресу'
+    const reserveAddress = 'Казань, тестовый адрес резервного зала'
+    const newProgramme = 'Встреча по опубликованной программе'
+    control.replaceProgramme({ ...day(newProgramme, '9007199254740994'), venue: newVenue })
+    if (planB) control.planB(reserveAddress)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get')
+    visibility.mockReturnValue('hidden')
+    fireEvent(document, new Event('visibilitychange'))
+    visibility.mockReturnValue('visible')
+    fireEvent(document, new Event('visibilitychange'))
+
+    expect(await screen.findByText(newProgramme)).toBeTruthy()
+    const expectedAddress = planB ? reserveAddress : newVenue + ', PRIVATE CITY'
+    expect(mapQueries()).toContain(expectedAddress)
+    expect(mapQueries().every(query => query === expectedAddress)).toBe(true)
+    expect(screen.queryByText(oldPlace)).toBeNull()
+    expect(screen.queryByText(oldAddress)).toBeNull()
+    expect(screen.queryByText(oldProgramme)).toBeNull()
+    expect(screen.queryByText(oldTime)).toBeNull()
+    expect(screen.getByRole('heading', { name: greeting })).toBeTruthy()
+  })
+
+  it('offers no old route when the published backup plan has no address', async () => {
+    const location = 'Старый адрес основного события'
+    const eventEntrance = 'Вход из карточки старого события'
+    const dayEntrance = 'Вход из старой программы'
+    const control = serve({
+      status: 'yes',
+      mainEvent: {
+        id: 'main-event', name: 'Основное событие', kind: 'ceremony', date: '2027-06-14',
+        timeZone: 'Asia/Yekaterinburg', location, isMain: true, guestIds: [],
+        arrival: { entrance: eventEntrance, parking: null, accessibleRoute: null },
+      },
+      dayArrival: { entrance: dayEntrance, parking: null, accessibleRoute: null },
+    })
+    await warm(control)
+    fireEvent.click(screen.getByRole('button', { name: 'Открыть приглашение' }))
+    for (const detail of [location, eventEntrance, dayEntrance]) expect(screen.getByText(detail)).toBeTruthy()
+    expect(mapQueries()).toContain(VENUE + ', PRIVATE CITY')
+
+    control.planB(null)
+    fireEvent.focus(window)
+    expect(await screen.findByText('План Б включён')).toBeTruthy()
+    expect(screen.getAllByText('Уточните детали у организаторов.').length).toBeGreaterThan(0)
+    for (const detail of [location, eventEntrance, dayEntrance]) expect(screen.queryByText(detail)).toBeNull()
+    expect(mapQueries()).toEqual([])
+  })
+
   it('shows the current published meeting point online and omits it from the offline copy', async () => {
-    const control = serve()
+    const control = serve({ status: 'yes' })
     control.planB('Synthetic backup address')
     await warm(control)
-    await screen.findByText(/Synthetic backup address/)
+    await screen.findByText(/^Новая точка сбора.*Synthetic backup address/)
     expect(storedValues()).not.toContain('Synthetic backup address')
     control.offline()
-    await waitFor(() => expect(screen.queryByText(/Synthetic backup address/)).toBeNull())
+    await waitFor(() => expect(screen.queryAllByText(/Synthetic backup address/)).toHaveLength(0))
     control.planB(null)
     control.online()
     await screen.findByText('Уточните детали у организаторов.')
-    expect(screen.queryByText(/Synthetic backup address/)).toBeNull()
+    expect(screen.queryAllByText(/Synthetic backup address/)).toHaveLength(0)
   })
   it.each(['anonymous', 'registered'] as const)('%s cold offline reload restores only saved MAIN program beyond RSVP gate, without HTTP or authority', async kind => {
     if (kind === 'registered') saveTokens({ accessToken: 'e30.' + btoa(JSON.stringify({ sub: 'registered-user', sid: 'registered-session' })) + '.test', refreshToken: 'registered-refresh' })

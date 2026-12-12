@@ -2,10 +2,13 @@ import { t } from '@/lib/i18n'
 import { parseInvitationDesign, type InvitationDesign } from '@/lib/invitationDesign'
 
 /** The editor preview and guest page share exactly these finite, React-escaped blocks. */
-export function InvitationBlocks({ design }: { design: InvitationDesign | unknown }) {
+export function InvitationBlocks({ design, hideProgrammeAndPlace = false }: { design: InvitationDesign | unknown; hideProgrammeAndPlace?: boolean }) {
   let checked: InvitationDesign
   try { checked = parseInvitationDesign(design) } catch { return <p role="alert">{t('Приглашение не загрузилось. Попросите пару проверить оформление.')}</p> }
-  return <div className="space-y-6 invitation-blocks">{checked.content.map(block => <InvitationBlock key={block.props.id} block={block} />)}</div>
+  const blocks = hideProgrammeAndPlace
+    ? checked.content.filter(block => block.type !== 'Place' && block.type !== 'Program')
+    : checked.content
+  return <div className="space-y-6 invitation-blocks">{blocks.map(block => <InvitationBlock key={block.props.id} block={block} />)}</div>
 }
 export function InvitationBlock({ block }: { block: InvitationDesign['content'][number] }) {
   const card = 'card-s p-5 text-[var(--ink)]'
