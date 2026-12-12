@@ -124,7 +124,7 @@ describe('хвосты планов: жалобы (§18.2)', () => {
 
   it('Ж1: «Пожаловаться на анкету» → POST /complaints {vendor}', async () => {
     const calls = serve(base())
-    await open('/vendor/v1', 'Добавить в свадьбу')
+    await open('/vendor/v1', 'Пожаловаться на анкету')
     const body = await complain(calls, 'Пожаловаться на анкету')
     expect(body).toMatchObject({ targetKind: 'vendor', targetId: 'v1', category: 'fraud', text: 'Просят перевод на карту' })
     expect(body).not.toHaveProperty('reasonDetail')

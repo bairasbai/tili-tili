@@ -2,7 +2,7 @@
 /*
  * Отложенный переход после подтверждения — регрессия аудита 2026-09-03.
  *
- * «Добавить в свадьбу» и «Выбрать» показывают галочку и через 900 мс уводят
+ * «Забронировать» и «Выбрать» показывают галочку и через 900 мс уводят
  * на /wedding. Раньше это был голый setTimeout в обработчике: таймер жил
  * дольше экрана и утаскивал человека со страницы, которую он за эти 900 мс
  * успел открыть сам.
@@ -18,7 +18,7 @@ vi.mock('@/lib/api/catalog', async () => (await import('@/test/catalogMock')).ca
 vi.mock('@/lib/api/weddingData', async (orig) => ({ ...await orig<object>(), ...(await import('@/test/slotsMock')).slotsRead }))
 vi.mock('@/lib/api/slots', async (orig) => ({ ...await orig<object>(), ...(await import('@/test/slotsMock')).slotsWrite }))
 import { authorize, resetSlots } from '@/test/slotsMock'
-import { render, screen, cleanup, fireEvent, act, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, act, waitFor, within } from '@testing-library/react'
 
 const { navSpy } = vi.hoisted(() => ({ navSpy: vi.fn() }))
 vi.mock('react-router', async (importOriginal) => {
@@ -43,6 +43,10 @@ beforeEach(() => {
     if (method === 'GET') {
       if (path === '/weddings') return reply([{ ...wedding, role: 'couple' }])
       if (path === '/weddings/w1') return reply(wedding)
+      if (path === '/weddings/w1/events') return reply([{
+        id: '82000000-0000-4000-8000-000000000005', name: 'Церемония', kind: 'ceremony',
+        date: wedding.date, timeZone: wedding.tz, location: null, isMain: true, rsvpDeadline: null,
+      }])
       if (path === '/vendors/v1/booking-policy') { policyReads++; return reply({ mode: 'legacy_day', revision: '0' }) }
       if (path === '/weddings/w1/slots/s2/shortlist') return reply([])
       if (path === '/catalog/vendors/v1/reviews') return reply({ items: [], nextCursor: null })
@@ -74,16 +78,19 @@ const renderPage = (ui: React.ReactElement) =>
     </MemoryRouter>,
   )
 
-describe('анкета подрядчика: «Добавить в свадьбу»', () => {
+describe('анкета подрядчика: «Забронировать»', () => {
   it('переход происходит, если человек остался на экране', async () => {
     renderPage(<VendorDetail />)
     /* Ждём анкету на настоящих таймерах: с поддельными промис ответа не
        доезжает, и кнопки на экране ещё нет. */
-    const add = await screen.findByText('Добавить в свадьбу')
+    const add = await screen.findByRole('button', { name: 'Забронировать' })
     await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(add)
+    const dialog = await screen.findByRole('alertdialog')
+    const confirm = within(dialog).getByRole('button', { name: 'Подтвердить' })
     vi.useFakeTimers()
 
-    fireEvent.click(add)
+    fireEvent.click(confirm)
     /* Галочка ставится после ответа сервера, и только она заводит таймер.
        Промисы поддельные таймеры не трогают — их нужно прокрутить руками,
        иначе advanceTimersByTime сработает раньше, чем таймер появится. */
@@ -98,11 +105,14 @@ describe('анкета подрядчика: «Добавить в свадьб�
 
   it('уход с экрана до срабатывания отменяет переход', async () => {
     const { unmount } = renderPage(<VendorDetail />)
-    const add = await screen.findByText('Добавить в свадьбу')
+    const add = await screen.findByRole('button', { name: 'Забронировать' })
     await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(add)
+    const dialog = await screen.findByRole('alertdialog')
+    const confirm = within(dialog).getByRole('button', { name: 'Подтвердить' })
     vi.useFakeTimers()
 
-    fireEvent.click(add)
+    fireEvent.click(confirm)
     await act(async () => {}) // дождались ответа сервера — таймер заведён
     expect(screen.getByText('✓ В моей свадьбе!')).toBeTruthy()
     expect(policyReads).toBe(2)
