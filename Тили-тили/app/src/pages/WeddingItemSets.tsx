@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent, type RefCallback } from 'react'
 import { Link } from 'react-router'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
@@ -8,6 +8,7 @@ import { explainError, noWedding, useApi } from '@/lib/api/useApi'
 import { getI18nLang, key, t } from '@/lib/i18n'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { useStore } from '@/lib/store'
+import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
 const kitLabels: Record<WeddingItemKit, string> = {
@@ -33,6 +34,8 @@ function ItemSetScreen({ weddingId }: { weddingId: string | null }) {
   const list = online && ready(q) && !q.refreshing ? q.data : null
   const begin = useLegacyActionScope(weddingId ?? '', weddingId)
   const [draft, setDraft] = useState<Draft | null>(null)
+  const [editedItemId, setEditedItemId] = useState<string | null>(null)
+  const { triggerRef, fieldRef } = useInlineFormFocus(draft !== null)
   const [history, setHistory] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -41,6 +44,7 @@ function ItemSetScreen({ weddingId }: { weddingId: string | null }) {
   const edit = (item?: WeddingItem) => {
     setError(null)
     setConflict(false)
+    setEditedItemId(item?.id ?? null)
     setDraft(item
       ? draftOf(item)
       : { id: crypto.randomUUID(), version: 0, title: '', kit: 'ceremony', archived: false })
@@ -104,7 +108,7 @@ function ItemSetScreen({ weddingId }: { weddingId: string | null }) {
         : q.refreshing ? <p role="status">{t('Проверяем доступ…')}</p>
         : <AsyncState q={q} forbiddenText={t('Наборы вещей доступны паре.')} />}
       {list && error && <p role="alert" className="text-sm text-[var(--rose-ink)]">{error}</p>}
-      {list && !list.readOnly && !draft && <button onClick={() => edit()}
+      {list && !list.readOnly && !draft && <button ref={editedItemId === null ? triggerRef : null} onClick={() => edit()}
         className="press grad rounded-xl px-4 py-2.5 font-semibold text-[var(--on-grad)]">{t('Добавить вещь')}</button>}
       {draft && list && !list.readOnly && <>
         {conflict && <div className="card p-4 text-sm">
@@ -113,7 +117,7 @@ function ItemSetScreen({ weddingId }: { weddingId: string | null }) {
             {t('Загрузить актуальную версию')}
           </button>
         </div>}
-        <ItemEditor draft={draft} list={list} busy={busy} saveBlocked={conflict || q.refreshing} setDraft={value => {
+        <ItemEditor draft={draft} list={list} busy={busy} fieldRef={fieldRef} saveBlocked={conflict || q.refreshing} setDraft={value => {
           if (!value) { setConflict(false); setError(null); q.reload() }
           setDraft(value)
         }} save={save} />
@@ -136,7 +140,7 @@ function ItemSetScreen({ weddingId }: { weddingId: string | null }) {
               </li>)}</ul>
             </div>}
             <div className="flex flex-wrap gap-2 text-sm">
-              {!list.readOnly && <button disabled={busy || !!draft} onClick={() => edit(item)}
+              {!list.readOnly && <button ref={editedItemId === item.id ? triggerRef : null} disabled={busy || !!draft} onClick={() => edit(item)}
                 aria-label={t('Изменить вещь') + ' · ' + item.title}
                 className="press rounded-lg bg-[var(--bg)] px-3 py-2">{t('Изменить вещь')}</button>}
               <button aria-expanded={history === item.id} onClick={() => setHistory(history === item.id ? null : item.id)}
@@ -157,8 +161,8 @@ function People({ item }: { item: WeddingItem }) {
   </dl>
 }
 
-function ItemEditor({ draft, list, busy, saveBlocked, setDraft, save }: {
-  draft: Draft; list: WeddingItemList; busy: boolean; saveBlocked: boolean; setDraft: (value: Draft | null) => void; save: (event: FormEvent) => void
+function ItemEditor({ draft, list, busy, fieldRef, saveBlocked, setDraft, save }: {
+  draft: Draft; list: WeddingItemList; busy: boolean; fieldRef: RefCallback<HTMLInputElement>; saveBlocked: boolean; setDraft: (value: Draft | null) => void; save: (event: FormEvent) => void
 }) {
   const formId = useId()
   const choices = [
@@ -168,7 +172,7 @@ function ItemEditor({ draft, list, busy, saveBlocked, setDraft, save }: {
   ] as const
   return <form onSubmit={save} className="card p-4">
     <fieldset disabled={busy} className="grid sm:grid-cols-2 gap-3">
-      <label className="text-sm">{t('Название вещи')}<input className={inputClass} required maxLength={160} value={draft.title}
+      <label className="text-sm">{t('Название вещи')}<input ref={fieldRef} className={inputClass} required maxLength={160} value={draft.title}
         onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
       <div className="text-sm">
         <label htmlFor={formId + '-kit'}>{t('Набор')}</label>

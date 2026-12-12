@@ -9,6 +9,7 @@ import { explainError, noWedding, useApi } from '@/lib/api/useApi'
 import { t } from '@/lib/i18n'
 import { useStore } from '@/lib/store'
 import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
+import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 
 type Answer = NonNullable<CoupleDecision['proposal']['myResponse']>
 type Save = (action: (origin: LegacyAction) => Promise<unknown>) => Promise<boolean>
@@ -20,17 +21,20 @@ const answerLabel = (answer: Answer | null) => answer === 'approved' ? t('Сог
 function DecisionCard({ item, weddingId, disabled, save }: {
   item: CoupleDecision; weddingId: string; disabled: boolean; save: Save
 }) {
-  const [editing, setEditing] = useState(false)
+  const current = item.proposal
+  const [editingVersion, setEditingVersion] = useState<number | null>(null)
   const [draft, setDraft] = useState(item.proposal.text)
   const draftId = useId()
-  const current = item.proposal
+  const editing = editingVersion === current.version
+  if (editingVersion !== null && !editing) setEditingVersion(null)
+  const { triggerRef, fieldRef } = useInlineFormFocus<HTMLTextAreaElement>(editing)
   const agreed = item.effective?.version === current.version
   const reply = (response: Answer) => void save(origin =>
     respondCoupleDecision(weddingId, item.id, { version: current.version, response }, origin))
   const propose = async (event: FormEvent) => {
     event.preventDefault()
     if (await save(origin => proposeCoupleDecision(weddingId, item.id,
-      { expectedVersion: current.version, proposal: draft.trim() }, origin))) setEditing(false)
+      { expectedVersion: current.version, proposal: draft.trim() }, origin))) setEditingVersion(null)
   }
   return <article className="card min-w-0 space-y-3 p-4">
     <h2 className="break-words text-base font-bold">{item.title}</h2>
@@ -55,12 +59,12 @@ function DecisionCard({ item, weddingId, disabled, save }: {
       </div>}
       {editing ? <form onSubmit={propose} className="space-y-2">
         <label htmlFor={draftId} className="block text-sm font-semibold">{t('Новый вариант')}</label>
-        <textarea id={draftId} className={fieldClass} rows={3} maxLength={2000} value={draft} onChange={event => setDraft(event.target.value)} required />
+        <textarea ref={fieldRef} id={draftId} className={fieldClass} rows={3} maxLength={2000} value={draft} onChange={event => setDraft(event.target.value)} required />
         <div className="flex flex-wrap gap-2">
           <button className={actionClass} disabled={disabled || !draft.trim() || draft.trim() === current.text}>{t('Отправить на согласование')}</button>
-          <button type="button" className="press min-h-11 px-3 text-sm" onClick={() => setEditing(false)}>{t('Отмена')}</button>
+          <button type="button" className="press min-h-11 px-3 text-sm" onClick={() => setEditingVersion(null)}>{t('Отмена')}</button>
         </div>
-      </form> : <button type="button" className={actionClass} disabled={disabled} onClick={() => { setDraft(current.text); setEditing(true) }}>{t('Предложить новый вариант')}</button>}
+      </form> : <button ref={triggerRef} type="button" className={actionClass} disabled={disabled} onClick={() => { setDraft(current.text); setEditingVersion(current.version) }}>{t('Предложить новый вариант')}</button>}
     </>}
   </article>
 }
@@ -157,7 +161,7 @@ function DecisionBoard({ scope, weddingId }: { scope: string; weddingId: string 
               <button className={actionClass} disabled={disabled || !title.trim() || !proposal.trim() || !selectedPartner}>{t('Отправить на согласование')}</button>
             </form>}
         {data.items.length === 0 && <p className="text-sm text-[var(--soft)]">{t('Согласований пока нет')}</p>}
-        {data.items.map(item => <DecisionCard key={`${item.id}:${item.proposal.version}`} item={item} weddingId={weddingId} disabled={disabled} save={save} />)}
+        {data.items.map(item => <DecisionCard key={item.id} item={item} weddingId={weddingId} disabled={disabled} save={save} />)}
       </>}
     </div>
   </div>

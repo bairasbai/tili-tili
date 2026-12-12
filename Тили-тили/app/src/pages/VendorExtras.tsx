@@ -32,6 +32,7 @@ import { VendorPaymentHistory } from '@/components/VendorPaymentHistory'
 import { ContractAttachments } from '@/components/ContractAttachments'
 import type { components } from '@/lib/api/schema'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 
 /** Локаль дат — по языку интерфейса, а не «ru-RU» навсегда (R-07). */
@@ -158,6 +159,8 @@ function VendorOfferEditor({ request, packages, onSaved, onReplyFocus }: {
 }) {
   const firstPackage = packages[0]
   const [open, setOpen] = useState(!request.offer)
+  const [openedByUser, setOpenedByUser] = useState(false)
+  const replyFocus = useInlineFormFocus<HTMLButtonElement>(open && openedByUser)
   const [mode, setMode] = useState<'package' | 'custom' | 'decline'>(firstPackage ? 'package' : 'custom')
   const [packageId, setPackageId] = useState(firstPackage?.id ?? '')
   const [title, setTitle] = useState('')
@@ -219,7 +222,7 @@ function VendorOfferEditor({ request, packages, onSaved, onReplyFocus }: {
   }
 
   if (!open) return (
-    <button type="button" onClick={() => setOpen(true)} className={cn('press mt-3 text-[11px] font-bold text-[var(--rose-deep)]', offerReplyFocus)}>
+    <button ref={replyFocus.triggerRef} type="button" onClick={() => { setOpenedByUser(true); setOpen(true) }} className={cn('press mt-3 text-[11px] font-bold text-[var(--rose-deep)]', offerReplyFocus)}>
       {request.offer ? t('Изменить ответ') : t('Ответить')}
     </button>
   )
@@ -229,6 +232,7 @@ function VendorOfferEditor({ request, packages, onSaved, onReplyFocus }: {
       <div className="grid grid-cols-3 gap-1.5">
         {(['package', 'custom', 'decline'] as const).map(item => (
           <button
+            ref={mode === item ? replyFocus.fieldRef : undefined}
             type="button"
             key={item}
             disabled={item === 'package' && packages.length === 0}

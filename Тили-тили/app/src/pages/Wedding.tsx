@@ -27,6 +27,7 @@ import { PrebookedSlotCard } from '@/components/PrebookedSlot'
 import { useSlotsForRole, useStore } from '@/lib/store'
 import { committedTotal } from '@/lib/budget'
 import { useBusy } from '@/lib/useBusy'
+import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { catIcon } from '@/lib/icons'
 import { cn, copyText, pct, plural } from '@/lib/utils'
 import { chatRouteForVendor } from '@/lib/api/chats'
@@ -421,6 +422,7 @@ function SlotView({ s, isCouple, accessMessage }: { s: Slot; isCouple: boolean; 
   /* «Добавить подрядчика» на карточке «Уже забронировано» (фича 018) ведёт сюда с открытой
      формой своего подрядчика: пара уже сказала, что он есть, — искать его в каталоге незачем. */
   const [ownOpen, setOwnOpen] = useState(() => (location.state as { own?: boolean } | null)?.own === true)
+  const ownFocus = useInlineFormFocus(ownOpen)
   const [ownName, setOwnName] = useState('')
   const [ownPrice, setOwnPrice] = useState('')
   const [ownPhone, setOwnPhone] = useState('')
@@ -506,10 +508,10 @@ function SlotView({ s, isCouple, accessMessage }: { s: Slot; isCouple: boolean; 
       </p>
       {!ownEventReady && <p className="text-[11px] text-[var(--soft)] mt-2">{t('Для своего специалиста сначала укажите дату и часовой пояс мероприятия.')}</p>}
       {!ownOpen ? (
-        <button disabled={!ownEventReady} onClick={() => setOwnOpen(true)} className="press mt-3 w-full card-s py-3 text-[12.5px] font-semibold flex items-center justify-center gap-2 disabled:opacity-50"><Plus size={14} />{t('Добавить своего специалиста')}</button>
+        <button ref={ownFocus.triggerRef} disabled={!ownEventReady} onClick={() => setOwnOpen(true)} className="press mt-3 w-full card-s py-3 text-[12.5px] font-semibold flex items-center justify-center gap-2 disabled:opacity-50"><Plus size={14} />{t('Добавить своего специалиста')}</button>
       ) : (
         <div className="space-y-2.5 mt-3 fade-up">
-          <input autoFocus value={ownName} onChange={e => setOwnName(e.target.value)} placeholder={t('Имя / название (напр. Фотограф Ирек)')} className="w-full h-11 px-4 rounded-[14px] bg-[var(--track)] text-[13px] outline-none" />
+          <input ref={ownFocus.fieldRef} value={ownName} onChange={e => setOwnName(e.target.value)} placeholder={t('Имя / название (напр. Фотограф Ирек)')} className="w-full h-11 px-4 rounded-[14px] bg-[var(--track)] text-[13px] outline-none" />
           {/* `min-w-0`: у поля ввода своя минимальная ширина (~20 знаков), и два поля в строке
               раздували страницу до 449 px на экране 390 px (ERR-0309). */}
           <div className="flex gap-2">
@@ -743,11 +745,14 @@ export function Budget() {
 function BudgetContent({ weddingId }: { weddingId: string | null }) {
   const nav = useNavigate()
   const [adding, setAdding] = useState(false)
+  const addFocus = useInlineFormFocus(adding)
   const [name, setName] = useState('')
   const [amount, setAmount] = useState('')
   const [cat, setCat] = useState('')
   const [linkedDeal, setLinkedDeal] = useState('')
   const [linkEdit, setLinkEdit] = useState<{ itemId: string; dealId: string; version: number } | null>(null)
+  const [linkOpener, setLinkOpener] = useState<string | null>(null)
+  const linkFocus = useInlineFormFocus<HTMLSelectElement>(linkEdit !== null, linkEdit?.itemId)
   const [createUncertain, setCreateUncertain] = useState(false)
   const budgetItemKey = useRef<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -1034,7 +1039,7 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
                       {!choices.some(deal => deal.id === it.linkedDealId) && <> · {t('Сделка не действует')}</>}
                     </p>}
                     {linkEdit?.itemId === it.id ? <div className="mt-1 flex flex-wrap gap-1">
-                      <select aria-label={t('Сделка для статьи')} value={linkEdit.dealId} disabled={!!busyId}
+                      <select ref={linkFocus.fieldRef} aria-label={t('Сделка для статьи')} value={linkEdit.dealId} disabled={!!busyId}
                         onChange={event => setLinkEdit({ ...linkEdit, dealId: event.target.value })}
                         className="min-w-0 max-w-full rounded-lg bg-[var(--bg)] px-2 py-1.5">
                         <option value="">{t('Учитывать отдельно')}</option>
@@ -1044,7 +1049,10 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
                       <button disabled={!!busyId} onClick={saveLink} className="press rounded-lg bg-[var(--bg)] px-2 py-1.5 font-semibold">{t('Сохранить связь')}</button>
                       <button disabled={!!busyId} onClick={() => setLinkEdit(null)} className="press rounded-lg px-2 py-1.5">{t('Отмена')}</button>
                     </div> : it.custom && it.dealLinkVersion !== undefined && (it.linkedDealId || choices.length > 0) &&
-                      <button disabled={!!busyId} onClick={() => setLinkEdit({ itemId: it.id, dealId: it.linkedDealId ?? '', version: it.dealLinkVersion! })}
+                      <button ref={linkOpener === it.id ? linkFocus.triggerRef : undefined} disabled={!!busyId} onClick={() => {
+                        setLinkOpener(it.id)
+                        setLinkEdit({ itemId: it.id, dealId: it.linkedDealId ?? '', version: it.dealLinkVersion! })
+                      }}
                         aria-label={`${t(it.linkedDealId ? 'Изменить связь со сделкой' : 'Связать со сделкой')} · ${it.title}`}
                         className="press underline text-[var(--soft)] mt-0.5">{t(it.linkedDealId ? 'Изменить связь со сделкой' : 'Связать со сделкой')}</button>}
                   </div>
@@ -1085,7 +1093,7 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
 
         {adding ? (
           <div className="card p-4 mt-3.5 fade-up">
-            <input value={name} disabled={createUncertain || !!busyId} onChange={e => setName(e.target.value)} placeholder={t('Статья расхода (например, «Фейерверк»)')} className="w-full bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] outline-none placeholder:text-[var(--soft2)]" />
+            <input ref={addFocus.fieldRef} value={name} disabled={createUncertain || !!busyId} onChange={e => setName(e.target.value)} placeholder={t('Статья расхода (например, «Фейерверк»)')} className="w-full bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] outline-none placeholder:text-[var(--soft2)]" />
             <input value={amount} disabled={createUncertain || !!busyId} onChange={e => setAmount(e.target.value)} inputMode="numeric" placeholder={t('Сумма, ₽')} className="w-full bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] outline-none placeholder:text-[var(--soft2)] mt-2.5 tabular" />
             {/* Категорию спрашиваем, а не угадываем: сервер требует её при
                 создании статьи, и «Прочее» по умолчанию спрятало бы расход не
@@ -1109,7 +1117,7 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
             </div>
           </div>
         ) : (
-          <button onClick={() => setAdding(true)} className="press w-full card-s mt-3.5 py-4 text-[13.5px] font-semibold flex items-center justify-center gap-2"><Plus size={16} />{t('Добавить расход')}</button>
+          <button ref={addFocus.triggerRef} onClick={() => setAdding(true)} className="press w-full card-s mt-3.5 py-4 text-[13.5px] font-semibold flex items-center justify-center gap-2"><Plus size={16} />{t('Добавить расход')}</button>
         )}
         </>}
       </div>
@@ -1143,12 +1151,16 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
   const stage = checklistStage(weddingDate, weddingQ.data?.tz ?? 'Europe/Moscow', now)
   const [period, setPeriod] = useState('all')
   const [adding, setAdding] = useState(false)
+  const addFocus = useInlineFormFocus(adding)
   const [title, setTitle] = useState('')
   const [mineOnly, setMineOnly] = useState(false)
   const [newPlan, setNewPlan] = useState<TaskPlanningValue>({ assigneeId: '', due: '', dueMode: 'relative' })
   const [planningId, setPlanningId] = useState<string | null>(null)
   const [exclusion, setExclusion] = useState<{ id: string; reason: string } | null>(null)
   const [dependencyOverride, setDependencyOverride] = useState<{ id: string; reason: string } | null>(null)
+  const [taskOpeners, setTaskOpeners] = useState<Partial<Record<'plan' | 'rename' | 'exclude' | 'override', string>>>({})
+  const rememberTaskOpener = (action: keyof typeof taskOpeners, taskId: string) =>
+    setTaskOpeners(previous => ({ ...previous, [action]: taskId }))
   const [unassignedOnly, setUnassignedOnly] = useState(false)
   const writing = useRef(false)
 
@@ -1178,6 +1190,10 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
    */
   const [openId, setOpenId] = useState<string | null>(linkedTask)
   const [renaming, setRenaming] = useState<string | null>(null)
+  const renameFocus = useInlineFormFocus(renaming !== null, renaming)
+  const planFocus = useInlineFormFocus<HTMLElement>(planningId !== null, planningId)
+  const exclusionFocus = useInlineFormFocus<HTMLTextAreaElement>(exclusion !== null, exclusion?.id)
+  const overrideFocus = useInlineFormFocus<HTMLTextAreaElement>(dependencyOverride !== null, dependencyOverride?.id)
   const [draft, setDraft] = useState('')
   /* Поля контракта опциональны — приводим один раз здесь, чтобы дальше по
      экрану не тащить `?? ''` в каждом сравнении. */
@@ -1309,7 +1325,7 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
   return (
     <div className="pb-28">
       <TopBar back title={t('Чек-лист')} sub={t('Что уже сделано, что впереди')} right={
-        <button disabled={!ready(q) || q.refreshing || !!busyId} onClick={() => setAdding(true)} className="press h-10 px-4 rounded-full bg-[var(--card)] text-[12px] font-semibold text-[var(--rose-deep)]" style={{ boxShadow: 'var(--shadow)' }}>{t('+ Задача')}</button>
+        <button ref={addFocus.triggerRef} disabled={!ready(q) || q.refreshing || !!busyId} onClick={() => setAdding(true)} className="press h-10 px-4 rounded-full bg-[var(--card)] text-[12px] font-semibold text-[var(--rose-deep)]" style={{ boxShadow: 'var(--shadow)' }}>{t('+ Задача')}</button>
       } />
       <AsyncState q={q} />
       <div className="px-5 mt-3 space-y-3">
@@ -1369,8 +1385,8 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
       <div className="px-5 mt-4">
         {adding && (
           <div role="group" aria-label={t('Новая задача')} className="card p-4 mb-3.5 fade-up">
-            <input value={title} onChange={e => setTitle(e.target.value)} onKeyDown={e => e.key === 'Enter' && addTask()}
-              placeholder={t('Новая задача…')} autoFocus className="w-full bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] outline-none placeholder:text-[var(--soft2)]" />
+            <input ref={addFocus.fieldRef} value={title} onChange={e => setTitle(e.target.value)} onKeyDown={e => e.key === 'Enter' && addTask()}
+              placeholder={t('Новая задача…')} className="w-full bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] outline-none placeholder:text-[var(--soft2)]" />
             <TaskPlanningFields value={newPlan} onChange={setNewPlan} members={members} membersReady={membersReady}
               hasWeddingDate={!!weddingDate} disabled={!!busyId || q.refreshing} />
             <div className="flex gap-2.5 mt-3">
@@ -1435,7 +1451,7 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
                           }}>
                             <label className="block text-[11px] text-[var(--soft)]">
                               {t('Почему завершаете сейчас')}
-                              <textarea autoFocus required maxLength={500} rows={2} value={dependencyOverride.reason}
+                              <textarea ref={overrideFocus.fieldRef} required maxLength={500} rows={2} value={dependencyOverride.reason}
                                 onChange={event => setDependencyOverride({ id: task.id, reason: event.target.value })}
                                 className="mt-1 w-full rounded-lg bg-[var(--card)] px-3 py-2 text-[13px]" />
                             </label>
@@ -1446,26 +1462,36 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
                             </div>
                           </form>
                         ) : (
-                          <button disabled={!!busyId || q.refreshing} onClick={() => setDependencyOverride({ id: task.id, reason: '' })}
+                          <button ref={taskOpeners.override === task.id ? overrideFocus.triggerRef : undefined}
+                            disabled={!!busyId || q.refreshing} onClick={() => {
+                              rememberTaskOpener('override', task.id)
+                              setDependencyOverride({ id: task.id, reason: '' })
+                            }}
                             className="press mt-2 rounded-full bg-[var(--card)] px-3 py-1.5 text-[11px] font-semibold disabled:opacity-50">{t('Завершить с причиной')}</button>
                         ))}
                       </section>
                     )}
-                    <button disabled={!!busyId || q.refreshing} onClick={() => setPlanningId(planningId === task.id ? null : task.id)}
+                    <button ref={taskOpeners.plan === task.id ? planFocus.triggerRef : undefined}
+                      disabled={!!busyId || q.refreshing} onClick={() => {
+                        rememberTaskOpener('plan', task.id)
+                        setPlanningId(planningId === task.id ? null : task.id)
+                      }}
                       className="press text-[11px] font-semibold px-3 py-2 mt-2 rounded-full bg-[var(--bg)] disabled:opacity-50">{t('Ответственный и срок')}</button>
                     {planningId === task.id && <TaskPlanningEditor key={task.id} task={task} members={members} membersReady={membersReady}
-                      hasWeddingDate={!!weddingDate} disabled={!!busyId || q.refreshing}
+                      firstFieldRef={planFocus.fieldRef} hasWeddingDate={!!weddingDate} disabled={!!busyId || q.refreshing}
                       onSave={patch => write(() => patchTask(weddingId!, task.id, patch), task.id)} onCancel={() => setPlanningId(null)} />}
                     {renaming === task.id ? (
                       <div className="flex items-center gap-2 mt-2">
-                        <input autoFocus value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => e.key === 'Enter' && rename(task.id)} aria-label={t('Название задачи')}
+                        <input ref={renameFocus.fieldRef} value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => e.key === 'Enter' && rename(task.id)} aria-label={t('Название задачи')}
                           className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[var(--bg)] text-[12.5px] outline-none" />
                         <button disabled={busyId === task.id || !draft.trim()} onClick={() => rename(task.id)} className="press text-[11px] font-bold text-[var(--sage-deep)] disabled:opacity-50">{busyId === task.id ? t('Сохраняем…') : t('Сохранить')}</button>
                         <button onClick={() => setRenaming(null)} className="press text-[11px] text-[var(--soft)]">{t('Отмена')}</button>
                       </div>
                     ) : (
                       <div className="flex gap-2 mt-2">
-                        <button onClick={() => { setRenaming(task.id); setDraft(task.title); setConfirmDel(null) }} className="press text-[11px] font-semibold px-3 py-1.5 rounded-full bg-[var(--bg)]">{t('Переименовать')}</button>
+                        <button ref={taskOpeners.rename === task.id ? renameFocus.triggerRef : undefined}
+                          onClick={() => { rememberTaskOpener('rename', task.id); setRenaming(task.id); setDraft(task.title); setConfirmDel(null) }}
+                          className="press text-[11px] font-semibold px-3 py-1.5 rounded-full bg-[var(--bg)]">{t('Переименовать')}</button>
                         {task.custom && (
                           confirmDel === task.id
                             ? <button disabled={!!busyId || q.refreshing} onClick={() => removeTask(task.id)} className="press text-[11px] font-bold px-3 py-1.5 rounded-full bg-[var(--rose-deep)] text-[var(--card)] disabled:opacity-50">{busyId === task.id ? t('Удаляем…') : t('Удалить?')}</button>
@@ -1482,7 +1508,7 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
                         }}>
                           <label className="block text-[11px] text-[var(--soft)]">
                             {t('Причина исключения')}
-                            <textarea autoFocus required maxLength={500} rows={2} value={exclusion.reason}
+                            <textarea ref={exclusionFocus.fieldRef} required maxLength={500} rows={2} value={exclusion.reason}
                               onChange={event => setExclusion({ id: task.id, reason: event.target.value })}
                               className="mt-1 w-full rounded-lg bg-[var(--bg)] px-3 py-2 text-[13px]" />
                           </label>
@@ -1492,7 +1518,11 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
                           </div>
                         </form>
                       ) : (
-                        <button disabled={!!busyId || q.refreshing || applicabilityQ.refreshing} onClick={() => setExclusion({ id: task.id, reason: '' })}
+                        <button ref={taskOpeners.exclude === task.id ? exclusionFocus.triggerRef : undefined}
+                          disabled={!!busyId || q.refreshing || applicabilityQ.refreshing} onClick={() => {
+                            rememberTaskOpener('exclude', task.id)
+                            setExclusion({ id: task.id, reason: '' })
+                          }}
                           className="press mt-2 rounded-full bg-[var(--bg)] px-3 py-1.5 text-[11px] font-semibold disabled:opacity-50">{t('Не относится к свадьбе')}</button>
                       )
                     )}
@@ -1974,15 +2004,20 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
   const [err, setErr] = useState<string | null>(null)
   const [filter, setFilter] = useState('all')
   const [adding, setAdding] = useState(false)
+  const addFocus = useInlineFormFocus(adding)
   const [name, setName] = useState('')
   const [familyMember, setFamilyMember] = useState('')
   const [familyAddFor, setFamilyAddFor] = useState<string | null>(null)
+  const [familyOpener, setFamilyOpener] = useState<string | null>(null)
+  const familyFocus = useInlineFormFocus(familyAddFor !== null, familyAddFor)
   const [familyDraft, setFamilyDraft] = useState('')
   /* Телефон гостя — десять цифр после +7. Раньше ввести его было негде, и
      «Напомнить не ответившим» не находила ни одного адресата: сервер честно
      отвечал «без телефона» на каждого. */
   const [phone, setPhone] = useState('')
   const [phoneEdit, setPhoneEdit] = useState<string | null>(null)
+  const [phoneOpener, setPhoneOpener] = useState<string | null>(null)
+  const phoneFocus = useInlineFormFocus(phoneEdit !== null, phoneEdit)
   const [phoneDraft, setPhoneDraft] = useState('')
   const [confirmDel, setConfirmDel] = useState<string | null>(null)
   const [reminded, setReminded] = useState<string | null>(null)
@@ -2183,7 +2218,7 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
           подтвердили» при отказе читается как «нам никто не ответил». */}
       <TopBar back title={t('Гости')} sub={ready(q) ? `${list.length}${t(' в списке · ')}${yes}${t(' подтвердили')}` : undefined} right={
         <div className="flex shrink-0 gap-2">
-          <button onClick={() => { setAdding(!adding); closeBulk() }} className="press h-10 w-10 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Добавить гостя')}><Plus size={16} /></button>
+          <button ref={addFocus.triggerRef} onClick={() => { setAdding(!adding); closeBulk() }} className="press h-10 w-10 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Добавить гостя')}><Plus size={16} /></button>
           {/* Списком — рядом с добавлением одного: одна панель за раз. */}
           <button
             ref={bulkButton}
@@ -2265,7 +2300,7 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
       {adding && (
         <div className="px-5 mt-3 fade-up">
           <div className="card p-4 space-y-2.5">
-            <input autoFocus value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()} placeholder={t('Имя гостя или семьи')} className="w-full h-11 px-4 rounded-full bg-[var(--bg)] text-[13px] outline-none" />
+            <input ref={addFocus.fieldRef} value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()} placeholder={t('Имя гостя или семьи')} className="w-full h-11 px-4 rounded-full bg-[var(--bg)] text-[13px] outline-none" />
             <div className="flex items-center gap-2 h-11 px-4 rounded-full bg-[var(--bg)]">
               <span className="text-[13px] text-[var(--soft)] tabular">+7</span>
               <input value={phone} onChange={e => setPhone(e.target.value.replace(/\D/g, '').slice(0, PHONE_DIGITS))} onKeyDown={e => e.key === 'Enter' && add()} inputMode="tel" placeholder={t('Телефон — для SMS-напоминания (необязательно)')} className="flex-1 bg-transparent text-[13px] outline-none tabular" />
@@ -2319,7 +2354,8 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
                 </span>
                 {g.isPrimary && g.partySize < 10 && familyAddFor !== g.id && (
                   <button
-                    onClick={() => { setFamilyAddFor(g.id); setFamilyDraft('') }}
+                    ref={familyOpener === g.id ? familyFocus.triggerRef : undefined}
+                    onClick={() => { setFamilyOpener(g.id); setFamilyAddFor(g.id); setFamilyDraft('') }}
                     className="press block text-[10px] mt-1 text-[var(--sage-deep)] font-semibold"
                   >
                     + {t('Добавить человека в семью')}
@@ -2328,7 +2364,7 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
                 {familyAddFor === g.id && (
                   <div className="flex items-center gap-1.5 mt-1.5">
                     <input
-                      autoFocus
+                      ref={familyFocus.fieldRef}
                       value={familyDraft}
                       onChange={e => setFamilyDraft(e.target.value)}
                       onKeyDown={e => e.key === 'Enter' && addMember(g)}
@@ -2352,14 +2388,15 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
                 {phoneEdit === g.id ? (
                   <div className="flex items-center gap-1.5 mt-1">
                     <span className="text-[10px] text-[var(--soft)] tabular">+7</span>
-                    <input autoFocus value={phoneDraft} onChange={e => setPhoneDraft(e.target.value.replace(/\D/g, '').slice(0, PHONE_DIGITS))} onKeyDown={e => e.key === 'Enter' && savePhone(g)} inputMode="tel" aria-label={t('Телефон гостя')} className="w-[118px] h-7 px-2 rounded-lg bg-[var(--bg)] text-[11px] outline-none tabular" />
+                    <input ref={phoneFocus.fieldRef} value={phoneDraft} onChange={e => setPhoneDraft(e.target.value.replace(/\D/g, '').slice(0, PHONE_DIGITS))} onKeyDown={e => e.key === 'Enter' && savePhone(g)} inputMode="tel" aria-label={t('Телефон гостя')} className="w-[118px] h-7 px-2 rounded-lg bg-[var(--bg)] text-[11px] outline-none tabular" />
                     <button disabled={busyId === g.id || (phoneDraft.length !== 0 && phoneDraft.length !== PHONE_DIGITS)} onClick={() => savePhone(g)} className="press text-[10px] font-bold text-[var(--sage-deep)] disabled:opacity-50">{t('Сохранить')}</button>
                     <button onClick={() => setPhoneEdit(null)} className="press text-[10px] text-[var(--soft)]">{t('Отмена')}</button>
                   </div>
                 ) : g.phone == null && g.hasPhone ? (
                   <span className="block text-[10px] mt-0.5 text-[var(--soft)]">{t('телефон записан')}</span>
                 ) : (
-                  <button onClick={() => { setPhoneEdit(g.id); setPhoneDraft((g.phone ?? '').replace(/^\+7/, '')) }} className="press block text-[10px] mt-0.5 text-[var(--sage-deep)] tabular">
+                  <button ref={phoneOpener === g.id ? phoneFocus.triggerRef : undefined}
+                    onClick={() => { setPhoneOpener(g.id); setPhoneEdit(g.id); setPhoneDraft((g.phone ?? '').replace(/^\+7/, '')) }} className="press block text-[10px] mt-0.5 text-[var(--sage-deep)] tabular">
                     {g.phone ?? t('+ телефон для напоминания')}
                   </button>
                 )}
