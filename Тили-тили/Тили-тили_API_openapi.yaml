@@ -6080,11 +6080,17 @@ paths:
       summary: Ответить предложением или отказом
       description: |
         Только подрядчик, которому адресован запрос. Ответ — либо пакет своей
-        живой анкеты, либо собственные название, цена и обязательный список
-        состава, либо отказ с непустым сообщением. Формы взаимоисключающие:
+        живой анкеты, собственное предложение, отказ с непустым сообщением
+        или правка отправленного предложения. Формы взаимоисключающие:
         смешивать `packageId` с `title`/`includes` или добавлять поля предложения
         к отказу нельзя. Если `validUntil` не передан для предложения, сервер
         ставит седьмой календарный день от сегодня в часовом поясе свадьбы.
+
+        При правке с `changes` сервер копирует неуказанные поля и сохранённый снимок
+        пакета из активной версии `baseOfferId`. Состав и название можно изменить
+        у собственного предложения. Неуказанный срок остаётся прежним, `null` задаёт
+        срок по умолчанию. При смене типа ответа `baseOfferId` также защищает от
+        перезаписи более свежего ответа.
 
         Обязательный `Idempotency-Key`: без него — 400
         `idempotency_key_required`, длиннее 200 символов — 400
@@ -6096,7 +6102,8 @@ paths:
         Не больше пяти новых версий за скользящие 24 часа на запрос. Шестая —
         429 `offer_revisions_limit` с `Retry-After` от 1 до 86400 секунд; replay
         уже записанной версии квоту не расходует. Закрытый запрос и запрос с
-        уже принятым предложением — 409 `request_closed`; скрытая, заблокированная
+        уже принятым предложением — 409 `request_closed`, устаревшая версия —
+        409 `offer_superseded`; скрытая, заблокированная
         или удалённая анкета — 409 `vendor_unavailable`.
       security:
         - bearerAuth: []
@@ -6142,7 +6149,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: '`request_closed`, `vendor_unavailable`, `idempotency_key_reused` или `idempotency_in_progress`'
+          description: '`request_closed`, `offer_superseded`, `vendor_unavailable`, `idempotency_key_reused` или `idempotency_in_progress`'
           content:
             application/json:
               schema:
@@ -20957,6 +20964,9 @@ components:
           $ref: '#/components/schemas/PositiveMoney'
         offer:
           $ref: '#/components/schemas/Offer'
+        offerHasPackageSnapshot:
+          type: boolean
+          description: В кабинете подрядчика. У отправленного предложения сохранён пакет, даже если он удалён из анкеты.
     OfferPublic:
       type: object
       description: Безопасный статус для помощника и координатора без условий и ответа подрядчика.
@@ -20970,7 +20980,7 @@ components:
             - pending
             - responded
     OfferInput:
-      description: Пакет, своё предложение или отказ — ровно одна из трёх строгих форм.
+      description: Пакет, своё предложение, его редакция или отказ. Формы взаимоисключающие.
       oneOf:
         - type: object
           title: Ответ пакетом анкеты
@@ -20984,6 +20994,9 @@ components:
               type: string
               enum:
                 - offer
+            baseOfferId:
+              type: string
+              format: uuid
             packageId:
               type: string
               format: uuid
@@ -21013,6 +21026,9 @@ components:
               type: string
               enum:
                 - offer
+            baseOfferId:
+              type: string
+              format: uuid
             title:
               type: string
               minLength: 1
@@ -21042,6 +21058,23 @@ components:
               format: date
               pattern: ^\d{4}-\d{2}-\d{2}$
         - type: object
+          title: Правка отправленного предложения
+          required:
+            - kind
+            - baseOfferId
+            - changes
+          additionalProperties: false
+          properties:
+            kind:
+              type: string
+              enum:
+                - offer
+            baseOfferId:
+              type: string
+              format: uuid
+            changes:
+              $ref: '#/components/schemas/OfferRevisionChanges'
+        - type: object
           title: Отказ
           required:
             - kind
@@ -21052,10 +21085,43 @@ components:
               type: string
               enum:
                 - decline
+            baseOfferId:
+              type: string
+              format: uuid
             message:
               type: string
               minLength: 1
               maxLength: 2000
+    OfferRevisionChanges:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        includes:
+          type: array
+          minItems: 1
+          maxItems: 40
+          items:
+            type: string
+            maxLength: 200
+        price:
+          $ref: '#/components/schemas/PositiveMoney'
+        message:
+          type: string
+          maxLength: 2000
+        comparisonTerms:
+          $ref: '#/components/schemas/OfferComparisonTermsInput'
+        priceComponents:
+          $ref: '#/components/schemas/OfferPriceComponents'
+        validUntil:
+          type: string
+          format: date
+          pattern: ^\d{4}-\d{2}-\d{2}$
+          nullable: true
     VendorPackageInput:
       type: object
       description: |

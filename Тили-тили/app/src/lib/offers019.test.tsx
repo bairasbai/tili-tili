@@ -298,6 +298,226 @@ describe('offers019 · кабинет подрядчика', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Отправить отказ' }))
     await waitFor(() => expect(view.calls.some(call => call.method === 'POST')).toBe(true))
   })
+
+  const messageLabel = 'Сообщение паре (необязательно)'
+  const editAnswer = () => screen.findByRole('button', { name: 'Изменить ответ' })
+  const sendOffer = () => fireEvent.click(screen.getByRole('button', { name: 'Отправить предложение' }))
+  const sentSecond = {
+    ...OFFER, packageId: 'p2', title: 'Второй пакет при отправке', price: { amount: 437549, currency: 'RUB' },
+    includes: ['Первый пункт с переносом\nподробности', 'Приватная галерея'], validUntil: '2027-06-19',
+    comparisonTerms: { hours: 'Десять часов', delivery: 'Через 14 дней' },
+    priceBreakdown: {
+      base: { amount: 437549, currency: 'RUB' }, knownTotal: { amount: 450000, currency: 'RUB' },
+      unknownKinds: [], components: [{ kind: 'delivery', status: 'separate', amount: { amount: 12451, currency: 'RUB' } }],
+    },
+  }
+  const liveSecond = { id: 'p2', name: 'Второй пакет после правки', price: { amount: 900001, currency: 'RUB' }, includes: ['Другой состав'] }
+  const posts = (calls: Call[]) => calls.filter(call => call.method === 'POST')
+
+  it.each([
+    { kind: 'изменённый', id: 'p2', packages: [...PROFILE.packages, liveSecond] },
+    { kind: 'удалённый', id: null, packages: [] },
+  ])('показывает отправленный $kind пакет и меняет только цену', async ({ id, packages }) => {
+    const offer = { ...sentSecond, packageId: id }
+    const view = mount('/vendor-app/offer-requests', {
+      '/vendor/profile': { ...PROFILE, packages },
+      '/vendor/offer-requests': [{ ...REQUEST, offer, offerHasPackageSnapshot: true }],
+      'POST /vendor/offer-requests/r1/offers': offer,
+    })
+    const trigger = await editAnswer()
+    trigger.focus()
+    fireEvent.click(trigger)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Пакет', pressed: true }))
+    const selector = screen.getByRole('combobox', { name: 'Пакет' })
+    expect(within(selector).getByRole('option', { selected: true }).textContent).toBe('Отправленный пакет: Второй пакет при отправке')
+    expect(within(screen.getByRole('list', { name: 'Состав отправленного пакета' })).getAllByRole('listitem').map(item => item.textContent)).toEqual(sentSecond.includes)
+    expect((screen.getByLabelText('Цена предложения, ₽') as HTMLInputElement).value).toBe('4375.49')
+    expect((screen.getByLabelText('Действует до') as HTMLInputElement).value).toBe(offer.validUntil)
+    expect((screen.getByLabelText(messageLabel) as HTMLTextAreaElement).value).toBe(offer.message)
+    expect((screen.getByLabelText('Срок сдачи результата') as HTMLTextAreaElement).value).toBe('Через 14 дней')
+    expect((screen.getByLabelText('Сумма доплаты за «Доставка», ₽') as HTMLInputElement).value).toBe('124.51')
+
+    fireEvent.change(screen.getByLabelText('Цена предложения, ₽'), { target: { value: '4380,06' } })
+    sendOffer()
+    await waitFor(() => expect(posts(view.calls).map(call => call.body)).toEqual([
+      { kind: 'offer', baseOfferId: offer.id, changes: { price: { amount: 438006, currency: 'RUB' } } },
+    ]))
+  })
+
+  it('пакет сохраняет цену после переключения через отказ и применяет цену явно выбранного пакета', async () => {
+    const view = mount('/vendor-app/offer-requests', {
+      '/vendor/profile': { ...PROFILE, packages: [...PROFILE.packages, liveSecond] },
+      '/vendor/offer-requests': [{ ...REQUEST, offer: sentSecond, offerHasPackageSnapshot: true }],
+      'POST /vendor/offer-requests/r1/offers': sentSecond,
+    })
+    fireEvent.click(await editAnswer())
+    fireEvent.change(screen.getByLabelText('Цена предложения, ₽'), { target: { value: '4375.56' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Отказ' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Пакет' }))
+    const selector = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Пакет' })
+    const originalSelection = selector.value
+    const price = screen.getByLabelText<HTMLInputElement>('Цена предложения, ₽')
+    expect(price.value).toBe('4375.56')
+    fireEvent.change(selector, { target: { value: liveSecond.id } })
+    expect(price.value).toBe('9000.01')
+    expect(screen.queryByRole('list', { name: 'Состав отправленного пакета' })).toBeNull()
+    fireEvent.change(selector, { target: { value: originalSelection } })
+    expect(price.value).toBe('4375.49')
+    fireEvent.change(selector, { target: { value: liveSecond.id } })
+    sendOffer()
+    await waitFor(() => expect(posts(view.calls)[0]?.body).toMatchObject({
+      kind: 'offer', baseOfferId: sentSecond.id, packageId: liveSecond.id, price: liveSecond.price,
+      validUntil: sentSecond.validUntil, message: sentSecond.message,
+    }))
+  })
+
+  it('переход к единственному пакету применяет цену каталога, своё предложение сохраняет введённую цену', async () => {
+    const offer = { ...sentSecond, packageId: null, includes: ['Фотосъёмка в ЗАГСе'] }
+    const view = mount('/vendor-app/offer-requests', {
+      '/vendor/offer-requests': [{ ...REQUEST, offer }],
+      'POST /vendor/offer-requests/r1/offers': offer,
+    })
+    fireEvent.click(await editAnswer())
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Что входит — по пункту в строке').value).toBe(offer.includes[0])
+    const price = () => screen.getByLabelText<HTMLInputElement>('Цена предложения, ₽')
+    const packageMode = () => fireEvent.click(screen.getByRole('button', { name: 'Пакет' }))
+    expect(price().value).toBe('4375.49')
+    fireEvent.change(price(), { target: { value: '4375.56' } })
+    packageMode()
+    expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Пакет' }).value).toBe('p1')
+    expect(price().value).toBe('2500.00')
+    fireEvent.click(screen.getByRole('button', { name: 'Своё предложение' }))
+    expect(price().value).toBe('4375.56')
+    packageMode()
+    sendOffer()
+    await waitFor(() => expect(posts(view.calls)[0]?.body).toMatchObject({
+      kind: 'offer', baseOfferId: offer.id, packageId: 'p1', price: { amount: 250000, currency: 'RUB' },
+    }))
+  })
+
+  it('переносит состав отправленного пакета в своё предложение с сохранением отдельных пунктов', async () => {
+    const offer = { ...sentSecond, includes: ['ЗАГС\nи прогулка', 'Приватная галерея'] }
+    const view = mount('/vendor-app/offer-requests', {
+      '/vendor/offer-requests': [{ ...REQUEST, offer, offerHasPackageSnapshot: true }],
+      'POST /vendor/offer-requests/r1/offers': offer,
+    })
+    fireEvent.click(await editAnswer())
+    fireEvent.click(screen.getByRole('button', { name: 'Своё предложение' }))
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Пункт состава 1').value).toBe('ЗАГС\nи прогулка')
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Пункт состава 2').value).toBe('Приватная галерея')
+    sendOffer()
+    await waitFor(() => expect(posts(view.calls)[0]?.body).toMatchObject({
+      kind: 'offer', baseOfferId: offer.id, title: offer.title, includes: offer.includes, price: offer.price,
+    }))
+  })
+
+  it('редактирует, добавляет и удаляет пункты без разбиения остальных многострочных пунктов', async () => {
+    const offer = { ...sentSecond, packageId: null, includes: ['ЗАГС\nи прогулка', 'Приватная галерея', 'Третий пункт'] }
+    const view = mount('/vendor-app/offer-requests', {
+      '/vendor/offer-requests': [{ ...REQUEST, offer }],
+      'POST /vendor/offer-requests/r1/offers': offer,
+    })
+    fireEvent.click(await editAnswer())
+    const item = (number: number) => screen.getByLabelText<HTMLTextAreaElement>(`Пункт состава ${number}`)
+    expect(item(1).value).toBe('ЗАГС\nи прогулка')
+    fireEvent.change(item(2), { target: { value: 'Готовые фотографии' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить пункт' }))
+    expect(document.activeElement).toBe(item(4))
+    fireEvent.change(item(4), { target: { value: 'Слайд-шоу\nна банкете' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить пункт 3' }))
+    expect(document.activeElement).toBe(item(3))
+    expect(item(1).value).toBe('ЗАГС\nи прогулка')
+    sendOffer()
+    await waitFor(() => expect(posts(view.calls)[0]?.body).toEqual({
+      kind: 'offer', baseOfferId: offer.id, changes: { includes: ['ЗАГС\nи прогулка', 'Готовые фотографии', 'Слайд-шоу\nна банкете'] },
+    }))
+  })
+
+  it('отмена возвращает фокус и исходный текст, очистка срока и сообщения сохраняет многострочный состав', async () => {
+    const offer = { ...sentSecond, packageId: null, title: 'Своё название' }
+    const view = mount('/vendor-app/offer-requests', {
+      '/vendor/offer-requests': [{ ...REQUEST, offer, offerHasPackageSnapshot: false }],
+      'POST /vendor/offer-requests/r1/offers': offer,
+    })
+    fireEvent.click(await editAnswer())
+    expect(screen.getByRole('button', { name: 'Своё предложение', pressed: true })).toBeTruthy()
+    expect((screen.getByLabelText('Название предложения') as HTMLInputElement).value).toBe(offer.title)
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Пункт состава 1').value).toBe(offer.includes[0])
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Пункт состава 2').value).toBe(offer.includes[1])
+    fireEvent.change(screen.getByLabelText(messageLabel), { target: { value: 'Отменяемый черновик' } })
+    const cancel = screen.getByRole('button', { name: 'Отмена' })
+    cancel.focus()
+    fireEvent.click(cancel)
+    const trigger = await editAnswer()
+    expect(document.activeElement).toBe(trigger)
+    fireEvent.click(trigger)
+    expect((screen.getByLabelText(messageLabel) as HTMLTextAreaElement).value).toBe(offer.message)
+    sendOffer()
+    expect(screen.getByRole('alert').textContent).toBe('В ответе нет изменений')
+    expect(posts(view.calls)).toHaveLength(0)
+
+    fireEvent.change(screen.getByLabelText('Действует до'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText(messageLabel), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('Срок сдачи результата'), { target: { value: 'Через 21 день' } })
+    sendOffer()
+    await waitFor(() => expect(posts(view.calls)[0]?.body).toEqual({
+      kind: 'offer', baseOfferId: offer.id, changes: {
+        message: '', validUntil: null, comparisonTerms: {
+          hours: 'Десять часов', delivery: 'Через 21 день', team: null, result: null, extras: null, cancellation: null, reschedule: null,
+        },
+      },
+    }))
+  })
+
+  it('после потери ответа повторяет правку тем же ключом, а конфликт требует явного перечитывания', async () => {
+    let request = { ...REQUEST, offer: sentSecond, offerHasPackageSnapshot: true }
+    const view = mount('/vendor-app/offer-requests', {
+      '/vendor/offer-requests': () => [request],
+      'POST /vendor/offer-requests/r1/offers': () => {
+        if (request.offer.id === sentSecond.id) {
+          request = { ...request, offer: { ...sentSecond, id: 'o2', message: 'Ответ из другой вкладки' } }
+          throw new TypeError('lost response')
+        }
+        return withStatus(409, { error: { code: 'offer_superseded', message: 'Старая версия' } })
+      },
+    })
+    fireEvent.click(await editAnswer())
+    fireEvent.change(screen.getByLabelText(messageLabel), { target: { value: 'Локальная правка' } })
+    sendOffer()
+    expect((await screen.findByRole('alert')).textContent).toBe('Сервер недоступен. Попробуйте позже')
+    expect((screen.getByLabelText(messageLabel) as HTMLTextAreaElement).value).toBe('Локальная правка')
+    sendOffer()
+    const reload = await screen.findByRole('button', { name: 'Перечитать — несохранённые правки заменятся' })
+    const [first, retry] = posts(view.calls)
+    expect(first.key).toBeTruthy()
+    expect(retry).toEqual(first)
+    expect(first.body).toEqual({ kind: 'offer', baseOfferId: sentSecond.id, changes: { message: 'Локальная правка' } })
+    expect(screen.getByRole('alert').textContent).toBe('Ответ уже изменён. Перечитайте последнюю версию перед сохранением.')
+    expect((screen.getByLabelText(messageLabel) as HTMLTextAreaElement).value).toBe('Локальная правка')
+    expect(view.calls.filter(call => call.path === '/vendor/offer-requests')).toHaveLength(1)
+    sendOffer()
+    expect(posts(view.calls)).toHaveLength(2)
+
+    fireEvent.click(reload)
+    await screen.findByText('Ответ из другой вкладки')
+    fireEvent.click(await editAnswer())
+    expect((screen.getByLabelText(messageLabel) as HTMLTextAreaElement).value).toBe('Ответ из другой вкладки')
+    expect(view.calls.filter(call => call.path === '/vendor/offer-requests')).toHaveLength(2)
+  })
+
+  it('редактирует отказ с указанием сохранённой версии', async () => {
+    const offer = { ...OFFER, kind: 'decline', packageId: null, title: null, price: null, includes: [], message: 'Занята вечером', validUntil: null }
+    const view = mount('/vendor-app/offer-requests', {
+      '/vendor/offer-requests': [{ ...REQUEST, offer }],
+      'POST /vendor/offer-requests/r1/offers': offer,
+    })
+    fireEvent.click(await editAnswer())
+    expect(screen.getByRole('button', { name: 'Отказ', pressed: true })).toBeTruthy()
+    expect((screen.getByLabelText('Причина отказа') as HTMLTextAreaElement).value).toBe(offer.message)
+    fireEvent.change(screen.getByLabelText('Причина отказа'), { target: { value: 'Занята весь день' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить отказ' }))
+    await waitFor(() => expect(posts(view.calls)[0]?.body).toEqual({ kind: 'decline', baseOfferId: offer.id, message: 'Занята весь день' }))
+  })
 })
 
 describe('offers019 · уведомления', () => {

@@ -13,6 +13,12 @@ const MAX_AMOUNT = BigInt(Number.MAX_SAFE_INTEGER)
 const total = (base: bigint, lines: readonly OfferPriceComponent[]) =>
   lines.reduce((sum, line) => sum + BigInt(line.amount?.amount ?? 0), base)
 
+export function assertOfferPriceTotal(base: number, components: readonly OfferPriceComponent[]): void {
+  if (total(BigInt(base), components) > MAX_AMOUNT) {
+    throw validationFailed({ priceComponents: 'Известная сумма предложения превышает допустимую' })
+  }
+}
+
 function formulaAmount({ quantity, rate }: Schemas['OfferPriceFormula'], field = 'priceComponents'): OfferPriceComponent['amount'] {
   if (quantity === null || rate === null) return null
   const [whole = '0', fraction = ''] = quantity.split('.')
@@ -44,9 +50,7 @@ export function normalizeOfferPriceComponents(base: number, input?: OfferPriceCo
     const line = lines.get(kind)
     return line ? [line] : []
   })
-  if (total(BigInt(base), ordered) > MAX_AMOUNT) {
-    throw validationFailed({ priceComponents: 'Известная сумма предложения превышает допустимую' })
-  }
+  assertOfferPriceTotal(base, ordered)
   return ordered
 }
 

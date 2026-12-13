@@ -1081,6 +1081,112 @@ describe.skipIf(!live)('019 / US2: запросы и предложения', ()
     expect(await offerRows(decliningRequest)).toEqual(declined)
   }, 60_000)
 
+  it('частичная правка сохраняет снимок второго пакета после изменения и удаления из анкеты', async () => {
+    const wedding = await newWedding()
+    const vendor = await newVendor()
+    const primary = { id: vendor.packageId, name: vendor.packageName, includes: ['8 часов', 'Ретушь'] }
+    const secondary = {
+      name: 'Второй пакет',
+      price: { amount: 7_105_074, currency: 'RUB' },
+      includes: ['ЗАГС\nи прогулка', 'Галерея'],
+    }
+    const savePackages = (packages: object[]) => app.inject({
+      method: 'PUT',
+      url: '/vendor/profile',
+      headers: auth(vendor.token),
+      payload: { name: vendor.name, categoryId: 'photo', city: { name: 'Уфа', region: 'Башкортостан' }, packages },
+    })
+    const saved = await savePackages([primary, secondary])
+    expect(saved.statusCode, saved.body).toBe(200)
+    const [{ id: firstPackageId }, { id: secondPackageId }] = saved.json().packages
+    expect(firstPackageId).toBe(vendor.packageId)
+    const added = await addCandidate(wedding, vendor)
+    expect(added.statusCode, added.body).toBe(200)
+    const { slotId, id: entryId } = added.json()
+    const requested = await requestOffers(wedding, slotId, [entryId])
+    expect(requested.statusCode, requested.body).toBe(201)
+    const requestId = await requestIdFor(slotId, vendor.vendorId)
+    const first = await answer(vendor, requestId, {
+      kind: 'offer',
+      packageId: secondPackageId,
+      price: { amount: 7_003_725, currency: 'RUB' },
+      message: 'Первая версия',
+      validUntil: `${TEST_YEAR}-06-01`,
+      comparisonTerms: { result: 'Галерея по ссылке', delivery: 'Три недели' },
+      priceComponents: [{
+        kind: 'overtime', status: 'separate', amount: null,
+        formula: { unit: 'hour', quantity: '1.5', rate: { amount: 23_001, currency: 'RUB' } },
+      }],
+    })
+    expect(first.statusCode, first.body).toBe(201)
+    const sent = first.json()
+    const noticesBefore = (await notifications(wedding.id)).length
+
+    const changedPackage = await savePackages([primary, { ...secondary, id: secondPackageId, name: 'Новое название', includes: ['Иной состав'] }])
+    expect(changedPackage.statusCode, changedPackage.body).toBe(200)
+    const changeMessage = { kind: 'offer', baseOfferId: sent.id, changes: { message: 'Новая подпись' } }
+    const key = randomUUID()
+    const edited = await answer(vendor, requestId, changeMessage, key)
+    expect(edited.statusCode, edited.body).toBe(201)
+    const revision = edited.json()
+    expect(revision.id).not.toBe(sent.id)
+    expect(revision).toEqual({ ...sent, id: revision.id, message: 'Новая подпись' })
+
+    const deletedPackage = await savePackages([primary])
+    expect(deletedPackage.statusCode, deletedPackage.body).toBe(200)
+    const vendorRequests = await app.inject({ method: 'GET', url: '/vendor/offer-requests', headers: auth(vendor.token) })
+    expect(vendorRequests.statusCode, vendorRequests.body).toBe(200)
+    expect(vendorRequests.json().find((item: { id: string }) => item.id === requestId)).toMatchObject({
+      offerHasPackageSnapshot: true,
+      offer: { ...revision, packageId: null },
+    })
+    const changePrice = { kind: 'offer', baseOfferId: revision.id, changes: { price: { amount: 7_112_345, currency: 'RUB' } } }
+    const otherChange = { kind: 'offer', baseOfferId: revision.id, changes: { message: 'Параллельная правка' } }
+    const parallel = await Promise.all([answer(vendor, requestId, changePrice), answer(vendor, requestId, otherChange)])
+    const latest = parallel.find((response) => response.statusCode === 201)!
+    const stale = parallel.find((response) => response.statusCode === 409)!
+    expect(parallel.map((response) => response.statusCode).sort()).toEqual([201, 409])
+    expect(stale.json().error.code).toBe('offer_superseded')
+    expect(latest.json()).toMatchObject({
+      packageId: null, title: secondary.name, includes: secondary.includes,
+      validUntil: sent.validUntil, comparisonTerms: sent.comparisonTerms,
+      priceBreakdown: { components: sent.priceBreakdown.components },
+    })
+    const replay = await answer(vendor, requestId, changeMessage, key)
+    expect(replay.statusCode, replay.body).toBe(201)
+    expect(replay.headers['idempotent-replay']).toBe('true')
+    expect(replay.json()).toEqual(revision)
+    const rows = await offerRows(requestId)
+    expect(rows).toHaveLength(3)
+    for (const row of rows) expect(row.package_snapshot).toEqual({ id: secondPackageId, ...secondary })
+    expect(rows.find((row) => row.superseded_at === null)?.id).toBe(latest.json().id)
+    expect(await notifications(wedding.id)).toHaveLength(noticesBefore + 2)
+  }, 60_000)
+
+  it('частичная правка своего предложения сохраняет многострочные пункты и допускает сброс срока', async () => {
+    const wedding = await newWedding()
+    const vendor = await newVendor()
+    const added = await addCandidate(wedding, vendor)
+    expect(added.statusCode, added.body).toBe(200)
+    const { slotId, id: entryId } = added.json()
+    const requested = await requestOffers(wedding, slotId, [entryId])
+    expect(requested.statusCode, requested.body).toBe(201)
+    const requestId = await requestIdFor(slotId, vendor.vendorId)
+    const includes = ['ЗАГС\nи прогулка', 'Ретушь']
+    const first = await answer(vendor, requestId, { ...customOffer(1), includes })
+    expect(first.statusCode, first.body).toBe(201)
+    const sent = first.json()
+    const expectedDate = (await app.db!.query(
+      "select ((now() at time zone 'Europe/Moscow')::date + 7)::text as date"
+    )).rows[0]!.date
+    const edited = await answer(vendor, requestId, {
+      kind: 'offer', baseOfferId: sent.id, changes: { title: 'Уточнённое название', validUntil: null },
+    })
+    expect(edited.statusCode, edited.body).toBe(201)
+    const revised = edited.json()
+    expect(revised).toEqual({ ...sent, id: revised.id, title: 'Уточнённое название', validUntil: expectedDate })
+  }, 60_000)
+
   it('удаление пакета при новой версии не образует deadlock offer↔vendor', async () => {
     const wedding = await newWedding()
     const vendor = await newVendor()

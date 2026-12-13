@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 410. */
+ * Схем: 411. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -6929,7 +6929,7 @@ export const CONTRACT_SCHEMAS = {
           }
       },
       "OfferInput": {
-          "description": "Пакет, своё предложение или отказ — ровно одна из трёх строгих форм.",
+          "description": "Пакет, своё предложение, его редакция или отказ. Формы взаимоисключающие.",
           "oneOf": [
               {
                   "type": "object",
@@ -6946,6 +6946,10 @@ export const CONTRACT_SCHEMAS = {
                           "enum": [
                               "offer"
                           ]
+                      },
+                      "baseOfferId": {
+                          "type": "string",
+                          "format": "uuid"
                       },
                       "packageId": {
                           "type": "string",
@@ -6988,6 +6992,10 @@ export const CONTRACT_SCHEMAS = {
                               "offer"
                           ]
                       },
+                      "baseOfferId": {
+                          "type": "string",
+                          "format": "uuid"
+                      },
                       "title": {
                           "type": "string",
                           "minLength": 1,
@@ -7024,6 +7032,31 @@ export const CONTRACT_SCHEMAS = {
               },
               {
                   "type": "object",
+                  "title": "Правка отправленного предложения",
+                  "required": [
+                      "kind",
+                      "baseOfferId",
+                      "changes"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                      "kind": {
+                          "type": "string",
+                          "enum": [
+                              "offer"
+                          ]
+                      },
+                      "baseOfferId": {
+                          "type": "string",
+                          "format": "uuid"
+                      },
+                      "changes": {
+                          "$ref": "contract#/definitions/OfferRevisionChanges"
+                      }
+                  }
+              },
+              {
+                  "type": "object",
                   "title": "Отказ",
                   "required": [
                       "kind",
@@ -7036,6 +7069,10 @@ export const CONTRACT_SCHEMAS = {
                           "enum": [
                               "decline"
                           ]
+                      },
+                      "baseOfferId": {
+                          "type": "string",
+                          "format": "uuid"
                       },
                       "message": {
                           "type": "string",
@@ -7369,6 +7406,52 @@ export const CONTRACT_SCHEMAS = {
               },
               "offer": {
                   "$ref": "contract#/definitions/Offer"
+              },
+              "offerHasPackageSnapshot": {
+                  "type": "boolean",
+                  "description": "В кабинете подрядчика. У отправленного предложения сохранён пакет, даже если он удалён из анкеты."
+              }
+          }
+      },
+      "OfferRevisionChanges": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+              "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+              },
+              "includes": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 40,
+                  "items": {
+                      "type": "string",
+                      "maxLength": 200
+                  }
+              },
+              "price": {
+                  "$ref": "contract#/definitions/PositiveMoney"
+              },
+              "message": {
+                  "type": "string",
+                  "maxLength": 2000
+              },
+              "comparisonTerms": {
+                  "$ref": "contract#/definitions/OfferComparisonTermsInput"
+              },
+              "priceComponents": {
+                  "$ref": "contract#/definitions/OfferPriceComponents"
+              },
+              "validUntil": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
               }
           }
       },
@@ -19725,6 +19808,7 @@ export type ContractSchemaName =
   | "OfferProgramEventContext"
   | "OfferPublic"
   | "OfferRequest"
+  | "OfferRevisionChanges"
   | "OpenServicePlanOrder"
   | "OrderAssignmentCancel"
   | "OrderAssignmentCreate"

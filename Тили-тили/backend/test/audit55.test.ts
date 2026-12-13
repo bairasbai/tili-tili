@@ -601,7 +601,14 @@ describe('audit55 — версия контракта и единственны�
       ]) expect(schemas[name], name).toBeDefined()
 
       expect(schemas.Offer.oneOf).toHaveLength(2)
-      expect(schemas.OfferInput.oneOf).toHaveLength(3)
+      expect(schemas.OfferInput.oneOf).toHaveLength(4)
+      expect(schemas.OfferInput.oneOf).toContainEqual(expect.objectContaining({
+        required: ['kind', 'baseOfferId', 'changes'],
+        additionalProperties: false,
+        properties: expect.objectContaining({
+          changes: { $ref: '#/components/schemas/OfferRevisionChanges' },
+        }),
+      }))
       expect(schemas.OfferPublic).toMatchObject({ additionalProperties: false, required: ['status'] })
       expect(schemas.ShortlistEntry.properties?.request?.oneOf).toEqual([
         { $ref: '#/components/schemas/OfferRequest' },
