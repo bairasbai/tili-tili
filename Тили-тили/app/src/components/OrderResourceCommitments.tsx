@@ -190,7 +190,15 @@ function CommitmentsReader({ dealId, onChanged, open }: Props & { open: boolean 
           // A refusal changes no promise. Confirm its current state by GET.
           setData(null)
           try { await refresh(check) } catch (error) { if (privacy(error)) invalidate() }
-          if (alive.current) setMessage(t(e instanceof ApiError && [409, 422].includes(e.status) ? 'Бронь не изменена. Проверьте актуальный план и согласование условий.' : 'Не удалось выполнить запрос. Обновите сведения перед новым действием.'))
+          if (alive.current) {
+            if (e instanceof ApiError && e.code === 'resource_booking_conflict') {
+              setMessage(t('Ресурс занят в согласованное время. Согласуйте с подрядчиком другое время или ресурс.'))
+            } else {
+              setMessage(t(e instanceof ApiError && [409, 422].includes(e.status)
+                ? 'Бронь не изменена. Проверьте актуальный план и согласование условий.'
+                : 'Не удалось выполнить запрос. Обновите сведения перед новым действием.'))
+            }
+          }
         }
       }
     } finally { flight.current = false; if (alive.current) setBusy(false) }

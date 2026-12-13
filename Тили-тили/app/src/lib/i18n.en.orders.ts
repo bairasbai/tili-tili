@@ -187,6 +187,8 @@ export const EN_ORDERS: Readonly<Record<string, string>> = {
   'Запрос обработан. Показана актуальная бронь.': 'The request was processed. The current reservation is shown.',
   'Запрос обработан, но актуальная бронь не подтверждена. Обновите сведения.': 'The request was processed, but the current reservation is unconfirmed. Refresh the details.',
   'Бронь не изменена. Проверьте актуальный план и согласование условий.': 'The reservation was not changed. Review the current plan and agreed terms.',
+  'Ресурс занят в согласованное время. Согласуйте с подрядчиком другое время или ресурс.': 'The resource is booked at the agreed time. Agree on a different time or resource with the vendor.',
+  'Согласование времени и ресурсов': 'Scheduling time and resources',
   'Не удалось выполнить запрос. Обновите сведения перед новым действием.': 'The request could not be completed. Refresh the details before another action.',
   'План и согласование условий сами по себе не бронируют ресурсы. Действие выполняется только по вашему запросу.': 'A plan and agreed terms do not reserve resources on their own. Resources are reserved only when you request it.',
   'Проверяем актуальную бронь…': 'Checking the current reservation…',

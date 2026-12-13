@@ -96,6 +96,7 @@ interface Store {
    * и «пусто» — не «неизвестно».
    */
   slotsState: 'idle' | 'loading' | 'ready' | 'error'
+  slotsRefreshing: boolean
   /** Забронировать подрядчика из каталога. Второй аргумент — идентификатор, а не имя: сервер бронирует по нему. */
   /** `packageId` — выбранный пакет: сделка помнит, что продано (`Deal.packageName`); без него — бронь без пакета. */
   bookVendor: (slotId: string, vendorId: string, price: number, packageId?: string, options?: EventWriteOptions) => Promise<void>
@@ -365,6 +366,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const currentSnap = slotsSnap && slotsSnap.weddingId === weddingId ? slotsSnap : null
   const serverSlots = currentSnap?.list ?? NO_SLOTS
+  const slotsRefreshing = online && currentSnap !== null && currentSnap.tick !== slotsTick
   const slotsReadScope = online && currentSnap?.state === 'ready' && currentSnap.tick === slotsTick
     && currentSnap.sessionRevision === sessionRevision && currentSnap.scope === requestedSlotsScope ? currentSnap.scope : null
 
@@ -423,6 +425,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       phone: d?.externalPhone ?? undefined,
       dealId: d?.id,
       dealState: d?.state,
+      resourceAgreementPending: d?.resourceAgreementPending,
       /* Пакет — только когда сервер его назвал (контракт v0.29.0, фича 005). */
       packageName: d?.packageName ?? undefined,
       packageIncludes: d?.packageIncludes ?? undefined,
@@ -641,6 +644,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     quiz,
     slots,
     slotsState: slotsPhase,
+    slotsRefreshing,
     refreshSlots,
     slotsReadScope,
     confirmSlotsRole,
@@ -787,7 +791,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
      * и два гостя спокойно занимали одну вещь, каждый в своей копии списка.
      * Экраны подарков ходят на сервер напрямую (`lib/api/gifts.ts`).
      */
-  }), [sessionRevision, onboarded, weddingId, setWeddingIdState, weddingsState, adoptWeddings, forgetSession, weddingDate, setWeddingDateState, quiz, setQuiz, slots, slotsPhase, refreshSlots, slotsReadScope, confirmSlotsRole, needWedding, beginSlotWrite, favorites, lang, city, cityRegion, theme])
+  }), [sessionRevision, onboarded, weddingId, setWeddingIdState, weddingsState, adoptWeddings, forgetSession, weddingDate, setWeddingDateState, quiz, setQuiz, slots, slotsPhase, slotsRefreshing, refreshSlots, slotsReadScope, confirmSlotsRole, needWedding, beginSlotWrite, favorites, lang, city, cityRegion, theme])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

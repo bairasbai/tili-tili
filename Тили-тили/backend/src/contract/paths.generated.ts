@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.146.0).
- * Операций: 464. Путей: 375. */
+ * Операций: 465. Путей: 376. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -405,6 +405,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/weddings/{weddingId}/notes","url":"/weddings/:weddingId/notes","operationId":null,"summary":"Добавить заметку","tag":"wedding","servicePlanAccess":"wedding"},
   {"method":"DELETE","openapi":"/weddings/{weddingId}/notes/{noteId}","url":"/weddings/:weddingId/notes/:noteId","operationId":null,"summary":"Удалить заметку","tag":"wedding","servicePlanAccess":"wedding"},
   {"method":"POST","openapi":"/weddings/{weddingId}/offers/{offerId}/accept","url":"/weddings/:weddingId/offers/:offerId/accept","operationId":null,"summary":"Принять предложение и забронировать подрядчика","tag":"bookings","servicePlanAccess":"wedding"},
+  {"method":"POST","openapi":"/weddings/{weddingId}/offers/{offerId}/resource-order","url":"/weddings/:weddingId/offers/:offerId/resource-order","operationId":null,"summary":"Перенести предложение в заказ для согласования времени и ресурсов","tag":"bookings","servicePlanAccess":"wedding"},
   {"method":"GET","openapi":"/weddings/{weddingId}/payment-schedule","url":"/weddings/:weddingId/payment-schedule","operationId":null,"summary":"График платежей, актуальные итоги и отметки оплат","tag":"budget"},
   {"method":"POST","openapi":"/weddings/{weddingId}/payment-schedule","url":"/weddings/:weddingId/payment-schedule","operationId":null,"summary":"Создать этап платежа","tag":"budget"},
   {"method":"PATCH","openapi":"/weddings/{weddingId}/payment-schedule/{installmentId}","url":"/weddings/:weddingId/payment-schedule/:installmentId","operationId":null,"summary":"Изменить или отменить плановый этап","tag":"budget"},

@@ -9,6 +9,7 @@ import { checkEntityId, checkVersion, objectValues, sameJson, type OrderInput } 
 import { inspectOrderResourcePlanForBooking, type BookingResourcePlanLine } from '../orders/resource-plan.js'
 import { verifyAgreedOrderTermsForBooking, verifyAgreedLegacyAdoptionTerms } from '../orders/terms.js'
 import { openLead } from '../vendor/leads.js'
+import { finishResourceOfferRequests } from '../offers/close.js'
 import type { ResourceKind } from './model.js'
 
 export interface CommitResourceInput extends OrderInput {
@@ -274,6 +275,7 @@ async function reserve(client: Queryable, input: CommitResourceInput, replacemen
     await client.query("update deals set state='booked',booked_at=clock_timestamp(),negotiating_until=null where wedding_id=$1 and id=$2", [input.weddingId, input.dealId])
     await client.query("insert into deal_events(id,deal_id,from_state,to_state,actor_id) values($1,$2,$3,'booked',$4)", [uuidv7(), input.dealId, context.state, input.actor.userId])
     await openLead(client, input.weddingId, context.vendorId, null, true)
+    await finishResourceOfferRequests(client, input.dealId, 'booked')
   }
   await client.query("insert into audit_log(actor_id,action,entity,entity_id,diff) values($1,$2,'order',$3,$4::jsonb)",
     [input.actor.userId, replacement ? 'order.resources_replaced' : 'order.resources_committed', input.dealId,

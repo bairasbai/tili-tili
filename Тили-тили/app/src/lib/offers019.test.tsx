@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /* T030 / T026–T029 — экранные приёмки запросов и предложений 019. */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { MemoryRouter, Route, Routes, useParams } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StoreProvider } from '@/lib/store'
 import { SlotDetail } from '@/pages/Wedding'
@@ -107,6 +107,11 @@ function signedIn() {
   setI18nLang('ru')
 }
 
+function ResourceDealDestination() {
+  const { id } = useParams()
+  return <h1>Согласование заказа {id}</h1>
+}
+
 function mount(route: string, routes: RouteTable) {
   const calls = serve(baseRoutes(routes))
   const view = render(
@@ -116,6 +121,7 @@ function mount(route: string, routes: RouteTable) {
           <Route path="/wedding/slot/:id" element={<SlotDetail />} />
           <Route path="/vendor/:id" element={<VendorDetail />} />
           <Route path="/compare" element={<Compare />} />
+          <Route path="/deal/:id" element={<ResourceDealDestination />} />
           <Route path="/vendor-app/offer-requests" element={<VendorOfferRequests />} />
           <Route path="/notifications" element={<Notifications />} />
         </Routes>
@@ -319,6 +325,7 @@ describe('offers019 · принятие и бронь (US3)', () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-09-27T10:00:00Z')) })
   afterEach(() => vi.useRealTimers())
   const acceptPath = 'POST /weddings/w1/offers/o1/accept'
+  const resourceOrderPath = 'POST /weddings/w1/offers/o1/resource-order'
   const offered = () => entry('e1', 'v1', 'Анна Фотограф', 1, { request: { ...REQUEST, offer: OFFER } })
   const booked = { ...SLOT, tileState: 'booked', deal: {
     id: 'deal1', state: 'booked', vendor: { id: 'v1', name: 'Анна Фотограф' },
@@ -345,6 +352,68 @@ describe('offers019 · принятие и бронь (US3)', () => {
     expect(view.calls.filter(call => `${call.method} ${call.path}` === acceptPath)).toHaveLength(1)
     expect(view.calls.filter(call => call.path === '/weddings/w1/slots').length).toBeGreaterThan(1)
     expect(view.calls.filter(call => call.path === '/weddings/w1/slots/s1/shortlist').length).toBeGreaterThan(1)
+  })
+
+  it.each([
+    { route: '/wedding/slot/s1', lostResponse: false },
+    { route: '/compare?slot=s1&entries=e1,e2', lostResponse: false },
+    { route: '/wedding/slot/s1', lostResponse: true },
+  ])('$route opens a resource order (lost response: $lostResponse)', async ({ route, lostResponse }) => {
+    const existingOffer = offered()
+    const resourceOrder = { ...booked, tileState: 'candidate', deal: { ...booked.deal, id: 'resource-deal', state: 'candidate' } }
+    let requestCount = 0
+    const view = mount(route, {
+      '/weddings/w1/slots/s1/shortlist': [
+        { ...existingOffer, occupancy: 'busy', vendor: { ...existingOffer.vendor, bookingMode: 'resources' } },
+        E2,
+      ],
+      [resourceOrderPath]: () => {
+        requestCount += 1
+        if (lostResponse && requestCount === 1) throw new TypeError('connection lost after preparing the order')
+        return resourceOrder
+      },
+    })
+    const name = 'Согласовать время и ресурсы: День целиком'
+    const button = await screen.findByRole('button', { name })
+    expect(screen.getByText(/Цена и условия сохранятся/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Принять предложение/ })).toBeNull()
+    fireEvent.click(button)
+    if (lostResponse) {
+      await screen.findByRole('alert')
+      expect(screen.queryByRole('heading', { name: 'Согласование заказа resource-deal' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name }))
+    }
+    await screen.findByRole('heading', { name: 'Согласование заказа resource-deal' })
+    expect(screen.queryByText('Бронь создана по условиям предложения')).toBeNull()
+    const attempts = view.calls.filter(call => call.method === 'POST')
+    expect(attempts).toHaveLength(lostResponse ? 2 : 1)
+    expect(attempts[0]!.key).toBeTruthy()
+    for (const call of attempts) {
+      expect(`${call.method} ${call.path}`).toBe(resourceOrderPath)
+      expect(call.key).toBe(attempts[0]!.key)
+      expect(call.body).toEqual({})
+    }
+  })
+
+  it('a changed resource policy prompts a refresh without a whole-day booking', async () => {
+    const existingOffer = offered()
+    const view = mount('/wedding/slot/s1', {
+      '/weddings/w1/slots/s1/shortlist': [{ ...existingOffer, vendor: { ...existingOffer.vendor, bookingMode: 'resources' } }],
+      [resourceOrderPath]: withStatus(409, { error: { code: 'resource_policy_required', message: 'Changed policy' } }),
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Согласовать время и ресурсы: День целиком' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Режим бронирования изменился — обновите предложения')
+    expect(screen.getByRole('button', { name: 'Обновить предложения' })).toBeTruthy()
+    expect(view.calls.filter(call => call.method === 'POST').map(call => `${call.method} ${call.path}`)).toEqual([resourceOrderPath])
+  })
+
+  it('the vendor can find the deal after the offer is selected for resource agreement', async () => {
+    mount('/vendor-app/offer-requests', {
+      '/vendor/offer-requests': [{ ...REQUEST, status: 'closed', closeReason: 'resource_agreement', offer: OFFER }],
+    })
+    expect((await screen.findByRole('link', { name: 'Открыть сделки' })).getAttribute('href')).toBe('/vendor-app/deals')
+    expect(screen.getByText('Пара выбрала ваше предложение. Предложите время и ресурсы в сделке.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Изменить ответ' })).toBeNull()
   })
 
   it('lost response retries the identical key, without a second intent', async () => {
@@ -376,7 +445,7 @@ describe('offers019 · принятие и бронь (US3)', () => {
     await waitFor(() => expect(view.calls.filter(call => call.path === '/weddings/w1/slots').length).toBeGreaterThan(1))
   })
 
-  it.each(['offer_expired', 'offer_stale_date', 'offer_superseded', 'request_closed', 'offer_declined', 'slot_taken', 'date_taken', 'vendor_unavailable'])('409 %s is visible, requires reload and never claims success', async code => {
+  it.each(['offer_expired', 'offer_stale_date', 'offer_superseded', 'request_closed', 'offer_declined', 'slot_taken', 'date_taken', 'vendor_unavailable', 'resource_booking_required'])('409 %s is visible, requires reload and never claims success', async code => {
     const view = mount('/compare?slot=s1&entries=e1,e2', {
       '/weddings/w1/slots/s1/shortlist': [offered(), E2],
       [acceptPath]: withStatus(409, { error: { code, message: 'REFUSAL_CANARY' } }),

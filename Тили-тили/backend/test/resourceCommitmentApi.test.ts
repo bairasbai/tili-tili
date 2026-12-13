@@ -14,12 +14,15 @@ import type { TermsView } from '../src/orders/terms.js'
 import type { ResourceOrderPreparationResult } from '../src/orders/resource-order.js'
 import type { CommitmentView } from '../src/resources/commitments.js'
 import { writeExternalCalendar } from '../src/catalog/external-calendar.js'
+import type { components, paths } from '../src/contract/api.generated.js'
 
 const DATABASE = process.env.TEST_DATABASE_URL, POLICY = '2026-09-02'
 const SECRET = 'registered-commitment-http-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 type Reply = { statusCode: number; body: string; headers: Record<string, unknown>; json<T>(): T }
 type CommitBody = { expectedOrderVersion: string; expectedCommitmentRevision: string; termsId: string;
   expectedTermsVersion: string; termsDigest: string; planRevisionId: string; expectedPolicyRevision: string }
+type Schema = components['schemas']
+type RequestBatch = paths['/weddings/{weddingId}/slots/{slotId}/offer-requests']['post']['responses'][201]['content']['application/json']
 
 describe.skipIf(!DATABASE)('registered resource preparation and agreed commitment API with actual PostgreSQL', () => {
   let app: FastifyInstance
@@ -165,12 +168,15 @@ describe.skipIf(!DATABASE)('registered resource preparation and agreed commitmen
     const program = (await app.db!.query('select * from wedding_events where wedding_id=$1 order by id', [f.wedding])).rows
     return { financial, payments, installments, program }
   }
+  async function addDeliveryPart(f: Fixture, deal: string, expectedVersion: string) {
+    const part = ok<OrderDto>(await app.inject({ method: 'POST', url: `${root(deal)}/parts`, headers: headers(f.owner),
+      payload: { expectedVersion, kind: 'deliverable', assignmentId: null, title: 'Actual compositions delivery', details: { dueAt: '2027-06-15T12:00:00Z' } } }))
+    return { deal, partId: part.parts[0]!.id }
+  }
   async function draft(f: Fixture) {
     const selected = ok<ResourceOrderPreparationResult>(await prepare(f))
     await app.db!.query("insert into payments(id,deal_id,kind,amount,status,payment_method,visibility) values($1,$2,'deposit',1000,'recorded','cash','private')", [randomUUID(), selected.dealId])
-    const part = ok<OrderDto>(await app.inject({ method: 'POST', url: `${root(selected.dealId)}/parts`, headers: headers(f.owner),
-      payload: { expectedVersion: selected.orderVersion, kind: 'deliverable', assignmentId: null, title: 'Actual compositions delivery', details: { dueAt: '2027-06-15T12:00:00Z' } } }))
-    return { deal: selected.dealId, partId: part.parts[0]!.id }
+    return addDeliveryPart(f, selected.dealId, selected.orderVersion)
   }
   type Draft = Awaited<ReturnType<typeof draft>>
   async function plan(f: Fixture, d: Draft, quantity = 5, day = 13, equipment = false) {
@@ -637,15 +643,96 @@ describe.skipIf(!DATABASE)('registered resource preparation and agreed commitmen
     expect(safeCommit(secondScope, await commit(secondScope, second.deal, accepted))).toMatchObject({ revision: '1' })
     expect((await app.db!.query('select used from resource_capacity_windows where id=$1', [f.window.id])).rows).toEqual([{ used: 10 }])
   })
-  it('real equipment overlap refuses an accepted second order, then an actual non-overlapping agreed interval succeeds', async () => {
-    const f = await fixture(), first = await agreed(f, 1, true); safeCommit(f, await commit(f, first.deal, first.body))
+  it('carries an accepted resource offer into scheduling, rejects occupied equipment, and books a free interval once', async () => {
+    const f = await fixture()
     const created = await fixture(), other = { ...created, owner: f.owner, vendor: f.vendor, packageId: f.packageId,
       equipment: f.equipment, capacity: f.capacity, window: f.window, policy: f.policy }
-    const second = await agreed(other, 1, true), original = await snapshot(f)
-    await refused(other, () => commit(other, second.deal, second.body), 'resource_booking_conflict'); expect(await snapshot(f)).toEqual(original)
+    const selectedEntry = randomUUID(), otherEntry = randomUUID()
+    await app.db!.query('insert into slot_shortlist(id,slot_id,vendor_id,position,added_by) values($1,$3,$4,1,$6),($2,$3,$5,2,$6)',
+      [selectedEntry, otherEntry, other.slot, f.vendor, created.vendor, other.pair.id])
+    const requested = await app.inject({ method: 'POST', url: `/weddings/${other.wedding}/slots/${other.slot}/offer-requests`, headers: headers(other.pair),
+      payload: { entryIds: [selectedEntry, otherEntry] } })
+    expect(requested.statusCode, requested.body).toBe(201)
+    const [selectedRequestResult, otherRequestResult] = requested.json<RequestBatch>().results
+    assert(selectedRequestResult?.status === 'sent' && selectedRequestResult.entryId === selectedEntry)
+    assert(otherRequestResult?.status === 'sent' && otherRequestResult.entryId === otherEntry)
+    const selectedRequest = selectedRequestResult.requestId, otherRequest = otherRequestResult.requestId
+    const offeredPrice = { amount: 17250, currency: 'RUB' } as const
+    const offered = await app.inject({ method: 'POST', url: `/vendor/offer-requests/${selectedRequest}/offers`, headers: headers(other.owner),
+      payload: { kind: 'offer', packageId: other.packageId, price: offeredPrice, comparisonTerms: { delivery: 'Deliver before the ceremony' },
+        priceComponents: [{ kind: 'delivery', status: 'separate', amount: { amount: 1250, currency: 'RUB' } }] } })
+    expect(offered.statusCode, offered.body).toBe(201)
+    const offer = offered.json<Extract<Schema['Offer'], { kind: 'offer' }>>()
+    expect(offer.priceBreakdown).toBeDefined()
+    await app.db!.query("update vendor_packages set name='Changed live package', price=25000, items='[]' where id=$1", [other.packageId])
+
+    const openResourceOrder = (offerId: string, key = randomUUID()) => app.inject({
+      method: 'POST', url: `/weddings/${other.wedding}/offers/${offerId}/resource-order`, headers: headers(other.pair, key),
+    })
+    const otherOffer = await app.inject({ method: 'POST', url: `/vendor/offer-requests/${otherRequest}/offers`, headers: headers(created.owner),
+      payload: { kind: 'offer', packageId: created.packageId, price: offeredPrice } })
+    expect(otherOffer.statusCode, otherOffer.body).toBe(201)
+    ok(await app.inject({ method: 'PATCH', url: `/vendors/${created.vendor}/availability-policy`, headers: headers(created.owner),
+      payload: { mode: 'legacy_day', expectedRevision: created.policy.revision } }))
+    await refused(created, () => openResourceOrder(otherOffer.json<Schema['Offer']>().id), 'resource_policy_required')
+
+    const acceptKey = randomUUID()
+    const selected = ok<Schema['Slot']>(await openResourceOrder(offer.id, acceptKey))
+    const deal = selected.deal!.id
+    const conditions = { packageName: offer.title, packageIncludes: offer.includes, price: offeredPrice,
+      comparisonTerms: offer.comparisonTerms, priceBreakdown: offer.priceBreakdown }
+    expect(selected.deal).toMatchObject({ state: 'candidate', bookedAt: null, resourceAgreementPending: true, ...conditions })
+    const replay = await openResourceOrder(offer.id, acceptKey)
+    expect(replay.headers['idempotent-replay']).toBe('true')
+    expect(ok(replay)).toEqual(selected)
+    error(await openResourceOrder(offer.id), 'slot_taken')
+
+    const offers = await app.db!.query(`select r.id,r.status,r.close_reason,o.deal_id,o.accepted_at from offer_requests r
+      left join offers o on o.request_id=r.id where r.id=any($1::uuid[])`, [[selectedRequest, otherRequest]])
+    expect(offers.rows).toEqual(expect.arrayContaining([
+      { id: selectedRequest, status: 'closed', close_reason: 'resource_agreement', deal_id: deal, accepted_at: expect.any(Date) },
+      { id: otherRequest, status: 'open', close_reason: null, deal_id: null, accepted_at: null },
+    ]))
+    expect((await app.db!.query('select id from deals where wedding_id=$1', [other.wedding])).rows).toEqual([{ id: deal }])
+    expect((await app.db!.query('select 1 from vendor_busy_dates where vendor_id=$1', [f.vendor])).rowCount).toBe(0)
+    expect((await app.db!.query('select 1 from resource_allocations where deal_id=$1', [deal])).rowCount).toBe(0)
+    await refused(other, () => app.inject({ method: 'PATCH', url: `/deals/${deal}`, headers: headers(other.pair),
+      payload: { state: 'negotiating' } }), 'resource_booking_required')
+    const legacy = ok<Schema['VendorBookingPolicy']>(await app.inject({ method: 'PATCH', url: `/vendors/${f.vendor}/availability-policy`, headers: headers(f.owner),
+      payload: { mode: 'legacy_day', expectedRevision: f.policy.revision } }))
+    await refused(other, () => app.inject({ method: 'PATCH', url: `/deals/${deal}`, headers: headers(other.pair),
+      payload: { state: 'booked' } }), 'resource_booking_required')
+    f.policy = other.policy = ok<Schema['VendorBookingPolicy']>(await app.inject({ method: 'PATCH', url: `/vendors/${f.vendor}/availability-policy`, headers: headers(f.owner),
+      payload: { mode: 'resources', expectedRevision: legacy.revision } }))
+    const first = await agreed(f, 1, true)
+    safeCommit(f, await commit(f, first.deal, first.body))
+    const order = ok<OrderDto>(await app.inject({ url: root(deal), headers: other.owner.headers }))
+    const second = await addDeliveryPart(other, deal, order.version), occupied = await plan(other, second, 1, 13, true)
+    const occupiedTerms = await agree(other, second, occupied), original = await snapshot(f)
+    const terms = ok<TermsView>(await app.inject({ url: `${root(deal)}/terms`, headers: other.pair.headers }))
+    expect(terms.selected?.snapshot.economics).toMatchObject({ amount: '17250', currency: 'RUB',
+      package: { id: other.packageId, titleSnapshot: offer.title, includesSnapshot: offer.includes, comparisonTerms: offer.comparisonTerms } })
+    const financial = await money(other, deal)
+    await refused(other, () => commit(other, deal, occupiedTerms), 'resource_booking_conflict')
+    expect((await app.db!.query('select status from offer_requests where id=$1', [otherRequest])).rows).toEqual([{ status: 'open' }])
+    expect(await snapshot(f)).toEqual(original)
+
     const later = await plan(other, second, 1, 14, true), accepted = await agree(other, second, later)
-    expect(safeCommit(other, await commit(other, second.deal, accepted))).toMatchObject({ state: 'reserved' })
+    const bookingKey = randomUUID()
+    const booked = safeCommit(other, await commit(other, deal, accepted, false, other.pair, bookingKey))
+    expect(booked).toMatchObject({ state: 'reserved', revision: '1', planRevisionId: later.current!.planRevisionId })
+    const afterBooking = await snapshot(other)
+    expect(safeCommit(other, await commit(other, deal, accepted, false, other.pair, bookingKey))).toEqual(booked)
+    expect(await snapshot(other)).toEqual(afterBooking)
+    expect(await money(other, deal)).toEqual(financial)
+    expect((await app.db!.query('select resource_id from resource_allocations where deal_id=$1 and released_at is null', [deal])).rows).toEqual([{ resource_id: f.equipment.id }])
     expect((await app.db!.query('select count(*)::int n from resource_allocations where resource_id=$1 and released_at is null', [f.equipment.id])).rows).toEqual([{ n: 2 }])
+    expect((await app.db!.query('select id,status,close_reason from offer_requests where id=any($1::uuid[])', [[selectedRequest, otherRequest]])).rows).toEqual(expect.arrayContaining([
+      { id: selectedRequest, status: 'closed', close_reason: 'booked' },
+      { id: otherRequest, status: 'closed', close_reason: 'booked_other' },
+    ]))
+    ok(await app.inject({ method: 'POST', url: `/weddings/${other.wedding}/slots/${other.slot}/cancel`, headers: headers(other.pair) }))
+    error(await openResourceOrder(offer.id, acceptKey), 'resource_order_slot_changed')
   })
   it('registered paid/done transitions preserve actual resource booking and money without creating a legacy date', async () => {
     const f = await fixture(), d = await agreed(f); safeCommit(f, await commit(f, d.deal, d.body)); const financial = await money(f, d.deal)

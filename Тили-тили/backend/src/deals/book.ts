@@ -1,4 +1,4 @@
-import { prepareLegacyCalendarScope } from '../resources/legacy-calendar-scope.js'
+import { prepareCalendarFinancialDraft, prepareLegacyCalendarScope } from '../resources/legacy-calendar-scope.js'
 import type { EnrolledEmission } from '../notify/enrolled.js'
 import { AppError, conflict, forbidden, notFound, unauthorized } from '../errors.js'
 import { UUID_ID, isUuid, uuidv7 } from '../ids.js'
@@ -6,7 +6,7 @@ import { notifyVendorOfferEvent } from '../offers/notify.js'
 import type { Queryable } from '../plugins/db.js'
 import { openLead } from '../vendor/leads.js'
 import { finishNewDayCommitment, prepareSlotDayCommitment } from './day-scope-write.js'
-import { lockOrderPrincipal } from '../orders/context.js'
+import { lockOrderPrincipal, type OrderActor } from '../orders/context.js'
 import { assertLegacyDateBookingAllowed } from '../resources/booking-boundary.js'
 import { assertProgramEventContext, lockSlotProgramContext, type ProgramEventPrecondition, type SlotProgramContext } from './program-event-context.js'
 
@@ -78,6 +78,23 @@ export async function lockBookingContext(
   input: BookingActorInput & { slotId: string },
 ): Promise<BookingContext> {
   await prepareLegacyCalendarScope(client, { weddingIds: [input.weddingId], extraAccountIds: [input.actorId] })
+  return lockUncommittedBookingContext(client, input)
+}
+
+export async function lockResourceOfferContext(
+  client: Queryable,
+  input: { weddingId: string; slotId: string; vendorId: string; actor: OrderActor } & ProgramEventPrecondition,
+): Promise<BookingContext> {
+  const { weddingId, slotId, vendorId, actor, eventContext } = input
+  await prepareCalendarFinancialDraft(client, { weddingIds: [weddingId], vendorIds: [vendorId], actor })
+  return lockUncommittedBookingContext(client, { weddingId, slotId, actorId: actor.userId,
+    sessionId: actor.sessionId, policyVersion: actor.policyVersion, eventContext })
+}
+
+async function lockUncommittedBookingContext(
+  client: Queryable,
+  input: BookingActorInput & { slotId: string },
+): Promise<BookingContext> {
   const { rows: weddings } = await client.query<{ date: string | null; tz: string | null; archived_at: Date | null; cancelled_at: Date | null }>(
     'select date::text as date, tz, archived_at, cancelled_at from weddings where id = $1 for update',
     [input.weddingId],

@@ -3783,6 +3783,7 @@ export interface paths {
                  *     offer_superseded — подрядчик заменил условия; offer_declined — это отказ;
                  *     request_closed — запрос закрыт; slot_taken — место уже занято;
                  *     date_taken — дата у подрядчика занята; vendor_unavailable — анкета недоступна.
+                 *     resource_booking_required — нужен ресурсный заказ.
                  *     idempotency_key_reused/idempotency_in_progress — см. описание.
                  */
                 409: {
@@ -3793,6 +3794,77 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/weddings/{weddingId}/offers/{offerId}/resource-order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Перенести предложение в заказ для согласования времени и ресурсов
+         * @description Только couple. Снимок предложения и его разбивка цены сохраняются в заказе.
+         *     Закрывается только принятый запрос с причиной resource_agreement.
+         *     Заказ создаётся в состоянии candidate без брони и календарных обязательств.
+         *     Повтор с тем же Idempotency-Key возвращает тот же сохранённый ответ.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /**
+                     * @description JSON-строка с ровно id, date и timeZone выбранного мероприятия. Для новой catalog-брони, запроса/принятия предложения, catalog-замены и первого COMMITTED catalog-заказа дополнительного мероприятия обязательны известный собственный IANA TZ и этот header; date может быть явным JSON null. Без даты календарная доступность не подтверждается и DATE не занимается. Для внешнего исполнителя дополнительного мероприятия дата остаётся обязательной. Без header 428 event_context_required, неизвестный id/TZ — 409 event_context_incomplete, неверный формат — 422 event_context_invalid, изменившийся/чужой — 409 event_context_changed. При очистке необязателен, но присланный контекст всегда проверяется. Нормализованный контекст входит в fingerprint Idempotency-Key; порядок JSON-ключей и регистр UUID несущественны. Отсутствующий header сохраняет прежний fingerprint основной программы.
+                     * @example {"id":"019a075c-0000-7000-8000-000000000001","date":"2027-06-16","timeZone":"Asia/Vladivostok"}
+                     */
+                    "X-Program-Event-Context"?: components["parameters"]["ProgramEventContext"];
+                    "Idempotency-Key": string;
+                };
+                path: {
+                    weddingId: components["parameters"]["WeddingId"];
+                    offerId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Слот с заказом для согласования времени и ресурсов */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Slot"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                /**
+                 * @description resource_policy_required — компания вышла из режима ресурсов;
+                 *     slot_taken/slot_assigned/resource_order_slot_changed/resource_order_source_changed —
+                 *     позиция занята или её состояние изменилось; calendar_scope_changed — изменились исходные данные;
+                 *     request_closed/offer_expired/offer_stale_date/offer_superseded/offer_declined/vendor_unavailable —
+                 *     предложение недействительно; idempotency_key_reused/idempotency_in_progress — конфликт повтора.
+                 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
             };
         };
         delete?: never;
@@ -24763,7 +24835,7 @@ export interface components {
             /** @enum {string} */
             status: "open" | "closed";
             /** @enum {string} */
-            closeReason?: "removed" | "booked_other" | "booked" | "wedding_cancelled" | "date_changed" | "vendor_erased";
+            closeReason?: "removed" | "booked_other" | "booked" | "resource_agreement" | "wedding_cancelled" | "date_changed" | "vendor_erased";
             /** Format: date */
             weddingDate: string | null;
             guests: number | null;
@@ -25993,6 +26065,8 @@ export interface components {
         Deal: {
             id?: string;
             state?: components["schemas"]["DealState"];
+            /** @description Для пары. По принятому предложению нужно согласовать время и ресурс. */
+            resourceAgreementPending?: boolean;
             /** @description null у своего подрядчика не из каталога (§11) */
             vendor?: components["schemas"]["Vendor"] | null;
             /** @description имя своего подрядчика */

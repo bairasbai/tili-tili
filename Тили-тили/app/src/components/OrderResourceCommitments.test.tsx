@@ -194,6 +194,18 @@ describe('quiet commitment UI through real HTTP wrappers with controlled replies
   })
   it('ignores an obsolete replay response and displays only freshly read commitment', async () => { const h = harness(); const calls = serve(c => { if (c.method === 'GET') return h.get(c); h.accept(); return { body: { revision: '0', state: 'not_reserved', termsId: null, planRevisionId: null, reservation: 'not_reserved' } } }); render(<OrderResourceCommitments dealId={deal} />); await open(); click(book); await screen.findByText('Запрос обработан. Показана актуальная бронь.'); expect(screen.getByText('Ресурсы зарезервированы')).toBeTruthy(); expect(writes(calls)).toHaveLength(1) })
   it('conflict does not conceal or release the prior promise', async () => { const h = harness(); prior(h); const calls = serve(c => c.method === 'GET' ? h.get(c) : { status: 409, body: { error: { code: 'capacity_conflict', message: 'internal private identity' } } }); render(<OrderResourceCommitments dealId={deal} />); await open(); click(replace); await screen.findByText('Бронь не изменена. Проверьте актуальный план и согласование условий.'); expect(screen.getByText('Ресурсы зарезервированы')).toBeTruthy(); expect(screen.getByText('Редакция брони: 4')).toBeTruthy(); expect(document.body.textContent).not.toContain('internal private identity'); expect(writes(calls)).toHaveLength(1) })
+
+  it('tells the couple how to proceed when the agreed interval is occupied', async () => {
+    const h = harness()
+    const calls = serve(c => c.method === 'GET' ? h.get(c) : { status: 409, body: { error: { code: 'resource_booking_conflict', message: 'internal private identity' } } })
+    render(<OrderResourceCommitments dealId={deal} />)
+    await open()
+    click(book)
+    await screen.findByText('Ресурс занят в согласованное время. Согласуйте с подрядчиком другое время или ресурс.')
+    expect(screen.getByText('Ресурсы не зарезервированы')).toBeTruthy()
+    expect(document.body.textContent).not.toContain('internal private identity')
+    expect(writes(calls)).toHaveLength(1)
+  })
   it('hides an unconfirmed outcome when fresh reading fails after a successful command', async () => { const h = harness(); let posted = false; serve(c => { if (c.method !== 'GET') { posted = true; return h.accept() } return posted ? { down: true } : h.get(c) }); render(<OrderResourceCommitments dealId={deal} />); await open(); click(book); await screen.findByText('Запрос обработан, но актуальная бронь не подтверждена. Обновите сведения.'); expect(screen.queryByText('Ресурсы зарезервированы')).toBeNull(); expect(screen.queryByText('Ресурсы не зарезервированы')).toBeNull(); expect(screen.queryByRole('button', { name: retry })).toBeNull() })
   it('public policy 404 blocks action while preserving an authorized existing promise', async () => { const h = harness(); prior(h); serve(c => c.path.endsWith('/booking-policy') ? { status: 404 } : h.get(c)); render(<OrderResourceCommitments dealId={deal} />); await open(); expect(screen.getByText('Ресурсы зарезервированы')).toBeTruthy(); expect(screen.queryByRole('button', { name: replace })).toBeNull() })
   it.each(['invalid', 'unavailable'] as const)('preserves a previous reserved promise when the new plan source is %s', async source => { const h = harness(); prior(h); h.state.plan.source = source; render(<OrderResourceCommitments dealId={deal} />); await open(); expect(screen.getByText('Ресурсы зарезервированы')).toBeTruthy(); expect(screen.queryByRole('button', { name: replace })).toBeNull() })

@@ -55,7 +55,7 @@ const MATRIX: Rule[] = [
   { url: /^\/weddings\/:weddingId\/events\/[^/]+\/rsvp-requests\/[^/]+\/decision$/, by: { POST: ONLY_COUPLE } },
   { url: /^\/weddings\/:weddingId\/attention$/, by: { GET: ALL_TEAM, PATCH: ONLY_COUPLE } },
   { url: /^\/weddings\/:weddingId\/events(\/|$)/, by: { GET: ALL_TEAM, POST: ONLY_COUPLE, PATCH: ONLY_COUPLE, DELETE: ONLY_COUPLE } },
-  { url: /^\/weddings\/:weddingId\/offers\/[^/]+\/accept$/, by: { POST: ONLY_COUPLE } },
+  { url: /^\/weddings\/:weddingId\/offers\/[^/]+\/(?:accept|resource-order)$/, by: { POST: ONLY_COUPLE } },
   { url: /^\/weddings\/:weddingId\/slots\/additional$/, by: { POST: ONLY_COUPLE } },
   {
     url: /^\/weddings\/:weddingId\/slots\/[^/]+\/shortlist$/,

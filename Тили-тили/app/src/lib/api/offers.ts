@@ -28,9 +28,16 @@ export const requestOffers = (
   { ...options, idempotencyKey },
 )
 
-/** The server books the stored offer; the client never resubmits its money/terms. */
-export const acceptOffer = (weddingId: string, offerId: string, idempotencyKey: string, options?: EventWriteOptions) => api.post(
-  url('/weddings/{weddingId}/offers/{offerId}/accept', { weddingId, offerId }),
+/** The server uses the stored offer for both booking modes. */
+export const acceptOffer = (
+  weddingId: string,
+  offerId: string,
+  idempotencyKey: string,
+  { resourceOrder, ...options }: EventWriteOptions & { resourceOrder?: true } = {},
+) => api.post(
+  url(resourceOrder ? '/weddings/{weddingId}/offers/{offerId}/resource-order' : '/weddings/{weddingId}/offers/{offerId}/accept', {
+    weddingId, offerId,
+  }),
   undefined,
   { ...options, idempotencyKey },
 )

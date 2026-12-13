@@ -369,7 +369,9 @@ function CompareTable({ items, icons, weddingDate, weddingTz, acceptance, slotId
       {acceptance && <OfferAcceptance
         key={`${acceptance.weddingId}:${item.request && 'id' in item.request ? item.request.offer?.id ?? item.request.id : item.id}`}
         weddingId={acceptance.weddingId} request={item.request} currentWeddingDate={weddingDate ?? null} weddingTz={weddingTz}
-        eventContextKey={eventContextKey} programEventContext={programEventContext} currentProgramEvent={currentProgramEvent} canAccept={acquisitionReady && acceptance.canAccept && item.available === true && item.occupancy !== 'busy'}
+        eventContextKey={eventContextKey} programEventContext={programEventContext} currentProgramEvent={currentProgramEvent}
+        canAccept={acquisitionReady && acceptance.canAccept && item.available === true && (item.vendor?.bookingMode === 'resources' || item.occupancy !== 'busy')}
+        openResourceOrder={item.vendor?.bookingMode === 'resources' ? dealId => nav(`/deal/${dealId}`) : undefined}
         onChanged={acceptance.onChanged} onRefreshFocus={acceptance.onRefreshFocus}
       />}
     </>],

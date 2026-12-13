@@ -24,3 +24,20 @@ export async function closeWeddingOfferRequests(
     if (row.user_id) await notifyVendorOfferEvent(client, row.user_id, weddingTz, reason, emissions)
   }
 }
+
+/** The wedding/calendar scope is already locked. Keep other proposals available
+ * while the draft is pending, and close them only when the slot is booked. */
+export async function finishResourceOfferRequests(client: Queryable, dealId: string, result: 'booked' | 'removed'): Promise<void> {
+  await client.query(`with selected as (
+      select r.id,r.slot_id,r.vendor_id from offers o
+        join offer_requests r on r.id=o.request_id
+        join deals d on d.id=o.deal_id and d.slot_id=r.slot_id and d.vendor_id=r.vendor_id
+      where d.id=$1 and o.accepted_at is not null and r.close_reason='resource_agreement'
+    )
+    update offer_requests r
+      set status='closed',
+          close_reason=case when r.id=s.id or r.vendor_id=s.vendor_id then $2 else 'booked_other' end,
+          closed_at=coalesce(r.closed_at,now())
+      from selected s
+      where r.id=s.id or ($2='booked' and r.slot_id=s.slot_id and r.status='open')`, [dealId, result])
+}

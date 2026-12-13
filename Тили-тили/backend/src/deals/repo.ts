@@ -20,6 +20,7 @@ export interface DealRow extends OfferPricingRow {
   package_name: string | null
   package_includes?: string[] | null
   offer_comparison_terms_snapshot?: OfferComparisonTerms | null
+  resource_agreement_pending?: boolean
   price: string | null
   currency: string
   negotiating_until: Date | null
@@ -45,6 +46,9 @@ export interface DealRow extends OfferPricingRow {
 export const PAID_SUM = `(select coalesce(sum(case when p.kind = 'refund' then -p.amount else p.amount end), 0)
                      from payments p where p.deal_id = d.id and p.status <> 'cancelled')`
 
+export const RESOURCE_OFFER_PENDING = `exists (select 1 from offers o join offer_requests r on r.id=o.request_id
+  where o.deal_id=d.id and o.accepted_at is not null and r.close_reason='resource_agreement')`
+
 export const DEAL_COLUMNS = `
   d.id, d.state, d.vendor_id, d.external_name, d.external_phone,
   d.price::text as price, d.currency, d.negotiating_until, d.booked_at, d.done_at, d.cancelled_at,
@@ -53,7 +57,8 @@ export const DEAL_COLUMNS = `
   ven.name as vendor_name, ven.category_id as vendor_category, vc.name as vendor_city,
   coalesce(d.package_title_snapshot, pkg.name) as package_name,
   coalesce(d.package_includes_snapshot, pkg.items) as package_includes,
-  d.offer_comparison_terms_snapshot, pricing.base_amount::text as pricing_base, pricing.components as pricing_components`
+  d.offer_comparison_terms_snapshot, pricing.base_amount::text as pricing_base, pricing.components as pricing_components,
+  ${RESOURCE_OFFER_PENDING} as resource_agreement_pending`
 
 /* Новая сделка читает неизменяемый снимок; `left join` остаётся только
  * fallback для старой строки без снимка. Миграция 019 заполняет все живые
@@ -85,6 +90,7 @@ export function toDeal(r: DealRow, seesMoney: boolean) {
           packageName: r.package_name,
           packageIncludes: r.package_includes ?? null,
           comparisonTerms: r.offer_comparison_terms_snapshot ?? null,
+          ...(r.resource_agreement_pending ? { resourceAgreementPending: true } : {}),
           priceBreakdown: offerPriceBreakdown(r),
           price: r.price === null ? null : { amount: Number(r.price), currency: r.currency },
           // Оплаченное — те же деньги: кто не видит цену, не видит и платежей.
