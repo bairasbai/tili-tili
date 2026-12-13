@@ -23,6 +23,7 @@ export async function runOfferResourceAgreementCycle({ write, migrate, snapshot,
 
   await migrate('up', OFFER_RESOURCE_AGREEMENT_LATEST)
   assert.equal((await setReason('resource_agreement')).rows[0].close_reason, 'resource_agreement')
-  await expectAtomicRefusal('violates check constraint "offer_requests_close_reason_known"', OFFER_RESOURCE_AGREEMENT_MIGRATION, true)
+  await expectAtomicRefusal('check constraint "offer_requests_close_reason_known" of relation "offer_requests" is violated',
+    OFFER_RESOURCE_AGREEMENT_MIGRATION, true)
   await write('delete from offer_requests where id=$1', [request])
 }
