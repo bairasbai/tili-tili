@@ -8232,11 +8232,17 @@ export interface paths {
         /**
          * Ответить предложением или отказом
          * @description Только подрядчик, которому адресован запрос. Ответ — либо пакет своей
-         *     живой анкеты, либо собственные название, цена и обязательный список
-         *     состава, либо отказ с непустым сообщением. Формы взаимоисключающие:
+         *     живой анкеты, собственное предложение, отказ с непустым сообщением
+         *     или правка отправленного предложения. Формы взаимоисключающие:
          *     смешивать `packageId` с `title`/`includes` или добавлять поля предложения
          *     к отказу нельзя. Если `validUntil` не передан для предложения, сервер
          *     ставит седьмой календарный день от сегодня в часовом поясе свадьбы.
+         *
+         *     При правке с `changes` сервер копирует неуказанные поля и сохранённый снимок
+         *     пакета из активной версии `baseOfferId`. Состав и название можно изменить
+         *     у собственного предложения. Неуказанный срок остаётся прежним, `null` задаёт
+         *     срок по умолчанию. При смене типа ответа `baseOfferId` также защищает от
+         *     перезаписи более свежего ответа.
          *
          *     Обязательный `Idempotency-Key`: без него — 400
          *     `idempotency_key_required`, длиннее 200 символов — 400
@@ -8248,7 +8254,8 @@ export interface paths {
          *     Не больше пяти новых версий за скользящие 24 часа на запрос. Шестая —
          *     429 `offer_revisions_limit` с `Retry-After` от 1 до 86400 секунд; replay
          *     уже записанной версии квоту не расходует. Закрытый запрос и запрос с
-         *     уже принятым предложением — 409 `request_closed`; скрытая, заблокированная
+         *     уже принятым предложением — 409 `request_closed`, устаревшая версия —
+         *     409 `offer_superseded`; скрытая, заблокированная
          *     или удалённая анкета — 409 `vendor_unavailable`.
          */
         post: {
@@ -8283,7 +8290,7 @@ export interface paths {
                 401: components["responses"]["Unauthorized"];
                 403: components["responses"]["Forbidden"];
                 404: components["responses"]["NotFound"];
-                /** @description `request_closed`, `vendor_unavailable`, `idempotency_key_reused` или `idempotency_in_progress` */
+                /** @description `request_closed`, `offer_superseded`, `vendor_unavailable`, `idempotency_key_reused` или `idempotency_in_progress` */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -24845,16 +24852,20 @@ export interface components {
             createdAt: string;
             budgetHint?: components["schemas"]["PositiveMoney"];
             offer?: components["schemas"]["Offer"];
+            /** @description В кабинете подрядчика. У отправленного предложения сохранён пакет, даже если он удалён из анкеты. */
+            offerHasPackageSnapshot?: boolean;
         };
         /** @description Безопасный статус для помощника и координатора без условий и ответа подрядчика. */
         OfferPublic: {
             /** @enum {string} */
             status: "pending" | "responded";
         };
-        /** @description Пакет, своё предложение или отказ — ровно одна из трёх строгих форм. */
+        /** @description Пакет, своё предложение, его редакция или отказ. Формы взаимоисключающие. */
         OfferInput: {
             /** @enum {string} */
             kind: "offer";
+            /** Format: uuid */
+            baseOfferId?: string;
             /** Format: uuid */
             packageId: string;
             price: components["schemas"]["PositiveMoney"];
@@ -24866,6 +24877,8 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "offer";
+            /** Format: uuid */
+            baseOfferId?: string;
             title: string;
             price: components["schemas"]["PositiveMoney"];
             /** @description Для нового предложения нужен хотя бы один пункт. Пустые пункты не принимаются, пробелы по краям удаляются. При точном повторе уже принятой попытки возвращается сохранённый ответ. */
@@ -24877,8 +24890,26 @@ export interface components {
             validUntil?: string;
         } | {
             /** @enum {string} */
+            kind: "offer";
+            /** Format: uuid */
+            baseOfferId: string;
+            changes: components["schemas"]["OfferRevisionChanges"];
+        } | {
+            /** @enum {string} */
             kind: "decline";
+            /** Format: uuid */
+            baseOfferId?: string;
             message: string;
+        };
+        OfferRevisionChanges: {
+            title?: string;
+            includes?: string[];
+            price?: components["schemas"]["PositiveMoney"];
+            message?: string;
+            comparisonTerms?: components["schemas"]["OfferComparisonTermsInput"];
+            priceComponents?: components["schemas"]["OfferPriceComponents"];
+            /** Format: date */
+            validUntil?: string | null;
         };
         /**
          * @description Пакет услуг в `PUT /vendor/profile`. С `id` — свой пакет, который

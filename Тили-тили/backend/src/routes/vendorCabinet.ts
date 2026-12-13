@@ -1,12 +1,13 @@
 import { normalizeComparisonTerms, type OfferComparisonTerms } from '../offers/comparison-terms.js'
-import { normalizeOfferPriceComponents, offerPriceBreakdown, type OfferPriceComponent, type OfferPricingRow } from '../offers/price-breakdown.js'
+import { offerPriceBreakdown, type OfferPriceComponent, type OfferPricingRow } from '../offers/price-breakdown.js'
+import { offerContent, type OfferInput } from '../offers/revision.js'
 import { runEnrolledFanout, finishEnrolledFanoutAfterReceipt, locateVendorReplyFanout } from '../notify/enrolled.js'
 import type { FastifyInstance } from 'fastify'
 import { ref } from '../contract/schemas.generated.js'
 import { withIdempotency } from '../deals/idempotency.js'
 import type { SlotProgramContext } from '../deals/program-event-context.js'
 import { assertOfferEventContext } from '../offers/event-context.js'
-import { AppError, TooManyRequests, conflict, forbidden, notFound, validationFailed } from '../errors.js'
+import { AppError, TooManyRequests, conflict, forbidden, notFound } from '../errors.js'
 import { UUID_ID, uuidv7, isUuid } from '../ids.js'
 import { sendChatMessage } from '../chats/post.js'
 import { notifyCoupleOfferEvent } from '../offers/notify.js'
@@ -22,28 +23,6 @@ const VENDOR_PAID_SUM = `(select coalesce(sum(case when p.kind='refund' then -p.
 
 /** Мягкая бронь подрядчика по лиду — те же 72 часа, что и у сделки (§18.3). */
 const HOLD_HOURS = 72
-
-type OfferInput =
-  | {
-      kind: 'offer'
-      packageId: string
-      price: { amount: number; currency: 'RUB' }
-      message?: string
-      validUntil?: string
-      comparisonTerms?: Partial<OfferComparisonTerms> | null
-      priceComponents?: OfferPriceComponent[]
-    }
-  | {
-      kind: 'offer'
-      title: string
-      price: { amount: number; currency: 'RUB' }
-      includes: string[]
-      message?: string
-      validUntil?: string
-      comparisonTerms?: Partial<OfferComparisonTerms> | null
-      priceComponents?: OfferPriceComponent[]
-    }
-  | { kind: 'decline'; message: string }
 
 interface OfferViewRow extends OfferPricingRow {
   id: string
@@ -150,6 +129,7 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
       offer_id: string | null
       offer_kind: 'offer' | 'decline' | null
       offer_package_id: string | null
+      offer_has_package_snapshot: boolean
       offer_title: string | null
       offer_price: string | null
       offer_currency: string | null
@@ -164,6 +144,7 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
               r.guests, r.city, r.wishes, r.budget_hint::text as budget_hint, r.program_event_context,
               r.currency, r.created_at,
               o.id as offer_id, o.kind as offer_kind, o.package_id as offer_package_id,
+              o.package_snapshot is not null as offer_has_package_snapshot,
               o.title as offer_title, o.price::text as offer_price,
               o.currency as offer_currency, o.includes as offer_includes,
               o.message as offer_message, o.valid_until::text as offer_valid_until,
@@ -171,7 +152,7 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
                pricing.components as pricing_components
          from offer_requests r
          left join lateral (
-           select id, request_id, kind, package_id, title, price, currency,
+           select id, request_id, kind, package_id, package_snapshot, title, price, currency,
                   includes, message, valid_until, comparison_terms
              from offers
             where request_id = r.id and superseded_at is null
@@ -200,6 +181,7 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
       ...(row.offer_id === null
         ? {}
         : {
+            ...(row.offer_has_package_snapshot ? { offerHasPackageSnapshot: true } : {}),
             offer: toOffer({
               id: row.offer_id,
               request_id: row.id,
@@ -224,8 +206,10 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
     {
       // Validate raw quote text before AJV can coerce a scalar into a string.
       preValidation: async (request) => {
-        const body = request.body as { kind?: unknown; comparisonTerms?: unknown } | null | undefined
-        if (body?.kind === 'offer') normalizeComparisonTerms(body.comparisonTerms)
+        const body = request.body as { kind?: unknown; comparisonTerms?: unknown; changes?: { comparisonTerms?: unknown } } | null | undefined
+        if (body?.kind === 'offer') {
+          normalizeComparisonTerms('changes' in body ? body.changes?.comparisonTerms : body.comparisonTerms)
+        }
       },
       preHandler: app.requireConsent,
       schema: {
@@ -241,9 +225,6 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const { requestId } = request.params as { requestId: string }
       const body = request.body as OfferInput
-      const comparisonTerms = body.kind === 'offer' ? normalizeComparisonTerms(body.comparisonTerms) : null
-      const priceComponents = body.kind === 'offer'
-        ? normalizeOfferPriceComponents(body.price.amount, body.priceComponents) : []
 
       /* Replay идёт до проверок статуса, анкеты и квоты: после
        * успеха запрос могли закрыть, а пятая версия — заполнить квоту;
@@ -309,6 +290,9 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
           if (!vendor || !vendor.published_at || vendor.blocked_at || vendor.deleted_at) {
             throw conflict('vendor_unavailable', 'Анкета недоступна')
           }
+          if (body.baseOfferId !== undefined && active?.id !== body.baseOfferId.toLowerCase()) {
+            throw conflict('offer_superseded', 'Предложение уже обновлено. Откройте новую версию и повторите правку.')
+          }
 
           const { rows: usageRows } = await client.query<{ n: number; retry_after: number | null }>(
             `select count(*)::int as n,
@@ -329,68 +313,8 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
             )
           }
 
-          let packageId: string | null = null
-          let packageSnapshot: Record<string, unknown> | null = null
-          let title: string | null = null
-          let price: number | null = null
-          let includes: string[] = []
-          let message: string | null
-          let validUntil: string | null = null
-
-          if (body.kind === 'decline') {
-            message = body.message.trim()
-            if (!message) throw validationFailed({ message: 'Напишите причину отказа' })
-          } else {
-            price = body.price.amount
-            message = body.message?.trim() || null
-            validUntil = body.validUntil ?? offerRequest.default_valid_until
-            // Ограничение хранилища не должно выливать как 500 на форматно верную дату.
-            if (validUntil < '2000-01-01' || validUntil > '2100-12-31') {
-              throw validationFailed({ validUntil: 'Дата должна быть между 2000-01-01 и 2100-12-31' })
-            }
-
-            if ('packageId' in body) {
-              const { rows: packages } = await client.query<{
-                id: string
-                name: string
-                price: string | null
-                currency: string
-                items: string[]
-              }>(
-                `select id, name, price::text as price, currency, items
-                   from vendor_packages
-                  where id = $1 and vendor_id = $2
-                  for key share`,
-                [body.packageId, offerRequest.vendor_id],
-              )
-              const selected = packages[0]
-              if (!selected) {
-                throw new AppError(422, 'unknown_package', 'Такого пакета у подрядчика нет', {
-                  packageId: 'пакет не найден в вашей анкете',
-                })
-              }
-              packageId = selected.id
-              title = selected.name
-              includes = selected.items
-              packageSnapshot = {
-                id: selected.id,
-                name: selected.name,
-                price:
-                  selected.price === null
-                    ? null
-                    : { amount: Number(selected.price), currency: selected.currency },
-                includes: selected.items,
-              }
-            } else {
-              title = body.title.trim()
-              if (!title) throw validationFailed({ title: 'Введите название предложения' })
-              // Валидация новой записи идёт после чтения прежнего ответа в withIdempotency.
-              includes = body.includes.map(item => item.trim())
-              if (includes.length === 0 || includes.some(item => !item)) {
-                throw validationFailed({ includes: 'Добавьте состав предложения и заполните все пункты' })
-              }
-            }
-          }
+          const { packageId, packageSnapshot, title, price, includes, message, validUntil, comparisonTerms, priceComponents } =
+            await offerContent(client, body, offerRequest.vendor_id, offerRequest.default_valid_until)
 
           if (active) {
             await client.query('update offers set superseded_at = now() where id = $1', [active.id])

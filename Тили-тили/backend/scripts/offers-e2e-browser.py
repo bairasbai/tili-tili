@@ -95,6 +95,47 @@ with sync_playwright() as pw:
         assert saved.value.status == status, f'{path} returned {saved.value.status}'
         return saved.value.json()
 
+    def verify_saved_package_edit(vendor_page, vendor):
+        sent_request = next(row for row in get('/vendor/offer-requests', vendor) if row.get('offer'))
+        sent = sent_request['offer']
+        path = f'/vendor/offer-requests/{sent_request["id"]}/offers'
+        edit = vendor_page.get_by_role('button', name='Изменить ответ', exact=True)
+        message = vendor_page.get_by_role('textbox', name='Сообщение паре (необязательно)', exact=True)
+        submit = vendor_page.get_by_role('button', name='Отправить предложение', exact=True)
+        tab_to(vendor_page, edit)
+        vendor_page.keyboard.press('Enter')
+        expect(vendor_page.get_by_role('combobox', name='Пакет', exact=True).locator('option:checked')).to_have_text(
+            f'Отправленный пакет: {sent["title"]}')
+        expect(vendor_page.get_by_label('Действует до')).to_have_value(sent['validUntil'])
+        message.fill('Отменённая правка')
+        vendor_page.get_by_role('button', name='Отмена', exact=True).click()
+        edit.click()
+        expect(message).to_have_value(sent['message'] or '')
+        new_message = 'Уточнили место встречи'
+        message.fill(new_message)
+        lost = []
+
+        def lose_response(route):
+            response = route.fetch()
+            assert response.status == 201
+            lost.append((route.request.headers['idempotency-key'], response.json()))
+            route.abort()
+
+        pattern = '**/api' + path
+        vendor_page.route(pattern, lose_response, times=1)
+        submit.click()
+        expect(vendor_page.get_by_role('alert')).to_be_visible()
+        with vendor_page.expect_response(lambda r: r.request.method == 'POST' and urlparse(r.url).path == '/api' + path) as retried:
+            submit.click()
+        assert retried.value.status == 201 and retried.value.headers.get('idempotent-replay') == 'true'
+        replay = retried.value.json()
+        assert lost == [(retried.value.request.headers['idempotency-key'], replay)]
+        assert replay['id'] != sent['id'] and replay == {**sent, 'id': replay['id'], 'message': new_message}
+        expect(edit).to_be_visible()
+        expect(vendor_page.get_by_text(new_message, exact=True)).to_be_visible()
+        assert next(row for row in get('/vendor/offer-requests', vendor) if row['id'] == sent_request['id'])['offer'] == replay
+        passed.append('Saved package revision preserves sent terms through cancellation and a lost HTTP response')
+
     def verify_decline_and_conflict(case):
         lang, day = case['lang'], case['day']
         decline, reason, send, declined, accept, refresh, conflict, comparison = {
@@ -273,6 +314,8 @@ with sync_playwright() as pw:
                 p.get_by_label(TERM_LABELS[field], exact=True).fill(value)
             p.get_by_role('button', name='Отправить предложение', exact=True).click()
             expect(p.get_by_role('button', name='Изменить ответ', exact=True)).to_be_visible()
+            if index == 0:
+                verify_saved_package_edit(p, vendor)
             c.close()
         passed.append('Independent vendor sessions reply with their own package, price and quoted terms')
 

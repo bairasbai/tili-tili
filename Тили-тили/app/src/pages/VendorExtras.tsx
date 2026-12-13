@@ -1,4 +1,4 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { X, Clock, Send, Star, TrendingUp, Eye, MessageCircle, CalendarCheck, ChevronRight } from 'lucide-react'
 import { Bar, Tile, TopBar } from '@/components/chrome'
@@ -14,25 +14,22 @@ import { DealJournalView } from '@/components/DealJournal'
 import { OrderResourceCommitments } from '@/components/OrderResourceCommitments'
 import { OrderResourcePlan } from '@/components/OrderResourcePlan'
 import { explainError, useApi } from '@/lib/api/useApi'
-import { getVendorAnalytics, getVendorDeals, getVendorLeads, getVendorOfferRequests, getVendorProfile, getVendorReviews, leadAction, replyToReview, sendVendorOffer, type VendorOfferInput, type VendorOfferRequest } from '@/lib/api/vendor'
+import { getVendorAnalytics, getVendorDeals, getVendorLeads, getVendorOfferRequests, getVendorProfile, getVendorReviews, leadAction, replyToReview, type VendorOfferRequest } from '@/lib/api/vendor'
 import { getDealEvents } from '@/lib/api/slots'
 import { getVendorOrderNextAction } from '@/lib/api/orders'
 import { cn, pct, plural } from '@/lib/utils'
-import { fmt, parsePaymentRubles, paymentRubles } from '@/lib/money'
+import { fmt } from '@/lib/money'
 import { getI18nLang, t } from '@/lib/i18n'
 import { formatWeddingDate } from '@/lib/weddingDate'
-import { newIdempotencyKey } from '@/lib/api/client'
+import { VendorOfferEditor } from '@/components/VendorOfferEditor'
 import { OfferSummary } from '@/components/OfferSummary'
-import { OfferPriceBreakdownView, OfferPriceEditor } from '@/components/OfferPriceBreakdown'
+import { OfferPriceBreakdownView } from '@/components/OfferPriceBreakdown'
 import { OrderPricePreview } from '@/components/OrderPricePreview'
-import { normalizePriceComponentDraft, priceComponentDraft, type PriceComponentDraft } from '@/lib/offerPriceComponents'
 import { OfferComparisonTerms } from '@/components/OfferComparisonTerms'
-import { comparisonTermsDraft, normalizeComparisonTerms, OFFER_COMPARISON_FIELDS } from '@/lib/offerComparisonTerms'
 import { VendorPaymentHistory } from '@/components/VendorPaymentHistory'
 import { ContractAttachments } from '@/components/ContractAttachments'
 import type { components } from '@/lib/api/schema'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
-import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 
 /** Локаль дат — по языку интерфейса, а не «ru-RU» навсегда (R-07). */
@@ -63,7 +60,6 @@ const DEAL_STATE_LABEL: Record<string, string> = {
   candidate: 'Не связывались', contacted: 'Написали', negotiating: 'Переговоры', booked: 'Забронировано',
   paid_deposit: 'Аванс получен', done: 'Завершена', cancelled: 'Отменена',
 }
-type VendorPackage = components['schemas']['VendorPackage']
 
 const orderNextAction: Record<components['schemas']['VendorOrderNextAction']['action'], { label: string; section?: string }> = {
   prepare_brief: { label: 'Заполнить бриф', section: 'vendor-order-draft' },
@@ -102,193 +98,7 @@ function requestCloseReason(reason: VendorOfferRequest['closeReason']): string {
   return t('Запрос закрыт')
 }
 
-type OfferDraft = {
-  mode: 'package' | 'custom' | 'decline'
-  packageId: string
-  title: string
-  includes: string
-  price: string
-  message: string
-  validUntil: string
-  quotedTerms: ReturnType<typeof comparisonTermsDraft>
-  quotedPricing: PriceComponentDraft
-}
-function vendorOfferDraft({ mode, packageId, title, includes, price, message, validUntil, quotedTerms, quotedPricing }: OfferDraft):
-  { ok: true; body: VendorOfferInput } | { ok: false; error: string } {
-  if (mode === 'decline') {
-    if (!message.trim()) return { ok: false, error: t('Напишите причину отказа') }
-    return { ok: true, body: { kind: 'decline', message: message.trim() } }
-  }
-  const normalized = normalizeComparisonTerms(quotedTerms)
-  if (!normalized.ok) {
-    const field = OFFER_COMPARISON_FIELDS.find(item => item.name === normalized.field)!
-    return { ok: false, error: `${t(field.label)}: ${t(normalized.message)}` }
-  }
-  const amount = parsePaymentRubles(price)
-  if (amount === null) return { ok: false, error: t('Введите цену больше нуля') }
-  const pricing = normalizePriceComponentDraft(amount, quotedPricing)
-  if (!pricing.ok) return pricing
-  const priced = pricing.components.length ? { priceComponents: pricing.components } : {}
-  if (mode === 'package') {
-    if (!packageId) return { ok: false, error: t('Выберите пакет') }
-    return { ok: true, body: {
-      kind: 'offer', packageId, price: { amount, currency: 'RUB' },
-      ...priced,
-      ...(normalized.terms === null ? {} : { comparisonTerms: normalized.terms }),
-      ...(message.trim() ? { message: message.trim() } : {}),
-      ...(validUntil ? { validUntil } : {}),
-    } }
-  }
-  const parts = includes.split('\n').map(item => item.trim()).filter(Boolean)
-  if (!title.trim() || parts.length === 0) return { ok: false, error: t('Заполните название и состав предложения') }
-  return { ok: true, body: {
-    kind: 'offer', title: title.trim(), includes: parts, price: { amount, currency: 'RUB' },
-    ...priced,
-    ...(normalized.terms === null ? {} : { comparisonTerms: normalized.terms }),
-    ...(message.trim() ? { message: message.trim() } : {}),
-    ...(validUntil ? { validUntil } : {}),
-  } }
-}
-
-/** Ответ на один запрос. Ключ живёт до успешного ответа и переживает обрыв сети. */
 const offerReplyFocus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]'
-function VendorOfferEditor({ request, packages, onSaved, onReplyFocus }: {
-  request: VendorOfferRequest
-  packages: VendorPackage[]
-  onSaved: () => void
-  onReplyFocus: () => void
-}) {
-  const firstPackage = packages[0]
-  const [open, setOpen] = useState(!request.offer)
-  const [openedByUser, setOpenedByUser] = useState(false)
-  const replyFocus = useInlineFormFocus<HTMLButtonElement>(open && openedByUser)
-  const [mode, setMode] = useState<'package' | 'custom' | 'decline'>(firstPackage ? 'package' : 'custom')
-  const [packageId, setPackageId] = useState(firstPackage?.id ?? '')
-  const [title, setTitle] = useState('')
-  const [includes, setIncludes] = useState('')
-  const [price, setPrice] = useState(firstPackage?.price ? paymentRubles(firstPackage.price.amount) : '')
-  const [message, setMessage] = useState('')
-  const [validUntil, setValidUntil] = useState('')
-  const [quotedTerms, setQuotedTerms] = useState(() => comparisonTermsDraft(request.offer?.comparisonTerms))
-  const [quotedPricing, setQuotedPricing] = useState(() => priceComponentDraft(
-    request.offer?.kind === 'offer' ? request.offer.priceBreakdown?.components : undefined,
-  ))
-  const conditionsHintId = useId()
-  const [busy, setBusy] = useState(false)
-  const busyRef = useRef(false)
-  const sendButton = useRef<HTMLButtonElement>(null)
-  const [error, setError] = useState<string | null>(null)
-  const attempt = useRef<{ fingerprint: string; key: string } | null>(null)
-  const draft = vendorOfferDraft({ mode, packageId, title, includes, price, message, validUntil, quotedTerms, quotedPricing })
-  const draftFingerprint = draft.ok ? JSON.stringify(draft.body) : null
-  useLayoutEffect(() => {
-    if (attempt.current?.fingerprint !== draftFingerprint) attempt.current = null
-  }, [draftFingerprint])
-  const capture = useLegacyActionScope(JSON.stringify([request, packages, mode, packageId, title, includes, price, message, validUntil, quotedTerms, quotedPricing]))
-  const retireDraft = () => { busyRef.current = false; setBusy(false) }
-
-  const choosePackage = (id: string) => {
-    setPackageId(id)
-    const selected = packages.find(item => item.id === id)
-    setPrice(selected?.price ? paymentRubles(selected.price.amount) : '')
-  }
-
-  const submit = async () => {
-    if (busyRef.current) return
-    if (!draft.ok) { setError(draft.error); return }
-    const body = draft.body
-
-    const fingerprint = JSON.stringify(body)
-    const action = capture()
-    if (!action.isCurrent()) return
-    if (!attempt.current || attempt.current.fingerprint !== fingerprint) {
-      attempt.current = { fingerprint, key: newIdempotencyKey() }
-    }
-    busyRef.current = true
-    setBusy(true)
-    setError(null)
-    try {
-      await sendVendorOffer(request.id, body, attempt.current.key, { assertCurrent: action.assertCurrent })
-      if (!action.isCurrent()) return
-      attempt.current = null
-      if (document.activeElement === sendButton.current) onReplyFocus()
-      setOpen(false)
-      onSaved()
-    } catch (cause) {
-      if (!action.isCurrent()) return
-      setError(explainError(cause))
-    } finally {
-      if (action.isCurrent()) { busyRef.current = false; setBusy(false) }
-    }
-  }
-
-  if (!open) return (
-    <button ref={replyFocus.triggerRef} type="button" onClick={() => { setOpenedByUser(true); setOpen(true) }} className={cn('press mt-3 text-[11px] font-bold text-[var(--rose-deep)]', offerReplyFocus)}>
-      {request.offer ? t('Изменить ответ') : t('Ответить')}
-    </button>
-  )
-
-  return (
-    <div className="card-s rounded-[18px] p-3 mt-3 space-y-2.5" onChangeCapture={retireDraft}>
-      <div className="grid grid-cols-3 gap-1.5">
-        {(['package', 'custom', 'decline'] as const).map(item => (
-          <button
-            ref={mode === item ? replyFocus.fieldRef : undefined}
-            type="button"
-            key={item}
-            disabled={item === 'package' && packages.length === 0}
-            aria-pressed={mode === item}
-            onClick={() => { if (mode !== item) { retireDraft(); setMode(item) } }}
-            className={cn('press h-9 rounded-full text-[10.5px] font-semibold disabled:opacity-40', offerReplyFocus, mode === item ? 'grad text-[var(--on-grad)]' : 'bg-[var(--bg)] text-[var(--soft)]')}
-          >{item === 'package' ? t('Пакет') : item === 'custom' ? t('Своё предложение') : t('Отказ')}</button>
-        ))}
-      </div>
-
-      {mode === 'package' && (
-        <select value={packageId} onChange={event => choosePackage(event.target.value)} aria-label={t('Пакет')} className="w-full h-11 rounded-[14px] bg-[var(--bg)] px-3 text-[12px]">
-          {packages.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select>
-      )}
-      {mode === 'custom' && (
-        <>
-          <input value={title} onChange={event => setTitle(event.target.value)} aria-label={t('Название предложения')} placeholder={t('Название предложения')} className="w-full h-11 rounded-[14px] bg-[var(--bg)] px-3 text-[12px]" />
-          <textarea value={includes} onChange={event => setIncludes(event.target.value)} aria-label={t('Что входит — по пункту в строке')} placeholder={t('Что входит — по пункту в строке')} className="w-full min-h-20 rounded-[14px] bg-[var(--bg)] px-3 py-2.5 text-[12px] resize-y" />
-        </>
-      )}
-      {mode !== 'decline' && (
-        <div className="grid grid-cols-2 gap-2">
-          <input value={price} onChange={event => setPrice(event.target.value)} inputMode="decimal" aria-label={t('Цена предложения, ₽')} placeholder={t('Цена, ₽')} className="min-w-0 w-full h-11 rounded-[14px] bg-[var(--bg)] px-3 text-[12px]" />
-          <input type="date" value={validUntil} onChange={event => setValidUntil(event.target.value)} aria-label={t('Действует до')} className="min-w-0 w-full h-11 rounded-[14px] bg-[var(--bg)] px-3 text-[11px]" />
-        </div>
-      )}
-      {mode !== 'decline' && <OfferPriceEditor value={quotedPricing} onChange={setQuotedPricing} />}
-      {mode !== 'decline' && <fieldset className="space-y-2.5 min-w-0">
-        <legend className="text-[11px] font-semibold">{t('Условия предложения')}</legend>
-        <p id={conditionsHintId} className="text-[10px] text-[var(--soft)]">{t('До 2000 символов на условие. Пустое поле означает, что условие неизвестно.')}</p>
-        {OFFER_COMPARISON_FIELDS.map(({ name, label }) => <label key={name} className="block text-[11px] min-w-0">
-          <span className="block mb-1 font-medium">{t(label)}</span>
-          <textarea value={quotedTerms[name]} aria-describedby={conditionsHintId}
-            onChange={event => setQuotedTerms(previous => ({ ...previous, [name]: event.target.value }))}
-            className="w-full min-h-16 rounded-[14px] bg-[var(--bg)] px-3 py-2.5 text-[12px] resize-y" />
-        </label>)}
-      </fieldset>}
-      <textarea
-        value={message}
-        onChange={event => setMessage(event.target.value)}
-        aria-label={t(mode === 'decline' ? 'Причина отказа' : 'Сообщение паре (необязательно)')}
-        placeholder={t(mode === 'decline' ? 'Причина отказа' : 'Сообщение паре (необязательно)')}
-        className={cn('w-full min-h-20 rounded-[14px] bg-[var(--bg)] px-3 py-2.5 text-[12px] resize-y', offerReplyFocus)}
-      />
-      {mode !== 'decline' && !validUntil && <p className="text-[10px] text-[var(--soft)]">{t('Если срок не выбрать, предложение действует семь дней')}</p>}
-      {error && <p role="alert" className="text-[11px] text-[var(--rose-ink)]">{error}</p>}
-      <div className="flex gap-2">
-        {request.offer && <button type="button" disabled={busy} onClick={() => setOpen(false)} className="press flex-1 h-10 rounded-full bg-[var(--track)] text-[11px] font-semibold disabled:opacity-50">{t('Отмена')}</button>}
-        <button ref={sendButton} type="button" aria-disabled={busy} onClick={() => void submit()}
-          className={cn('press flex-1 h-10 rounded-full grad text-[var(--on-grad)] text-[11px] font-semibold aria-disabled:opacity-50', offerReplyFocus)}>{busy ? t('Отправляем…') : mode === 'decline' ? t('Отправить отказ') : t('Отправить предложение')}</button>
-      </div>
-    </div>
-  )
-}
 
 /** Новый экран 019: запросы пары и версии ответа подрядчика. */
 export function VendorOfferRequests() {
@@ -327,7 +137,7 @@ function VendorOfferRequestsView() {
                 <p className="text-[var(--soft)]">{requestCloseReason(request.closeReason)}</p>
                 {request.closeReason === 'resource_agreement' && <Link to="/vendor-app/deals" className={cn('inline-block underline', offerReplyFocus)}>{t('Открыть сделки')}</Link>}
               </div>
-                : ready(profile) && <VendorOfferEditor key={JSON.stringify([profile.data?.id, request, packages])} request={request} packages={packages} onSaved={q.reload}
+                : ready(profile) && <VendorOfferEditor key={JSON.stringify([profile.data?.id, request, packages])} request={request} packages={packages} refreshing={q.refreshing} onReload={q.reload}
                   onReplyFocus={() => document.activeElement?.closest('article')?.focus()} />}
             </article>
           ))}
