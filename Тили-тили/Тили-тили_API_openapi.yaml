@@ -2799,11 +2799,65 @@ paths:
             offer_superseded — подрядчик заменил условия; offer_declined — это отказ;
             request_closed — запрос закрыт; slot_taken — место уже занято;
             date_taken — дата у подрядчика занята; vendor_unavailable — анкета недоступна.
+            resource_booking_required — нужен ресурсный заказ.
             idempotency_key_reused/idempotency_in_progress — см. описание.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /weddings/{weddingId}/offers/{offerId}/resource-order:
+    post:
+      x-service-plan-access: wedding
+      tags: [bookings]
+      summary: Перенести предложение в заказ для согласования времени и ресурсов
+      description: |
+        Только couple. Снимок предложения и его разбивка цены сохраняются в заказе.
+        Закрывается только принятый запрос с причиной resource_agreement.
+        Заказ создаётся в состоянии candidate без брони и календарных обязательств.
+        Повтор с тем же Idempotency-Key возвращает тот же сохранённый ответ.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProgramEventContext'
+        - $ref: '#/components/parameters/WeddingId'
+        - name: offerId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            maxLength: 200
+      responses:
+        '200':
+          description: Слот с заказом для согласования времени и ресурсов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Slot'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: |
+            resource_policy_required — компания вышла из режима ресурсов;
+            slot_taken/slot_assigned/resource_order_slot_changed/resource_order_source_changed —
+            позиция занята или её состояние изменилось; calendar_scope_changed — изменились исходные данные;
+            request_closed/offer_expired/offer_stale_date/offer_superseded/offer_declined/vendor_unavailable —
+            предложение недействительно; idempotency_key_reused/idempotency_in_progress — конфликт повтора.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Validation'
   /weddings/{weddingId}/slots/{slotId}/book:
     post:
       x-service-plan-access: wedding
@@ -20873,6 +20927,7 @@ components:
             - removed
             - booked_other
             - booked
+            - resource_agreement
             - wedding_cancelled
             - date_changed
             - vendor_erased
@@ -22905,6 +22960,9 @@ components:
           type: string
         state:
           $ref: '#/components/schemas/DealState'
+        resourceAgreementPending:
+          type: boolean
+          description: Для пары. По принятому предложению нужно согласовать время и ресурс.
         vendor:
           allOf:
             - $ref: '#/components/schemas/Vendor'

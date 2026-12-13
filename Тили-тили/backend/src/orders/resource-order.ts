@@ -2,6 +2,7 @@ import { prepareCalendarFinancialDraft } from '../resources/legacy-calendar-scop
 import type { Queryable } from '../plugins/db.js'
 import { AppError, conflict, forbidden, notFound, validationFailed } from '../errors.js'
 import { uuidv7 } from '../ids.js'
+import type { OfferComparisonTerms } from '../offers/comparison-terms.js'
 import { lockOrderPrincipal, lockOrderWedding, type OrderActor } from './context.js'
 import { boundedText, checkEntityId, checkVersion, objectValues } from './model.js'
 
@@ -16,6 +17,9 @@ interface Slot { category_id: string; deal_id: string | null; prebooked_at: Date
 interface SelectedDeal { id: string; vendor_id: string | null; package_id: string | null; state: string }
 interface Vendor { user_id: string; category_id: string; published_at: Date | null; blocked_at: Date | null }
 interface Package { name: string; items: unknown; price: string | null }
+interface OfferedPackage {
+  name: string; items: string[]; price: string; comparisonTerms: OfferComparisonTerms | null
+}
 const inputKeys = ['weddingId','slotId','actor','vendorId','packageId','expectedSelectedDealId','expectedPolicyRevision'] as const
 
 function validate(input: ResourceOrderPreparationInput): void {
@@ -54,12 +58,29 @@ async function lockPackage(client: Queryable, vendorId: string, packageId: strin
   return row
 }
 
-/** Catalogue preparation only. The caller supplies one transaction. Selecting
- * a financial draft neither promises an interval nor reserves any resource. */
 export async function prepareCatalogResourceOrder(client: Queryable, input: ResourceOrderPreparationInput): Promise<ResourceOrderPreparationResult> {
   validate(input)
+  return prepareResourceOrder(client, input)
+}
+
+/** Use the persisted offer snapshot. Only the package's optional FK comes from the live catalogue. */
+export function prepareOfferedResourceOrder(
+  client: Queryable,
+  input: Omit<ResourceOrderPreparationInput, 'expectedSelectedDealId' | 'expectedPolicyRevision'>,
+  snapshot: OfferedPackage,
+): Promise<ResourceOrderPreparationResult> {
+  return prepareResourceOrder(client, { ...input, expectedSelectedDealId: null, expectedPolicyRevision: null }, snapshot)
+}
+
+/** Selecting a financial draft neither promises an interval nor reserves any resource. */
+async function prepareResourceOrder(
+  client: Queryable,
+  input: Omit<ResourceOrderPreparationInput, 'expectedPolicyRevision'> & { expectedPolicyRevision: string | null },
+  offer?: OfferedPackage,
+): Promise<ResourceOrderPreparationResult> {
   const weddingId = input.weddingId.toLowerCase(), slotId = input.slotId.toLowerCase(), vendorId = input.vendorId.toLowerCase()
-  const packageId = input.packageId?.toLowerCase() ?? null, expectedDealId = input.expectedSelectedDealId?.toLowerCase() ?? null
+  let packageId = input.packageId?.toLowerCase() ?? null
+  const expectedDealId = input.expectedSelectedDealId?.toLowerCase() ?? null
   await prepareCalendarFinancialDraft(client, { weddingIds: [weddingId], vendorIds: [vendorId], actor: input.actor })
   await lockOrderWedding(client, weddingId, true)
   await lockOrderPrincipal(client, input.actor)
@@ -102,16 +123,22 @@ export async function prepareCatalogResourceOrder(client: Queryable, input: Reso
   if (vendor.category_id !== slot.category_id) throw validationFailed({ vendorId: 'Категория исполнителя отличается от выбранной позиции' })
   const policy = (await client.query<{ mode: string; revision: string }>('select mode,revision::text from vendor_availability_policy where vendor_id=$1 for share', [vendorId])).rows[0]
   if (policy?.mode !== 'resources') throw conflict('resource_policy_required', 'Для подготовки этого заказа нужен режим ресурсов компании')
-  checkVersion(policy.revision, input.expectedPolicyRevision, 'expectedPolicyRevision')
-  const snapshot = await lockPackage(client, vendorId, packageId)
+  if (input.expectedPolicyRevision !== null) checkVersion(policy.revision, input.expectedPolicyRevision, 'expectedPolicyRevision')
+  if (offer && packageId !== null) {
+    const live = await client.query('select id from vendor_packages where id=$1 and vendor_id=$2 for key share', [packageId, vendorId])
+    if (!live.rowCount) packageId = null
+  }
+  const snapshot = offer ?? await lockPackage(client, vendorId, packageId)
   if (selected) {
     // Catalogue changes never rewrite the already selected financial terms.
     return { dealId: selected.id, orderVersion: orderVersion!, state: selected.state as ResourceOrderPreparationResult['state'], created: false }
   }
   const dealId = uuidv7()
-  await client.query(`insert into deals(id,wedding_id,slot_id,vendor_id,state,price,currency,package_id,package_title_snapshot,package_includes_snapshot)
-    values($1,$2,$3,$4,'candidate',$5,'RUB',$6,$7,$8::jsonb)`, [dealId, weddingId, slotId, vendorId, snapshot?.price ?? null,
-    packageId, snapshot?.name ?? null, snapshot === null ? null : JSON.stringify(snapshot.items)])
+  await client.query(`insert into deals(id,wedding_id,slot_id,vendor_id,state,price,currency,package_id,
+      package_title_snapshot,package_includes_snapshot,offer_comparison_terms_snapshot)
+    values($1,$2,$3,$4,'candidate',$5,'RUB',$6,$7,$8::jsonb,$9::jsonb)`, [dealId, weddingId, slotId, vendorId, snapshot?.price ?? null,
+    packageId, snapshot?.name ?? null, snapshot === null ? null : JSON.stringify(snapshot.items),
+    offer?.comparisonTerms == null ? null : JSON.stringify(offer.comparisonTerms)])
   const claimed = await client.query(`update slots set deal_id=$3 where wedding_id=$1 and id=$2 and deal_id is null and prebooked_at is null`, [weddingId, slotId, dealId])
   if (claimed.rowCount !== 1) throw conflict('resource_order_slot_changed', 'Выбор исполнителя изменился — обновите позицию')
   const order = (await client.query<{ version: string }>(`update deal_orders set source='structured'

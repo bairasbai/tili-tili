@@ -1218,7 +1218,7 @@ export function VendorDeals() {
               {d.holdUntil && <p className="text-[10px] text-[var(--honey-deep)] mt-0.5">{t('держим до')} {new Date(d.holdUntil).toLocaleString(getI18nLang() === 'en' ? 'en-GB' : 'ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</p>}
             </div>
             <span className={cn('text-[9px] font-bold px-2.5 py-1.5 rounded-full whitespace-nowrap', DEAL_TILE[d.state ?? ''] ?? 'bg-[var(--track)] text-[var(--track-ink)]')}>
-              {t(DEAL_STATE_LABEL[d.state ?? ''] ?? d.state ?? '')}
+              {t(d.state === 'candidate' && d.acceptedOffer ? 'Согласование времени и ресурсов' : DEAL_STATE_LABEL[d.state ?? ''] ?? d.state ?? '')}
             </span>
           </button>
         ))}

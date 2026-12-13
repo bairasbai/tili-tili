@@ -100,6 +100,34 @@ function SearchProbe() {
   return <output aria-label="Параметры сделки">{useLocation().search}</output>
 }
 
+it('показывает загрузку при переходе в только что созданный заказ, пока не обновились позиции', async () => {
+  const { routes, slot } = fixtures('candidate')
+  slot.deal!.resourceAgreementPending = true
+  const updated = deferred<ServerSlot[]>()
+  let created = false
+  const calls = serve({ ...routes, [`/weddings/${W}/slots`]: () => created ? updated.promise : [{ ...slot, deal: null }] })
+  function OfferLink() {
+    const { slotsState, refreshSlots } = useStore()
+    const navigate = useNavigate()
+    return <button disabled={slotsState !== 'ready'} onClick={() => {
+      created = true
+      refreshSlots()
+      navigate(`/deal/${D}`)
+    }}>Открыть сделку</button>
+  }
+  render(<MemoryRouter initialEntries={['/wedding']}><StoreProvider><Routes>
+    <Route path="/wedding" element={<OfferLink />} /><Route path="/deal/:id" element={<Deal />} />
+  </Routes></StoreProvider></MemoryRouter>)
+  fireEvent.click(await action('Открыть сделку'))
+  expect(screen.getByText('Загружаем…')).toBeTruthy()
+  expect(screen.queryByText('Сделка не найдена')).toBeNull()
+  await waitFor(() => expect(calls.filter(c => c.path === `/weddings/${W}/slots`)).toHaveLength(2))
+  await act(async () => updated.resolve([slot]))
+  expect(await screen.findByText(PANEL)).toBeTruthy()
+  expect(screen.getByText('Согласование времени и ресурсов')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Написали' })).toBeNull()
+})
+
 it('открывает раздел после возврата и сверяет платёж только один раз после ответа сервера', async () => {
   const { routes } = fixtures('booked')
   const path = PATCH + '/order/safe-deal'

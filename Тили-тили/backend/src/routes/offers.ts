@@ -1,7 +1,7 @@
 import type { OfferComparisonTerms } from '../offers/comparison-terms.js'
-import { runEnrolledFanout, finishEnrolledFanoutAfterReceipt } from '../notify/enrolled.js'
+import { runEnrolledFanout, finishEnrolledFanoutAfterReceipt, type EnrolledEmission } from '../notify/enrolled.js'
 import type { FastifyInstance } from 'fastify'
-import { assertLegacyBookingSlotReady, bookVendor, lockBookingActor, lockBookingContext, lockBookingReplay } from '../deals/book.js'
+import { assertLegacyBookingSlotReady, bookVendor, lockBookingActor, lockBookingContext, lockBookingReplay, lockResourceOfferContext } from '../deals/book.js'
 import { loadSlot } from '../deals/repo.js'
 import { withIdempotency } from '../deals/idempotency.js'
 import { AppError, conflict, notFound, quotaExceeded, validationFailed } from '../errors.js'
@@ -11,6 +11,8 @@ import type { Queryable } from '../plugins/db.js'
 import { assertSeatingToken } from '../wedding/access.js'
 import { assertProgramEventContext, lockSlotProgramContext, readProgramEventContext, type SlotProgramContext } from '../deals/program-event-context.js'
 import { assertOfferEventContext, offerEventContext } from '../offers/event-context.js'
+import { lockOrderWedding } from '../orders/context.js'
+import { prepareOfferedResourceOrder } from '../orders/resource-order.js'
 
 interface OfferRequestBody {
   entryIds: string[]
@@ -296,8 +298,8 @@ export async function offerRoutes(app: FastifyInstance): Promise<void> {
     },
   )
 
-  app.post(
-    '/weddings/:weddingId/offers/:offerId/accept',
+  const registerAcceptance = (operation: 'accept' | 'resource-order') => app.post(
+    `/weddings/:weddingId/offers/:offerId/${operation}`,
     {
       schema: {
         params: {
@@ -310,20 +312,24 @@ export async function offerRoutes(app: FastifyInstance): Promise<void> {
       const { offerId } = request.params as { offerId: string }
       const weddingId = request.member!.weddingId
       const eventContext = readProgramEventContext(request)
-      return withIdempotency(db(), request, reply, 'offers.accept', tx => tx(async client => runEnrolledFanout(client, { owner: 'offers.accept', weddingId: weddingId, actorId: request.caller!.userId, request, afterReceipt: true }, async (emissions) => {
+      const resourceOrder = operation === 'resource-order'
+      const actor = { userId: request.caller!.userId, sessionId: request.caller!.sessionId,
+        policyVersion: app.appConfig.policyVersion }
+      const bookingActor = { weddingId, actorId: actor.userId, sessionId: actor.sessionId, policyVersion: actor.policyVersion }
+      const accept = async (client: Queryable, afterLastWrite: EnrolledEmission['afterLastWrite'], emissions?: EnrolledEmission) => {
         // Resolve only inside the caller's wedding; no lock before the wedding/actor/slot.
-        const { rows: located } = await client.query<{ request_id: string; slot_id: string }>(
-          `select o.request_id, r.slot_id from offers o
+        const { rows: located } = await client.query<{ request_id: string; slot_id: string; vendor_id: string | null }>(
+          `select o.request_id, r.slot_id, r.vendor_id from offers o
              join offer_requests r on r.id = o.request_id
              join slots s on s.id = r.slot_id
             where o.id = $1 and s.wedding_id = $2`, [offerId, weddingId],
         )
         const location = located[0]
         if (!location) throw notFound('Предложение не найдено')
-        const context = await lockBookingContext(client, {
-          weddingId, slotId: location.slot_id, actorId: request.caller!.userId,
-          sessionId: request.caller!.sessionId, policyVersion: app.appConfig.policyVersion, eventContext,
-        })
+        const slotScope = { weddingId, slotId: location.slot_id, eventContext }
+        const context = resourceOrder && location.vendor_id
+          ? await lockResourceOfferContext(client, { ...slotScope, vendorId: location.vendor_id, actor })
+          : await lockBookingContext(client, { ...bookingActor, ...slotScope })
         const { rows: requests } = await client.query<{
           vendor_id: string | null; status: string; close_reason: string | null; wedding_date: string | null
           program_event_context: SlotProgramContext | null
@@ -357,17 +363,29 @@ export async function offerRoutes(app: FastifyInstance): Promise<void> {
         if (offer.kind === 'decline') throw conflict('offer_declined', 'Подрядчик отказался от запроса')
         if (offer.expired) throw conflict('offer_expired', 'Срок предложения истёк — запросите новое')
         if (!incoming.vendor_id) throw conflict('vendor_unavailable', 'Анкета подрядчика недоступна')
-        const dealId = await bookVendor(client, context, {
-          price: Number(offer.price),
-          performer: { kind: 'offer', vendorId: incoming.vendor_id, packageId: offer.package_id,
-            packageTitle: offer.title, packageIncludes: offer.includes, comparisonTerms: offer.comparison_terms ?? null },
-        }, emissions)
+        let dealId: string
+        if (resourceOrder) {
+          if (incoming.vendor_id !== location.vendor_id) throw conflict('vendor_unavailable', 'Анкета подрядчика изменилась — обновите предложения')
+          const draft = await prepareOfferedResourceOrder(client,
+            { ...slotScope, actor, vendorId: incoming.vendor_id, packageId: offer.package_id },
+            { name: offer.title, items: offer.includes, price: offer.price, comparisonTerms: offer.comparison_terms })
+          dealId = draft.dealId
+          // A resource agreement is still pending. Other vendors' offers remain open.
+          await client.query(`update offer_requests set status='closed',close_reason='resource_agreement',closed_at=now()
+            where id=$1`, [location.request_id])
+        } else {
+          dealId = await bookVendor(client, context, {
+            price: Number(offer.price),
+            performer: { kind: 'offer', vendorId: incoming.vendor_id, packageId: offer.package_id,
+              packageTitle: offer.title, packageIncludes: offer.includes, comparisonTerms: offer.comparison_terms ?? null },
+          }, emissions)
+        }
         // The accepted breakdown survives deletion of the historical offer.
         await client.query(`insert into offer_price_breakdowns(deal_id,base_amount,components)
           select $2,base_amount,components from offer_price_breakdowns where offer_id=$1`, [offerId, dealId])
         // Snapshot is already in the deal; the offer link is not its source of truth.
         await client.query('update offers set accepted_at = now(), deal_id = $2 where id = $1', [offerId, dealId])
-        emissions.afterLastWrite(async () => {
+        afterLastWrite(async () => {
           const current = (await client.query<{ expired: boolean; deal_id: string | null; accepted_at: Date | null }>(
             `select valid_until < (clock_timestamp() at time zone coalesce($2, 'Europe/Moscow'))::date as expired,
               deal_id,accepted_at from offers where id=$1`, [offerId, context.weddingTz])).rows[0]
@@ -375,16 +393,43 @@ export async function offerRoutes(app: FastifyInstance): Promise<void> {
           if (current.expired) throw conflict('offer_expired', 'Срок предложения истёк — запросите новое')
         })
         return { status: 200, body: (await loadSlot(client, context.slotId, true))! }
-      }), { afterReceipt: finishEnrolledFanoutAfterReceipt }), true, async client => {
-        await lockBookingReplay(client, { weddingId, actorId: request.caller!.userId,
-          sessionId: request.caller!.sessionId, policyVersion: app.appConfig.policyVersion })
-        const scoped = await client.query<{ slot_id: string }>(
-          `select r.slot_id from offers o join offer_requests r on r.id=o.request_id
+      }
+      return withIdempotency(db(), request, reply, `offers.${operation}`, tx => {
+        if (!resourceOrder) {
+          return tx(client => runEnrolledFanout(client, { owner: 'offers.accept', weddingId, actorId: actor.userId, request, afterReceipt: true },
+            emissions => accept(client, emissions.afterLastWrite, emissions)), { afterReceipt: finishEnrolledFanoutAfterReceipt })
+        }
+        let checkOffer: (() => Promise<void>) | undefined
+        return tx(client => accept(client, check => { checkOffer = check }), { afterReceipt: async () => {
+          await checkOffer?.()
+          await assertSeatingToken(request)
+        } })
+      }, true, async client => {
+        if (resourceOrder) {
+          await lockOrderWedding(client, weddingId, false)
+          await lockBookingActor(client, bookingActor)
+        } else {
+          await lockBookingReplay(client, bookingActor)
+        }
+        const scoped = (await client.query<{ slot_id: string; selected: boolean;
+          program_event_context: SlotProgramContext | null; wedding_date: string | null }>(
+          `select r.slot_id,coalesce(o.deal_id=s.deal_id,false) selected,
+              r.program_event_context,r.wedding_date::text
+             from offers o join offer_requests r on r.id=o.request_id
              join slots s on s.id=r.slot_id where o.id=$1 and s.wedding_id=$2`, [offerId, weddingId])
-        if (!scoped.rowCount) throw notFound('Предложение не найдено')
-        assertProgramEventContext(await lockSlotProgramContext(client, weddingId, scoped.rows[0]!.slot_id), eventContext)
+        ).rows[0]
+        if (!scoped) throw notFound('Предложение не найдено')
+        if (resourceOrder && !scoped.selected) {
+          throw conflict('resource_order_slot_changed', 'Выбор исполнителя изменился — обновите позицию')
+        }
+        const event = resourceOrder
+          ? await assertOfferEventContext(client, weddingId, scoped.slot_id, scoped.program_event_context, scoped.wedding_date)
+          : await lockSlotProgramContext(client, weddingId, scoped.slot_id)
+        assertProgramEventContext(event, eventContext)
         await assertSeatingToken(request)
       })
     },
   )
+  registerAcceptance('accept')
+  registerAcceptance('resource-order')
 }

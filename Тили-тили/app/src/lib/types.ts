@@ -39,6 +39,7 @@ export interface Slot {
   phone?: string
   dealId?: string
   dealState?: DealState
+  resourceAgreementPending?: boolean
   /** Название пакета, по которому бронировали; нет — бронь без пакета или пакет снят с витрины. */
   packageName?: string
   packageIncludes?: string[]

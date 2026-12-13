@@ -6,7 +6,7 @@ import type { Queryable } from '../plugins/db.js'
 import { withIdempotency } from '../deals/idempotency.js'
 import { cancelDeal } from '../deals/cancel.js'
 import { assertLegacyBookingEventReady, lockBookingActor, lockBookingReplay } from '../deals/book.js'
-import { DEAL_COLUMNS, DEAL_JOINS, expireHolds, toDeal, type DealRow } from '../deals/repo.js'
+import { DEAL_COLUMNS, DEAL_JOINS, RESOURCE_OFFER_PENDING, expireHolds, toDeal, type DealRow } from '../deals/repo.js'
 import { finishDayTransition, prepareDayTransition, prepareTerminalDayTransition, prepareDayWriter } from '../deals/day-scope-write.js'
 import { COMMITTED, DEAL_STATES, HOLD_HOURS, assertTransition, type DealState } from '../deals/state.js'
 import { assertLegacyDateBookingAllowed } from '../resources/booking-boundary.js'
@@ -213,16 +213,20 @@ export async function dealRoutes(app: FastifyInstance): Promise<void> {
            * читал её до замка, и две правки суммы подряд писали в журнал
            * «изменена: 100 000 → 80 000» обе — вторая от той же старой
            * суммы (ревью 015, D6). */
-          const { rows: fresh } = await client.query<{ state: DealState; price: string | null; vendor_id: string | null }>(
-            'select state, price::text as price, vendor_id from deals where id = $1 for update',
+          const { rows: fresh } = await client.query<{ state: DealState; price: string | null; vendor_id: string | null; resource_pending: boolean }>(
+            `select state, price::text as price, vendor_id, ${RESOURCE_OFFER_PENDING} as resource_pending from deals d where id = $1 for update`,
             [dealId],
           )
           const from = fresh[0]!.state
           if (eventContext) assertProgramEventContext(await lockSlotProgramContext(client, deal.wedding_id, deal.slot_id), eventContext)
-          if (body.state === 'done' || (body.state && COMMITTED.includes(body.state) && !COMMITTED.includes(from))) {
+          const startsCommitment = body.state !== undefined && COMMITTED.includes(body.state) && !COMMITTED.includes(from)
+          if (fresh[0]!.resource_pending && (body.state === 'negotiating' || startsCommitment)) {
+            throw conflict('resource_booking_required', 'Для выбранного предложения согласуйте и забронируйте ресурсы')
+          }
+          if (body.state === 'done' || startsCommitment) {
             await prepareDayWriter(client, deal.wedding_id)
           }
-          if (body.state && COMMITTED.includes(body.state) && !COMMITTED.includes(from)) {
+          if (startsCommitment) {
             const event = await assertLegacyBookingEventReady(client, { weddingId: deal.wedding_id, slotId: deal.slot_id, eventContext })
             if (!fresh[0]!.vendor_id && !event.isMain && event.date === null) {
               throw conflict('event_context_incomplete', 'Для внешнего исполнителя сначала укажите дату дополнительного мероприятия')

@@ -2315,6 +2315,10 @@ export const CONTRACT_SCHEMAS = {
               "state": {
                   "$ref": "contract#/definitions/DealState"
               },
+              "resourceAgreementPending": {
+                  "type": "boolean",
+                  "description": "Для пары. По принятому предложению нужно согласовать время и ресурс."
+              },
               "vendor": {
                   "allOf": [
                       {
@@ -7319,6 +7323,7 @@ export const CONTRACT_SCHEMAS = {
                       "removed",
                       "booked_other",
                       "booked",
+                      "resource_agreement",
                       "wedding_cancelled",
                       "date_changed",
                       "vendor_erased"

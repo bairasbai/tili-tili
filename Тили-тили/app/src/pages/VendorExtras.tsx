@@ -95,6 +95,7 @@ function requestCloseReason(reason: VendorOfferRequest['closeReason']): string {
   if (reason === 'removed') return t('Пара отозвала запрос')
   if (reason === 'booked_other') return t('Пара выбрала другого исполнителя')
   if (reason === 'booked') return t('Ваше предложение выбрано')
+  if (reason === 'resource_agreement') return t('Пара выбрала ваше предложение. Предложите время и ресурсы в сделке.')
   if (reason === 'wedding_cancelled') return t('Свадьба отменена')
   if (reason === 'date_changed') return t('Дата свадьбы изменилась')
   if (reason === 'vendor_erased') return t('Анкета подрядчика удалена')
@@ -322,7 +323,10 @@ function VendorOfferRequestsView() {
               {request.wishes && <div className="mt-3"><span className="text-[9px] uppercase tracking-wide text-[var(--soft)] font-semibold">{t('Пожелания')}</span><p className="text-[12px] text-[var(--ink2)] whitespace-pre-wrap mt-1">{request.wishes}</p></div>}
               {request.budgetHint && <p className="text-[11px] mt-2"><span className="text-[var(--soft)]">{t('Ориентир бюджета')}:</span> <b className="tabular">{fmt(request.budgetHint.amount)}</b></p>}
               {request.offer && <div className="mt-3 border-t border-[var(--track)] pt-3 text-[11px]"><OfferSummary request={request} /></div>}
-              {request.status === 'closed' ? <p className="mt-3 text-[11px] font-semibold text-[var(--soft)]">{requestCloseReason(request.closeReason)}</p>
+              {request.status === 'closed' ? <div className="mt-3 space-y-1 text-[11px] font-semibold">
+                <p className="text-[var(--soft)]">{requestCloseReason(request.closeReason)}</p>
+                {request.closeReason === 'resource_agreement' && <Link to="/vendor-app/deals" className={cn('inline-block underline', offerReplyFocus)}>{t('Открыть сделки')}</Link>}
+              </div>
                 : ready(profile) && <VendorOfferEditor key={JSON.stringify([profile.data?.id, request, packages])} request={request} packages={packages} onSaved={q.reload}
                   onReplyFocus={() => document.activeElement?.closest('article')?.focus()} />}
             </article>
@@ -407,7 +411,9 @@ function VendorDealCardReader({ id }: { id: string }) {
             <div className="card p-5">
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[10px] tracking-[.2em] uppercase text-[var(--soft)] font-semibold">{t('Состояние')}</span>
-                <span className="text-[9px] font-bold px-2.5 py-1.5 rounded-full bg-[var(--rose-soft)] text-[var(--rose-ink)]">{t(DEAL_STATE_LABEL[d.state ?? ''] ?? d.state ?? '')}</span>
+                <span className="text-[9px] font-bold px-2.5 py-1.5 rounded-full bg-[var(--rose-soft)] text-[var(--rose-ink)]">
+                  {t(d.state === 'candidate' && d.acceptedOffer ? 'Согласование времени и ресурсов' : DEAL_STATE_LABEL[d.state ?? ''] ?? d.state ?? '')}
+                </span>
               </div>
               {d.packageName && <p className="text-[12px] mt-2">{t('Пакет:')} <b>{d.packageName}</b></p>}
               {d.packageIncludes && d.packageIncludes.length > 0 && <ul className="mt-2 list-disc pl-4 text-[11px] text-[var(--ink2)]">{d.packageIncludes.map((part, index) => <li key={index}>{part}</li>)}</ul>}

@@ -51,6 +51,7 @@ interface ShortlistRow extends OfferPricingRow {
     | 'removed'
     | 'booked_other'
     | 'booked'
+    | 'resource_agreement'
     | 'wedding_cancelled'
     | 'date_changed'
     | 'vendor_erased'

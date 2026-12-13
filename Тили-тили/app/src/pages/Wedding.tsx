@@ -346,6 +346,7 @@ function SlotCandidates({ s }: { s: Slot }) {
           {entries.map(entry => {
             const vendor = entry.vendor
             const live = entry.available === true && vendor !== null
+            const resourceBooking = vendor?.bookingMode === 'resources'
             const name = vendor?.name ?? t('Анкета недоступна')
             const occupancyCurrent = !eventContext.explicit || (eventContext.known && entry.availabilityObservation?.date === eventContext.date)
             const occupancy = !occupancyCurrent || vendor?.bookingMode !== 'legacy_day' ? t('Занятость неизвестна') : entry.occupancy === 'free' ? t('Свободен на вашу дату')
@@ -373,7 +374,8 @@ function SlotCandidates({ s }: { s: Slot }) {
                     {weddingId && <OfferAcceptance
                       key={`${weddingId}:${entry.request && 'id' in entry.request ? entry.request.offer?.id ?? entry.request.id : entry.id}`}
                       weddingId={weddingId} request={entry.request} currentWeddingDate={eventContext.date} weddingTz={eventContext.timeZone} eventContextKey={eventContext.key} programEventContext={eventContext.precondition} currentProgramEvent={currentProgramEvent}
-                      canAccept={eventContext.acquisitionReady && canBook && !roles.refreshing && !blocked && live && entry.occupancy !== 'busy' && !s.dealId}
+                      canAccept={eventContext.acquisitionReady && canBook && !roles.refreshing && !blocked && live && (resourceBooking || entry.occupancy !== 'busy') && !s.dealId}
+                      openResourceOrder={resourceBooking ? dealId => nav(`/deal/${dealId}`) : undefined}
                       onRefreshFocus={() => heading.current?.focus()}
                       onChanged={() => { mainEvents.reload(); q.reload(); refreshSlots() }}
                     />}

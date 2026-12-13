@@ -17,6 +17,9 @@ const CONFLICT_COPY: Record<string, string> = {
   slot_taken: 'Место уже занято — обновите предложения',
   date_taken: 'Эта дата у подрядчика уже занята',
   vendor_unavailable: 'Анкета подрядчика недоступна',
+  resource_booking_required: 'Режим бронирования изменился — обновите предложения',
+  resource_policy_required: 'Режим бронирования изменился — обновите предложения',
+  resource_order_slot_changed: 'Место уже занято — обновите предложения',
 }
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]'
 
@@ -33,15 +36,18 @@ type AcceptanceProps = {
   canAccept: boolean
   onChanged: () => void
   onRefreshFocus?: () => void
+  openResourceOrder?: (dealId: string) => void
 }
 export function OfferAcceptance(props: AcceptanceProps) {
   const snapshot = props.request && 'id' in props.request ? props.request.programEvent : undefined
   const today = useOfferDay(snapshot ? snapshot.timeZone : props.weddingTz)
-  const scope = JSON.stringify([props.weddingId, props.request, props.currentWeddingDate, props.weddingTz, props.canAccept, today, props.eventContextKey, props.programEventContext, props.currentProgramEvent])
+  const scope = JSON.stringify([props.weddingId, props.request, props.currentWeddingDate, props.weddingTz, props.canAccept, today,
+    props.eventContextKey, props.programEventContext, props.currentProgramEvent, Boolean(props.openResourceOrder)])
   const key = useLegacySessionKey(scope)
   return <OfferAcceptanceForm key={key} {...props} scope={scope} today={today} />
 }
-function OfferAcceptanceForm({ weddingId, request, currentWeddingDate, canAccept, onChanged, onRefreshFocus, scope, today, programEventContext, currentProgramEvent }: AcceptanceProps & { scope: string; today: string }) {
+function OfferAcceptanceForm({ weddingId, request, currentWeddingDate, canAccept, onChanged, onRefreshFocus, openResourceOrder,
+  scope, today, programEventContext, currentProgramEvent }: AcceptanceProps & { scope: string; today: string }) {
   const attempt = useRef<string | null>(null)
   const busy = useRef(false)
   const [pending, setPending] = useState(false)
@@ -62,6 +68,7 @@ function OfferAcceptanceForm({ weddingId, request, currentWeddingDate, canAccept
   const eligible = canAccept && full?.status === 'open' && full.weddingDate === currentWeddingDate
     && currentContext && offer?.kind === 'offer' && offer.validUntil >= today
   const capture = useLegacyActionScope(JSON.stringify([scope, eligible, today]), weddingId)
+  const submitting = t(openResourceOrder ? 'Открываем заказ…' : 'Принимаем…')
 
   useLayoutEffect(() => {
     if (!restoreFocus.current) return
@@ -78,11 +85,15 @@ function OfferAcceptanceForm({ weddingId, request, currentWeddingDate, canAccept
     setFailure(null)
     attempt.current ??= newIdempotencyKey()
     try {
-      await acceptOffer(weddingId, offer.id, attempt.current, { assertCurrent: action.assertCurrent, programEventContext })
+      const slot = await acceptOffer(weddingId, offer.id, attempt.current, {
+        assertCurrent: action.assertCurrent, programEventContext, resourceOrder: openResourceOrder ? true : undefined,
+      })
       if (!action.isCurrent()) return
+      if (openResourceOrder && !slot?.deal?.id) throw new Error('Resource order receipt has no deal')
       restoreFocus.current = document.activeElement === submitButton.current
       setAccepted(true)
       onChanged()
+      if (slot?.deal?.id) openResourceOrder?.(slot.deal.id)
     } catch (error) {
       if (!action.isCurrent()) return
       const conflict = error instanceof ApiError && CONFLICT_COPY[error.code]
@@ -96,19 +107,24 @@ function OfferAcceptanceForm({ weddingId, request, currentWeddingDate, canAccept
     }
   }
 
-  if (accepted) return <p ref={receipt} role="status" tabIndex={-1} className={`text-[11px] text-[var(--sage-ink)] mt-2 ${focus}`}>{t('Бронь создана по условиям предложения')}</p>
+  if (accepted) return <p ref={receipt} role="status" tabIndex={-1} className={`text-[11px] text-[var(--sage-ink)] mt-2 ${focus}`}>
+    {t(openResourceOrder ? 'Условия предложения сохранены в заказе' : 'Бронь создана по условиям предложения')}
+  </p>
   if (!eligible && !failure) return null
   return <div className="mt-2 space-y-2">
-    {eligible && offer?.kind === 'offer' && offer.priceBreakdown && <p className="text-xs text-[var(--soft)]">
+    {eligible && openResourceOrder && <p className="text-xs text-[var(--soft)]">
+      {t('Цена и условия сохранятся. Подрядчик предложит время и ресурсы, а вы сможете их подтвердить.')}
+    </p>}
+    {eligible && !openResourceOrder && offer?.kind === 'offer' && offer.priceBreakdown && <p className="text-xs text-[var(--soft)]">
       {t('В бронь войдёт цена предложения {amount}. Доплаты показаны в оценке отдельно.').replace('{amount}', fmt(offer.price.amount))}
     </p>}
-    <p role="status" className="sr-only">{pending && t('Принимаем…')}</p>
+    <p role="status" className="sr-only">{pending && submitting}</p>
     {eligible && !failure?.refresh && <button ref={submitButton} type="button"
       aria-disabled={pending}
       onClick={() => void accept()}
-      aria-label={`${t('Принять предложение')}: ${offer?.title ?? ''}`}
+      aria-label={`${t(openResourceOrder ? 'Согласовать время и ресурсы' : 'Принять предложение')}: ${offer?.title ?? ''}`}
       className={`press px-4 py-2 rounded-xl grad text-[var(--on-grad)] text-[12px] font-semibold aria-disabled:opacity-50 ${focus}`}
-    >{pending ? t('Принимаем…') : t('Принять')}</button>}
+    >{pending ? submitting : t(openResourceOrder ? 'Согласовать время и ресурсы' : 'Принять')}</button>}
     {failure && <p id={failureId} role="alert" className="text-[11px] text-[var(--rose-ink)]">{failure.message}</p>}
     {failure?.refresh && <button ref={refreshButton} type="button" aria-describedby={failureId}
       onClick={event => {

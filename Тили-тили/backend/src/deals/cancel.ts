@@ -10,6 +10,7 @@ import { setTimelineActor } from '../timeline/version.js'
 import { lockBookingActor } from './book.js'
 import { assertProgramEventContext, lockSlotProgramContext, type ProgramEventPrecondition } from './program-event-context.js'
 import { prepareDealResourceRelease, releasePreparedDealResources } from '../resources/commitments.js'
+import { finishResourceOfferRequests } from '../offers/close.js'
 
 /**
  * Единственная дверь, переводящая сделку в `cancelled` (F1, F-RL-2-02/SA-06).
@@ -63,6 +64,7 @@ export async function cancelDeal(
     [uuidv7(), dealId, from, opts.actorId, opts.note ?? null],
   )
   await releasePreparedDealResources(client, resourceRelease, 'deal_cancelled')
+  await finishResourceOfferRequests(client, dealId, 'removed')
   await cancelDraftScope(client, dealId, opts.actorId)
   await client.query('update slots set deal_id = null where deal_id = $1', [dealId])
   await finishDayTransition(client, dayTransition, 'cancelled')

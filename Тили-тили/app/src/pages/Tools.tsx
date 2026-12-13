@@ -76,7 +76,7 @@ const DEAL_STEPS: ReadonlyArray<{ state: DealState; label: string }> = [
 ]
 
 export function Deal() {
-  const { slots, slotsState, weddingsState } = useStore()
+  const { slots, slotsState, slotsRefreshing, weddingsState } = useStore()
   const { id } = useParams()
   const s = slots.find(x => x.dealId === id)
   if (!s) return (
@@ -85,7 +85,7 @@ export function Deal() {
       {/* Три случая, и раньше все три выглядели как «Загружаем…»: при
           недоступном сервере экран обещал загрузку до конца сеанса. */}
       <p className="px-5 mt-6 text-[13px] text-[var(--soft)]">
-        {slotsState === 'error'
+        {slotsRefreshing ? t('Загружаем…') : slotsState === 'error'
           ? t('Сервер недоступен. Попробуйте позже')
           : slotsState === 'ready' ? t('Сделка не найдена')
           : slotsState === 'idle' ? noWeddingText(weddingsState) : t('Загружаем…')}
@@ -400,6 +400,8 @@ function DealView({ s }: { s: Slot }) {
             <div className="card-s py-3.5 text-[13px] font-semibold text-[var(--soft)] text-center">{t('Сделка отменена')}</div>
           ) : !money ? (
             <div className="card-s col-span-2 py-3.5 text-[12.5px] font-semibold text-[var(--soft)] text-center">{t('Только просмотр — шаги, оплату и отмену делает пара')}</div>
+          ) : s.resourceAgreementPending ? (
+            <div className="card-s py-3.5 text-[13px] font-semibold text-center">{t('Согласование времени и ресурсов')}</div>
           ) : s.dealState === 'booked' ? (
             <button disabled={busy} onClick={() => guard(() => paySlot(s.id))} className="press card-s py-3.5 text-[13px] font-semibold text-[var(--sage-deep)] disabled:opacity-50">{busy ? t('Проводим…') : t('✓ Отметить оплату')}</button>
           ) : next ? (
