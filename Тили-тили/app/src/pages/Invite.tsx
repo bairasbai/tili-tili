@@ -26,7 +26,7 @@ import { cn, plural } from '@/lib/utils'
 import { getI18nLang, t } from '@/lib/i18n'
 import { useLiveAccess, useProgramOnline } from '@/lib/offlineProgramHooks'
 import { escapeContentText, foldContentLine } from '@/lib/contentLine'
-import { clearGuestDayRefusal, clearGuestEventRefusal, guestDayGeneration, guestDayIsCurrent, guestDayRefusal, guestDayRevision, guestEventIsCurrent, guestEventReadTicket, guestEventRefusal, guestEventScopeRevision, recallGuestDay, recallGuestEvent, selectGuestEvent, subscribeGuestDayChanges, type GuestDayCopy, type GuestEventSelector } from '@/lib/guestDayOffline'
+import { clearGuestDayRefusal, clearGuestEventRefusal, guestDayGeneration, guestDayIsCurrent, guestDayRefusal, guestDayRevision, forgetGuestMainCopy, guestEventIsCurrent, guestEventReadTicket, guestEventRefusal, guestEventScopeRevision, recallGuestDay, recallGuestEvent, selectGuestEvent, subscribeGuestDayChanges, type GuestDayCopy, type GuestEventSelector } from '@/lib/guestDayOffline'
 
 /*
  * Гостевое приглашение.
@@ -106,7 +106,14 @@ function useRsvpPage(token: string | null, online: boolean, generation: number) 
     if (!token || !online || refusal) return
     let alive = true
     getRsvp(token)
-      .then(p => { if (alive) setResult({ token, generation, tick, page: (p ?? null) as RsvpPage | null, error: null, checkedAt: Date.now() }) })
+      .then(response => {
+        if (!alive) return
+        const page = (response ?? null) as RsvpPage | null
+        if (page && !canReadMainProgramme(page) && readSequence.current === tick && guestDayIsCurrent(token, generation)) {
+          forgetGuestMainCopy()
+        }
+        setResult({ token, generation, tick, page, error: null, checkedAt: Date.now() })
+      })
       /* При отказе страницы нет: рядом с ошибкой она утверждала бы, что актуальна. */
       .catch((e: unknown) => { if (alive) setResult({ token, generation, tick, page: null, error: e, checkedAt: Date.now() }) })
     return () => { alive = false }
@@ -190,7 +197,10 @@ function MainInvite() {
   const [mountedAt] = useState(() => Date.now())
   const now = q.checkedAt ?? mountedAt
   const date = page?.wedding?.date
-  const dayEnabled = !!page && !guestDayRefusal(token) && page.status !== 'no' && !!date && todayIn(page.wedding?.tz ?? EARLIEST_TZ, now) >= eveOf(date)
+  const programmeAllowed = !page || canReadMainProgramme(page)
+  // Окно основного дня открывается с кануна в поясе свадьбы.
+  const dayEnabled = !!page && programmeAllowed && !guestDayRefusal(token) && !!date
+    && todayIn(page.wedding?.tz ?? EARLIEST_TZ, now) >= eveOf(date)
   const saved = useApi(async () => token ? { token, generation, copy: await recallGuestDay(token, generation) } : null, [token, generation, revision])
   const copy = saved.data?.token === token && saved.data.generation === generation ? saved.data.copy : null
   const rsvpTick = q.refreshing ? null : q.readTick
@@ -199,7 +209,7 @@ function MainInvite() {
   [token, online, dayEnabled, generation, rsvpTick])
   const day: AsyncData<Awaited<ReturnType<typeof getGuestDay>>> = {
     ...read,
-    data: !read.refreshing && read.data?.token === token && read.data.generation === generation
+    data: dayEnabled && !read.refreshing && read.data?.token === token && read.data.generation === generation
       && read.data.rsvpTick === rsvpTick ? read.data.day : null,
     loading: dayEnabled && (rsvpTick === null || read.refreshing || read.loading),
   }
@@ -250,7 +260,7 @@ function MainInvite() {
 
   // A copy bypasses only the unavailable RSVP screen. It grants no RSVP/chat access.
   const keepOpen = opened && checkedGeneration === generation && !dayFailed
-  if (copy && !q.linkDead && page?.status !== 'no' && (!online || !page || (dayEnabled && !day.data && !keepOpen))) {
+  if (copy && !q.linkDead && programmeAllowed && (!online || !page || (dayEnabled && !day.data && !keepOpen))) {
     return <GuestDayOfflineView copy={copy} />
   }
   // Before MAIN day, keep an already-mounted event form's existing offline guard and draft.
@@ -297,7 +307,7 @@ function MainInvite() {
 
   return <InviteView key={token} page={page} token={token} day={day} now={now} opened={opened} setOpened={setOpened} scrollY={scrollY} progress={progress}
     rootRef={root} onAnswered={q.reload} readTick={q.readTick} getSaveGeneration={q.getSaveGeneration}
-    online={online} refreshing={q.refreshing} showThanks={online && !q.refreshing && q.error === null} />
+    online={online} refreshing={q.refreshing} programmeAllowed={programmeAllowed} dayEnabled={dayEnabled} showThanks={online && !q.refreshing && q.error === null} />
 }
 
 /** A selected event has its own read-only programme and never inherits the MAIN page's access gates. */
@@ -423,6 +433,12 @@ interface RsvpPage extends RsvpPrivateNotes {
   }
 }
 
+/** С кануна программа доступна и ожидающим ответа. У всей семьи она скрыта, только если все отказались. */
+function canReadMainProgramme(page: RsvpPage): boolean {
+  const members = page.members
+  return members?.length ? members.some(member => member.status !== 'no') : page.status !== 'no'
+}
+
 function updatedGuestNotes(draft: RsvpPrivateNotes, saved: RsvpPrivateNotes) {
   const dietNote = draft.dietNote?.trim() || null
   const childNeeds = draft.childNeeds?.trim() || null
@@ -471,7 +487,7 @@ function RsvpNotesFields({ notes, change, disabled, T }: {
 /* Тело вынесено отдельно: данные нужны до первого хука блоков гостя, а хуки
    нельзя объявлять после условного возврата. */
 function InviteView({
-  page, token, day, now, opened, setOpened, scrollY, progress, rootRef, onAnswered, readTick, getSaveGeneration, online, refreshing, showThanks,
+  page, token, day, now, opened, setOpened, scrollY, progress, rootRef, onAnswered, readTick, getSaveGeneration, online, refreshing, programmeAllowed, dayEnabled, showThanks,
 }: {
   page: RsvpPage
   token: string
@@ -488,6 +504,8 @@ function InviteView({
   online: boolean
   /** Ответ ушёл, страница перечитывается: до свежей кнопки ответа заняты. */
   refreshing: boolean
+  programmeAllowed: boolean
+  dayEnabled: boolean
   showThanks: boolean
 }) {
   const nav = useNavigate()
@@ -547,19 +565,12 @@ function InviteView({
   const dietLabel = (id: string | null | undefined) =>
     t(DIETS.find(d => d[0] === (id ?? null))?.[1] ?? 'Без ограничений')
 
-  /*
-   * Раздел «День свадьбы» — всем, кроме ответивших «не приду», и не раньше
-   * кануна (фича 014, A7: раньше — только «приду», и гость без ответа накануне
-   * не видел ни программы, ни стола, хотя пара его ждёт; «не приду» — не
-   * увидит: программа не для него). `/rsvp` обычно возвращает пояс свадьбы.
-   * При старом ответе без пояса запрос можно начать с кануна в самом раннем
-   * поясе Земли. Решение о показе зависит от пояса из ответа дня.
-   */
-  const dayMayHaveCome = page.status !== 'no' && !!w.date && todayIn(w.tz ?? EARLIEST_TZ, now) >= eveOf(w.date)
-  const checkingPlace = !online || refreshing || (dayMayHaveCome && !day.data)
+  const checkingPlace = !online || refreshing || (dayEnabled && !day.data)
+  const showMainProgramme = programmeAllowed && day.data?.date !== null
+  const showMainPlace = showMainProgramme && !checkingPlace
   const planB = day.data?.planB
   const venue = day.data ? day.data.venue : w.venue
-  const place = checkingPlace ? '' : planB ? planB.reserveAddress?.trim() ?? '' : [venue, w.city?.name].filter(Boolean).join(', ')
+  const place = !showMainPlace ? '' : planB ? planB.reserveAddress?.trim() ?? '' : [venue, w.city?.name].filter(Boolean).join(', ')
 
   return (
     <div ref={rootRef} className="min-h-dvh relative overflow-x-hidden" style={{ background: T.bg, color: T.ink }}>
@@ -636,7 +647,7 @@ function InviteView({
         </div>
 
         {/* Обращение пары */}
-        {w.invitationDesign && <div className="px-6 relative z-10"><InvitationBlocks design={w.invitationDesign} hideProgrammeAndPlace={checkingPlace || !!day.data} /></div>}
+        {w.invitationDesign && <div className="px-6 relative z-10"><InvitationBlocks design={w.invitationDesign} hideProgrammeAndPlace={!showMainPlace || !!day.data} /></div>}
         {!w.invitationDesign && w.inviteText && (
           <div className="px-8 rv relative z-10">
             <p className="text-[17px] leading-relaxed text-center font-serif-d" style={{ color: T.ink }}>«{w.inviteText}»</p>
@@ -664,7 +675,7 @@ function InviteView({
         {/* День свадьбы — с кануна, всем, кроме «не приду» (фичи 009/014). Выше
             RSVP нарочно: в этот день гость открывает ссылку за программой и
             столом, а не за формой ответа. */}
-        {dayMayHaveCome && <GuestDay q={day} address={place} now={now} T={T} shadow={shadow} />}
+        {dayEnabled && <GuestDay q={day} address={place} now={now} T={T} shadow={shadow} />}
         {page.telegramGuestNotices && <GuestTelegram key={token} token={token} blocked={actionsBlocked} />}
 
         {/* Ваши мероприятия: основное — информационная карточка с указателем на
@@ -678,8 +689,8 @@ function InviteView({
               <div key={event.id} className="rounded-[24px] p-5 space-y-2 text-[13px] break-words [overflow-wrap:anywhere]" style={{ background: T.card, boxShadow: shadow }}>
                 <h3 className="text-[16px] font-semibold">{event.name}</h3>
                 <p style={{ color: T.soft }}>{event.date ? formatWeddingDate(event.date) : t('Дата не задана')}</p>
-                {!checkingPlace && (!planB || place) && <p style={{ color: T.soft }}>{planB ? place : event.location ?? t('Место не задано')}</p>}
-                {!checkingPlace && !planB && <ArrivalDetails arrival={event.arrival} />}
+                {showMainPlace && (!planB || place) && <p style={{ color: T.soft }}>{planB ? place : event.location ?? t('Место не задано')}</p>}
+                {showMainPlace && !planB && <ArrivalDetails arrival={event.arrival} />}
                 <p style={{ color: T.soft }}>{event.timeZone ? zoneLabel(event.timeZone, event.date) : t('Часовой пояс не задан')}</p>
                 <p style={{ color: T.soft }}>{familyMembers.filter(person => event.guestIds.includes(person.guestId)).map(person => person.name).join(', ')}</p>
                 <a href="#main-rsvp" className="inline-block font-semibold underline" style={{ color: T.accent }}>{t('Ответ на основную программу')} ↓</a>
@@ -839,7 +850,7 @@ function InviteView({
         </div>
 
         {/* Календарь */}
-        {w.date && (
+        {showMainProgramme && w.date && (
           <div className="px-6 mt-6 relative z-10 rv">
             <button disabled={checkingPlace} onClick={() => downloadICS(w.title ?? t('Свадьба'), w.date!, place)} className="press w-full rounded-[24px] py-4 text-[13px] font-semibold flex items-center justify-center gap-2" style={{ background: T.card, boxShadow: shadow }}>
               <CalendarPlus size={16} style={{ color: T.accent }} /> {t('Добавить в календарь (.ics)')}

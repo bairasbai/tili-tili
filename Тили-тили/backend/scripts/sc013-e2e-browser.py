@@ -43,9 +43,10 @@ def request(page, tokens, method, path, status, *, data=None, key=None):
     return response.json() if status != 204 else None
 
 
-def invite(owner, path, browser, errors, *, confirmed, tokens=FIXTURE['owner'], lang='ru'):
+def invite(owner, path, browser, errors, *, confirmed, tokens=FIXTURE['owner'], lang='ru', name=None, plus_one=False):
     guest = request(owner, tokens, 'POST', path + '/guests', 201,
-                    data={'name': 'Подтвердивший гость' if confirmed else 'Гость без ответа'})
+                    data={'name': name or ('Подтвердивший гость' if confirmed else 'Гость без ответа'),
+                          'plusOne': plus_one})
     guest_path = f"{path}/guests/{guest['id']}"
     if confirmed:
         request(owner, tokens, 'PATCH', guest_path, 200, data={'status': 'yes'})
@@ -121,6 +122,40 @@ def refresh_guest_day(page):
         page.bring_to_front()
         page.evaluate("window.dispatchEvent(new Event('focus'))")
     assert programme.value.status == 200
+
+
+def check_family_programme(owner, path, browser, errors):
+    primary_name = 'Основной гость семьи SC-013'
+    family, _ = invite(owner, path, browser, errors, confirmed=True, name=primary_name, plus_one=True)
+    try:
+        wait_guest_day(family, reload=False)
+        token = family.evaluate("localStorage.getItem('tt_guest_token')")
+        response = family.request.get(f'{UI}/api/rsvp/{token}')
+        assert response.ok
+        primary, companion = response.json()['members']
+        assert primary['name'] == primary_name and primary['status'] == 'yes'
+        primary_card = family.get_by_role('group', name=primary_name, exact=True)
+        companion_card = family.get_by_role('group', name=companion['name'], exact=True)
+        save = family.get_by_role('button', name='Сохранить ответы семьи', exact=True)
+        primary_card.get_by_role('button', name='Не смогу', exact=True).click()
+        companion_card.get_by_role('button', name='Приду', exact=True).click()
+        with family.expect_response(lambda reply: reply.request.method == 'GET'
+                                    and urlparse(reply.url).path.endswith('/day')) as programme:
+            save.click()
+        assert programme.value.status == 200 and programme.value.json()['planB']['reserveAddress'] == ADDRESS
+        expect(primary_card.get_by_role('button', name='Не смогу', exact=True)).to_have_attribute('aria-pressed', 'true')
+        expect(companion_card.get_by_role('button', name='Приду', exact=True)).to_have_attribute('aria-pressed', 'true')
+        route = family.get_by_role('link', name='Построить маршрут', exact=True)
+        expect(route).to_be_visible()
+        destination = route.get_attribute('href')
+        assert destination and parse_qs(urlparse(destination).query).get('text') == [ADDRESS]
+        companion_card.get_by_role('button', name='Не смогу', exact=True).click()
+        save.click()
+        expect(family.get_by_text('Ответы семьи сохранены', exact=True)).to_be_visible()
+        expect(family.get_by_role('heading', name='День свадьбы')).to_have_count(0)
+        expect(route).to_have_count(0)
+    finally:
+        family.context.close()
 
 
 def run(browser, errors):
@@ -231,6 +266,7 @@ def run(browser, errors):
     wait_guest_day(pending)
     expect(pending.get_by_text('План Б включён', exact=True)).to_have_count(0)
     expect(pending.get_by_text(ADDRESS, exact=False)).to_have_count(0)
+    check_family_programme(owner, path, browser, errors)
 
     draft_address = 'Уфа, новый черновик SC-013'
     configure(owner, draft_address, add_contact=False)

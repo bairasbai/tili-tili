@@ -1,6 +1,6 @@
 import { api, ApiError, newIdempotencyKey, url } from './client'
 import { safeGet, safeSet } from '../usePersist'
-import { acceptGuestDayRead, guestDayGeneration, guestDayIsCurrent, guestDayTokenChanged, refuseGuestDay, rememberGuestDay,
+import { acceptGuestDayRead, guestDayGeneration, guestDayIsCurrent, guestDayTokenChanged, forgetGuestMainCopy, guestMainCopyFence, refuseGuestDay, rememberGuestDay,
   acceptGuestEventRead, guestEventIsCurrent, guestEventNamespace, guestEventReadTicket, refuseGuestEvent, rememberGuestEvent, trackGuestEventRead,
   guestEventStorageFence, reserveGuestRead, type GuestEventSelector, type GuestEventReadTicket } from '../guestDayOffline'
 
@@ -184,15 +184,22 @@ export const sendGuestReview = (weddingId: string, token: string, vendorId: stri
  */
 export async function getGuestDaySnapshot(token: string) {
   const generation = guestDayGeneration()
+  const copyFence = guestMainCopyFence()
   const active = guestToken() === token
   const permit = active ? reserveGuestRead() : null
   try {
     const snapshot = await api.getSnapshot(url('/join/{guestToken}/day', { guestToken: token }), { auth: false, assertCurrent: () => assertGuestReadCurrent(token, generation, active) })
     assertGuestPermit(active, permit)
     acceptGuestDayRead(token, generation)
-    await rememberGuestDay(token, snapshot.data, snapshot.etag, generation, permit?.current, permit?.key)
+    if (snapshot.data.date !== null) {
+      await rememberGuestDay(token, snapshot.data, snapshot.etag, generation,
+        () => guestMainCopyFence() === copyFence && (!permit || permit.current()), permit?.key)
+    }
     assertGuestReadCurrent(token, generation, active)
     assertGuestPermit(active, permit)
+    if (snapshot.data.date === null && active && guestMainCopyFence() === copyFence) {
+      forgetGuestMainCopy(snapshot.data.capturedAt)
+    }
     return snapshot
   } catch (error) { refuseGuestCopy(token, generation, error); throw error }
   finally { permit?.release() }

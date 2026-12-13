@@ -176,6 +176,9 @@ describe.skipIf(!live)('фоновые задачи', () => {
     await db.query("update notifications set deliver_after=now()-interval '23 hours 55 minutes' where id=$1", [noticeId])
     const provider = vi.spyOn(webpush, 'sendNotification').mockRejectedValue(new Error('Synthetic transport failure'))
     try {
+      // Ночное окно отдельного тестового получателя пустое: сценарий проверяет ответ провайдера.
+      await db.query(`insert into notification_prefs(user_id,quiet_from,quiet_to) values($1,'00:00','00:00')
+        on conflict(user_id) do update set quiet_from=excluded.quiet_from,quiet_to=excluded.quiet_to`, [user.userId])
       await db.query(
         'insert into push_subscriptions (id,user_id,endpoint,keys) values ($1,$2,$3,$4)',
         [subscriptionId, user.userId, endpoint, JSON.stringify({ p256dh: KEYS.publicKey, auth: 'AAAAAAAAAAAAAAAAAAAAAA' })],
@@ -189,6 +192,7 @@ describe.skipIf(!live)('фоновые задачи', () => {
       expect((await db.query('select id from push_subscriptions where id=$1', [subscriptionId])).rows).toEqual([{ id: subscriptionId }])
     } finally {
       provider.mockRestore()
+      await db.query('delete from notification_prefs where user_id=$1', [user.userId])
       await db.query('delete from notifications where id=$1', [noticeId])
       await db.query('delete from push_subscriptions where id=$1', [subscriptionId])
     }

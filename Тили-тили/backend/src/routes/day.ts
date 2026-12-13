@@ -1374,11 +1374,13 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
       if (!isUuid(query.eventId) || !isUuid(query.guestId)) throw validationFailed(fields)
       selected = { eventId: query.eventId.toLowerCase(), guestId: query.guestId.toLowerCase() }
     }
-    const person = await client.query<{ id: string; rsvp: string }>(
-      'select id,rsvp from guests where id=$1 and party_id=$2 and wedding_id=$3 for share',
-      [selected?.guestId ?? guest.guestId, guest.partyId, guest.weddingId],
+    const { rows: members } = await client.query<{ id: string; rsvp: string }>(
+      `select id,rsvp from guests where party_id=$1 and wedding_id=$2 and ($3::uuid is null or id=$3)
+       order by party_position, created_at, id for share`,
+      [guest.partyId, guest.weddingId, selected?.guestId ?? null],
     )
-    if (!person.rows[0]) throw selected ? notFound('Программа недоступна') : guestDayLinkGone()
+    const person = members.find(member => member.id === (selected?.guestId ?? guest.guestId))
+    if (!person) throw selected ? notFound('Программа недоступна') : guestDayLinkGone()
     const pinned = await guestOfDay(client, guestToken)
     if (pinned.weddingId !== guest.weddingId || pinned.partyId !== guest.partyId || pinned.guestId !== guest.guestId) throw guestDayLinkGone()
     if (selected) {
@@ -1415,19 +1417,34 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
         chat: { open: false, opensAt: null, closesAt: null },
       }
     }
+    // Читаем время после блокировок свадьбы, семейной ссылки и её участников.
+    const day = await guestDayOf(guest.weddingId, client, true)
+    const receipt = { sourceVersion: snapshot.version, capturedAt: day.captured_at.toISOString() }
+    reply.header('ETag', timelineETag(snapshot.version))
+    if (members.every(member => member.rsvp === 'no')) {
+      return {
+        ...receipt, date: null, tz: day.tz, venue: null, dressCode: null, dressNote: null,
+        timeline: [], table: null, bus: null, coordinator: null,
+        chat: { open: false, opensAt: null, closesAt: null },
+      }
+    }
     const { rows: timeline } = await client.query<EventRow>(
       `select ${EVENT_COLUMNS} from timeline_events where wedding_id = $1 and for_guests
          and program_event_id=(select id from wedding_events where wedding_id=$1 and is_main) order by sort, starts_at`,
       [guest.weddingId],
     )
+    const attending = members.filter(member => member.rsvp === 'yes')
+    // Сохраняем старое место основного гостя, если он ещё не отказался.
+    // После его отказа одно поле «Ваш стол» можно показать только для одного подтверждённого участника.
+    const personalGuestId = person.rsvp !== 'no' ? person.id : attending.length === 1 ? attending[0]!.id : null
     const { rows: table } = await client.query<{ name: string }>(
       'select t.name from guests g join tables t on t.id = g.table_id where g.id = $1',
-      [guest.guestId],
+      [personalGuestId],
     )
     // Рейс туда основной программы, без данных сделки кроме имени перевозчика.
     const { rows: bus } = await client.query<BusRow>(
       `${BUS_SELECT} join bus_bookings b on b.bus_id = r.id where b.guest_id=$1 and r.wedding_id=$2 and r.program_event_id is null and r.direction='outbound' order by r.id limit 1`,
-      [guest.guestId, guest.weddingId],
+      [personalGuestId, guest.weddingId],
     )
     // Мягко удалённый аккаунт в команде не считается (R-224).
     const { rows: coordinator } = await client.query<{ name: string | null; phone: string }>(
@@ -1436,23 +1453,18 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
         order by m.joined_at limit 1`,
       [guest.weddingId],
     )
-    // Evaluate the unchanged eve/chat gates with the actual database read
-    // clock after resource waits, not the transaction's earlier start time.
-    const day = await guestDayOf(guest.weddingId, client, true)
     const { rows: [mainEvent] } = await client.query<{ arrival: VenueArrival | null }>(
       'select arrival from wedding_events where wedding_id=$1 and is_main', [guest.weddingId],
     )
-    // The primary guest and wedding stay pinned throughout this projection.
-    const planB = day.eve_reached && day.closes_at && day.captured_at <= day.closes_at && person.rows[0].rsvp === 'yes'
+    // Публикуем резервную точку только действующей семье с подтверждением основного дня.
+    const planB = day.eve_reached && day.closes_at && day.captured_at <= day.closes_at && attending.length > 0
       ? (await client.query<{ reserveAddress: string | null }>(
         'select planb_guest_address as "reserveAddress" from broadcasts where wedding_id=$1 and planb_current',
         [guest.weddingId],
       )).rows[0]
       : undefined
-    reply.header('ETag', timelineETag(snapshot.version))
     return {
-      sourceVersion: snapshot.version,
-      capturedAt: day.captured_at.toISOString(),
+      ...receipt,
       date: day.date,
       tz: day.tz,
       venue: day.venue,
