@@ -22,6 +22,7 @@ export const EN_INVITATIONS: Record<string, string> = {
   'Перетаскивай блоки и меняй текст. Сохранение — под редактором.': 'Drag blocks and edit the text. Save using the controls below the editor.',
   'Проверьте содержимое приглашения': 'Check the invitation content',
   'Обновите приглашение перед сохранением': 'Reload the invitation before saving',
+  'Ответ об участии изменился. Проверьте его и сохраните снова.': 'The attendance response has changed. Review it and save again.',
   'Неверная версия приглашения': 'Invalid invitation version',
   'Добавьте хотя бы один блок': 'Add at least one block',
 }

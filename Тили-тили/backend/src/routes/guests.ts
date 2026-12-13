@@ -1270,7 +1270,8 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
               maxItems: 10,
               items: {
                 type: 'object',
-                required: ['guestId', 'status'],
+                required: ['guestId'],
+                minProperties: 2,
                 additionalProperties: false,
                 properties: {
                   guestId: UUID_ID,
@@ -1303,7 +1304,7 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
         transfer?: string | null
         members?: {
           guestId: string
-          status: 'yes' | 'no'
+          status?: 'yes' | 'no'
           diet?: string | null
           dietNote?: string | null
           childNeeds?: string | null
@@ -1398,12 +1399,16 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
           ...(has(body, 'accessibilityNeeds') ? { accessibilityNeeds: body.accessibilityNeeds } : {}),
           ...(has(body, 'transfer') ? { transfer: body.transfer } : {}),
         }]
-        const ids = new Set(locked.map((m) => m.id))
+        const membersById = new Map(locked.map(member => [member.id, member]))
         const seen = new Set<string>()
         for (const item of requested) {
-          if (!ids.has(item.guestId)) throw new AppError(404, 'not_found', 'Человек не входит в это приглашение')
+          const member = membersById.get(item.guestId)
+          if (!member) throw new AppError(404, 'not_found', 'Человек не входит в это приглашение')
           if (seen.has(item.guestId)) throw new AppError(422, 'validation_failed', 'Один человек указан дважды')
           seen.add(item.guestId)
+          if (item.status === undefined && member.rsvp !== 'yes') {
+            throw conflict('family_rsvp_status_changed', 'Ответ об участии изменился. Проверьте его и сохраните снова.')
+          }
 
           if (item.status === 'no') {
             await client.query(
@@ -1413,19 +1418,19 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
             )
           }
           await client.query(
-            `update guests set rsvp = $3, rsvp_at = now(),
+            `update guests set rsvp = coalesce($3, rsvp), rsvp_at = case when $3 is null then rsvp_at else now() end,
                     comment = case when $4 then $5 else comment end,
                     diet = case when $6 then $7 else diet end,
                     diet_note = case when $8 then $9 else diet_note end,
                     transfer = case when $10 then $11 else transfer end,
                     child_needs = case when $12 then $13 else child_needs end,
                     accessibility_needs = case when $14 then $15 else accessibility_needs end,
-                    plus_one = false
+                    plus_one = case when $3 is null then plus_one else false end
               where id = $1 and party_id = $2`,
             [
               item.guestId,
               guest.partyId,
-              item.status,
+              item.status ?? null,
               item.guestId === guest.guestId && has(body, 'comment'),
               body.comment ?? null,
               has(item, 'diet'),
@@ -1440,27 +1445,29 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
               item.accessibilityNeeds?.trim() || null,
             ],
           )
-          participationIds.add(item.guestId)
+          if (item.status !== undefined) participationIds.add(item.guestId)
         }
 
-        await syncMainParticipationFromLegacy(client, { weddingId: guest.weddingId, guestIds: [...participationIds],
-          source: 'guest_response', actorUserId: null })
+        if (participationIds.size) {
+          await syncMainParticipationFromLegacy(client, { weddingId: guest.weddingId, guestIds: [...participationIds],
+            source: 'guest_response', actorUserId: null })
 
-        /* Room belongs to the invitation, not to every person. Keep it while
-         * at least one family member still attends. */
-        const { rows: attending } = await client.query<{ n: string }>(
-          "select count(*)::text as n from guests where party_id = $1 and rsvp = 'yes'",
-          [guest.partyId],
-        )
-        if (Number(attending[0]!.n) === 0) {
-          await client.query('delete from hotel_bookings where party_id = $1', [guest.partyId])
+          /* Room belongs to the invitation, not to every person. Keep it while
+           * at least one family member still attends. */
+          const { rows: attending } = await client.query<{ n: string }>(
+            "select count(*)::text as n from guests where party_id = $1 and rsvp = 'yes'",
+            [guest.partyId],
+          )
+          if (Number(attending[0]!.n) === 0) {
+            await client.query('delete from hotel_bookings where party_id = $1', [guest.partyId])
+          }
+
+          const { rows: counters } = await client.query<{ yes: string }>(
+            "select count(*)::text as yes from guests where wedding_id = $1 and rsvp = 'yes'",
+            [guest.weddingId],
+          )
+          await noteVendorUpdate(client, guest.weddingId, 'guests', `Гостей «приду»: ${counters[0]!.yes}`)
         }
-
-        const { rows: counters } = await client.query<{ yes: string }>(
-          "select count(*)::text as yes from guests where wedding_id = $1 and rsvp = 'yes'",
-          [guest.weddingId],
-        )
-        await noteVendorUpdate(client, guest.weddingId, 'guests', `Гостей «приду»: ${counters[0]!.yes}`)
 
         const { rows: members } = await client.query<{
           id: string
@@ -1469,8 +1476,9 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
           diet: string | null
           diet_note: string | null
           transfer: string | null
+          is_placeholder: boolean
         } & GuestNeedsRow>(
-          `select id, name, rsvp, diet, diet_note, child_needs, accessibility_needs, transfer
+          `select id, name, rsvp, diet, diet_note, child_needs, accessibility_needs, transfer, is_placeholder
              from guests where party_id = $1 order by party_position, created_at, id`,
           [guest.partyId],
         )
@@ -1489,6 +1497,7 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
           dietNote: m.diet_note,
           ...guestNeeds(m),
           transfer: m.transfer,
+          isPlaceholder: m.is_placeholder,
         })),
       }
     },

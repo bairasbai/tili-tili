@@ -40,7 +40,7 @@ const family = [
 type Call = { path: string; method: string; headers: Headers; body?: unknown }
 type InviteFixture = {
   status?: 'yes' | 'no'
-  members?: (FamilyRsvpMember & { name: string })[]
+  members?: (Omit<FamilyRsvpMember, 'status'> & { name: string; status: 'yes' | 'no' | 'pending' })[]
   weddingDate?: string
   invitationDesign?: InvitationDesign
   mainEvent?: components['schemas']['GuestInvitedEvent']
@@ -70,7 +70,7 @@ function serve(fixture: InviteFixture = {}) {
       if (method === 'POST' && members) {
         const submitted = (body as { members: FamilyRsvpMember[] }).members
         members = members.map(member => ({ ...member, ...submitted.find(answer => answer.guestId === member.guestId) }))
-        return json({ ok: true })
+        return json({ status: members[0]?.status, guestName: members[0]?.name, members })
       }
       if (future) return rsvpHold ?? json({ ...rsvp, status: 'yes', wedding: { ...rsvp.wedding, date: '2027-07-14' } })
       return json({
@@ -90,6 +90,9 @@ function serve(fixture: InviteFixture = {}) {
   }))
   return {
     calls, status: (value: number) => { code = value },
+    editMember: (change: FamilyRsvpMember) => {
+      members = members?.map(member => member.guestId === change.guestId ? { ...member, ...change } : member)
+    },
     dayStatus: (value: number) => { dayCode = value },
     replaceProgramme: (programme: ReturnType<typeof day>) => {
       current = programme
@@ -328,6 +331,42 @@ describe('T009 guest MAIN day offline lifecycle through the real Invite and API 
     expect(screen.queryByText(NAME)).toBeNull()
     expect(mapQueries()).toHaveLength(0)
   })
+  it('keeps a more recent meal and the other family answers when a stale invitation changes only transport', async () => {
+    const [primary, companion] = family
+    const control = serve({ members: [
+      { ...primary!, status: 'yes', diet: 'vegetarian', dietNote: ' Прежнее меню ', transfer: 'own' }, companion!,
+    ] })
+    await warm(control)
+    fireEvent.click(screen.getByRole('button', { name: 'Открыть приглашение' }))
+    const guest = within(screen.getByRole('group', { name: 'Виктор' }))
+    expect(guest.getByRole('button', { name: 'Вегетарианское' }).getAttribute('aria-pressed')).toBe('true')
+    control.editMember({ guestId: primary!.guestId, status: 'yes', diet: 'vegan', dietNote: 'Новое меню' })
+    control.editMember({ guestId: companion!.guestId, status: 'no' })
+    fireEvent.click(guest.getByRole('button', { name: 'Нужен трансфер' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ответы семьи' }))
+    await screen.findByText('Ответы семьи сохранены')
+    await waitFor(() => expect(guest.getByRole('button', { name: 'Веганское' }).getAttribute('aria-pressed')).toBe('true'))
+    expect(guest.getByRole('button', { name: 'Нужен трансфер' }).getAttribute('aria-pressed')).toBe('true')
+    expect((guest.getByRole('textbox', { name: 'Ограничения по еде' }) as HTMLInputElement).value).toBe('Новое меню')
+    expect(within(screen.getByRole('group', { name: 'Мария' })).getByRole('button', { name: 'Не смогу' }).getAttribute('aria-pressed')).toBe('true')
+    expect(control.calls.filter(call => call.method === 'POST').map(call => call.body)).toEqual([
+      { members: [{ guestId: primary!.guestId, transfer: 'need' }] },
+    ])
+  })
+  it('saves details for the attending guest while another family member is still pending', async () => {
+    const control = serve({ members: [
+      { ...family[0]!, status: 'yes', transfer: 'own' }, { ...family[1]!, status: 'pending' },
+    ] })
+    await warm(control)
+    fireEvent.click(screen.getByRole('button', { name: 'Открыть приглашение' }))
+    const guest = within(screen.getByRole('group', { name: 'Виктор' }))
+    fireEvent.click(guest.getByRole('button', { name: 'Нужен трансфер' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ответы семьи' }))
+    await screen.findByText('Ответы семьи сохранены')
+    expect(control.calls.filter(call => call.method === 'POST').map(call => call.body)).toEqual([
+      { members: [{ guestId: family[0]!.guestId, transfer: 'need' }] },
+    ])
+  })
   it('saves separate family answers and discards the old programme after the last attendee declines', async () => {
     const authored = 'Программа из шаблона для семьи'
     const control = serve({ members: [
@@ -355,7 +394,7 @@ describe('T009 guest MAIN day offline lifecycle through the real Invite and API 
     await screen.findByText('Ответы семьи сохранены')
     expect(control.calls.filter(call => call.method === 'POST')).toEqual([
       expect.objectContaining({ path: '/rsvp/' + TOKEN, body: {
-        members: family.map(({ guestId }) => ({ guestId, status: 'no' })),
+        members: [{ guestId: family[0]!.guestId, status: 'no' }],
       } }),
     ])
     await waitFor(() => {
