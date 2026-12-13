@@ -274,6 +274,52 @@ describe.skipIf(!live)('020: family invitations and separate people', () => {
   })
 
 
+  it('merges only explicit family RSVP fields and rejects details after a newer decline', async () => {
+    const f = await family()
+    const path = `/rsvp/${f.guestToken}`
+    const page = await app.inject({ method: 'GET', url: path })
+    expect(page.statusCode, page.body).toBe(200)
+    const [primary, companion] = page.json().members as { guestId: string }[]
+    const write = (members: Record<string, unknown>[]) => app.inject({ method: 'POST', url: path, payload: { members } })
+    expect((await write([{ guestId: primary!.guestId }])).statusCode).toBe(422)
+    const pending = await write([{ guestId: primary!.guestId, transfer: 'need' }])
+    expect(pending.statusCode, pending.body).toBe(409)
+    const listed = await write([
+      { guestId: primary!.guestId, status: 'yes', diet: 'vegetarian', transfer: 'own', dietNote: 'Прежнее меню' },
+      { guestId: companion!.guestId, status: 'yes', diet: 'halal' },
+    ])
+    expect(listed.statusCode, listed.body).toBe(200)
+    const confirmed = await write([{ guestId: primary!.guestId, diet: 'vegan', dietNote: 'Новое меню' }])
+    expect(confirmed.statusCode, confirmed.body).toBe(200)
+    const replyTimes = async () => (await app.db!.query(
+      'select id, rsvp_at from guests where party_id=$1 order by party_position', [f.partyId],
+    )).rows
+    const before = await replyTimes()
+    const adjusted = [{ guestId: primary!.guestId, transfer: 'need' }]
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const changed = await write(adjusted)
+      expect(changed.statusCode, changed.body).toBe(200)
+      expect(changed.json().members).toMatchObject([
+        { guestId: primary!.guestId, status: 'yes', diet: 'vegan', dietNote: 'Новое меню', transfer: 'need' },
+        { guestId: companion!.guestId, status: 'yes', diet: 'halal' },
+      ])
+    }
+    expect(await replyTimes()).toEqual(before)
+    const cleared = await write([{ guestId: primary!.guestId, diet: null }])
+    expect(cleared.statusCode, cleared.body).toBe(200)
+    expect(cleared.json().members[0]).toMatchObject({ diet: null, dietNote: 'Новое меню', transfer: 'need' })
+    const rejected = await write([{ guestId: primary!.guestId, status: 'no' }])
+    expect(rejected.statusCode, rejected.body).toBe(200)
+    const stale = await write([{ guestId: companion!.guestId, diet: null }, { guestId: primary!.guestId, transfer: 'own' }])
+    expect(stale.statusCode, stale.body).toBe(409)
+    expect(stale.json().error.code).toBe('family_rsvp_status_changed')
+    const after = await app.inject({ method: 'GET', url: path })
+    expect(after.json().members).toMatchObject([
+      { guestId: primary!.guestId, status: 'no', transfer: 'need' },
+      { guestId: companion!.guestId, status: 'yes', diet: 'halal' },
+    ])
+  })
+
   it('saves, keeps and explicitly clears distinct private needs for each family member', async () => {
     const f = await family()
     const url = `/rsvp/${f.guestToken}`

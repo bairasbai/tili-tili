@@ -96,12 +96,12 @@ export interface RsvpExtra extends RsvpPrivateNotes {
 
 export interface FamilyRsvpMember extends RsvpPrivateNotes {
   guestId: string
-  status: 'yes' | 'no'
+  status?: 'yes' | 'no'
   diet?: string | null
   transfer?: 'need' | 'own' | null
 }
 
-/** 020: отдельный ответ каждой персоны одной семейной ссылки. */
+/** 020: сохраняет только перечисленные поля конкретных участников. */
 export const sendFamilyRsvp = (token: string, members: FamilyRsvpMember[]) =>
   api.post(url('/rsvp/{guestToken}', { guestToken: token }), { members })
 

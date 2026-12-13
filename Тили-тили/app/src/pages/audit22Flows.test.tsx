@@ -599,7 +599,7 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
     const submissions = writes(rsvpPath)
     expect(submissions).toHaveLength(1)
     expect(submissions[0]!.body).toEqual({ members: [
-      { guestId: 'g1', status: 'yes', diet: 'other', dietNote: 'Без орехов', transfer: null },
+      { guestId: 'g1', status: 'yes', diet: 'other', dietNote: 'Без орехов' },
       { guestId: 'g2', status: 'no' },
     ] })
     expect(screen.getByPlaceholderText<HTMLInputElement>('Например: аллергия на орехи').value).toBe('Без орехов')

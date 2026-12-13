@@ -87,6 +87,81 @@ def verify_import_after_lost_response(page, api, wedding_id: str):
     assert imported() == committed
 
 
+def verify_rsvp_from_two_contexts(browser, first_page, guest_api, guest_token: str, page_errors):
+    rsvp_path = f"/rsvp/{guest_token}"
+    rsvp_url = f"{BASE}/api{rsvp_path}"
+
+    def members():
+        rsvp = checked(guest_api.get(rsvp_path), 200, "family RSVP across devices")
+        return {member["name"]: member for member in rsvp["members"]}
+
+    def write_rsvp(page):
+        with page.expect_response(
+            lambda response: response.url == rsvp_url and response.request.method == "POST"
+        ) as write:
+            page.locator("#main-rsvp").get_by_role("button", name="Сохранить ответы семьи", exact=True).click()
+        checked(write.value, 200, "save family RSVP across devices")
+        return write.value.request.post_data_json
+
+    def expect_initial_choices(card):
+        expect(card.get_by_role("button", name="Без ограничений", exact=True)).to_have_attribute("aria-pressed", "true")
+        expect(card.get_by_role("button", name="Нужен трансфер", exact=True)).to_have_attribute("aria-pressed", "true")
+
+    before = members()
+    primary = before[PRIMARY]
+    assert primary["status"] == "yes" and primary["diet"] is None and primary["transfer"] == "need"
+    first_card = member_card(first_page, PRIMARY)
+    expect_initial_choices(first_card)
+
+    with browser.new_context(viewport={"width": 390, "height": 844}) as second_context:
+        second_context.add_init_script(
+            f"localStorage.setItem('tt_guest_token', {json.dumps(guest_token)});"
+        )
+        second_page = second_context.new_page()
+        second_page.on("pageerror", lambda exc: page_errors.append(f"second RSVP context: {exc}"))
+        with second_page.expect_response(
+            lambda response: response.url == rsvp_url and response.request.method == "GET"
+        ) as initial_read:
+            second_page.goto(f"{BASE}/invite", wait_until="domcontentloaded")
+        initial_rsvp = checked(initial_read.value, 200, "second context initial family RSVP")
+        second_page.get_by_role("button", name="Открыть приглашение", exact=True).click()
+        second_card = member_card(second_page, PRIMARY)
+        expect_initial_choices(second_card)
+
+        # Model the read started on the second device before the diet was saved.
+        use_initial_read = True
+
+        def read_old_rsvp(route):
+            nonlocal use_initial_read
+            if route.request.method == "GET" and use_initial_read:
+                route.fulfill(status=200, json=initial_rsvp)
+            else:
+                if route.request.method == "POST":
+                    use_initial_read = False
+                route.continue_()
+
+        second_page.route(rsvp_url, read_old_rsvp)
+        first_card.get_by_role("button", name="Веганское", exact=True).click()
+        first_body = write_rsvp(first_page)
+        after_diet = members()
+        assert after_diet[PRIMARY]["diet"] == "vegan", after_diet[PRIMARY]
+        assert after_diet[PRIMARY]["transfer"] == "need", after_diet[PRIMARY]
+        assert after_diet[SECOND] == before[SECOND], after_diet[SECOND]
+
+        expect_initial_choices(second_card)
+        second_card.get_by_role("button", name="Доберусь сам(а)", exact=True).click()
+        second_body = write_rsvp(second_page)
+        expect(second_card.get_by_role("button", name="Веганское", exact=True)).to_have_attribute("aria-pressed", "true")
+        expect(second_card.get_by_role("button", name="Доберусь сам(а)", exact=True)).to_have_attribute("aria-pressed", "true")
+
+    after_transfer = members()
+    assert after_transfer[PRIMARY]["diet"] == "vegan", ("stale transfer edit overwrote diet", after_transfer[PRIMARY])
+    assert after_transfer[PRIMARY] == {**after_diet[PRIMARY], "transfer": "own"}, after_transfer[PRIMARY]
+    assert after_transfer[SECOND] == before[SECOND], after_transfer[SECOND]
+    assert first_body == {"members": [{"guestId": primary["guestId"], "diet": "vegan"}]}, first_body
+    assert second_body == {"members": [{"guestId": primary["guestId"], "transfer": "own"}]}, second_body
+
+
 result: dict[str, Any] = {"steps": [], "pageErrors": []}
 
 with sync_playwright() as p:
@@ -299,12 +374,13 @@ localStorage.setItem('tt_wedding_date', JSON.stringify({json.dumps(fixture['date
         with guest_page.expect_response(lambda r: r.url == rsvp_url and r.request.method == "GET") as after_write:
             held_reads.pop(0).continue_()
         checked(after_write.value, 200, "read saved family RSVP")
-        expect(save).to_be_enabled()
+        expect(refreshing).to_have_count(0)
+        expect(save).to_be_disabled()
         expect(save).to_be_focused()
         guest_page.keyboard.down("Enter")
         guest_page.keyboard.up("Enter")
         guest_page.keyboard.up("Space")
-        expect(save).to_be_enabled()
+        expect(save).to_be_disabled()
         assert len(post_requests) == 2, "A held or repeated key sent an extra request"
     finally:
         for route in held_reads:
@@ -336,6 +412,9 @@ localStorage.setItem('tt_wedding_date', JSON.stringify({json.dumps(fixture['date
     pair.set_offline(False)
     expect(organizer_access).to_be_visible(timeout=15_000)
     result["steps"].append("per-person-rsvp-saved")
+
+    verify_rsvp_from_two_contexts(browser, guest_page, guest_api, guest_token, result["pageErrors"])
+    result["steps"].append("family-rsvp-stale-transfer-preserved-newer-diet")
 
     menu_block = guest_page.get_by_text("Что будете есть E2E?", exact=True).locator(
         "xpath=ancestor::div[contains(@class,'rounded-[24px]')][1]"

@@ -10,7 +10,7 @@ import type { components } from '@/lib/api/schema'
 import type { GuestInvitedEvent } from '@/lib/api/weddingEvents'
 import {
   bookHotelRoom, getGuestDay, getGuestEventDaySnapshot, getGuestHotels, getGuestMenu, getGuestShuttle, getRsvp, guestToken,
-  joinShuttle, saveGuestToken, sendFamilyRsvp, sendRsvp, voteMenu, type RsvpPrivateNotes,
+  joinShuttle, saveGuestToken, sendFamilyRsvp, sendRsvp, voteMenu, type FamilyRsvpMember, type RsvpPrivateNotes,
 } from '@/lib/api/guest'
 import { getGuestEventRsvp, requestGuestEventChange, saveGuestEventAnswers, type EventRsvpPerson, type EventRsvpRequest, type GuestRsvpEvent } from '@/lib/api/eventRsvp'
 import { GuestBanquetMenu } from '@/components/GuestBanquetMenu'
@@ -444,9 +444,9 @@ function updatedGuestNotes(draft: RsvpPrivateNotes, saved: RsvpPrivateNotes) {
   const childNeeds = draft.childNeeds?.trim() || null
   const accessibilityNeeds = draft.accessibilityNeeds?.trim() || null
   return {
-    ...(dietNote !== (saved.dietNote ?? null) ? { dietNote } : {}),
-    ...(childNeeds !== (saved.childNeeds ?? null) ? { childNeeds } : {}),
-    ...(accessibilityNeeds !== (saved.accessibilityNeeds ?? null) ? { accessibilityNeeds } : {}),
+    ...(draft.dietNote !== undefined && dietNote !== (saved.dietNote ?? null) ? { dietNote } : {}),
+    ...(draft.childNeeds !== undefined && childNeeds !== (saved.childNeeds ?? null) ? { childNeeds } : {}),
+    ...(draft.accessibilityNeeds !== undefined && accessibilityNeeds !== (saved.accessibilityNeeds ?? null) ? { accessibilityNeeds } : {}),
   }
 }
 
@@ -877,7 +877,7 @@ function FamilyRsvpForm({
   getSaveGeneration: () => number | null
   onSaved: () => number
 }) {
-  const [edits, setEdits] = useState<Record<string, Partial<RsvpMemberView>>>({})
+  const [edits, setEdits] = useState<Record<string, Omit<FamilyRsvpMember, 'guestId'>>>({})
   const [sending, setSending] = useState(false)
   const saving = useRef(false)
   const [saved, setSaved] = useState<{ refreshTick: number; submitted: RsvpMemberView[] } | null>(null)
@@ -886,11 +886,23 @@ function FamilyRsvpForm({
   // Keep the accepted answers visible until a read started after the write has completed.
   const current = saved && readTick < saved.refreshTick ? saved.submitted : members
   const draft = current.map((member) => ({ ...member, ...edits[member.guestId] }))
-  const hasPendingAnswer = draft.some((member) => member.status === 'pending')
-  const unavailable = busy || sending
-  const availableSaveGeneration = () => unavailable || hasPendingAnswer || saving.current ? null : getSaveGeneration()
+  const needsInitialAnswers = current.every(member => member.status === 'pending') && draft.some(member => member.status === 'pending')
+  const updates = current.flatMap((member): FamilyRsvpMember[] => {
+    const edit = edits[member.guestId]
+    if (!edit || (!edit.status && member.status !== 'yes')) return []
+    const { status, diet, transfer, ...notes } = edit
+    const fields = status === 'no' ? {} : {
+      ...(diet !== undefined ? { diet } : {}),
+      ...(transfer !== undefined ? { transfer } : {}),
+      ...updatedGuestNotes(notes, member),
+    }
+    if (!status && !Object.keys(fields).length) return []
+    return [{ guestId: member.guestId, ...(status ? { status } : {}), ...fields }]
+  })
+  const unavailable = busy || sending || !updates.length
+  const availableSaveGeneration = () => unavailable || needsInitialAnswers || saving.current ? null : getSaveGeneration()
 
-  const patch = (guestId: string, change: Partial<RsvpMemberView>) => {
+  const patch = (guestId: string, change: Omit<FamilyRsvpMember, 'guestId'>) => {
     setSaved(null)
     setEdits((current) => ({ ...current, [guestId]: { ...current[guestId], ...change } }))
   }
@@ -903,23 +915,15 @@ function FamilyRsvpForm({
     setSaved(null)
     setError(null)
     try {
-      await sendFamilyRsvp(token, draft.map((member) => ({
-        guestId: member.guestId,
-        status: member.status === 'yes' ? 'yes' : 'no',
-        ...(member.status === 'yes'
-          ? {
-              diet: member.diet ?? null,
-              ...updatedGuestNotes(member, members.find((saved) => saved.guestId === member.guestId) ?? {}),
-              transfer: member.transfer ?? null,
-            }
-          : {}),
-      })))
+      const receipt = await sendFamilyRsvp(token, updates)
       if (!guestDayIsCurrent(token, generation)) return
       const refreshTick = onSaved()
       setEdits({})
-      setSaved({ refreshTick, submitted: draft })
+      setSaved({ refreshTick, submitted: receipt.members })
     } catch (e) {
-      if (guestDayIsCurrent(token, generation)) setError(explainError(e))
+      if (!guestDayIsCurrent(token, generation)) return
+      setError(explainError(e))
+      if (e instanceof ApiError && e.code === 'family_rsvp_status_changed') onSaved()
     } finally {
       saving.current = false
       setSending(false)
@@ -988,7 +992,7 @@ function FamilyRsvpForm({
       ))}
       <button
         type="button"
-        disabled={hasPendingAnswer}
+        disabled={needsInitialAnswers}
         aria-disabled={unavailable || undefined}
         onKeyDown={(event) => {
           if ((event.key === 'Enter' || event.key === ' ') && (event.repeat || availableSaveGeneration() === null)) {
@@ -1004,7 +1008,7 @@ function FamilyRsvpForm({
       <p role="status" className={saved ? 'text-[11.5px] text-center' : 'sr-only'} style={{ color: T.ink }}>
         {sending ? t('Отправляем…') : saved ? t('Ответы семьи сохранены') : ''}
       </p>
-      {hasPendingAnswer && (
+      {needsInitialAnswers && (
         <p className="text-[10.5px] text-center" style={{ color: T.soft }}>{t('Выберите ответ для каждого человека')}</p>
       )}
       {error && <p role="alert" className="text-[11.5px] text-center" style={{ color: T.accent }}>{error}</p>}

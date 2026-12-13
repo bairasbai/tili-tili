@@ -5394,8 +5394,12 @@ export interface paths {
         /**
          * RSVP одной или нескольких персон семейного приглашения
          * @description Ответ относится только к основной программе, не ко всем мероприятиям из events[].
-         *     Новый клиент передаёт members[] и меняет только перечисленных людей.
-         *     Личные заметки о питании, ребёнке и доступности читают эта семья и пара. Для dietNote, childNeeds и accessibilityNeeds пропуск сохраняет значение, null очищает его.
+         *     Клиент передаёт members[] и меняет только указанные поля перечисленных людей.
+         *     Поле status отправляется при ответе об участии. Правка деталей без status применяется
+         *     к действующему ответу «приду». Без подтверждения участия сервер возвращает
+         *     409 с кодом family_rsvp_status_changed.
+         *     Пропуск diet, transfer, dietNote, childNeeds и accessibilityNeeds сохраняет значение.
+         *     Явный null очищает поле. Личные заметки читают эта семья и пара.
          *     Старый payload status/plusOne остаётся переходно совместимым:
          *     plusOne материализуется как реальная placeholder-персона, а не
          *     увеличивает скрытый счётчик. Отказ одной персоны освобождает только
@@ -5456,7 +5460,7 @@ export interface paths {
                             /** Format: uuid */
                             guestId: string;
                             /** @enum {string} */
-                            status: "yes" | "no";
+                            status?: "yes" | "no";
                             /** @enum {string|null} */
                             diet?: null | "vegetarian" | "vegan" | "halal" | "kosher" | "gluten_free" | "other";
                             dietNote?: string | null;
@@ -5469,12 +5473,19 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Принято */
+                /** @description Принято. Текущие ответы участников семейного приглашения. */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            status: "yes" | "no" | "pending";
+                            guestName: string;
+                            members: components["schemas"]["GuestPersonRsvp"][];
+                        };
+                    };
                 };
                 401: components["responses"]["Unauthorized"];
                 404: components["responses"]["NotFound"];

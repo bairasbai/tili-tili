@@ -169,6 +169,7 @@ jobs:
         family=json.loads((pathlib.Path(os.environ['E2E_RESULT_DIR'])/'family020-result.json').read_text())
         assert family['steps']==['pair-created-two-person-family-through-ui','one-family-invite-link-issued',
                                 'family-keyboard-ru','family-keyboard-en','per-person-rsvp-saved',
+                                'family-rsvp-stale-transfer-preserved-newer-diet',
                                 'two-menu-votes-two-bus-seats-one-family-room','one-shared-family-gift-reservation',
                                 'sc007-committed-import-response-lost-and-retried',
                                 'reissue-revoked-old-invite-and-session'] and not family['pageErrors']

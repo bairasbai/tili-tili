@@ -18,10 +18,9 @@ describe('020 family invitation UI guards', () => {
     expect(source).not.toContain("setPlus(!plus)")
   })
 
-  it('guest family form submits one answer per guestId', () => {
+  it('guest family form identifies each person separately', () => {
     const source = fs.readFileSync(path.join(ROOT, 'pages/Invite.tsx'), 'utf8')
-    expect(source).toContain('sendFamilyRsvp(token, draft.map')
-    expect(source).toContain('guestId: member.guestId')
+    expect(source).toContain('role="group" aria-labelledby={`${groupId}-${member.guestId}`}')
     expect(source).toContain('Ответьте за каждого человека в приглашении отдельно')
   })
 
