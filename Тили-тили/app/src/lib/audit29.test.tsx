@@ -229,6 +229,86 @@ describe('список категории: «Показать ещё» по ку
     expect(r.container.textContent ?? '').not.toContain('рекомендованные')
   })
 
+  it('includes the date, budget and rating in one catalogue request', async () => {
+    const calls = serve({ ...BASE, '/catalog/categories': CATS, '/catalog/vendors': paged })
+    await open('/search/photo', 'Анкета 30')
+    const latest = () => new URL(calls.filter(call => call.path === '/catalog/vendors').at(-1)!.url, 'http://fixture.invalid').searchParams
+    fireEvent.click(screen.getByRole('button', { name: 'до 100 тыс ₽' }))
+    await waitFor(() => expect(latest().get('priceMax')).toBe('10000000'))
+    fireEvent.click(screen.getByRole('button', { name: 'Рейтинг 4.8+' }))
+    await waitFor(() => expect([...latest().entries()]).toEqual(expect.arrayContaining([
+      ['date', WEDDING.date], ['priceMax', '10000000'], ['ratingMin', '4.8'],
+    ])))
+    const threeFilters = () => ['date', 'priceMax', 'ratingMin'].map(key => latest().get(key))
+    fireEvent.click(screen.getByRole('button', { name: /^На дату/ }))
+    await waitFor(() => expect(threeFilters()).toEqual([null, '10000000', '4.8']))
+    fireEvent.click(screen.getByRole('button', { name: /^На дату/ }))
+    await waitFor(() => expect(threeFilters()).toEqual([WEDDING.date, '10000000', '4.8']))
+    fireEvent.click(screen.getByRole('button', { name: 'до 100 тыс ₽' }))
+    await waitFor(() => expect(threeFilters()).toEqual([WEDDING.date, null, '4.8']))
+    fireEvent.click(screen.getByRole('button', { name: 'Рейтинг 4.8+' }))
+    await waitFor(() => expect(threeFilters()).toEqual([WEDDING.date, null, null]))
+  })
+
+  it('restores the same combined query on returning from a vendor profile', async () => {
+    const calls = serve({ ...detailRoutes(), '/catalog/vendors': paged })
+    await open('/search/photo', 'Анкета 30')
+    fireEvent.click(screen.getByRole('button', { name: 'до 100 тыс ₽' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Рейтинг 4.8+' }))
+    const latestList = () => calls.filter(call => call.path === '/catalog/vendors').at(-1)!.url
+    await waitFor(() => expect(latestList()).toContain('ratingMin=4.8'))
+    const selectedQuery = latestList()
+    expect(selectedQuery).toContain('priceMax=10000000')
+    expect(selectedQuery).toContain(`date=${WEDDING.date}`)
+    fireEvent.click(await screen.findByText('Анкета 1'))
+    await screen.findByText('Снимаем свадьбы')
+    const state = vi.spyOn(window.history, 'state', 'get').mockReturnValue({ idx: 1 })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Назад' }))
+    } finally {
+      state.mockRestore()
+    }
+    await screen.findByText('Анкета 1')
+    expect(latestList()).toBe(selectedQuery)
+    for (const name of [/^На дату/, 'до 100 тыс ₽', 'Рейтинг 4.8+']) {
+      expect(screen.getByRole('button', { name }).getAttribute('aria-pressed')).toBe('true')
+    }
+  })
+
+  it('recovers an empty combined search with one reset including radius and video', async () => {
+    const calls = serve({ ...BASE, '/catalog/categories': CATS, '/catalog/vendors': (call: Call) => {
+      const query = new URL(call.url, 'http://fixture.invalid').searchParams
+      return { items: query.has('priceMax') && query.has('ratingMin') ? [] : page(1, 1), nextCursor: null }
+    } })
+    await open('/search/photo', 'Анкета 1')
+    fireEvent.change(screen.getByRole('combobox', { name: 'Радиус поиска' }), { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: 'С видео' }))
+    fireEvent.click(screen.getByRole('button', { name: 'до 100 тыс ₽' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Рейтинг 4.8+' }))
+    await screen.findByText('Под фильтр никто не подходит')
+    expect(screen.queryByText('Анкета 1')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Фильтры' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить фильтры' }))
+    await screen.findByText('Анкета 1')
+    const final = new URL(calls.filter(call => call.path === '/catalog/vendors').at(-1)!.url, 'http://fixture.invalid').searchParams
+    expect(['date', 'priceMax', 'ratingMin', 'hasVideo', 'cursor'].map(key => final.get(key))).toEqual([null, null, null, null, null])
+    expect(final.get('sort')).toBe('rating')
+    expect(final.get('radiusKm')).toBe('100')
+  })
+
+  it('keeps the Plan B date and city when resetting its optional filters', async () => {
+    const calls = serve({ ...BASE, '/catalog/categories': CATS, '/catalog/vendors': paged })
+    await open('/search/photo?replacementDate=2027-07-16&replacementCity=Казань&budget=1&rating=1&radius=50', 'Анкета 30')
+    const date = screen.getByRole('button', { name: /^На дату/ }) as HTMLButtonElement
+    expect(date.disabled).toBe(true)
+    expect(date.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить фильтры' }))
+    await waitFor(() => {
+      const final = new URL(calls.filter(call => call.path === '/catalog/vendors').at(-1)!.url, 'http://fixture.invalid').searchParams
+      expect(['date', 'city', 'priceMax', 'ratingMin', 'radiusKm'].map(key => final.get(key))).toEqual(['2027-07-16', 'Казань', null, null, '100'])
+    })
+  })
+
   it('без второй страницы — число рядом и никакой кнопки (контроль)', async () => {
     serve({ ...BASE, '/catalog/categories': CATS, '/catalog/vendors': { items: page(3, 1), nextCursor: null } })
     const r = await open('/search/photo', 'Анкета 3')

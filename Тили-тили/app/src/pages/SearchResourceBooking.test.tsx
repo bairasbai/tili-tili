@@ -254,7 +254,8 @@ describe('explicit event position routing with two slots in the same category', 
     const query = `slotId=${second.id}&slotId=${S}`
     const view = mount({ ...exactReads, '/catalog/vendors': { items: [vendor], nextCursor: null } }, `/search/photo?${query}`)
     await screen.findByText('Позиция недоступна или относится к другой категории. Выберите её заново в команде.')
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(vendor.name) }))
+    fireEvent.click(screen.getByRole('button', { name: 'до 100 тыс ₽' }))
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(vendor.name) }))
     await screen.findByRole('heading', { name: vendor.name })
     expect(screen.getByLabelText('Тестовый адрес').textContent).toBe(`/vendor/${V}?${query}`)
     expect((screen.getByRole('button', { name: 'Подготовить заказ' }) as HTMLButtonElement).disabled).toBe(true)
@@ -265,7 +266,8 @@ describe('explicit event position routing with two slots in the same category', 
     const view = mount({ ...exactReads, '/catalog/vendors': { items: [vendor], nextCursor: null } }, `/search/photo?${query}`)
     await screen.findByText('Позиция недоступна или относится к другой категории. Выберите её заново в команде.')
     expect(screen.queryByRole('button', { name: 'В кандидаты' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(vendor.name) }))
+    fireEvent.click(screen.getByRole('button', { name: 'Рейтинг 4.8+' }))
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(vendor.name) }))
     await screen.findByRole('heading', { name: vendor.name })
     await screen.findByText('Позиция недоступна или относится к другой категории. Выберите её заново в команде.')
     expect(screen.getByLabelText('Тестовый адрес').textContent).toBe(`/vendor/${V}?${query}`)
@@ -918,7 +920,7 @@ describe('replacement precheck preserves the existing promise', () => {
 describe('catalogue badges and comparison distinguish day availability from resource mode', () => {
   it.each(['resources', undefined, 'legacy_day'] as const)('search filtered by date makes no confirmation claim for mode %s', async bookingMode => {
     const view = mount({ '/catalog/vendors': { items: [{ ...vendor, bookingMode }], nextCursor: null } }, '/search/photo')
-    fireEvent.click(await screen.findByRole('button', { name: /На дату/ }))
+    expect((await screen.findByRole('button', { name: /На дату/ })).getAttribute('aria-pressed')).toBe('true')
     await screen.findByText('Подтверждение даты смотрите в анкете подрядчика')
     await screen.findByText('Студия Анны')
     expect(screen.queryByText('● Свободен на вашу дату')).toBeNull()
