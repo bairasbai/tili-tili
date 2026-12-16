@@ -5,7 +5,8 @@ import { fmt, rub } from '@/lib/money'
 import { CATEGORY_TILE, DEFAULT_TILE } from '@/lib/categoryTiles'
 import { getAvailability, getCategories, getVendors, getVendor, requestConcierge, reviewsPendingRating, type Vendor, type VendorFilters } from '@/lib/api/catalog'
 import { useApi, explainError } from '@/lib/api/useApi'
-import { ARTIST_CATEGORY_ID, artistGenreLabel, artistGenres, type ArtistGenre } from '@/lib/artistProfile'
+import { ARTIST_CATEGORY_ID, artistGenreLabel, artistGenres } from '@/lib/artistProfile'
+import { CATALOG_RADII, DEFAULT_CATALOG_RADIUS, catalogSearchContext, readCatalogSearchFilters, type CatalogFilterKey } from '@/lib/catalogSearchFilters'
 import { PublishedVenueHalls } from '@/components/VenueHallPlans'
 import { formatWeddingDate } from '@/lib/weddingDate'
 import { readReplacementSearch, replacementSearchQuery } from '@/lib/replacementSearch'
@@ -327,19 +328,21 @@ export function SearchCategories() {
 }
 export function VendorList() {
   const { catId } = useParams(), location = useLocation(), { weddingId, slots } = useStore()
-  const selected = slots.find(s => s.id === new URLSearchParams(location.search).get('slotId'))
+  const context = catalogSearchContext(new URLSearchParams(location.search))
+  const selected = slots.find(s => s.id === context.get('slotId'))
   const [session, setSession] = useState(0)
   useEffect(() => {
     const reset = () => setSession(n => n + 1), changed = onSessionChanged(reset), expired = onSessionExpired(reset)
     return () => { changed(); expired() }
   }, [])
-  return <VendorListView key={`${weddingId}:${catId}:${location.search}:${session}:${JSON.stringify(selected?.programEvent)}`} />
+  return <VendorListView key={`${weddingId}:${catId}:${context}:${session}:${JSON.stringify(selected?.programEvent)}`} />
 }
 
 function VendorListView() {
   const { catId = 'photo' } = useParams()
   const nav = useNavigate()
   const location = useLocation(), intent = new URLSearchParams(location.search)
+  const context = catalogSearchContext(intent)
   const explicitSlot = intent.has('slotId'), explicitId = intent.get('slotId')
   const replacement = readReplacementSearch(intent)
   const replacementDate = replacement?.date
@@ -347,20 +350,32 @@ function VendorListView() {
   const { city: currentCity, weddingDate, weddingId, slots, slotsState, refreshSlots } = useStore()
   const city = replacement?.city ?? currentCity
   const connection = useCandidateConnection()
-  const [filter, setFilter] = useState('free')
   const [showFilters, setShowFilters] = useState(true)
-  const [artistGenre, setArtistGenre] = useState<ArtistGenre | ''>('')
-  /* Радиус поиска (фича 011, блокер №16). Умолчание 100 — ровно то, что сервер
-     делал и молча: анкета из Бирска приходила в выдачу «Уфа» без единого
-     слова об этом. Теперь радиус виден и меняется: «только город» → 0. */
-  const [radius, setRadius] = useState(100)
-
+  const { onDate, budget, rating, video, radius, artistGenre } = readCatalogSearchFilters(intent)
+  const updateSearch = (params: URLSearchParams) => {
+    if (params.toString() === intent.toString()) return
+    nav({ pathname: location.pathname, search: params.toString(), hash: location.hash }, { replace: true, state: location.state })
+  }
+  const setFilter = (key: CatalogFilterKey, value?: string) => {
+    const next = new URLSearchParams(intent)
+    if (value === undefined) next.delete(key)
+    else next.set(key, value)
+    updateSearch(next)
+  }
   const cats = useApi(() => getCategories(), [])
   const cat = (cats.data ?? []).find(c => c.id === catId)
   const slot = explicitSlot ? slots.find(s => s.id === explicitId && s.categoryId === catId) : slots.find(s => s.categoryId === catId)
-  const readScope = JSON.stringify([weddingId, catId, location.search, slot?.programEvent, connection.revision])
+  const readScope = JSON.stringify([weddingId, catId, context.toString(), slot?.programEvent, connection.revision])
   const eventContext = slotEventContext(slot, weddingDate)
   const calendarDate = explicitSlot ? (slot && eventContext.known ? eventContext.date : null) : replacementDate ?? weddingDate
+  const date = replacementDate ?? (onDate ? calendarDate : null)
+  const canResetFilters = Boolean((date && !replacementDate) || budget || rating || video || radius !== DEFAULT_CATALOG_RADIUS || artistGenre)
+  const resetFilters = () => {
+    if (!canResetFilters) return
+    const next = catalogSearchContext(intent)
+    if (!replacementDate) next.set('dateFilter', 'off')
+    updateSearch(next)
+  }
   const exactSlots = useScopedApi(options => explicitSlot && weddingId ? getSlots(weddingId, options) : Promise.resolve(null), [explicitSlot, explicitId, weddingId], readScope, weddingId)
   const explicitValid = !explicitSlot || (!intent.has('replaceSlot') && intent.getAll('slotId').length === 1 && !!explicitId && ready(exactSlots) && !exactSlots.refreshing && !!slot && !!exactSlots.data?.some(s => s.id === explicitId && s.categoryId === catId && JSON.stringify(s.programEvent) === JSON.stringify(slot.programEvent)))
   const myWeddings = useScopedApi(options => weddingId ? listMyWeddings(options) : Promise.resolve([]), [weddingId], readScope, weddingId)
@@ -396,16 +411,16 @@ function VendorListView() {
    */
   const filters = useMemo<VendorFilters>(() => ({
     categoryId: catId,
-    artistGenre: catId === ARTIST_CATEGORY_ID && artistGenre ? artistGenre : undefined,
+    artistGenre: catId === ARTIST_CATEGORY_ID ? artistGenre : undefined,
     city,
-    date: replacementDate ?? (filter === 'free' ? calendarDate : null),
-    hasVideo: filter === 'video' ? true : undefined,
-    ratingMin: filter === 'top' ? 4.8 : undefined,
-    priceMax: filter === 'budget' ? 10_000_000 : undefined,
-    sort: filter === 'budget' ? 'price_asc' : 'rating',
+    date,
+    hasVideo: video ? true : undefined,
+    ratingMin: rating ? 4.8 : undefined,
+    priceMax: budget ? 10_000_000 : undefined,
+    sort: budget ? 'price_asc' : 'rating',
     limit: 30,
     radiusKm: radius,
-  }), [catId, artistGenre, city, calendarDate, replacementDate, filter, radius])
+  }), [catId, artistGenre, city, date, video, rating, budget, radius])
   const list = useApi(() => getVendors(filters), [filters])
 
   /*
@@ -464,9 +479,7 @@ function VendorListView() {
   const visibleList = ready(list) && !list.refreshing ? list.data : null
   const tail = visibleList && more?.scope === pageScope ? more : null
   const nextCursor = tail ? tail.next : (visibleList?.nextCursor ?? null)
-  // Other categories keep their readable profiles while a linked slot is rechecked.
-  const displayed = catId === ARTIST_CATEGORY_ID ? visibleList : list.data
-  const shown = [...(displayed?.items ?? []), ...(tail?.items ?? [])]
+  const shown = [...(visibleList?.items ?? []), ...(tail?.items ?? [])]
   const moreBusy = !!tail?.busy
   const moreErr = tail?.error
 
@@ -490,13 +503,19 @@ function VendorListView() {
      уходит `sort=rating`, для чипа «до 100 тыс» — `price_asc`. Число «рядом»
      называется только когда список дочитан до конца; пока есть курсор, это
      размер страницы, а не число подрядчиков. */
-  const sortLabel = filter === 'budget' ? t('сначала дешевле') : t('по рейтингу')
+  const sortLabel = budget ? t('сначала дешевле') : t('по рейтингу')
   /* Радиус в подписи — тот, что ушёл в запрос: «рядом» без километров
      читалось как «в городе», а сервер искал в сотне. */
   const radiusLabel = radius === 0 ? t('только город') : `${t('до')} ${radius} ${t('км')}`
   const sub = visibleList
     ? `${nextCursor ? `${t('первые')} ${shown.length}` : `${shown.length} ${t('рядом')}`} · ${radiusLabel} · ${t('сортировка:')} ${sortLabel}`
     : undefined
+  const toggles: { key: CatalogFilterKey; label: string; pressed: boolean; next?: string }[] = [
+    ...(calendarDate ? [{ key: 'dateFilter' as const, label: `${t('На дату ')}${formatWeddingDate(calendarDate)}`, pressed: !!date, next: date ? 'off' : undefined }] : []),
+    { key: 'video', label: t('С видео'), pressed: video, next: video ? undefined : '1' },
+    { key: 'rating', label: t('Рейтинг 4.8+'), pressed: rating, next: rating ? undefined : '1' },
+    { key: 'budget', label: t('до 100 тыс ₽'), pressed: budget, next: budget ? undefined : '1' },
+  ]
 
   return (
     <div className="pb-28">
@@ -512,13 +531,10 @@ function VendorListView() {
         {replacement.city} · {formatWeddingDate(replacement.date)}. {t('Подтвердите время у подрядчика перед бронированием.')}
       </p>}
       {showFilters && <div className="px-5 flex gap-2 mt-2 overflow-x-auto no-scrollbar">
-        {/* Подпись «свободны» — по выбранной дате, а не по вшитому 14.06: дату
-            выбирает пара, и чип с чужим числом врёт. Без даты чип не нужен. */}
-        {[
-          ...(calendarDate ? [['free', `${t('На дату ')}${formatWeddingDate(calendarDate)}`]] : []),
-          ['video', t('С видео')], ['top', t('Рейтинг 4.8+')], ['budget', t('до 100 тыс ₽')],
-        ].map(([id, label]) => (
-          <button key={id} onClick={() => setFilter(id)} className={cn('press px-4 py-2.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap', filter === id ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)] text-[var(--soft)]')} style={{ boxShadow: 'var(--shadow)' }}>
+        {toggles.map(({ key, label, pressed, next }) => (
+          <button type="button" key={key} aria-pressed={pressed} disabled={key === 'dateFilter' && !!replacementDate}
+            onClick={() => setFilter(key, next)}
+            className={cn('press px-4 py-2.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap', pressed ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)] text-[var(--soft)]')} style={{ boxShadow: 'var(--shadow)' }}>
             {label}
           </button>
         ))}
@@ -527,15 +543,15 @@ function VendorListView() {
         <button onClick={() => nav(slot?.id ? `/compare?slot=${slot.id}` : `/compare?cat=${catId}`)} className="press px-4 py-2.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap bg-[var(--card)] text-[var(--rose-deep)]" style={{ boxShadow: 'var(--shadow)' }}>{t('⇄ Сравнить')}</button>
         {/* Радиус — отдельным выбором, не чипом-переключателем: он сочетается с
             любым чипом. Смена — новый запрос и новая первая страница (ключ). */}
-        <select value={radius} onChange={e => setRadius(Number(e.target.value))} aria-label={t('Радиус поиска')}
+        <select value={radius} onChange={e => setFilter('radius', e.target.value === String(DEFAULT_CATALOG_RADIUS) ? undefined : e.target.value)} aria-label={t('Радиус поиска')}
           className="press px-4 py-2.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap bg-[var(--card)] text-[var(--soft)] outline-none" style={{ boxShadow: 'var(--shadow)' }}>
           <option value={0}>{t('только город')}</option>
-          {[50, 100, 300].map(km => <option key={km} value={km}>{`${t('до')} ${km} ${t('км')}`}</option>)}
+          {CATALOG_RADII.slice(1).map(km => <option key={km} value={km}>{`${t('до')} ${km} ${t('км')}`}</option>)}
         </select>
       </div>}
       {showFilters && catId === ARTIST_CATEGORY_ID && <label className="mx-5 mt-3 flex items-center gap-3 text-sm">
         <span>{t('Жанр')}</span>
-        <select value={artistGenre} onChange={e => setArtistGenre(e.target.value as ArtistGenre | '')}
+        <select value={artistGenre ?? ''} onChange={e => setFilter('genre', e.target.value || undefined)}
           className="min-w-0 min-h-11 rounded-xl bg-[var(--card)] px-3">
           <option value="">{t('Все жанры')}</option>
           {artistGenres.map(genre => <option key={genre} value={genre}>{artistGenreLabel(genre)}</option>)}
@@ -553,8 +569,10 @@ function VendorListView() {
           retrySlots={refreshSlots}
         />
       </div>
+      {showFilters && <button type="button" onClick={resetFilters} aria-disabled={!canResetFilters}
+        className="press min-h-11 mx-5 text-xs underline aria-disabled:opacity-50">{t('Сбросить фильтры')}</button>}
       <div className="px-5 mt-4 space-y-3.5 stagger">
-        {list.loading && <p className="text-[12px] text-[var(--soft)] py-6 text-center">{t('Загружаем каталог…')}</p>}
+        {(list.loading || list.refreshing) && <p className="text-[12px] text-[var(--soft)] py-6 text-center">{t('Загружаем каталог…')}</p>}
         {/* Перезапрашиваем оба: при недоступном сервере падает и список, и
             справочник категорий, а без второго у экрана нет даже названия. */}
         {(list.error || cats.error) && (
@@ -567,7 +585,7 @@ function VendorListView() {
           </div>
         )}
         <ExplicitSlotState active={explicitSlot && connection.online} valid={explicitValid} pending={exactSlots.loading || exactSlots.refreshing || slotsState === 'loading'} retry={() => { exactSlots.reload(); refreshSlots() }} />
-        {filter === 'free' && calendarDate && <p className="text-xs text-[var(--soft)]">{t('Подтверждение даты смотрите в анкете подрядчика')}</p>}
+        {date && <p className="text-xs text-[var(--soft)]">{t('Подтверждение даты смотрите в анкете подрядчика')}</p>}
         {shown.map(v => (
           <VendorCard key={v.id} v={v}
             categoryTitle={cat?.title}
@@ -596,10 +614,11 @@ function VendorListView() {
             </button>
           </div>
         )}
-        {visibleList && !cats.error && !cats.forbidden && shown.length === 0 && (
+        {visibleList && !cats.error && !cats.forbidden && shown.length === 0 && !nextCursor && (
           <div className="text-center py-10 fade-up">
             <b className="text-[14px]">{t('Под фильтр никто не подходит')}</b>
             <p className="text-[11.5px] text-[var(--soft)] mt-1.5">{t('Смягчите условия — или спросите Тиля, он расширит поиск')}</p>
+            {!showFilters && canResetFilters && <button type="button" onClick={resetFilters} className="press min-h-11 text-xs underline">{t('Сбросить фильтры')}</button>}
             {/* Только вошедшему: путь требует токен, кнопка с заведомым 401
                 равна кнопке без действия (R-176). Слова итога — ровно те, что
                 обещает контракт: подбор вручную, ответ в течение суток. */}

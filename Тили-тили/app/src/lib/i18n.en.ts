@@ -1016,6 +1016,7 @@ export const EN: Record<string, string> = {
   'Пн': 'Mo',
   'По именной ссылке или QR — без установки приложения. RSVP занимает около минуты.': 'Via a personal link or QR — no app install needed. RSVP takes about a minute.',
   'Под фильтр никто не подходит': 'No one matches the filter',
+  'Сбросить фильтры': 'Reset filters',
   'Поддержка': 'Support',
   'Мои обращения': 'My support requests',
   'Тема обращения': 'Subject',
