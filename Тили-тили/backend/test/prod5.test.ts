@@ -243,7 +243,10 @@ describe.skipIf(!live)('прод: ответы не беднее контрак�
       string,
       unknown
     >[]
-    expect(missing(chats[0]!, 'Chat')).toEqual([])
+    // Статус отказа и категория приходят только паре в vendor-чате отклонённой заявки.
+    const declinedLeadFields = ['leadDeclined', 'leadCategoryId']
+    expect(missing(chats[0]!, 'Chat').filter(field => !declinedLeadFields.includes(field))).toEqual([])
+    for (const field of declinedLeadFields) expect(chats[0]).not.toHaveProperty(field)
 
     // Именно Тиль: чат дня X до срока отвечает 423, и проверять было бы нечего.
     const tilly = chats.find((c) => c.kind === 'tilly')!

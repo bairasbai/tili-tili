@@ -253,7 +253,7 @@ describe('offers019 · кабинет подрядчика', () => {
     const view = mount('/vendor-app/offer-requests', {
       '/vendor/offer-requests': () => requests,
       'POST /vendor/offer-requests/r1/offers': (call: Call) => {
-        expect(call.body).toEqual({ kind: 'offer', packageId: 'p1', price: { amount: 250000, currency: 'RUB' } })
+        expect(call.body).toEqual({ kind: 'offer', baseOfferId: null, packageId: 'p1', price: { amount: 250000, currency: 'RUB' } })
         expect(call.key).toBeTruthy()
         requests = [{ ...REQUEST, offer: OFFER }]
         return OFFER
@@ -280,23 +280,44 @@ describe('offers019 · кабинет подрядчика', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Сервер недоступен. Попробуйте позже')
     fireEvent.click(screen.getByRole('button', { name: 'Отправить предложение' }))
     await waitFor(() => expect(view.calls.filter(call => call.method === 'POST')).toHaveLength(2))
-    const keys = view.calls.filter(call => call.method === 'POST').map(call => call.key)
-    expect(keys[0]).toBeTruthy()
-    expect(keys[1]).toBe(keys[0])
+    const [first, retry] = posts(view.calls)
+    expect(first.key).toBeTruthy()
+    expect(first.body).toEqual({ kind: 'offer', baseOfferId: null, packageId: 'p1', price: { amount: 250000, currency: 'RUB' } })
+    expect(retry).toEqual(first)
   })
 
-  it('T7: отказ требует объяснение и уходит строгой формой decline', async () => {
+  it('T7: первый отказ требует причину, а после сетевого обрыва и конфликта сохраняет черновик', async () => {
+    const reason = 'Уже занят на эту дату'
+    const competingReply = { ...OFFER, id: 'o2', message: 'Ответ из другой вкладки' }
+    let request: RequestFixture = { ...REQUEST }
+    let attempt = 0
     const view = mount('/vendor-app/offer-requests', {
-      '/vendor/offer-requests': [{ ...REQUEST }],
-      'POST /vendor/offer-requests/r1/offers': (call: Call) => {
-        expect(call.body).toEqual({ kind: 'decline', message: 'Уже занят на эту дату' })
-        return { id: 'o2', requestId: 'r1', kind: 'decline', packageId: null, title: null, price: null, includes: [], message: 'Уже занят на эту дату', validUntil: null }
+      '/vendor/offer-requests': () => [request],
+      'POST /vendor/offer-requests/r1/offers': () => {
+        if (++attempt === 1) {
+          request = { ...REQUEST, offer: competingReply }
+          throw new TypeError('lost response')
+        }
+        return withStatus(409, { error: { code: 'offer_superseded', message: 'Старая версия' } })
       },
     })
     fireEvent.click(await screen.findByRole('button', { name: 'Отказ' }))
-    fireEvent.change(screen.getByPlaceholderText('Причина отказа'), { target: { value: 'Уже занят на эту дату' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Отправить отказ' }))
-    await waitFor(() => expect(view.calls.some(call => call.method === 'POST')).toBe(true))
+    const send = screen.getByRole('button', { name: 'Отправить отказ' })
+    fireEvent.click(send)
+    expect((await screen.findByRole('alert')).textContent).toBe('Напишите причину отказа')
+    expect(posts(view.calls)).toHaveLength(0)
+    fireEvent.change(screen.getByLabelText('Причина отказа'), { target: { value: reason } })
+    fireEvent.click(send)
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Сервер недоступен. Попробуйте позже'))
+    fireEvent.click(send)
+    const reload = await screen.findByRole('button', { name: 'Перечитать — несохранённые правки заменятся' })
+    const [first, retry] = posts(view.calls)
+    expect(first.key).toBeTruthy()
+    expect(first.body).toEqual({ kind: 'decline', baseOfferId: null, message: reason })
+    expect(retry).toEqual(first)
+    expect((screen.getByLabelText('Причина отказа') as HTMLTextAreaElement).value).toBe(reason)
+    fireEvent.click(reload)
+    expect(await screen.findByText(competingReply.message)).toBeTruthy()
   })
 
   const messageLabel = 'Сообщение паре (необязательно)'
@@ -536,6 +557,7 @@ describe('offers019 · уведомления', () => {
     expect(screen.getByText('Марина')).toBeTruthy()
     expect(screen.getByText('Да, конечно')).toBeTruthy()
     expect(notificationRoute('/wedding/slot/s1')).toBe('/wedding/slot/s1')
+    expect(notificationRoute('/wedding/slot/s1', { vendor: true })).toBe('/wedding/slot/s1')
     expect(notificationRoute('/vendor/offer-requests', { vendor: true })).toBe('/vendor-app/offer-requests')
     expect(notificationRoute('/vendor/offer-requests')).toBeNull()
   })

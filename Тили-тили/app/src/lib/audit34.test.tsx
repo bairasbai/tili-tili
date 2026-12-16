@@ -31,6 +31,7 @@ import { act, render, cleanup, waitFor, fireEvent, screen, within } from '@testi
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { StoreProvider } from './store'
+import { openChatSocket } from '@/lib/api/chats'
 import App from '@/App'
 import { Chat, Chats } from '@/pages/Us'
 import { VendorDashboard } from '@/pages/VendorApp'
@@ -44,7 +45,7 @@ import { formatWeddingDate, monthTitle } from './weddingDate'
    jsdom тянулся бы к серверу и переподключался по таймеру. Остальное — настоящее. */
 vi.mock('@/lib/api/chats', async (orig) => ({
   ...await orig<object>(),
-  openChatSocket: () => () => undefined,
+  openChatSocket: vi.fn(() => () => undefined),
 }))
 
 type Routes = Record<string, unknown>
@@ -230,6 +231,61 @@ describe('T1: /vendor-app/chats и /vendor-app/chats/:id — Chats/Chat в ре�
     expect(text(r)).toContain('Подрядчики · команда · день X')
     fireEvent.click(screen.getByText('Фото «Кадр»'))
     await waitFor(() => expect(text(r)).toContain('ЧАТ ПАРЫ /us/chats/ch1'), { timeout: 4000 })
+  })
+
+  it.each([
+    ['photo', '/search/photo'],
+    [undefined, '/search'],
+  ])('пара видит отказ в списке и диалоге и возвращается в поиск %s', async (leadCategoryId, path) => {
+    couple()
+    serve(base({
+      '/chats': [
+        { ...chat('ch1', 'Фото «Кадр»', 0), leadDeclined: true, leadCategoryId },
+        chat('ch2', 'Фото «Вспышка»', 0),
+      ],
+      '/chats/ch1/messages': { items: [MSG], nextCursor: null },
+    }))
+    renderAt('/us/chats', <>
+      <Route path="/us/chats" element={<Chats />} />
+      <Route path="/us/chats/:id" element={<Chat />} />
+      <Route path="/search/:catId?" element={<Probe label="ПОИСК" />} />
+    </>)
+    const declined = await screen.findByRole('button', { name: /Фото «Кадр»/ })
+    expect(within(declined).getByText('Заявка отклонена')).toBeDefined()
+    const active = screen.getByRole('button', { name: /Фото «Вспышка»/ })
+    expect(within(active).queryByText('Заявка отклонена')).toBeNull()
+    expect(within(active).queryByText(/держим дату|забронирован/i)).toBeNull()
+    fireEvent.click(declined)
+    expect((await screen.findByText('Заявка отклонена')).getAttribute('role')).toBe('status')
+    expect(await screen.findByText(MSG.text)).toBeDefined()
+    const continueSearch = screen.getByRole('link', { name: 'Продолжить поиск' })
+    expect(continueSearch.getAttribute('href')).toBe(path)
+    fireEvent.click(continueSearch)
+    await screen.findByText(`ПОИСК ${path}`)
+  })
+
+  it('открытый диалог показывает отказ после опроса без новой реплики', async () => {
+    couple()
+    vi.mocked(openChatSocket).mockClear()
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      let leadDeclined = false
+      const calls = serve(base({
+        '/chats': () => [chat('ch1', 'Фото «Кадр»', 0, { leadDeclined })],
+        '/chats/ch1/messages': { items: [MSG], nextCursor: null },
+      }))
+      renderAt('/us/chats/ch1', <Route path="/us/chats/:id" element={<Chat />} />)
+      await screen.findByText(MSG.text)
+      expect(screen.queryByText('Заявка отклонена')).toBeNull()
+      leadDeclined = true
+      await act(async () => { vi.advanceTimersByTime(30_000) })
+      expect((await screen.findByText('Заявка отклонена')).getAttribute('role')).toBe('status')
+      expect(gets(calls, '/chats')).toHaveLength(2)
+      expect(openChatSocket).toHaveBeenCalledTimes(1)
+    } finally {
+      cleanup()
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -924,6 +980,45 @@ describe('T4: заявка — «Открыть чат» ведёт в чат з
     fireEvent.click(screen.getByText('Спасибо за интерес! Предлагаю созвониться — когда удобно?'))
     await waitFor(() => expect(posts(calls, '/vendor/leads/l1').length).toBe(1), { timeout: 4000 })
     await waitFor(() => expect(screen.getByText('Открыть чат')).toBeTruthy(), { timeout: 4000 })
+  })
+
+  it('после потери ответа отказ повторяется с прежним ключом, новый отказ после возврата получает новый ключ', async () => {
+    let status = 'new'
+    let failFirst = true
+    const calls = serve(cabinet({
+      '/vendor/leads': () => [lead({ status })],
+      '/vendor/leads/l1': ({ body }: Call) => {
+        const { action } = body as { action: string }
+        status = action === 'reopen' ? 'new' : 'declined'
+        if (failFirst && action === 'decline') {
+          failFirst = false
+          return DOWN
+        }
+        return lead({ status })
+      },
+    }))
+    openLead()
+    fireEvent.change(await screen.findByLabelText('Причина отказа (необязательно)'), { target: { value: 'Дата занята' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Отклонить' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Сервер недоступен. Попробуйте позже')
+    fireEvent.click(screen.getByRole('button', { name: 'Отклонить' }))
+    await screen.findByText('Пара видит отказ в чатах.')
+    const [first, replay] = posts(calls, '/vendor/leads/l1')
+    expect(first?.body).toEqual({ action: 'decline', text: 'Дата занята' })
+    expect(replay?.body).toEqual(first?.body)
+    const key = first?.headers['idempotency-key']
+    expect(key?.length).toBeGreaterThan(0)
+    expect(replay?.headers['idempotency-key']).toBe(key)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть в работу' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Отклонить' }))
+    await screen.findByText('Пара видит отказ в чатах.')
+    const [, , reopen, newDecline] = posts(calls, '/vendor/leads/l1')
+    expect(reopen?.body).toEqual({ action: 'reopen' })
+    expect(reopen?.headers['idempotency-key']).toBeUndefined()
+    expect(newDecline?.headers['idempotency-key']?.length).toBeGreaterThan(0)
+    expect(newDecline?.headers['idempotency-key']).not.toBe(key)
   })
 })
 

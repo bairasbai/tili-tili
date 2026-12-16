@@ -152,6 +152,7 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
     many_weddings: boolean
     /** Свадьба чата — квота Тиля считается по её поясу (фича 010). */
     wedding_id: string
+    declined_lead_category: string | null
   }
 
   const externalTitle = (name: string | null) => (name ? `${name} · свой подрядчик` : 'Свой подрядчик')
@@ -205,6 +206,7 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
     openFrom: r.opens_at?.toISOString() ?? null,
     /* Квота Тиля — только у его чата; у остальных поле есть и пусто (контракт). */
     tilly: null as null | { live: boolean; usedToday: number; limitPerDay: number },
+    ...(r.declined_lead_category ? { leadDeclined: true, leadCategoryId: r.declined_lead_category } : {}),
   })
 
   /* ── список чатов ─────────────────────────────────────────────────── */
@@ -233,13 +235,16 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
               coalesce(ext.state = 'cancelled', false) as closed,
               (select m.text from messages m where m.chat_id = c.id order by m.created_at desc limit 1) as last_text,
               ${unreadSql('c.id', '$1')} as unread,
-              (mem.role = 'couple' and c.kind = 'crew') as peek
+              (mem.role = 'couple' and c.kind = 'crew') as peek,
+              case when lead.id is not null then v.category_id end as declined_lead_category
          from chats c
          cross join caller
          join weddings w on w.id = c.wedding_id
          left join vendors v on v.id = c.vendor_id
          left join deals ext on ext.id = c.deal_id
          left join wedding_members mem on mem.wedding_id = c.wedding_id and mem.user_id = $1
+         left join leads lead on c.kind='vendor' and mem.role='couple' and v.user_id is distinct from $1
+           and lead.wedding_id=c.wedding_id and lead.vendor_id=c.vendor_id and lead.state='declined'
         where w.archived_at is null and w.cancelled_at is null
           -- chatForUser treats an owner of this vendor chat as vendor even if also a wedding member.
           and (caller.vendor_unblocked or c.kind <> 'vendor' or v.user_id is distinct from $1)

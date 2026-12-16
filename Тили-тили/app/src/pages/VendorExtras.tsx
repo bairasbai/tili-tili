@@ -14,6 +14,7 @@ import { DealJournalView } from '@/components/DealJournal'
 import { OrderResourceCommitments } from '@/components/OrderResourceCommitments'
 import { OrderResourcePlan } from '@/components/OrderResourcePlan'
 import { explainError, useApi } from '@/lib/api/useApi'
+import { newIdempotencyKey } from '@/lib/api/client'
 import { getVendorAnalytics, getVendorDeals, getVendorLeads, getVendorOfferRequests, getVendorProfile, getVendorReviews, leadAction, replyToReview, type VendorOfferRequest } from '@/lib/api/vendor'
 import { getDealEvents } from '@/lib/api/slots'
 import { getOrderCatalog, getVendorOrderNextAction } from '@/lib/api/orders'
@@ -307,19 +308,48 @@ function VendorDealCardReader({ id }: { id: string }) {
 }
 
 export function VendorLead() {
-  const nav = useNavigate()
   const { id } = useParams()
-  const q = useApi(() => getVendorLeads(), [])
+  const key = useLegacySessionKey(id ?? 'vendor-lead')
+  return <VendorLeadView key={key} id={id} />
+}
+
+function VendorLeadView({ id }: { id?: string }) {
+  const nav = useNavigate()
+  const capture = useLegacyActionScope(id ?? 'vendor-lead')
+  const q = useApi(() => getVendorLeads({ assertCurrent: capture().assertCurrent }), [capture])
   const lead = (q.data ?? []).find(l => l.id === id)
   const [reply, setReply] = useState('')
+  const [declineReason, setDeclineReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const inFlight = useRef(false)
+  const declineAttempt = useRef<{ text: string | undefined; key: string } | null>(null)
+  const disabled = busy || q.refreshing
 
   const act = (action: 'reply' | 'hold' | 'decline' | 'reopen', text?: string) => void (async () => {
-    if (!id) return
+    if (!id || inFlight.current || q.refreshing) return
+    const origin = capture()
+    if (!origin.isCurrent()) return
+    if (action === 'decline' && (!declineAttempt.current || declineAttempt.current.text !== text)) {
+      declineAttempt.current = { text, key: newIdempotencyKey() }
+    }
+    const idempotencyKey = action === 'decline' ? declineAttempt.current?.key : undefined
+    inFlight.current = true
     setBusy(true)
     setErr(null)
-    try { await leadAction(id, action, text); setReply(''); q.reload() } catch (e) { setErr(explainError(e)) } finally { setBusy(false) }
+    try {
+      await leadAction(id, action, text, { assertCurrent: origin.assertCurrent, idempotencyKey })
+      if (!origin.isCurrent()) return
+      declineAttempt.current = null
+      setReply('')
+      setDeclineReason('')
+      q.reload()
+    } catch (e) {
+      if (origin.isCurrent()) setErr(explainError(e))
+    } finally {
+      inFlight.current = false
+      if (origin.isCurrent()) setBusy(false)
+    }
   })()
 
   if (!lead) return (
@@ -376,16 +406,23 @@ export function VendorLead() {
             <span className="text-[10px] tracking-[.16em] uppercase text-[var(--soft)] font-semibold px-1">{t('Быстрые ответы')}</span>
             <div className="space-y-2">
               {templates.map(x => (
-                <button key={x} disabled={busy} onClick={() => act('reply', x)} className="press w-full card-s px-4 py-3 text-left text-[12px] text-[var(--ink2)] disabled:opacity-50">{x}</button>
+                <button key={x} disabled={disabled} onClick={() => act('reply', x)} className="press w-full card-s px-4 py-3 text-left text-[12px] text-[var(--ink2)] disabled:opacity-50">{x}</button>
               ))}
             </div>
             {/* Ответ уходит отсюда — полем ниже — и ложится в чат пары; сама
                 переписка открывается кнопкой «Открыть чат» в карточке выше,
                 по `chatId` от сервера (фича 007). Прежняя «В чат» вела в
                 выдуманный `ch1` и была снята вместе с моками. */}
+            {lead.chatId && (
+              <label className="block text-[12px] font-semibold text-[var(--ink2)]">
+                {t('Причина отказа (необязательно)')}
+                <textarea className="card-s block w-full mt-1 px-3 py-2" rows={2} maxLength={4000}
+                  disabled={disabled} value={declineReason} onChange={event => setDeclineReason(event.target.value)} />
+              </label>
+            )}
             <div className="grid grid-cols-2 gap-2.5 pt-1">
-              <button disabled={busy} onClick={() => act('hold')} className="press h-11 rounded-full bg-[var(--honey)] text-[var(--honey-ink)] text-[11.5px] font-bold flex items-center justify-center gap-1 disabled:opacity-50"><Clock size={13} />{t('Hold 72 ч')}</button>
-              <button disabled={busy} onClick={() => act('decline')} className="press h-11 rounded-full bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[11.5px] font-bold flex items-center justify-center gap-1 disabled:opacity-50"><X size={13} />{t('Отклонить')}</button>
+              <button disabled={disabled} onClick={() => act('hold')} className="press h-11 rounded-full bg-[var(--honey)] text-[var(--honey-ink)] text-[11.5px] font-bold flex items-center justify-center gap-1 disabled:opacity-50"><Clock size={13} />{t('Hold 72 ч')}</button>
+              <button disabled={disabled} onClick={() => act('decline', declineReason.trim() || undefined)} className="press h-11 rounded-full bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[11.5px] font-bold flex items-center justify-center gap-1 disabled:opacity-50"><X size={13} />{t('Отклонить')}</button>
             </div>
           </>
         )}
@@ -402,18 +439,17 @@ export function VendorLead() {
         {(status === 'hold' || status === 'declined') && (
           <div className="card-s p-4 text-center">
             <b className="text-[13px]">{status === 'hold' ? t('Держим дату 72 часа') : t('Заявка отклонена')}</b>
-            {/* Прежние подписи обещали чужое действие: «пара видит бронь» и
-                «пара получила отказ». Сервер не делает ни того, ни другого —
-                hold и отказ живут у заявки, пара узнаёт о решении из чата. */}
-            <p className="text-[11px] text-[var(--soft)] mt-1">{status === 'hold' ? t('Это ваша пометка со сроком. Бронь даты появится, когда пара подтвердит сделку — напишите ей, чтобы не потерять время.') : t('Пара уведомления не получит: если нужно объяснить отказ, напишите в чат.')}</p>
-            <button disabled={busy} onClick={() => act('reopen')} className="press mt-3 text-[11px] font-bold text-[var(--rose-deep)] disabled:opacity-50">{t('Вернуть в работу')}</button>
+            {(status === 'hold' || lead.chatId) && (
+              <p className="text-[11px] text-[var(--soft)] mt-1">{status === 'hold' ? t('Это ваша пометка со сроком. Бронь даты появится, когда пара подтвердит сделку — напишите ей, чтобы не потерять время.') : t('Пара видит отказ в чатах.')}</p>
+            )}
+            <button disabled={disabled} onClick={() => act('reopen')} className="press mt-3 text-[11px] font-bold text-[var(--rose-deep)] disabled:opacity-50">{t('Вернуть в работу')}</button>
           </div>
         )}
       </div>
       {(status === 'new' || status === 'replied') && (
         <div className="px-5 pt-3 flex gap-2">
           <input value={reply} onChange={e => setReply(e.target.value)} onKeyDown={e => e.key === 'Enter' && reply.trim() && act('reply', reply.trim())} placeholder={t('Написать паре…')} className="flex-1 h-12 px-5 rounded-full bg-[var(--card)] text-[13px] outline-none" style={{ boxShadow: 'var(--shadow)' }} />
-          <button disabled={busy || !reply.trim()} onClick={() => act('reply', reply.trim())} className="press w-12 h-12 rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0 disabled:opacity-50"><Send size={16} /></button>
+          <button disabled={disabled || !reply.trim()} onClick={() => act('reply', reply.trim())} className="press w-12 h-12 rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0 disabled:opacity-50"><Send size={16} /></button>
         </div>
       )}
     </div>

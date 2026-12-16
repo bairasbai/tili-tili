@@ -61,6 +61,7 @@ export async function notifyOthers(
   kind: ChatKind,
   authorId: string | null,
   text: string,
+  notifyCouple = true,
 ): Promise<void> {
   if (kind === 'tilly') return
   /* Получатели — те же, кто видит чат, и берутся они из ТОЙ ЖЕ матрицы,
@@ -78,7 +79,7 @@ export async function notifyOthers(
      select mine.user_id from deals d join vendors mine on mine.id = d.vendor_id
       where d.wedding_id = $1 and $3 in ('team','crew')
         and d.state in ('booked','paid_deposit','done')`,
-    [weddingId, chatId, kind, rolesSeeing(kind)],
+    [weddingId, chatId, kind, rolesSeeing(kind).filter(role => notifyCouple || role !== 'couple')],
   )
   /* Тихие часы — по поясу свадьбы, если человек свой не назвал: самый
    * частый push — «Новое сообщение» — шёл без него и считался по Москве
@@ -102,7 +103,7 @@ export async function notifyOthers(
  * чтения (потому чат не удаляется вместе с подрядчиком), но сообщение
  * в неё легло бы в никуда — 409, а не 201 с молчанием в ответ.
  */
-async function assertNotClosed(db: Db, chat: { kind: ChatKind; deal_id: string | null }): Promise<void> {
+async function assertNotClosed(db: Queryable, chat: { kind: ChatKind; deal_id: string | null }): Promise<void> {
   if (chat.kind !== 'external' || !chat.deal_id) return
   const { rows } = await db.query<{ cancelled: boolean }>(`select (state = 'cancelled') as cancelled from deals where id = $1`, [
     chat.deal_id,
@@ -125,7 +126,7 @@ async function assertNotClosed(db: Db, chat: { kind: ChatKind; deal_id: string |
  * ни следа для разбирательства.
  */
 async function onFirstMessage(
-  db: Db,
+  db: Queryable,
   chatId: string,
   chat: { kind: ChatKind; wedding_id: string; vendor_id: string | null },
   userId: string,
@@ -173,7 +174,7 @@ async function onFirstMessage(
  */
 const PAYOUT_WARNING_LOCK = 4_210_003
 
-async function warnAboutPayoutBypass(app: FastifyInstance, db: Db, chatId: string, text: string): Promise<string | null> {
+async function storePayoutWarning(client: Queryable, chatId: string, text: string) {
   if (!looksLikePayoutBypass(text)) return null
   /* Счёт и вставка — в одной транзакции за замком чата (F-RL3-05,
    * класс ERR-0271 / R-271). Раньше два сообщения с признаками выплаты мимо
@@ -181,23 +182,21 @@ async function warnAboutPayoutBypass(app: FastifyInstance, db: Db, chatId: strin
    * предупреждение — правило «не чаще раза в сутки» оказывалось бумажным именно
    * в тот момент, когда разговор реально уходит мимо платформы. Живой канал —
    * после фиксации: сообщать о строке до коммита значит показать то, чего может не быть. */
-  const inserted = await db.tx(async (client) => {
-    await client.query('select pg_advisory_xact_lock($1::int, hashtext($2))', [PAYOUT_WARNING_LOCK, chatId])
-    const { rows } = await client.query<{ n: string }>(
-      `select count(*)::text as n from messages
-        where chat_id = $1 and sender_id is null and text = $2 and created_at > now() - interval '1 day'`,
-      [chatId, PAYOUT_WARNING],
-    )
-    if (Number(rows[0]!.n) > 0) return false
-    await client.query('insert into messages (id, chat_id, sender_id, text) values ($1,$2,null,$3)', [
+  await client.query('select pg_advisory_xact_lock($1::int, hashtext($2))', [PAYOUT_WARNING_LOCK, chatId])
+  const { rows } = await client.query<{ n: string }>(
+    `select count(*)::text as n from messages
+      where chat_id = $1 and sender_id is null and text = $2 and created_at > now() - interval '1 day'`,
+    [chatId, PAYOUT_WARNING],
+  )
+  const inserted = Number(rows[0]!.n) === 0
+  if (inserted) {
+    await client.query('insert into messages (id, chat_id, sender_id, text, created_at) values ($1,$2,null,$3,clock_timestamp())', [
       uuidv7(),
       chatId,
       PAYOUT_WARNING,
     ])
-    return true
-  })
-  if (inserted) await app.realtime.publish({ chatId, type: 'message', actorId: 'system' })
-  return PAYOUT_WARNING
+  }
+  return { text: PAYOUT_WARNING, inserted }
 }
 
 /** Подрядчик и его строка — цель проверки лимита холодных переписок (ниже). */
@@ -274,22 +273,29 @@ async function assertNotColdOutreach(client: Queryable, chatId: string, userId: 
 export async function sendChatMessage(app: FastifyInstance, input: SendInput): Promise<{ message: SentMessage; warning: string | null }> {
   const db = app.db
   if (!db) throw new AppError(503, 'db_unavailable', 'База недоступна')
+  const prepared = await prepareChatMessage(db, input)
+  const stored = await db.tx(client => storePreparedChatMessage(app, client, input, prepared))
+  return publishChatMessage(app, db, stored)
+}
+
+async function prepareChatMessage(db: Queryable, input: SendInput) {
   const { chatId, userId } = input
   const { chat } = await chatForUser(db, chatId, userId)
   assertOpen(chat)
   await assertNotClosed(db, chat)
   const coldOutreachTarget = await resolveColdOutreachTarget(db, chatId, chat.kind, userId)
-
-  /* Свой подрядчик работает мимо платформы по определению: пара нашла
-   * его сама, комиссии с него нет. Предупреждать тут не о чем — оно
-   * читалось бы как обвинение на ровном месте. Заодно пустой отправитель
-   * в этом чате остаётся однозначным признаком подрядчика. В чате Тиля
-   * сторожа тоже нет: его предупреждение ложилось системной записью без
-   * отправителя — то есть «ответом Тиля» на экране и в истории для
-   * модели (ревью 015); собеседник там не подрядчик, а помощник. */
-  const guardHere = chat.kind !== 'external' && chat.kind !== 'tilly'
   await onFirstMessage(db, chatId, chat, userId, input.text)
+  return { chat, coldOutreachTarget }
+}
 
+/** Сохраняет текст с теми же проверками в транзакции действия по заявке. */
+export async function storeChatMessage(app: FastifyInstance, client: Queryable, input: SendInput) {
+  return storePreparedChatMessage(app, client, input, await prepareChatMessage(client, input))
+}
+
+async function storePreparedChatMessage(app: FastifyInstance, client: Queryable, input: SendInput,
+  { chat, coldOutreachTarget }: Awaited<ReturnType<typeof prepareChatMessage>>) {
+  const { chatId, userId } = input
   const id = uuidv7()
   const attachments = input.attachmentUrl ? { url: input.attachmentUrl } : null
   /* Квота Тиля (План §18: 50 реплик в сутки на свадьбу, фича 010) —
@@ -299,26 +305,24 @@ export async function sendChatMessage(app: FastifyInstance, input: SendInput): P
    * не сохраняется, иначе счётчик на экране и переписка расходились бы.
    * 429 без Retry-After — это квота, а не частота: сбросится в полночь
    * по поясу свадьбы, о чём и сказано. */
-  const { rows } = await db.tx(async (client) => {
-    if (coldOutreachTarget) {
-      await assertNotColdOutreach(client, chatId, userId, coldOutreachTarget, app.appConfig.coldOutreachPerDay)
+  if (coldOutreachTarget) {
+    await assertNotColdOutreach(client, chatId, userId, coldOutreachTarget, app.appConfig.coldOutreachPerDay)
+  }
+  if (chat.kind === 'tilly') {
+    await client.query('select id from chats where id = $1 for update', [chatId])
+    const quota = await app.tilly.quota(client, chatId, chat.wedding_id)
+    if (quota.used >= quota.limit) {
+      throw quotaExceeded(
+        'tilly_daily_limit',
+        `На сегодня вопросов Тилю — ${quota.limit}, это предел на сутки. Счётчик обнулится в полночь по времени свадьбы, завтра продолжим`,
+      )
     }
-    if (chat.kind === 'tilly') {
-      await client.query('select id from chats where id = $1 for update', [chatId])
-      const quota = await app.tilly.quota(client, chatId, chat.wedding_id)
-      if (quota.used >= quota.limit) {
-        throw quotaExceeded(
-          'tilly_daily_limit',
-          `На сегодня вопросов Тилю — ${quota.limit}, это предел на сутки. Счётчик обнулится в полночь по времени свадьбы, завтра продолжим`,
-        )
-      }
-    }
-    return client.query<{ created_at: Date }>(
-      `insert into messages (id, chat_id, sender_id, text, attachments)
-       values ($1,$2,$3,$4,$5) returning created_at`,
-      [id, chatId, userId, input.text, attachments],
-    )
-  })
+  }
+  const { rows } = await client.query<{ created_at: Date }>(
+    `insert into messages (id, chat_id, sender_id, text, attachments)
+     values ($1,$2,$3,$4,$5) returning created_at`,
+    [id, chatId, userId, input.text, attachments],
+  )
 
   const message: SentMessage = {
     id,
@@ -333,11 +337,20 @@ export async function sendChatMessage(app: FastifyInstance, input: SendInput): P
     mine: null,
     ...(chat.kind === 'tilly' ? { actions: [] } : {}),
   }
+  const warning = chat.kind !== 'external' && chat.kind !== 'tilly'
+    ? await storePayoutWarning(client, chatId, input.text) : null
+  return { chat, message, userId, warning }
+}
+
+/** Публикация реплики после коммита. При отказе пара получает единое уведомление о заявке. */
+export async function publishChatMessage(app: FastifyInstance, db: Db,
+  { chat, message, userId, warning }: Awaited<ReturnType<typeof storeChatMessage>>, notifyCouple = true) {
+  const { chatId, text, id } = message
   // Сначала живому каналу, потом уведомление: у кого чат открыт,
   // тот увидит сообщение, а не значок о нём.
   await app.realtime.publish({ chatId, type: 'message', actorId: userId, payload: { message } })
-  await notifyOthers(db, chatId, chat.wedding_id, chat.kind, userId, input.text)
-  const warning = guardHere ? await warnAboutPayoutBypass(app, db, chatId, input.text) : null
+  await notifyOthers(db, chatId, chat.wedding_id, chat.kind, userId, text, notifyCouple)
+  if (warning?.inserted) await app.realtime.publish({ chatId, type: 'message', actorId: 'system' })
 
   /* Тиль отвечает в фоне (фича 010): 201 паре — сразу, ответ модели —
    * отдельной репликой через живой канал и опрос, «печатает…» пока
@@ -345,5 +358,5 @@ export async function sendChatMessage(app: FastifyInstance, input: SendInput): P
    * выглядело бы как поломка, а «думаю…» без модели — как обман. */
   if (chat.kind === 'tilly') app.tilly.answer({ chatId, weddingId: chat.wedding_id, userId, questionMessageId: id })
 
-  return { message: { ...message, mine: true }, warning }
+  return { message: { ...message, mine: true }, warning: warning?.text ?? null }
 }

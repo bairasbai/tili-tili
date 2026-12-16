@@ -59,7 +59,7 @@ function restoreDraft(request: VendorOfferRequest, firstPackage?: VendorPackage)
 
 function vendorOfferSubmission(draft: OfferDraft, initial: OfferDraft, base?: SentAnswer): Submission {
   const { mode, packageId, title, includes, packagePrice, customPrice, message, validUntil, quotedTerms, quotedPricing } = draft
-  const version = base ? { baseOfferId: base.id } : {}
+  const version = { baseOfferId: base?.id ?? null }
   const noChanges = { ok: false, error: t('В ответе нет изменений') } as const
   if (mode === 'decline') {
     if (!message.trim()) return { ok: false, error: t('Напишите причину отказа') }

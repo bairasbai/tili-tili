@@ -68,6 +68,7 @@ export function notificationRoute(link?: string | null, opts: { vendor?: boolean
   if (deliveryNoticeDealId(link)) return link
   if (cateringNoticeWedding(link)) return link
   if (link === '/catering') return unscopedCateringNoticePath
+  if (/^\/us\/chats\/[\w-]+$/.test(link)) return link
   const chat = /^\/chats\/([\w-]+)$/.exec(link)
   /* У подрядчика переписка живёт в кабинете (`/vendor-app/chats`, фича 007):
      маршрут пары открывал ему экран с чужой навигацией (ревью 015). */
@@ -89,7 +90,7 @@ export function notificationRoute(link?: string | null, opts: { vendor?: boolean
      живёт под единым префиксом `/vendor-app`. Пару в кабинет не пускаем. */
   if (link === '/vendor/offer-requests') return vendor ? '/vendor-app/offer-requests' : null
   const slot = /^\/wedding\/slot\/([\w-]+)$/.exec(link)
-  if (slot) return vendor ? null : `/wedding/slot/${slot[1]}`
+  if (slot) return `/wedding/slot/${slot[1]}`
   /* Решение по документам (`/vendor-app/verification`) и другие экраны
      кабинета сервер называет своими маршрутами — они и есть адреса. */
   if (/^\/vendor-app\/[\w/-]+$/.test(link)) return link

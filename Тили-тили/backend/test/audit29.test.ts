@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { randomInt, randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { buildApp } from '../src/app.js'
 import { seedUntrackedSlotDeal } from './helpers/dayFixture.js'
 import { hashCode } from '../src/auth/otp.js'
 import { uuidv7 } from '../src/ids.js'
+import { PAYOUT_WARNING } from '../src/chats/guard.js'
 
 /**
  * Регрессия по находкам ревью старого кода (домены D1, D2, D5 — сделки,
@@ -911,6 +912,53 @@ describe.skipIf(!live)('ревью старого кода: сделки, пер
    * D5-22 · текст при decline/hold уходит в чат заявки
    * ═══════════════════════════════════════════════════════════════════ */
   describe('D5-22 · ответ по лиду с текстом', () => {
+    it('обычный отказ виден обоим участникам пары, переживает повтор и не превращает заявку в бронь', async () => {
+      const vendor = await newVendor('Отказ по заявке', 'photo')
+      const w = await newWedding()
+      const partner = await newUser()
+      const coordinator = await newUser()
+      await sql(`insert into wedding_members (wedding_id, user_id, role)
+        values ($1,$2,'couple'), ($1,$3,'coordinator')`, [w.weddingId, partner.userId, coordinator.userId])
+      const opened = await app.inject({ method: 'POST', url: `/chats/vendor/${vendor.vendorId}`, headers: auth(w.token) })
+      expect(opened.statusCode).toBe(200)
+      const chatId = opened.json().id as string
+      const listed = await app.inject({ method: 'GET', url: '/vendor/leads', headers: auth(vendor.token) })
+      const leadId = listed.json()[0].id as string
+      const notices = () => sql<{ user_id: string; link: string }>(
+        "select user_id, link from notifications where link=$1 and kind='deal'", [`/us/chats/${chatId}`],
+      )
+      const chatFor = async (token: string) => {
+        const list = await app.inject({ method: 'GET', url: '/chats', headers: auth(token) })
+        expect(list.statusCode).toBe(200)
+        return (list.json() as { id: string; leadDeclined?: boolean; leadCategoryId?: string }[]).find(row => row.id === chatId)
+      }
+      const held = await app.inject({ method: 'POST', url: `/vendor/leads/${leadId}`,
+        headers: auth(vendor.token), payload: { action: 'hold' } })
+      expect(held.statusCode).toBe(200)
+      expect(Date.parse(held.json().holdUntil) - Date.now()).toBeGreaterThan(71 * 3_600_000)
+      expect((await notices()).rows).toEqual([])
+      expect((await chatFor(w.token))?.leadDeclined).toBeUndefined()
+
+      const decline = (key: string) => app.inject({ method: 'POST', url: `/vendor/leads/${leadId}`,
+        headers: { ...auth(vendor.token), 'idempotency-key': key }, payload: { action: 'decline' } })
+      const firstKey = uuidv7()
+      const results = await Promise.all([decline(firstKey), decline(uuidv7())])
+      for (const response of results) expect(response.statusCode, response.body).toBe(200)
+      const replay = await decline(firstKey)
+      expect(replay.headers['idempotent-replay']).toBe('true')
+      expect(replay.json()).toEqual(results[0]!.json())
+      for (const token of [w.token, partner.token]) {
+        expect(await chatFor(token)).toMatchObject({ leadDeclined: true, leadCategoryId: 'photo' })
+      }
+      expect((await chatFor(coordinator.token))?.leadDeclined).toBeUndefined()
+      expect((await chatFor(vendor.token))?.leadDeclined).toBeUndefined()
+      expect((await notices()).rows.map(row => row.user_id).sort()).toEqual([w.userId, partner.userId].sort())
+      expect((await sql('select id from deals where wedding_id=$1 and vendor_id=$2', [w.weddingId, vendor.vendorId])).rows).toEqual([])
+
+      await sql('update sessions set revoked_at=now() where user_id=$1', [vendor.userId])
+      expect((await decline(firstKey)).statusCode).toBe(401)
+    })
+
     it('decline и hold с текстом — сообщения подрядчика в чате заявки', async () => {
       const vendor = await newVendor('Отказывающий', 'photo')
       const w = await newWedding()
@@ -922,21 +970,44 @@ describe.skipIf(!live)('ревью старого кода: сделки, пер
       }[]
       const leadId = leads[0]!.id
 
-      const act = (action: string, text: string) =>
-        app.inject({ method: 'POST', url: `/vendor/leads/${leadId}`, headers: auth(vendor.token), payload: { action, text } })
-      const declined = await act('decline', `Заняты на вашу дату ${RUN}`)
+      const act = (action: string, text: string, key?: string) =>
+        app.inject({ method: 'POST', url: `/vendor/leads/${leadId}`,
+          headers: key ? { ...auth(vendor.token), 'idempotency-key': key } : auth(vendor.token), payload: { action, text } })
+      const reason = `Заняты на вашу дату ${RUN}. Номер карты не понадобится.`
+      const key = uuidv7()
+      const publication = vi.spyOn(app.realtime, 'publish').mockRejectedValueOnce(new Error('realtime unavailable'))
+      let declined
+      try {
+        declined = await act('decline', reason, key)
+      } finally {
+        publication.mockRestore()
+      }
       expect(declined.statusCode).toBe(200)
       expect(declined.json().status).toBe('declined')
+      const repeated = await act('decline', reason, key)
+      expect(repeated.statusCode).toBe(200)
+      expect(repeated.headers['idempotent-replay']).toBe('true')
+      const lateReason = await act('decline', 'Другая причина', uuidv7())
+      expect(lateReason.statusCode).toBe(409)
+      expect(lateReason.json().error.code).toBe('lead_already_declined')
+      const { rows: alerts } = await sql<{ kind: string; link: string }>(
+        'select kind, link from notifications where user_id=$1 and link=any($2::text[])',
+        [w.userId, [`/us/chats/${chatId}`, `/chats/${chatId}`]],
+      )
+      expect(alerts).toEqual([{ kind: 'deal', link: `/us/chats/${chatId}` }])
       const held = await act('hold', `Держим до ответа ${RUN}`)
       expect(held.statusCode).toBe(200)
 
-      const { rows } = await sql<{ sender_id: string; text: string }>(
+      const { rows } = await sql<{ sender_id: string | null; text: string }>(
         'select sender_id, text from messages where chat_id = $1 order by created_at',
         [chatId],
       )
       // До фикса: текст читался только при `reply` — «отказ с причиной» выбрасывался.
-      expect(rows.map((m) => m.text)).toEqual([`Заняты на вашу дату ${RUN}`, `Держим до ответа ${RUN}`])
-      expect(rows.every((m) => m.sender_id === vendor.userId)).toBe(true)
+      expect(rows).toEqual([
+        { sender_id: vendor.userId, text: reason },
+        { sender_id: null, text: PAYOUT_WARNING },
+        { sender_id: vendor.userId, text: `Держим до ответа ${RUN}` },
+      ])
     })
 
     it('заявка без чата: текст передать некуда — 422 text_not_allowed, состояние не меняется', async () => {
@@ -959,6 +1030,28 @@ describe.skipIf(!live)('ревью старого кода: сделки, пер
       expect(res.json().error.code).toBe('text_not_allowed')
       const { rows } = await sql<{ state: string }>('select state from leads where id = $1', [leadId])
       expect(rows[0]!.state).toBe('new')
+    })
+
+    it('если причина отказа недоступна для отправки, статус и уведомление не сохраняются', async () => {
+      const vendor = await newVendor('Неотправленная причина', 'photo')
+      const w = await newWedding()
+      const chat = await app.inject({ method: 'POST', url: `/chats/vendor/${vendor.vendorId}`, headers: auth(w.token) })
+      expect(chat.statusCode).toBe(200)
+      const chatId = chat.json().id as string
+      const listed = await app.inject({ method: 'GET', url: '/vendor/leads', headers: auth(vendor.token) })
+      const leadId = listed.json()[0].id as string
+      await sql('update vendors set blocked_at=now() where id=$1', [vendor.vendorId])
+
+      const key = uuidv7()
+      const decline = () => app.inject({ method: 'POST', url: `/vendor/leads/${leadId}`,
+        headers: { ...auth(vendor.token), 'idempotency-key': key }, payload: { action: 'decline', text: 'Заняты' } })
+      for (const response of [await decline(), await decline()]) {
+        expect(response.statusCode, response.body).toBe(403)
+        expect(response.json().error.code).toBe('vendor_blocked')
+      }
+      expect((await sql('select state from leads where id=$1', [leadId])).rows).toEqual([{ state: 'new' }])
+      expect((await sql('select id from notifications where link=$1', [`/us/chats/${chatId}`])).rows).toEqual([])
+      expect((await sql('select id from messages where chat_id=$1', [chatId])).rows).toEqual([])
     })
   })
 

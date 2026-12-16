@@ -49,6 +49,12 @@ describe('ссылки уведомлений → маршруты прилож�
     expect(notificationRoute('/nowhere')).toBeNull()
     expect(notificationRoute(null)).toBeNull()
   })
+  it('отказ в заявке ведёт в чат пары и при наличии анкеты подрядчика', () => {
+    expect(notificationRoute('/us/chats/c1')).toBe('/us/chats/c1')
+    expect(notificationRoute('/us/chats/c1', { vendor: true })).toBe('/us/chats/c1')
+    expect(notificationRoute('/us/chats/c1/extra')).toBeNull()
+    expect(notificationRoute('https://elsewhere.invalid/us/chats/c1')).toBeNull()
+  })
   it('открывает материалы пары и при наличии анкеты подрядчика', () => {
     expect(notificationRoute(DELIVERY_NOTICE)).toBe(DELIVERY_NOTICE)
     expect(notificationRoute(DELIVERY_NOTICE, { vendor: true })).toBe(DELIVERY_NOTICE)

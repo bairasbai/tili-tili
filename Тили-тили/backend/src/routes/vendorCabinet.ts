@@ -9,11 +9,13 @@ import type { SlotProgramContext } from '../deals/program-event-context.js'
 import { assertOfferEventContext } from '../offers/event-context.js'
 import { AppError, TooManyRequests, conflict, forbidden, notFound } from '../errors.js'
 import { UUID_ID, uuidv7, isUuid } from '../ids.js'
-import { sendChatMessage } from '../chats/post.js'
+import { publishChatMessage, sendChatMessage, storeChatMessage } from '../chats/post.js'
+import { notifyWedding } from '../notify/notify.js'
+import type { Queryable } from '../plugins/db.js'
 import { notifyCoupleOfferEvent } from '../offers/notify.js'
 import { registerVendorVerification } from './vendorVerification.js'
 import { lockVendorProgramAccess } from '../vendor/program-access.js'
-import { lockOrderPrincipal } from '../orders/context.js'
+import { lockOrderPrincipal, lockOrderWedding } from '../orders/context.js'
 import { assertSeatingToken } from '../wedding/access.js'
 
 const VENDOR_PAID_SUM = `(select coalesce(sum(case when p.kind='refund' then -p.amount else p.amount end),0)
@@ -23,6 +25,10 @@ const VENDOR_PAID_SUM = `(select coalesce(sum(case when p.kind='refund' then -p.
 
 /** Мягкая бронь подрядчика по лиду — те же 72 часа, что и у сделки (§18.3). */
 const HOLD_HOURS = 72
+
+const leadTextNotAllowed = () => new AppError(422, 'text_not_allowed', 'У этой заявки нет чата — текст передать некуда', {
+  text: 'у заявки без чата текст не принимается',
+})
 
 interface OfferViewRow extends OfferPricingRow {
   id: string
@@ -290,7 +296,7 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
           if (!vendor || !vendor.published_at || vendor.blocked_at || vendor.deleted_at) {
             throw conflict('vendor_unavailable', 'Анкета недоступна')
           }
-          if (body.baseOfferId !== undefined && active?.id !== body.baseOfferId.toLowerCase()) {
+          if (body.baseOfferId !== undefined && (active?.id ?? null) !== (body.baseOfferId?.toLowerCase() ?? null)) {
             throw conflict('offer_superseded', 'Предложение уже обновлено. Откройте новую версию и повторите правку.')
           }
 
@@ -469,34 +475,75 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
         },
       },
     },
-    async (request) => {
+    async (request, reply) => {
       const { leadId } = request.params as { leadId: string }
       if (!isUuid(leadId)) throw notFound('Лид не найден')
       const body = request.body as { action: 'reply' | 'hold' | 'decline' | 'reopen'; text?: string }
-      const vendorId = await myVendorId(request.caller!.userId)
+      const { userId, sessionId } = request.caller!
+      const database = db()
+      const vendorId = await myVendorId(userId)
 
-      const { rows: found } = await db().query<{ state: string; wedding_id: string }>(
+      const { rows: found } = await database.query<{ state: string; wedding_id: string }>(
         'select state, wedding_id from leads where id = $1 and vendor_id = $2',
         [leadId, vendorId],
       )
       if (found.length === 0) throw notFound('Лид не найден')
+      const weddingId = found[0]!.wedding_id
+
+      if (body.action === 'decline') {
+        const lockDecline = async (client: Queryable) => {
+          await lockOrderWedding(client, weddingId)
+          await lockOrderPrincipal(client, { userId, sessionId, policyVersion: app.appConfig.policyVersion })
+          const owner = await client.query('select id from vendors where id=$1 and user_id=$2 for update', [vendorId, userId])
+          if (!owner.rows[0]) throw notFound('Лид не найден')
+          const lead = await client.query<LeadRow>(`select ${LEAD_COLUMNS}
+            from leads l join weddings w on w.id=l.wedding_id left join cities c on c.id=w.city_id
+            where l.id=$1 and l.vendor_id=$2 and l.wedding_id=$3 for update of l`, [leadId, vendorId, weddingId])
+          if (!lead.rows[0]) throw notFound('Лид не найден')
+          return lead.rows[0]
+        }
+        return withIdempotency(database, request, reply, 'vendor.lead-decline', async tx => {
+          let stored: Awaited<ReturnType<typeof storeChatMessage>> | undefined
+          const result = await tx(async client => {
+            const lead = await lockDecline(client)
+            if (lead.state === 'won') throw conflict('lead_won', 'По этому лиду уже есть сделка')
+            if (lead.state === 'declined') {
+              if (body.text && request.headers['idempotency-key']) {
+                throw conflict('lead_already_declined', 'Заявка уже отклонена. Новая причина не отправлена.')
+              }
+              return { status: 200, body: toLead(lead) }
+            }
+
+            if (body.text) {
+              if (!lead.chat_id) throw leadTextNotAllowed()
+              stored = await storeChatMessage(app, client, { chatId: lead.chat_id, userId, text: body.text })
+            }
+            await client.query("update leads set state='declined', hold_until=null where id=$1", [leadId])
+            await notifyWedding(client, weddingId, userId, {
+              kind: 'deal', title: 'Заявка отклонена', body: 'Подрядчик отклонил заявку.',
+              link: lead.chat_id ? `/us/chats/${lead.chat_id}` : '/search',
+            }, new Date(), false, ['couple'])
+            return { status: 200, body: toLead({ ...lead, state: 'declined', hold_until: null }) }
+          })
+          if (stored) {
+            // Ответ уже сохранён. Сбой живого канала не должен удалять квитанцию действия.
+            await publishChatMessage(app, database, stored, false).catch(error => {
+              request.log.error({ err: error, leadId }, 'lead decline message publication failed')
+            })
+          }
+          return result
+        }, false, async client => { await lockDecline(client) })
+      }
       // Выигранный лид — это состоявшаяся сделка. Возвращать его в работу
       // из кабинета нельзя: состояние сделки живёт в своей машине (этап 4).
       if (found[0]!.state === 'won') throw conflict('lead_won', 'По этому лиду уже есть сделка')
 
-      const next = { reply: 'replied', hold: 'hold', decline: 'declined', reopen: 'new' }[body.action]
+      const next = { reply: 'replied', hold: 'hold', reopen: 'new' }[body.action]
       if (body.action === 'reply' && !body.text) {
         throw new AppError(422, 'text_required', 'Для ответа нужен текст', { text: 'обязателен при action=reply' })
       }
 
-      /* Текст при любом действии — сообщение подрядчика в чат заявки.
-       *
-       * Раньше он читался только при `reply`: «отказ с причиной» (§3.13)
-       * принимался и выбрасывался, пара об отказе или холде не узнавала
-       * ничем (D5-22, R-48). Чат ищется ДО записи состояния: если передать
-       * текст некуда, заявка не должна менять состояние молча — это 422,
-       * а не «принято» без последствий. Чат есть у всякой заявки из
-       * «Написать»; без чата бывает только выигранная, а она отвергнута выше. */
+      // У заявки из «Написать» есть чат. Проверяем, что текст есть куда передать, до смены статуса.
       let chatId: string | null = null
       if (body.text) {
         const { rows: chat } = await db().query<{ id: string }>(
@@ -504,9 +551,7 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
           [found[0]!.wedding_id, vendorId],
         )
         if (!chat[0]) {
-          throw new AppError(422, 'text_not_allowed', 'У этой заявки нет чата — текст передать некуда', {
-            text: 'у заявки без чата текст не принимается',
-          })
+          throw leadTextNotAllowed()
         }
         chatId = chat[0].id
       }
@@ -514,7 +559,7 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
       const { rows } = await db().query<LeadRow>(
         `update leads l set state = $3,
               hold_until = case when $3 = 'hold' then now() + make_interval(hours => $4) else null end
-          where l.id = $1 and l.vendor_id = $2
+          where l.id = $1 and l.vendor_id = $2 and l.state <> 'won'
           returning l.id, l.message, l.state, l.hold_until, l.created_at,
                     (select w.title from weddings w where w.id = l.wedding_id) as couple_name,
                     (select w.date::text from weddings w where w.id = l.wedding_id) as wedding_date,
@@ -524,6 +569,7 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
                       and ch.kind = 'vendor') as chat_id`,
         [leadId, vendorId, next, HOLD_HOURS],
       )
+      if (!rows[0]) throw conflict('lead_won', 'По этому лиду уже есть сделка')
 
       /* Ответ подрядчика — сообщение в общий чат, а не отдельная сущность.
        * Иначе у переписки два места хранения и два порядка сортировки.

@@ -8412,11 +8412,17 @@ export interface paths {
          *     заблокированному подрядчику — 403 `vendor_blocked`, непроверенному
          *     сверх предела холодных обращений — 429 `cold_outreach_limit`. Лид уже
          *     выигран (`lead_won`) — 409: решение принято, действие не применяется.
+         *     При отклонении действующие участники пары видят статус в чатах и получают
+         *     уведомление. Повтор успешной команды с тем же ключом возвращает прежний ответ.
+         *     Если чат не принимает указанную причину отказа, команда отклонения не применяется.
          */
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description Необязательный ключ повтора для действия decline. */
+                    "Idempotency-Key"?: string;
+                };
                 path: {
                     leadId: string;
                 };
@@ -8446,8 +8452,15 @@ export interface paths {
                         "application/json": components["schemas"]["Lead"];
                     };
                 };
+                /** @description `idempotency_key_too_long` — заголовок длиннее 200 символов. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 403: components["responses"]["Forbidden"];
-                /** @description `lead_won` — лид уже выигран, действие не применяется */
+                /** @description `lead_won` — лид уже выигран; `lead_already_declined` — заявка уже отклонена, новая причина не отправлена; `idempotency_key_reused` — ключ уже занят другой командой; `idempotency_in_progress` — команда ещё выполняется. */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -24908,12 +24921,12 @@ export interface components {
             /** @enum {string} */
             status: "pending" | "responded";
         };
-        /** @description Пакет, своё предложение, его редакция или отказ. Формы взаимоисключающие. */
+        /** @description Пакет, своё предложение, его редакция или отказ. Формы взаимоисключающие. baseOfferId null означает, что у запроса ещё нет активного ответа. */
         OfferInput: {
             /** @enum {string} */
             kind: "offer";
             /** Format: uuid */
-            baseOfferId?: string;
+            baseOfferId?: string | null;
             /** Format: uuid */
             packageId: string;
             price: components["schemas"]["PositiveMoney"];
@@ -24926,7 +24939,7 @@ export interface components {
             /** @enum {string} */
             kind: "offer";
             /** Format: uuid */
-            baseOfferId?: string;
+            baseOfferId?: string | null;
             title: string;
             price: components["schemas"]["PositiveMoney"];
             /** @description Для нового предложения нужен хотя бы один пункт. Пустые пункты не принимаются, пробелы по краям удаляются. При точном повторе уже принятой попытки возвращается сохранённый ответ. */
@@ -24946,7 +24959,7 @@ export interface components {
             /** @enum {string} */
             kind: "decline";
             /** Format: uuid */
-            baseOfferId?: string;
+            baseOfferId?: string | null;
             message: string;
         };
         OfferRevisionChanges: {
@@ -25814,6 +25827,10 @@ export interface components {
             avatarUrl?: string | null;
             lastMessage?: string;
             unread?: number;
+            /** @description Участнику пары в списке чатов, когда подрядчик отклонил обычную заявку. */
+            leadDeclined?: boolean;
+            /** @description Категория подрядчика для продолжения поиска после отклонения заявки. */
+            leadCategoryId?: string;
             /**
              * @description `vendor` — пара с подрядчиком из каталога. `external` — со своим
              *     подрядчиком, найденным парой (§11), привязан к сделке

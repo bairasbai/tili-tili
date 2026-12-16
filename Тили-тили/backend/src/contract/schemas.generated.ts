@@ -985,6 +985,14 @@ export const CONTRACT_SCHEMAS = {
               "unread": {
                   "type": "integer"
               },
+              "leadDeclined": {
+                  "type": "boolean",
+                  "description": "Участнику пары в списке чатов, когда подрядчик отклонил обычную заявку."
+              },
+              "leadCategoryId": {
+                  "type": "string",
+                  "description": "Категория подрядчика для продолжения поиска после отклонения заявки."
+              },
               "kind": {
                   "type": "string",
                   "enum": [
@@ -6929,7 +6937,7 @@ export const CONTRACT_SCHEMAS = {
           }
       },
       "OfferInput": {
-          "description": "Пакет, своё предложение, его редакция или отказ. Формы взаимоисключающие.",
+          "description": "Пакет, своё предложение, его редакция или отказ. Формы взаимоисключающие. baseOfferId null означает, что у запроса ещё нет активного ответа.",
           "oneOf": [
               {
                   "type": "object",
@@ -6948,7 +6956,10 @@ export const CONTRACT_SCHEMAS = {
                           ]
                       },
                       "baseOfferId": {
-                          "type": "string",
+                          "type": [
+                              "string",
+                              "null"
+                          ],
                           "format": "uuid"
                       },
                       "packageId": {
@@ -6993,7 +7004,10 @@ export const CONTRACT_SCHEMAS = {
                           ]
                       },
                       "baseOfferId": {
-                          "type": "string",
+                          "type": [
+                              "string",
+                              "null"
+                          ],
                           "format": "uuid"
                       },
                       "title": {
@@ -7071,7 +7085,10 @@ export const CONTRACT_SCHEMAS = {
                           ]
                       },
                       "baseOfferId": {
-                          "type": "string",
+                          "type": [
+                              "string",
+                              "null"
+                          ],
                           "format": "uuid"
                       },
                       "message": {

@@ -459,6 +459,7 @@ const OPERATION_CODES: [code: string, ops: [string, string][]][] = [
     ],
   ],
   ['last_couple', [['PATCH', '/weddings/{weddingId}/members/{userId}'], ['DELETE', '/weddings/{weddingId}/members/{userId}']]],
+  ['lead_already_declined', [['POST', '/vendor/leads/{leadId}']]],
   ['lead_won', [['POST', '/vendor/leads/{leadId}']]],
   ['likes_limit', [['PUT', '/inspiration/likes/{storyId}']]],
   ['not_booked', [['POST', '/deals/{dealId}/contract'], ['POST', '/weddings/{weddingId}/slots/{slotId}/pay']]],

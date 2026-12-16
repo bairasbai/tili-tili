@@ -244,7 +244,7 @@ describe.skipIf(!live)('019 / US2: запросы и предложения', ()
     return { ...user, vendorId: body.id, name, packageId: body.packages[0]!.id, packageName }
   }
 
-  async function member(wedding: WeddingFixture, role: 'helper' | 'coordinator'): Promise<UserFixture> {
+  async function member(wedding: WeddingFixture, role: 'couple' | 'helper' | 'coordinator'): Promise<UserFixture> {
     const user = await newUser()
     const issued = await app.inject({
       method: 'POST',
@@ -1736,6 +1736,7 @@ describe.skipIf(!live)('019 / US2: запросы и предложения', ()
 
   it('помощник и координатор видят лишь status; чужой подрядчик не видит запрос/ответ нигде', async () => {
     const wedding = await newWedding()
+    const partner = await member(wedding, 'couple')
     const helper = await member(wedding, 'helper')
     const coordinator = await member(wedding, 'coordinator')
     const [author, outsider] = await Promise.all([newVendor(), newVendor()])
@@ -1803,7 +1804,17 @@ describe.skipIf(!live)('019 / US2: запросы и предложения', ()
     expect(protectedPending.map((rows) => rows.length)).toEqual(protectedBefore.map((rows) => rows.length))
 
     const pairBefore = (await notifications(wedding.id)).length
-    const answered = await answer(author, requestId, { kind: 'decline', message: declineCanary })
+    const partnerBefore = (await notifications(partner.id)).length
+    const payload = { kind: 'decline', message: declineCanary, baseOfferId: null }
+    const keys = [randomUUID(), randomUUID()]
+    const competing = await Promise.all(keys.map(key => answer(author, requestId, payload, key)))
+    const answered = competing.find(response => response.statusCode === 201)!
+    expect(competing.map(response => response.statusCode).sort(), competing.map(response => response.body).join('\n')).toEqual([201, 409])
+    const stale = competing.find(response => response.statusCode === 409)!
+    expect(stale.json().error.code).toBe('offer_superseded')
+    const replay = await answer(author, requestId, payload, keys[competing.indexOf(answered)]!)
+    expect(replay.headers['idempotent-replay']).toBe('true')
+    expect(replay.json()).toEqual(answered.json())
     expect(answered.statusCode, answered.body).toBe(201)
     const declinedBody = createdOfferOf(answered, requestId, 'decline')
     expect(declinedBody).toEqual({
@@ -1841,6 +1852,9 @@ describe.skipIf(!live)('019 / US2: запросы и предложения', ()
     const pairAfter = await notifications(wedding.id)
     expect(pairAfter).toHaveLength(pairBefore + 1)
     expect(pairAfter.at(-1)).toMatchObject({ kind: 'deal', link: `/wedding/slot/${slotId}` })
+    const partnerAfter = await notifications(partner.id)
+    expect(partnerAfter).toHaveLength(partnerBefore + 1)
+    expect(partnerAfter.at(-1)).toMatchObject({ kind: 'deal', link: `/wedding/slot/${slotId}` })
 
     const offered = await answer(author, requestId, {
       kind: 'offer',
