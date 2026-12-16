@@ -55,10 +55,10 @@ function escapeCalendarText(value: string) {
 }
 
 /** Скачивание .ics: событие календаря у гостя. */
-function downloadICS(title: string, date: string, location: string) {
+function downloadICS(uid: string, title: string, date: string, location: string) {
   const day = date.replace(/-/g, '')
   const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//TiliTili//RU', 'BEGIN:VEVENT',
-    `UID:${day}-${Math.round(Date.now() / 1000)}@tili-tili.ru`,
+    `UID:${uid}`,
     `DTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d{3}/g, '').slice(0, 15)}Z`,
     // RFC 5545 § 3.6.1. Дата без DTEND или DURATION задаёт событие на весь день.
     `DTSTART;VALUE=DATE:${day}`,
@@ -407,6 +407,7 @@ interface RsvpMemberView extends RsvpPrivateNotes {
 interface RsvpPage extends RsvpPrivateNotes {
   hasLodging?: boolean
   telegramGuestNotices?: boolean
+  calendarUid?: string
   partyId?: string
   guestName?: string
   status?: string
@@ -523,6 +524,9 @@ function InviteView({
     invitationHeading.current?.focus()
   }, [opened])
   const w = page.wedding ?? {}
+  const { calendarUid } = page
+  const calendarDate = day.data?.date ?? w.date
+  const calendarHintId = useId()
   const T = inviteThemes[w.inviteThemeId ?? 0] ?? inviteThemes[0]!
   const disp = T.serif ? 'font-serif-d' : ''
   const motion = Math.min(24, Math.max(0, scrollY) * 0.055)
@@ -850,11 +854,26 @@ function InviteView({
         </div>
 
         {/* Календарь */}
-        {showMainProgramme && w.date && (
+        {showMainProgramme && calendarDate && (
           <div className="px-6 mt-6 relative z-10 rv">
-            <button disabled={checkingPlace} onClick={() => downloadICS(w.title ?? t('Свадьба'), w.date!, place)} className="press w-full rounded-[24px] py-4 text-[13px] font-semibold flex items-center justify-center gap-2" style={{ background: T.card, boxShadow: shadow }}>
+            <button
+              disabled={checkingPlace || !calendarUid}
+              aria-describedby={calendarHintId}
+              onClick={() => {
+                if (calendarUid && getSaveGeneration() !== null) {
+                  downloadICS(calendarUid, w.title ?? t('Свадьба'), calendarDate, place)
+                }
+              }}
+              className="press w-full rounded-[24px] py-4 text-[13px] font-semibold flex items-center justify-center gap-2"
+              style={{ background: T.card, boxShadow: shadow }}
+            >
               <CalendarPlus size={16} style={{ color: T.accent }} /> {t('Добавить в календарь (.ics)')}
             </button>
+            <p id={calendarHintId} className="mt-2 text-xs" style={{ color: T.ink }}>
+              {calendarUid
+                ? t('После переноса скачайте и откройте свежий файл. Проверьте дату в календаре. Если он предлагает добавить новую запись, удалите старую перед добавлением.')
+                : t('Файл календаря временно недоступен. Откройте приглашение позже.')}
+            </p>
           </div>
         )}
 

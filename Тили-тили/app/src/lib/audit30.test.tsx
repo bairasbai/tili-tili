@@ -461,10 +461,85 @@ describe('RF-06: приглашение гостя после ответа ос�
 
   const PAGE = { guestName: 'Марина', status: 'pending', wedding: { title: 'Аня ♥ Боря', date: '2027-06-14', city: { name: 'Уфа' }, inviteText: 'Ждём вас', inviteThemeId: 0 } }
 
+  const calendarDescription = (button: HTMLElement) =>
+    document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent
+
+  it('сохраняет идентификатор файла календаря при скачивании и переносе даты', async () => {
+    const calendarUid = 'A'.repeat(43) + '@tili-tili.ru'
+    let downloadTime = Date.parse('2027-06-01T12:00:00Z')
+    vi.spyOn(Date, 'now').mockImplementation(() => downloadTime)
+    let wedding = PAGE.wedding
+    const nextDate = '2027-06-28'
+    serve({
+      '/rsvp/tok1': () => ({ ...PAGE, wedding, calendarUid }),
+      '/join/tok1/day': {
+        date: nextDate, tz: 'Europe/Moscow', venue: 'Новый зал', timeline: [],
+        capturedAt: '2027-06-20T12:00:00Z', sourceVersion: 1,
+      },
+      '/join/tok1/menu-vote': { question: '', options: [] },
+      '/join/tok1/shuttle': { routes: [] },
+      '/join/tok1/hotels': [],
+    })
+    const create = vi.fn<(blob: Blob) => string>(() => 'blob:wedding-calendar')
+    vi.stubGlobal('URL', class extends URL { static createObjectURL = create; static revokeObjectURL = vi.fn() })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    renderAt('/invite', <Route path="/invite" element={<Invite />} />)
+    const button = await screen.findByRole('button', { name: 'Добавить в календарь (.ics)' })
+
+    const download = async () => {
+      fireEvent.click(button)
+      const blob = create.mock.lastCall![0]
+      return new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result as string)
+        reader.onerror = () => reject(reader.error)
+        reader.readAsText(blob)
+      })
+    }
+    const first = await download()
+    downloadTime += 2_000
+    const again = await download()
+    wedding = { ...wedding, title: 'Свадьба после переноса', date: '2027-06-21' }
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(screen.getAllByRole('heading', { name: wedding.title })).not.toHaveLength(0))
+    const moved = await download()
+
+    downloadTime = Date.parse('2027-06-20T12:00:00Z')
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(screen.getAllByText(/Новый зал/).length).toBeGreaterThan(0))
+    const movedDuringRead = await download()
+
+    expect(create).toHaveBeenCalledTimes(4)
+    const uidLine = (text: string) => text.replaceAll('\r\n ', '').match(/^UID:[^\r\n]+/m)?.[0]
+    expect(uidLine(again)).toBe(uidLine(first))
+    expect(uidLine(moved)).toBe(uidLine(first))
+    expect(uidLine(moved)).toBe('UID:'+calendarUid)
+    expect(first).toContain('DTSTART;VALUE=DATE:20270614')
+    expect(moved).toContain('DTSTART;VALUE=DATE:20270621')
+    expect(moved).toContain('SUMMARY:Свадьба после переноса')
+    expect(uidLine(movedDuringRead)).toBe(uidLine(first))
+    expect(movedDuringRead).toContain('DTSTART;VALUE=DATE:20270628')
+    expect(movedDuringRead).toContain('LOCATION:Новый зал\\, Уфа')
+    expect(calendarDescription(button)).toMatch(/^После переноса скачайте и откройте свежий файл/)
+  })
+
+  it('показывает понятный отказ, если прежний сервер не передал UID', async () => {
+    serve({
+      '/rsvp/tok1': PAGE,
+      '/join/tok1/menu-vote': { question: '', options: [] },
+      '/join/tok1/shuttle': { routes: [] },
+      '/join/tok1/hotels': [],
+    })
+    renderAt('/invite', <Route path="/invite" element={<Invite />} />)
+    const button = await screen.findByRole('button', { name: 'Добавить в календарь (.ics)' })
+    expect((button as HTMLButtonElement).disabled).toBe(true)
+    expect(calendarDescription(button)).toMatch(/^Файл календаря временно недоступен/)
+  })
+
   it('скачивает однодневное приглашение ICS с целыми символами UTF-8', async () => {
     const venue = 'Зал, корпус; этаж\\2\r\nВход:\u000bсевер ' + '🎷'.repeat(25)
     serve({
-      '/rsvp/tok1': { ...PAGE, wedding: { ...PAGE.wedding, title: 'Аня, Боря; команда\nСвадьба', venue } },
+      '/rsvp/tok1': { ...PAGE, calendarUid: 'A'.repeat(43) + '@tili-tili.ru', wedding: { ...PAGE.wedding, title: 'Аня, Боря; команда\nСвадьба', venue } },
       '/join/tok1/menu-vote': { question: '', options: [] },
       '/join/tok1/shuttle': { routes: [] },
       '/join/tok1/hotels': [],

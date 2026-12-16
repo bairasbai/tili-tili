@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { runEnrolledFanout } from '../notify/enrolled.js'
 import { assertServicePlanAccess } from '../service-plans/access.js'
 import type { FastifyInstance } from 'fastify'
@@ -1234,8 +1235,10 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
     const primary = members[0]!
     const wedding = rows[0]!
     const thanks = await readGuestThanks(client, guest.weddingId, guest.partyId, guestToken)
+    const calendarKey = createHash('sha256').update('guest-wedding:').update(guest.weddingId).digest('base64url')
     return {
       partyId: guest.partyId,
+      calendarUid: `${calendarKey}@tili-tili.ru`,
       guestName: primary.name,
       status: primary.rsvp,
       ...(thanks.length ? { thanks } : {}),
