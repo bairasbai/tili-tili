@@ -272,7 +272,14 @@ export async function slotRoutes(app: FastifyInstance): Promise<void> {
     })
   })
 
-  app.post('/weddings/:weddingId/slots/:slotId/cancel', async (request, reply) => {
+  app.post('/weddings/:weddingId/slots/:slotId/cancel', {
+    schema: {
+      body: {
+        type: ['object', 'null'],
+        properties: { expectedSelectedDealId: UUID_ID },
+      },
+    },
+  }, async (request, reply) => {
     const weddingId = request.member!.weddingId
     const { slotId } = request.params as { slotId: string }
     const expected = expectedSelectedDeal(request.body)
