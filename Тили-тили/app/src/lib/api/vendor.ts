@@ -135,7 +135,7 @@ export const removeVendorExternalCalendar = (start: string, end: string) =>
 
 /* ── заявки ── */
 
-export const getVendorLeads = () => api.get('/vendor/leads')
+export const getVendorLeads = (options?: { assertCurrent?: () => void }) => api.get('/vendor/leads', options)
 
 /* ── запросы предложений (019) ── */
 
@@ -157,13 +157,13 @@ export const sendVendorOffer = (
   { ...options, idempotencyKey },
 )
 
-/**
- * Действие по заявке: ответить, взять дату на 72 часа, отклонить, вернуть.
- *
- * `hold` — не пометка в списке: он держит дату в календаре и виден паре.
- */
-export const leadAction = (leadId: string, action: 'reply' | 'hold' | 'decline' | 'reopen', text?: string) =>
-  api.post(url('/vendor/leads/{leadId}', { leadId }), { action, ...(text ? { text } : {}) })
+/** `hold` — пометка подрядчика на 72 часа. */
+export const leadAction = (
+  leadId: string,
+  action: 'reply' | 'hold' | 'decline' | 'reopen',
+  text?: string,
+  options?: { assertCurrent?: () => void; idempotencyKey?: string },
+) => api.post(url('/vendor/leads/{leadId}', { leadId }), { action, ...(text ? { text } : {}) }, options)
 
 /* ── отзывы ── */
 

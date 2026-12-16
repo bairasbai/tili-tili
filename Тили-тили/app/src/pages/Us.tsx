@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { acceptTillyAction } from '@/lib/api/tillyActions'
 const TillyActionCards = lazy(() => import('@/components/TillyActionCards').then(module => ({ default: module.TillyActionCards })))
-import { useNavigate, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 import { ChevronLeft, Send, Settings, Globe, Bell, Shield, ShieldCheck, LogOut, FileText, LifeBuoy, Store, PartyPopper, GitCompareArrows, Flag, Mic } from 'lucide-react'
 import { Tile, TopBar } from '@/components/chrome'
 import { AsyncState, ready } from '@/components/AsyncState'
@@ -330,6 +330,9 @@ export function Chats({ home }: { home?: '/vendor-app' }) {
                 {/* Чат убранного своего подрядчика: читать можно, писать некому
                     (`Chat.closed`, фича 005) — строка говорит это до открытия. */}
                 {c.closed && <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-[var(--track)] text-[var(--track-ink)] shrink-0">{t('закрыт')}</span>}
+                {!cabinet && c.kind === 'vendor' && c.leadDeclined && (
+                  <span className="text-[10px] font-bold text-[var(--rose-ink)]">{t('Заявка отклонена')}</span>
+                )}
               </div>
               {/* Чат дня X до срока закрыт — вместо реплики говорим, когда он
                   откроется. Пустая строка читалась бы как «сообщений нет». */}
@@ -449,9 +452,11 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
   }
 
   const chats = useApi(async () => { assertReader(); const data = await getChats(); assertReader(); return data }, [])
+  const reloadChats = chats.reload
   /* Чат ищем среди своих: чужой идентификатор в адресе не должен открывать
      пустую переписку с работающим полем ввода. */
   const chat = (chats.data ?? []).find(c => c.id === chatId)
+  const pairVendorChat = !home && chat?.kind === 'vendor'
   const weddingId = chat?.weddingId
   const missing = !!chatId && ready(chats) && !chat
   /*
@@ -566,9 +571,13 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
          истечением токена, а подпись до конца сеанса обещала «связь живая». */
       value => { if (current()) setLive(value) },
     )
-    const poll = window.setInterval(() => { if (current()) reloadTail.current() }, 30_000)
+    const poll = window.setInterval(() => {
+      if (!current()) return
+      reloadTail.current()
+      if (pairVendorChat) reloadChats()
+    }, 30_000)
     return () => { active = false; close(); window.clearInterval(poll); if (typingTimer.current !== undefined) window.clearTimeout(typingTimer.current) }
-  }, [chatId, refused, isOriginCurrent])
+  }, [chatId, refused, isOriginCurrent, pairVendorChat, reloadChats])
 
   /* Прокрутка к последней реплике: без неё новое сообщение приходит за край
      экрана, и человек видит старую переписку, считая, что ничего не пришло. */
@@ -667,6 +676,14 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
           </button>
         )}
       </div>
+      {!refused && pairVendorChat && chat.leadDeclined && (
+        <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[12px]">
+          <p role="status">{t('Заявка отклонена')}</p>
+          <Link to={chat.leadCategoryId ? `/search/${encodeURIComponent(chat.leadCategoryId)}` : '/search'} className="font-semibold underline underline-offset-2">
+            {t('Продолжить поиск')}
+          </Link>
+        </div>
+      )}
       {complaint && reportable && (
         <ComplaintSheet target="message" targetId={reportable} title={chat?.title ?? t('Чат')} onClose={() => setComplaint(false)} />
       )}

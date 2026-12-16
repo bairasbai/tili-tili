@@ -79,8 +79,8 @@ async function clickReply(mode: Mode, wishes = originalWishes) {
   const button = q.getByRole('button', { name: mode === 'decline' ? 'Отправить отказ' : 'Отправить предложение' })
   await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(button)
 }
-const expectedBody = (mode: Mode) => mode === 'decline' ? { kind: 'decline', message: 'Синтетическая причина отказа' } : {
-  kind: 'offer', ...(mode === 'package' ? { packageId: P1 } : { title: 'Явный состав работы', includes: ['Первый результат', 'Второй результат'] }),
+const expectedBody = (mode: Mode) => mode === 'decline' ? { kind: 'decline', baseOfferId: null, message: 'Синтетическая причина отказа' } : {
+  kind: 'offer', baseOfferId: null, ...(mode === 'package' ? { packageId: P1 } : { title: 'Явный состав работы', includes: ['Первый результат', 'Второй результат'] }),
   price: { amount: 250000, currency: 'RUB' }, message: 'Синтетический ответ', validUntil: '2027-06-20',
 }
 async function changeBoundary(which: Boundary, mounted: ReturnType<typeof mount>) {
