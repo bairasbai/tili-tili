@@ -168,20 +168,16 @@ export function VendorTabBar() {
  * сервера, и «проверен» показывается только тем, у кого документы правда
  * сверены (`verified`): значок доверия, стоящий у каждого, доверия не значит.
  *
- * `freeOnDate` не поле, а следствие запроса: когда выдача спрошена с датой
- * свадьбы, занятых в ней уже нет — сервер их отфильтровал.
- *
  * Строка оценки ветвится по самой оценке, а не по числу отзывов: сервер
  * прячет рейтинг до третьего отзыва, и у анкеты с одним-двумя отзывами
  * `rating` — null при честном `reviewsCount`. Прежняя шаблонная строка
  * печатала «★ null (2)» буквами (ревью D5-02).
  */
-export function VendorCard({ v, categoryTitle, categoryIcon, tile, freeOnDate, candidateAction, candidateStatus, onOpen }: {
+export function VendorCard({ v, categoryTitle, categoryIcon, tile, candidateAction, candidateStatus, onOpen }: {
   v: ServerVendor
   categoryTitle?: string
   categoryIcon?: string
   tile?: string
-  freeOnDate?: boolean
   candidateAction?: React.ReactNode
   candidateStatus?: string
   onOpen: () => void
@@ -195,7 +191,6 @@ export function VendorCard({ v, categoryTitle, categoryIcon, tile, freeOnDate, c
         <div className={cn('h-[104px] relative transition-transform duration-700 group-hover:scale-[1.03]', tile ?? 'bg-[var(--rose-soft)]')} style={{ transitionTimingFunction: 'var(--ease)' }}>
           <div className="absolute inset-0" style={{ background: 'radial-gradient(circle at 70% 25%, rgba(255,255,255,.65), transparent 55%)' }} />
           <span className="absolute top-3 left-3 text-[26px]">{categoryIcon}</span>
-          {freeOnDate && v.bookingMode === 'legacy_day' && <span className="absolute bottom-3 left-3 text-[9px] font-bold px-2.5 py-1.5 rounded-full bg-[#A9BCA0] text-[var(--on-grad)]">{t('● Свободен на вашу дату')}</span>}
           {v.hasVideo && <span className="absolute bottom-3 right-3 text-[9px] font-bold px-2.5 py-1.5 rounded-full bg-black/45 text-white">{t('▶ Видео')}</span>}
         </div>
       </button>

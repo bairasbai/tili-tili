@@ -6,23 +6,25 @@ import {
 import { t } from '@/lib/i18n'
 import { fmt } from '@/lib/money'
 import { formatWeddingDate } from '@/lib/weddingDate'
+import { vendorDayDescription, type VendorDayStatus } from '@/lib/vendorDayAvailability'
 
 type VendorDayBookingDialogProps = {
   trigger: ReactElement
   date: string | null
+  dayStatus: VendorDayStatus
   packageName?: string
   price?: number | null
   onConfirm: () => void
 }
 
-export function VendorDayBookingDialog({ trigger, date, packageName, price, onConfirm }: VendorDayBookingDialogProps) {
+export function VendorDayBookingDialog({ trigger, date, dayStatus, packageName, price, onConfirm }: VendorDayBookingDialogProps) {
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogTitle>{t('Забронировать')}</AlertDialogTitle>
         <AlertDialogDescription>
-          {date ? t('Подтвердите время у подрядчика перед бронированием.')
+          {date ? <>{vendorDayDescription(dayStatus)}. {t('Подтвердите время у подрядчика перед бронированием.')}</>
             : t('Дата ещё не выбрана. Занятость на конкретный день не подтверждена. Первую дату нужно согласовать с исполнителем.')}
         </AlertDialogDescription>
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">

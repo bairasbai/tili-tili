@@ -25,7 +25,10 @@ const SLOT_PATH = `/weddings/${W}/slots`
 const REPLACE_PATH = `${SLOT_PATH}/${S}/replace`
 const POLICY_PATH = `/vendors/${V2}/booking-policy`
 const COMMIT_PATH = `/deals/${OLD}/order/resource-commitments`
+const EVENTS_PATH = `/weddings/${W}/events`
+const CALENDAR_PATH = `/catalog/vendors/${V2}/availability`
 const wedding = { id: W, title: 'Свадьба', date: '2027-06-14', city: { name: 'Уфа', region: 'Башкортостан' }, tz: 'Asia/Yekaterinburg', members: [] }
+const mainEvent = { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', date: wedding.date, timeZone: wedding.tz, isMain: true }
 const oldSlot = { id: S, categoryId: 'photo', label: 'Фотограф', tileState: 'booked', deal: { id: OLD, state: 'booked', vendor: { id: V1, name: 'Первый фотограф' }, price: { amount: 250000, currency: 'RUB' }, paid: { amount: 0, currency: 'RUB' } } } satisfies ServerSlot
 const newSlot = { ...oldSlot, deal: { ...oldSlot.deal, id: NEW, vendor: { id: V2, name: 'Второй фотограф' } } }
 const vendor = { id: V2, name: 'Второй фотограф', categoryId: 'photo', city: 'Уфа', rating: 4.8, reviewsCount: 0, priceFrom: { amount: 250000, currency: 'RUB' }, packages: [
@@ -60,6 +63,7 @@ function mount(initialSlot: ServerSlot = oldSlot) {
     let value: unknown
     if (path === '/weddings') value = [{ ...wedding, role: state.role }, { ...wedding, id: W2, role: 'couple' }]
     else if (path === `/weddings/${W}` || path === `/weddings/${W2}`) value = wedding
+    else if (path === EVENTS_PATH) value = [mainEvent]
     else if (path === SLOT_PATH || path === `/weddings/${W2}/slots`) value = [state.slot, ...state.otherSlots]
     else if (path === `/weddings/${W}/slots/${S}/shortlist` || path === `/weddings/${W2}/slots/${S}/shortlist`) value = [V2, V3].map((id, i) => ({ id: `candidate-${i}`, slotId: S, position: i + 1, available: true, occupancy: 'free', vendor: { ...vendor, id, bookingMode: 'legacy_day' } }))
     else if (path === POLICY_PATH || path === `/vendors/${V3}/booking-policy`) value = state.policy
@@ -160,7 +164,7 @@ describe('Atomic legacy replacement · controlled rendered contract', () => {
     expect(view.writes()).toHaveLength(1); expect(view.writes()[0]!.body).toEqual(expectedBody)
     expect(view.writes()[0]!.path).toBe(REPLACE_PATH); expect(view.writes()[0]!.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/i)
     expect(view.writes()[0]!.headers.get('authorization')).toBe('Bearer a')
-    expect(view.calls.slice(before, before + 5).map(c => c.path)).toEqual(['/weddings', SLOT_PATH, POLICY_PATH, COMMIT_PATH, REPLACE_PATH])
+    expect(view.calls.slice(before, before + 7).map(c => c.path)).toEqual(['/weddings', SLOT_PATH, POLICY_PATH, COMMIT_PATH, EVENTS_PATH, CALENDAR_PATH, REPLACE_PATH])
     await waitFor(() => expect(readCount(view, SLOT_PATH)).toBe(3))
   })
   it('definite refusal keeps the controlled selected root and never uses cancel/book', async () => {
@@ -181,7 +185,7 @@ describe('Atomic legacy replacement · controlled rendered contract', () => {
     expect(view.writes()[0]!.path).toBe(REPLACE_PATH)
     expect(readCount(view, COMMIT_PATH)).toBe(kind === 'external' ? 0 : 1)
   })
-  it.each(['network', 'timeout', '503', 'in_progress', 'malformed', 'missing_id', 'same_old_id', 'invalid_id', 'whitespace_id', 'uppercase_old_id'] as const)('%s outcome uses manual same-body/key retry and fresh reads without false preservation', async kind => {
+  it.each(['network', 'timeout', '503', 'in_progress', 'malformed', 'missing_id', 'same_old_id', 'invalid_id', 'whitespace_id', 'uppercase_old_id'] as const)('%s outcome uses manual same-body/key retry and checks the current role', async kind => {
     const view = mount(); let attempts = 0
     view.setWrite(() => { attempts++; if (attempts > 1) { view.state.slot = newSlot; return newSlot }
       if (kind === 'network') throw new TypeError('connection lost')
@@ -197,21 +201,31 @@ describe('Atomic legacy replacement · controlled rendered contract', () => {
     })
     fireEvent.click(await start(view)); const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Результат замены пока не подтверждён'); expect(alert.textContent).not.toMatch(/сохранена|отменена/)
-    await waitFor(() => expect(readCount(view, SLOT_PATH)).toBe(3))
     await flush(); expect(view.writes()).toHaveLength(1) // No automatic/background retry.
+    expect(readCount(view, SLOT_PATH)).toBe(2)
     const before = view.calls.length; fireEvent.click(screen.getByRole('button', { name: 'Проверить и повторить замену' }))
     expect((await screen.findByRole('status')).textContent).toContain('Подрядчик заменён')
     expect(view.writes()).toHaveLength(2); expect(view.writes()[1]!.body).toEqual(view.writes()[0]!.body)
     expect(view.writes()[1]!.headers.get('Idempotency-Key')).toBe(view.writes()[0]!.headers.get('Idempotency-Key'))
-    expect(view.calls.slice(before, before + 5).map(c => c.path)).toEqual(['/weddings', SLOT_PATH, POLICY_PATH, COMMIT_PATH, REPLACE_PATH])
+    expect(view.calls.slice(before, before + 2).map(c => c.path)).toEqual(['/weddings', REPLACE_PATH])
+    expect(view.writes()[1]!.headers.get('X-Program-Event-Context')).toBe(view.writes()[0]!.headers.get('X-Program-Event-Context'))
   })
-  it('response loss may already have changed the root; fresh read prevents a second replacement', async () => {
-    const view = mount(); view.setWrite(() => { view.state.slot = newSlot; throw new TypeError('lost success') })
+  it('after a lost successful response the receipt of the same command reports the selected vendor', async () => {
+    const view = mount(); let attempts = 0
+    view.setWrite(() => {
+      if (++attempts > 1) return newSlot
+      view.state.slot = newSlot
+      throw new TypeError('lost success')
+    })
     fireEvent.click(await start(view)); expect((await screen.findByRole('alert')).textContent).not.toMatch(/сохранена|отменена/)
-    await waitFor(() => expect(readCount(view, SLOT_PATH)).toBe(3)); await flush()
+    await flush()
     expect(view.state.slot).toEqual(newSlot); expect(view.writes()).toHaveLength(1)
-    expect(screen.queryByRole('button', { name: 'Проверить и повторить замену' })).toBeNull()
     expect(screen.queryByRole('status')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Проверить и повторить замену' }))
+    await screen.findByText('Подрядчик заменён в свадьбе')
+    expect(view.writes()).toHaveLength(2)
+    expect(view.writes()[1]!.headers.get('Idempotency-Key')).toBe(view.writes()[0]!.headers.get('Idempotency-Key'))
+    expect(view.state.slot).toEqual(newSlot)
   })
   it('the actual client timeout aborts the controlled fetch and offers manual same-key retry', async () => {
     const view = mount(); const button = await start(view); let attempts = 0
@@ -228,13 +242,15 @@ describe('Atomic legacy replacement · controlled rendered contract', () => {
     expect(view.writes()).toHaveLength(2); expect(view.writes()[1]!.body).toEqual(view.writes()[0]!.body)
     expect(view.writes()[1]!.headers.get('Idempotency-Key')).toBe(view.writes()[0]!.headers.get('Idempotency-Key'))
   })
-  it('a changed selected root returned by the manual retry fresh read prevents a second write', async () => {
+  it('a concurrent change without a receipt is refused by the server on replay', async () => {
     const view = mount(); view.setWrite(() => response({}, 503)); fireEvent.click(await start(view)); await screen.findByRole('alert')
-    await waitFor(() => expect(readCount(view, SLOT_PATH)).toBe(3))
-    view.state.slot = newSlot // The rendered Store is still the previous root until this explicit fresh read.
+    view.state.slot = newSlot
+    view.setWrite(() => response({ error: { code: 'resource_order_slot_changed', message: 'Выбор исполнителя изменился — обновите позицию' } }, 409))
     fireEvent.click(screen.getByRole('button', { name: 'Проверить и повторить замену' }))
-    expect((await screen.findByText('Выбранный заказ изменился — обновите позицию')).textContent).toContain('изменился')
-    expect(view.writes()).toHaveLength(1)
+    await screen.findByText(/Выбор исполнителя изменился/)
+    expect(view.writes()).toHaveLength(2)
+    expect(view.writes()[1]!.headers.get('Idempotency-Key')).toBe(view.writes()[0]!.headers.get('Idempotency-Key'))
+    expect(view.state.slot).toEqual(newSlot)
   })
   it('double click while current role read is pending sends only one command', async () => {
     const view = mount(); const button = await start(view); const pending = view.hold('roles')
@@ -266,14 +282,17 @@ describe('Atomic legacy replacement · controlled rendered contract', () => {
   })
   it('policy revision change after uncertainty does not silently change the immutable retry command', async () => {
     const view = mount(); view.setWrite(() => response({}, 503)); fireEvent.click(await start(view)); await screen.findByRole('alert')
-    await waitFor(() => expect(readCount(view, SLOT_PATH)).toBe(3)); view.state.policy.revision = '6'
+    view.state.policy.revision = '6'
+    view.setWrite(() => response({ error: { code: 'resource_booking_policy_changed', message: 'Способ бронирования изменился — обновите анкету' } }, 409))
     fireEvent.click(screen.getByRole('button', { name: 'Проверить и повторить замену' }))
-    expect((await screen.findByText('Способ бронирования изменился — обновите анкету')).textContent).toContain('изменился')
-    expect(view.writes()).toHaveLength(1)
+    await screen.findByText(/Способ бронирования изменился/)
+    expect(view.writes()).toHaveLength(2)
+    expect(view.writes()[1]!.body).toEqual(view.writes()[0]!.body)
+    expect(view.writes()[1]!.headers.get('Idempotency-Key')).toBe(view.writes()[0]!.headers.get('Idempotency-Key'))
   })
   it('changing the package after uncertainty creates a different intent and a fresh caller key', async () => {
     const view = mount(); let attempts = 0; view.setWrite(() => ++attempts === 1 ? response({}, 503) : refusal())
-    fireEvent.click(await start(view)); await screen.findByRole('alert'); await waitFor(() => expect(readCount(view, SLOT_PATH)).toBe(3))
+    fireEvent.click(await start(view)); await screen.findByRole('alert')
     fireEvent.click(screen.getByRole('button', { name: /Короткий день/ })); fireEvent.click(screen.getByRole('button', { name: 'Проверить и повторить замену' }))
     await screen.findByText(/На эту дату уже есть бронь/); expect(view.writes()).toHaveLength(2)
     expect(view.writes()[1]!.body).toEqual({ ...expectedBody, packageId: P2, price: { amount: 100000, currency: 'RUB' } })

@@ -349,7 +349,7 @@ function SlotCandidates({ s }: { s: Slot }) {
             const resourceBooking = vendor?.bookingMode === 'resources'
             const name = vendor?.name ?? t('Анкета недоступна')
             const occupancyCurrent = !eventContext.explicit || (eventContext.known && entry.availabilityObservation?.date === eventContext.date)
-            const occupancy = !occupancyCurrent || vendor?.bookingMode !== 'legacy_day' ? t('Занятость неизвестна') : entry.occupancy === 'free' ? t('Свободен на вашу дату')
+            const occupancy = !occupancyCurrent || vendor?.bookingMode !== 'legacy_day' ? t('Занятость неизвестна') : entry.occupancy === 'free' ? t('Нет конфликта по календарю')
               : entry.occupancy === 'held' ? t('На вашу дату идут переговоры')
               : entry.occupancy === 'busy' ? t('Занят на вашу дату')
               : t('Занятость неизвестна')

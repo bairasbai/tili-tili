@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
-import { randomInt } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { buildApp } from '../src/app.js'
 import { hashCode } from '../src/auth/otp.js'
@@ -357,6 +357,66 @@ describe.skipIf(!live)('прод: календарь подрядчика и о�
     expect(await calendar(vendor.token, '2027-06')).toEqual([
       { date: bookingDate, status: 'busy', source: 'deal', markedAt: expect.any(String) },
     ])
+  })
+
+  it('каталог различает подтверждение даты, переговоры, занятость и неизвестность', async () => {
+    const vendor = await newVendor()
+    const couple = await newWedding()
+    const heldWedding = await newWedding()
+    const bookingDate = '2027-06-14'
+    const expiredDate = '2027-06-20'
+    const importedDate = '2027-06-21'
+    const outsideMonth = '2027-07-01'
+    const url = `/catalog/vendors/${vendor.vendorId}/availability`
+    const read = async (month?: string) => {
+      const response = await app.inject({ url: month ? `${url}?month=${month}` : url, headers: auth(couple.token) })
+      expect(response.statusCode, response.body).toBe(200)
+      expect(response.headers['cache-control']).toBe('no-store')
+      return response.json<{ busyDates: string[]; holdDates: string[]; confirmedFreeDates: { date: string; expiresAt: string }[] }>()
+    }
+    expect((await app.inject({ url })).statusCode).toBe(401)
+    expect(await read('2027-06')).toEqual({ busyDates: [], holdDates: [], confirmedFreeDates: [] })
+
+    const confirmation = await app.inject({ method: 'PUT', url: '/vendor/calendar/availability', headers: auth(vendor.token),
+      payload: { dates: [bookingDate, expiredDate, importedDate, outsideMonth] } })
+    expect(confirmation.statusCode, confirmation.body).toBe(204)
+    const ownerCalendar = await calendar(vendor.token, '2027-06')
+    expect(ownerCalendar.map(({ date }) => date)).toEqual([bookingDate, expiredDate, importedDate])
+    expect((await read('2027-06')).confirmedFreeDates).toEqual(ownerCalendar.map(({ date, markedAt }) => ({
+      date, expiresAt: new Date(Date.parse(markedAt!) + 24 * 60 * 60 * 1000).toISOString(),
+    })))
+    expect((await read('2027-07')).confirmedFreeDates.map(({ date }) => date)).toEqual([outsideMonth])
+    expect((await read()).confirmedFreeDates.map(({ date }) => date)).toEqual([bookingDate, expiredDate, importedDate, outsideMonth])
+    await app.db!.query(`update vendor_free_date_confirmations set confirmed_at=now()-interval '24 hours'
+      where vendor_id=$1 and date=$2`, [vendor.vendorId, expiredDate])
+
+    const slots = await app.inject({ url: `/weddings/${heldWedding.weddingId}/slots`, headers: auth(heldWedding.token) })
+    expect(slots.statusCode, slots.body).toBe(200)
+    const heldSlot = slots.json<{ id: string; categoryId: string }[]>().find(slot => slot.categoryId === 'florist')!
+    const holdingDealId = randomUUID()
+    await app.db!.tx(async client => {
+      await client.query(`insert into deals(id,wedding_id,slot_id,vendor_id,state,price,currency,negotiating_until)
+        values($1,$2,$3,$4,'negotiating',100,'RUB',now()+interval '48 hours')`,
+      [holdingDealId, heldWedding.weddingId, heldSlot.id, vendor.vendorId])
+      await client.query('update slots set deal_id=$2 where id=$1', [heldSlot.id, holdingDealId])
+    })
+    const held = await read('2027-06')
+    expect(held.holdDates).toEqual([bookingDate])
+    expect(held.confirmedFreeDates.map(({ date }) => date)).toEqual([importedDate])
+
+    await book(couple, vendor.vendorId)
+    const imported = await app.inject({ method: 'POST', url: '/vendor/calendar/external', headers: auth(vendor.token),
+      payload: { periods: [{ start: importedDate, end: '2027-06-22' }], timeZone: 'Europe/Moscow' } })
+    expect(imported.statusCode, imported.body).toBe(200)
+    expect(await read('2027-06')).toEqual({ busyDates: [bookingDate, importedDate], holdDates: [], confirmedFreeDates: [] })
+
+    const resource = await app.inject({ method: 'POST', url: `/vendors/${vendor.vendorId}/resources`,
+      headers: { ...auth(vendor.token), ...key() }, payload: { kind: 'equipment', label: 'Тестовая арка' } })
+    expect(resource.statusCode, resource.body).toBe(200)
+    const policy = await app.inject({ method: 'PATCH', url: `/vendors/${vendor.vendorId}/availability-policy`,
+      headers: { ...auth(vendor.token), ...key() }, payload: { mode: 'resources', expectedRevision: '0' } })
+    expect(policy.statusCode, policy.body).toBe(200)
+    expect((await read('2027-07')).confirmedFreeDates).toEqual([])
   })
 
   it('день сделки помечен источником и не снимается, свой — снимается', async () => {

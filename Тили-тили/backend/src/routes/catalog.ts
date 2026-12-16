@@ -4,7 +4,7 @@ import { UUID_ID, uuidv7, isUuid } from '../ids.js'
 import { badCursor, buildPage, encodeCursor, parsePageQuery } from '../pagination.js'
 import { MIN_REVIEWS_TO_SHOW } from '../reviews/rating.js'
 import { holdDatesOf } from '../catalog/holds.js'
-import { externalBusyDates } from '../catalog/external-calendar.js'
+import { calendarConfirmationExpirySql, externalBusyDates, freshCalendarConfirmationSql } from '../catalog/external-calendar.js'
 import { assertRealDate } from '../wedding/dates.js'
 import { ARTIST_CATEGORY_ID, ARTIST_GENRES, type ArtistGenre } from '../vendor/artist-profile.js'
 import {
@@ -439,6 +439,7 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
     '/catalog/vendors/:vendorId/availability',
     {
       ...authed,
+      onRequest: async (_request, reply) => { reply.header('Cache-Control', 'no-store') },
       schema: {
         querystring: {
           type: 'object',
@@ -447,45 +448,44 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
         },
       },
     },
-    async (request) => {
+    async (request, reply) => {
       const { vendorId } = request.params as { vendorId: string }
       const { month } = request.query as { month?: string }
       if (!isUuid(vendorId)) throw notFound('Анкета не найдена')
-      /* Календарь — часть анкеты, и живость у него та же, что у карточки:
-       * занятость заблокированной, снятой или удалённой анкеты не читается
-       * по прямой ссылке, неизвестный id — 404, а не пустой календарь
-       * «всё свободно» (D5-20). */
-      await assertVendorLive(db(), vendorId)
+      const [from, to] = month ? monthRange(month) : [null, null]
+      const range = from && to ? { from, to } : undefined
+      const args = [vendorId, from, to]
+      const inRange = 'vendor_id = $1 and ($2::date is null or date >= $2) and ($3::date is null or date < $3)'
 
-      const conditions = ['b.vendor_id = $1']
-      const args: unknown[] = [vendorId]
-      if (month) {
-        const [from, to] = monthRange(month)
-        args.push(from, to)
-        conditions.push('b.date >= $2::date', 'b.date < $3::date')
-      }
-      const { rows } = await db().query<{ date: string; source: string }>(
-        `select b.date::text as date, b.source from vendor_busy_dates b
-          where ${conditions.join(' and ')} order by b.date`,
-        args,
-      )
-      /* Дата под мягкой бронью не свободна и не занята: переговоры идут,
-       * а договорённости ещё нет. Пустой список означал бы «свободно»,
-       * и вторая пара тратила бы время на дату, которая вот-вот уйдёт
-       * (План §18.3). */
-      const holdDates = await holdDatesOf(
-        db(),
-        vendorId,
-        month ? { from: monthRange(month)[0], to: monthRange(month)[1] } : undefined,
-      )
-      const external = await externalBusyDates(db(), vendorId, month ? { from: String(args[1]), to: String(args[2]) } : undefined)
-      const busy = new Set([...rows.map(r => r.date), ...external.map(r => r.date)].sort())
-      return {
-        busyDates: [...busy],
-        // Занятая дата уже не «под вопросом»: подрядчик мог подтвердить
-        // одну бронь, и остальные при этом никуда не делись.
-        holdDates: holdDates.filter((d) => !busy.has(d)),
-      }
+      const calendar = await db().tx(async snapshot => {
+        // При переходе из переговоров в бронь hold исчезает и появляется busy.
+        await snapshot.query('set transaction isolation level repeatable read read only')
+        await assertVendorLive(snapshot, vendorId)
+        const { rows: internal } = await snapshot.query<{ date: string }>(
+          `select date::text as date from vendor_busy_dates where ${inRange}`, args,
+        )
+        const holds = await holdDatesOf(snapshot, vendorId, range)
+        const external = await externalBusyDates(snapshot, vendorId, range)
+        const { rows: confirmed } = await snapshot.query<{ date: string; expires_at: Date }>(
+          `select date::text as date, ${calendarConfirmationExpirySql} as expires_at
+             from vendor_free_date_confirmations
+            where ${inRange} and ${freshCalendarConfirmationSql}
+              and not exists (select 1 from vendor_availability_policy where vendor_id = $1 and mode = 'resources')
+              and not exists (select 1 from resource_allocations where vendor_id = $1 and released_at is null)
+            order by date`, args,
+        )
+
+        const busy = new Set([...internal.map(r => r.date), ...external.map(r => r.date)].sort())
+        const held = new Set(holds)
+        return {
+          busyDates: [...busy],
+          holdDates: holds.filter(date => !busy.has(date)),
+          confirmedFreeDates: confirmed.filter(({ date }) => !busy.has(date) && !held.has(date))
+            .map(({ date, expires_at }) => ({ date, expiresAt: expires_at.toISOString() })),
+        }
+      })
+      await app.requireConsent(request, reply)
+      return calendar
     },
   )
 

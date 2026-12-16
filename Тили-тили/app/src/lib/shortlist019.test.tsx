@@ -91,6 +91,7 @@ function baseRoutes(overrides: RouteTable = {}): RouteTable {
   return {
     '/weddings': [{ ...WEDDING, role: 'couple' }],
     '/weddings/w1': WEDDING,
+    '/weddings/w1/events': [{ id: '88888888-8888-4888-8888-888888888888', date: WEDDING.date, timeZone: WEDDING.tz, isMain: true }],
     '/weddings/w1/slots': [SLOT],
     '/weddings/w1/budget': { total: { amount: 0, currency: 'RUB' }, spent: { amount: 0, currency: 'RUB' }, categories: [] },
     '/weddings/w1/tips': { items: [] },
@@ -167,14 +168,14 @@ describe('shortlist019 · кандидаты и сравнение', () => {
     expect(headers[0]).toBe('')
     expect(headers.slice(1).map(header => header.replace('📷', ''))).toEqual(['Анна Фотограф', 'Вера Фото'])
     expect(text(view)).not.toContain('Борис Фото')
-    expect(text(view)).toContain('Свободен')
+    expect(text(view)).toContain('Нет конфликта по календарю')
     expect(text(view)).toContain('Занят на вашу дату')
     expect(text(view)).toContain('Пакет Анна Фотограф')
     expect(text(view)).toContain('Состав Анна Фотограф')
     expect(text(view)).toContain('★ 4.8')
     expect(text(view)).toContain('5 отзывов')
-    const availability = within(table).getByRole('row', { name: /Свободен на вашу дату/ })
-    expect(within(availability).getAllByText('Свободен')).toHaveLength(1)
+    const availability = within(table).getByRole('row', { name: /Календарь на выбранную дату/ })
+    expect(within(availability).getAllByText('Нет конфликта по календарю')).toHaveLength(1)
     expect(view.calls.some(c => c.path === '/catalog/vendors/v1/availability')).toBe(false)
   })
 
@@ -256,7 +257,7 @@ describe('shortlist019 · кандидаты и сравнение', () => {
     signedIn()
     const unknown = mount('/compare?slot=s1&entries=e1,e4', { [shortlistPath]: [E1, NO_OCCUPANCY] })
     await screen.findByRole('table')
-    const availabilityRow = within(screen.getByRole('table')).getByRole('row', { name: /Свободен на вашу дату/ })
+    const availabilityRow = within(screen.getByRole('table')).getByRole('row', { name: /Календарь на выбранную дату/ })
     expect(within(availabilityRow).getAllByText('—')).toHaveLength(1)
     expect(text(unknown)).not.toContain('Занят на вашу дату')
   })

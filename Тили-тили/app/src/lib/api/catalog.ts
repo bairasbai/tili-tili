@@ -138,10 +138,10 @@ export const addFavorite = (vendorId: string, options?: { assertCurrent?: () => 
 export const removeFavorite = (vendorId: string, options?: { assertCurrent?: () => void }) =>
   api.delete(url('/me/favorites/{vendorId}', { vendorId }), options)
 
-/** Занятые даты подрядчика на месяц `YYYY-MM`: по ним рисуется календарь. */
-export function getAvailability(vendorId: string, month: string) {
+/** Отметки календаря подрядчика за месяц `YYYY-MM`. */
+export function getAvailability(vendorId: string, month: string, options?: { assertCurrent?: () => void }) {
   const path = url('/catalog/vendors/{vendorId}/availability', { vendorId })
-  return api.get(`${path}?month=${encodeURIComponent(month)}` as typeof path)
+  return api.get(`${path}?month=${encodeURIComponent(month)}` as typeof path, options)
 }
 
 /*

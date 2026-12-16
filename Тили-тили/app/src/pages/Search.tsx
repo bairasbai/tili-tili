@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
-import { Search as SearchIcon, SlidersHorizontal, Play, MapPin, Calendar, Check, Phone } from 'lucide-react'
+import { Search as SearchIcon, SlidersHorizontal, Play, MapPin, Check, Phone } from 'lucide-react'
 import { fmt, rub } from '@/lib/money'
 import { CATEGORY_TILE, DEFAULT_TILE } from '@/lib/categoryTiles'
 import { getAvailability, getCategories, getVendors, getVendor, requestConcierge, reviewsPendingRating, type Vendor, type VendorFilters } from '@/lib/api/catalog'
 import { useApi, explainError } from '@/lib/api/useApi'
 import { ARTIST_CATEGORY_ID, artistGenreLabel, artistGenres, type ArtistGenre } from '@/lib/artistProfile'
 import { PublishedVenueHalls } from '@/components/VenueHallPlans'
-import { formatWeddingDate, monthGrid, monthTitle } from '@/lib/weddingDate'
+import { formatWeddingDate } from '@/lib/weddingDate'
 import { readReplacementSearch, replacementSearchQuery } from '@/lib/replacementSearch'
 import { ShortlistReplaceDialog, TopBar, VendorCard } from '@/components/chrome'
 import { VendorPortfolioVideos } from '@/components/VendorPortfolioVideos'
 import { VendorDayBookingDialog } from '@/components/VendorDayBookingDialog'
+import { VendorAvailabilityCalendar } from '@/components/VendorAvailabilityCalendar'
 import { AsyncState, ErrorState, ready } from '@/components/AsyncState'
 import { ComplaintSheet } from '@/components/ComplaintSheet'
 import { getVendorReviews } from '@/lib/api/reviews'
@@ -23,7 +24,7 @@ import type { components } from '@/lib/api/schema'
 import { useStore } from '@/lib/store'
 import { cn, copyText, currentMonth, plural } from '@/lib/utils'
 import { chatRouteForVendor } from '@/lib/api/chats'
-import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired, SIGN_IN_REQUIRED } from '@/lib/api/client'
+import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired, SIGN_IN_REQUIRED, type ProgramEventPrecondition } from '@/lib/api/client'
 import { listMyWeddings } from '@/lib/api/wedding'
 import { t } from '@/lib/i18n'
 import { OfferRequestComposer } from '@/components/OfferRequestComposer'
@@ -32,10 +33,11 @@ import { slotEventContext, slotEventPrecondition } from '@/lib/slotEventContext'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { legacyCommandAttempt, uncertainLegacyCommand, type LegacyCommandAttempt } from '@/lib/legacyCommandAttempt'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
+import { useVendorDayStatus, vendorDayDescription, vendorDayStatus } from '@/lib/vendorDayAvailability'
 
 type ReplacementCommand = { scope: string; weddingId: string; slotId: string; key: string } & (
-  { kind: 'day'; body: ReplaceSlotWrite } |
-  { kind: 'resources'; body: ResourceOrderPreparationWrite & { replaceSelected: true } }
+  { kind: 'day'; body: ReplaceSlotWrite; programEventContext: ProgramEventPrecondition } |
+  { kind: 'resources'; body: ResourceOrderPreparationWrite & { replaceSelected: true; expectedSelectedDealId: string } }
 )
 
 class BookingReviewRequired extends Error {}
@@ -386,9 +388,8 @@ function VendorListView() {
   /*
    * Фильтры отрабатывает сервер, а не браузер.
    *
-   * «Свободны на дату» — параметр `date`: сервер убирает из выдачи занятых.
-   * Раньше это делалось по мок-полю `freeOnDate`, которого на сервере нет и
-   * быть не может — занятость живёт в календарях подрядчиков.
+   * Параметр `date` убирает отмеченную занятость. Подтверждение подрядчика
+   * проверяется отдельно в его анкете.
    * Сортировка по рейтингу и цене — тоже параметр: фильтровать локально
    * страницу из тридцати записей значит показывать «топ» из случайной
    * тридцатки, а не из полутора тысяч.
@@ -514,7 +515,7 @@ function VendorListView() {
         {/* Подпись «свободны» — по выбранной дате, а не по вшитому 14.06: дату
             выбирает пара, и чип с чужим числом врёт. Без даты чип не нужен. */}
         {[
-          ...(calendarDate ? [['free', `${t(replacement ? 'На дату ' : 'Свободны ')}${formatWeddingDate(calendarDate)}`]] : []),
+          ...(calendarDate ? [['free', `${t('На дату ')}${formatWeddingDate(calendarDate)}`]] : []),
           ['video', t('С видео')], ['top', t('Рейтинг 4.8+')], ['budget', t('до 100 тыс ₽')],
         ].map(([id, label]) => (
           <button key={id} onClick={() => setFilter(id)} className={cn('press px-4 py-2.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap', filter === id ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)] text-[var(--soft)]')} style={{ boxShadow: 'var(--shadow)' }}>
@@ -566,12 +567,12 @@ function VendorListView() {
           </div>
         )}
         <ExplicitSlotState active={explicitSlot && connection.online} valid={explicitValid} pending={exactSlots.loading || exactSlots.refreshing || slotsState === 'loading'} retry={() => { exactSlots.reload(); refreshSlots() }} />
+        {filter === 'free' && calendarDate && <p className="text-xs text-[var(--soft)]">{t('Подтверждение даты смотрите в анкете подрядчика')}</p>}
         {shown.map(v => (
           <VendorCard key={v.id} v={v}
             categoryTitle={cat?.title}
             categoryIcon={cat?.icon}
             tile={CATEGORY_TILE[catId] ?? DEFAULT_TILE}
-            freeOnDate={!replacement && !!visibleList && filter === 'free' && !!calendarDate}
             candidateAction={v.id && (canManageCandidates || shortlistEntries.some(entry => entry.vendor?.id === v.id)) ? <CandidateControl
               weddingId={weddingId}
               slotId={slot?.id}
@@ -717,29 +718,13 @@ function VendorDetailView({ id }: { id: string | undefined }) {
      карточкой обещала «показаны занятые дни месяца». Обещание без данных
      (R-174/R-178, F-RL-8-09). Месяц — местный (R-293). */
   const month = calendarDate ? calendarDate.slice(0, 7) : currentMonth()
-  const avail = useApi(
-    () => id && month ? getAvailability(id, month) : Promise.resolve({ busyDates: [] as string[], holdDates: [] as string[] }),
-    [id, month],
+  const avail = useScopedApi(
+    options => id && connection.online ? getAvailability(id, month, options) : Promise.resolve(null),
+    [id, month, connection.online], candidateReadScope, weddingId,
   )
-  const busyDates = avail.data?.busyDates ?? []
-  /* Мягкая бронь другой пары (`holdDates`, План §18.3): дата не занята и не
-     свободна — переговоры идут. До ревью 015 экран смотрел только на занятые
-     и ставил «Свободен на вашу дату» под днём, который вот-вот уйдёт (FB2). */
-  const holdDates = avail.data?.holdDates ?? []
-  /* Длина месяца и его первый день недели: тридцать клеток подряд врали в
-     феврале и в месяцах на 31 день. */
-  const grid = monthGrid(month)
-  /* «Свободен на вашу дату» — только когда занятость пришла. Пустой список
-     занятых дней при отказе сервера превращался в зелёный значок и «дата
-     свободна» — по нему бронируют. */
-  const availKnown = ready(avail)
-  const heldOnDate = availKnown && !!calendarDate && holdDates.includes(calendarDate)
-  const freeOnDate = !urgentSearch && availKnown && policyKnown && !resourceMode && !!calendarDate && !busyDates.includes(calendarDate) && !heldOnDate
-  const urgentDateHint = urgentSearch && (busyDates.includes(urgentSearch.date)
-    ? t('Выбранный день отмечен как занятый.')
-    : heldOnDate
-      ? t('На выбранный день идут переговоры с другой парой.')
-      : t('Подтвердите время у подрядчика перед бронированием.'))
+  const availKnown = connection.online && ready(avail) && !avail.refreshing
+  const dayStatus = useVendorDayStatus(availKnown ? avail.data : null, calendarDate)
+  const freeOnDate = !urgentSearch && dayBooking && dayStatus === 'confirmed' && !busy && !replaceBusy
   /* Отзывы — публичная лента этого подрядчика, а не общая заготовка. */
   const reviews = useApi(() => id ? getVendorReviews(id) : Promise.resolve(null), [id])
   /*
@@ -860,6 +845,39 @@ function VendorDetailView({ id }: { id: string | undefined }) {
   const captureBooking = useLegacyActionScope(bookingScope, weddingId)
   const currentAddScope = useRef(addScope)
   currentAddScope.current = addScope
+
+  async function verifyDayBeforeBooking(vendorId: string, date: string | null, assertCurrent: () => void) {
+    if (!date) return
+    const seen = date === calendarDate ? dayStatus : 'unknown'
+    try {
+      const latest = await getAvailability(vendorId, date.slice(0, 7), { assertCurrent })
+      assertCurrent()
+      if (!latest) throw new BookingReviewRequired(t('Не удалось проверить дату. Обновите анкету и попробуйте снова'))
+      const fresh = vendorDayStatus(latest, date)
+      if (fresh === 'busy' || (fresh === 'hold' && seen !== 'hold') || (fresh === 'unknown' && seen === 'confirmed')) {
+        throw new BookingReviewRequired(vendorDayDescription(fresh))
+      }
+    } catch (error) {
+      assertCurrent()
+      avail.reload()
+      if (error instanceof ApiError && (error.kind !== 'http' || error.status >= 500)) {
+        throw new BookingReviewRequired(t('Не удалось проверить дату. Обновите анкету и попробуйте снова'))
+      }
+      throw error
+    }
+  }
+
+  async function readBookingEvent(selected: Parameters<typeof slotEventPrecondition>[0], targetWedding: string, assertCurrent: () => void): Promise<ProgramEventPrecondition> {
+    const additional = slotEventPrecondition(selected)
+    if (additional) return additional
+    const main = selected?.programEvent?.isMain ? selected.programEvent
+      : (await getWeddingEvents(targetWedding, { assertCurrent }))?.find(event => event.isMain)
+    assertCurrent()
+    if (!main?.id || !main.timeZone || main.date !== eventContext.date || (eventContext.timeZone && main.timeZone !== eventContext.timeZone)) {
+      throw new BookingReviewRequired(t('Данные изменились. Обновите список и повторите действие'))
+    }
+    return { id: main.id, date: main.date, timeZone: main.timeZone }
+  }
   /* Телефон показывается только тому, кто этого подрядчика забронировал
    * (решение владельца 2026-09-03). До брони разговор идёт в чате: номер
    * в открытом каталоге — это готовая база для обзвона.
@@ -908,22 +926,21 @@ function VendorDetailView({ id }: { id: string | undefined }) {
         throw new BookingReviewRequired(t('Укажите часовой пояс дополнительного мероприятия перед бронированием'))
       }
       if (policy.mode === 'legacy_day' && price == null) { setErr(t('У этого подрядчика не указана цена пакета')); return }
-      let bookingEvent = slotEventPrecondition(slot)
-      if (dayConfirmed && !bookingEvent) {
-        const main = slot?.programEvent?.isMain ? slot.programEvent
-          : (await getWeddingEvents(weddingId, { assertCurrent }))?.find(event => event.isMain)
+      const bookingEvent = dayConfirmed ? await readBookingEvent(slot, weddingId, assertCurrent) : undefined
+      // A lost reply can leave our own booking in the calendar. Replay its
+      // original command so the authoritative receipt can settle that attempt.
+      const retry = dayConfirmed && booking.current?.scope === bookingScope && booking.current.origin === origin
+      if (bookingEvent && !retry) {
+        await verifyDayBeforeBooking(v.id, bookingEvent.date, assertCurrent)
         if (!current()) return
-        if (!main?.id || !main.timeZone || main.date !== eventContext.date || (eventContext.timeZone && main.timeZone !== eventContext.timeZone)) {
-          throw new BookingReviewRequired(t('Данные изменились. Обновите список и повторите действие'))
-        }
-        bookingEvent = { id: main.id, date: main.date, timeZone: main.timeZone }
       }
       let slotId: string
       if (explicitSlot) {
         const [memberships, freshSlots] = await Promise.all([listMyWeddings({ assertCurrent }), getSlots(weddingId, { assertCurrent })])
         if (!current()) return
         const fresh = freshSlots?.find(s => s.id === explicitId && s.categoryId === v.categoryId)
-        if (memberships.find(w => w.id === weddingId)?.role !== 'couple' || !explicitValid || !fresh?.id || (fresh.deal?.id ?? null) !== (slot?.dealId ?? null) || JSON.stringify(fresh.programEvent) !== JSON.stringify(slot?.programEvent)) {
+        if (memberships.find(w => w.id === weddingId)?.role !== 'couple' || !explicitValid || !fresh?.id
+          || (!retry && (fresh.deal?.id ?? null) !== (slot?.dealId ?? null)) || JSON.stringify(fresh.programEvent) !== JSON.stringify(slot?.programEvent)) {
           exactSlots.reload(); refreshSlots()
           throw new BookingReviewRequired(t('Позиция или доступ изменились. Обновите позицию в команде.'))
         }
@@ -984,45 +1001,56 @@ function VendorDetailView({ id }: { id: string | undefined }) {
     setReplaceError(null)
     setReplaceBusy(true)
     let sent = false
+    let refreshAfter = true
     try {
       const weddings = await listMyWeddings({ assertCurrent })
       if (!current()) return
       if (weddings.find(w => w.id === replaceWeddingId)?.role !== 'couple') {
         throw new BookingReviewRequired(t('Замену брони может подтвердить только пара'))
       }
-      const latest = (await getSlots(replaceWeddingId, { assertCurrent }))?.find(item => item.id === requestedReplaceSlot.id)
-      if (!current()) return
-      const previousDealId = latest?.deal?.id
-      if (!previousDealId || previousDealId !== requestedReplaceSlot.dealId || latest?.deal?.state !== requestedReplaceSlot.dealState || JSON.stringify(latest?.programEvent) !== JSON.stringify(requestedReplaceSlot.programEvent)) {
-        throw new BookingReviewRequired(t('Выбранный заказ изменился — обновите позицию'))
-      }
-      const policy = await getVendorBookingPolicy(v.id, { assertCurrent })
-      if (!current()) return
-      if (!policy || !['legacy_day', 'resources'].includes(policy.mode) || !/^(0|[1-9]\d{0,18})$/.test(policy.revision)
-        || BigInt(policy.revision) > 9223372036854775807n) {
-        throw new BookingReviewRequired(t('Способ бронирования не подтверждён — обновите анкету'))
-      }
-      const previous = requestedReplaceSlot.external ? null : await getOrderResourceCommitments(previousDealId, { assertCurrent })
-      if (!current()) return
-      if (!requestedReplaceSlot.external && (!previous || !['not_reserved', 'reserved', 'released'].includes(previous.state))) {
-        throw new BookingReviewRequired(t('Прежняя бронь не подтверждена — обновите заказ'))
-      }
-      const kind = resourceReplacement ? 'resources' : 'day'
-      if (policy.mode === 'resources' ? kind !== 'resources' : previous?.state === 'reserved' || kind === 'resources') {
-        throw new BookingReviewRequired(t(resourceReplacement ? 'Способ бронирования изменился — обновите анкету' : 'Для замены нужно согласовать ресурсы.'))
-      }
       if (replacement.current && replacement.current.scope !== scope) replacement.current = null
-      const target = { scope, weddingId: replaceWeddingId, slotId: requestedReplaceSlot.id }
-      const source = { expectedSelectedDealId: previousDealId, vendorId: v.id, expectedPolicyRevision: policy.revision }
-      const packageId = v.packages?.[pkg]?.id
-      const command: ReplacementCommand = replacement.current ?? (kind === 'resources'
-        ? { ...target, key: newIdempotencyKey(), kind, body: { ...source, packageId: packageId ?? null, replaceSelected: true } }
-        : { ...target, key: newIdempotencyKey(), kind, body: { ...source,
-          expectedSelectedDealState: requestedReplaceSlot.dealState as ReplaceSlotWrite['expectedSelectedDealState'],
-          ...(packageId ? { packageId } : {}), price: { amount: price!, currency: 'RUB' } } })
-      if (command.kind !== kind || command.body.expectedPolicyRevision !== policy.revision) {
-        replacement.current = null
-        throw new BookingReviewRequired(t('Способ бронирования изменился — обновите анкету'))
+      // A committed replacement changes the selected deal. Let the server
+      // authorize the replay and return the receipt for the original command.
+      let command: ReplacementCommand | null = replacement.current?.kind === 'day' ? replacement.current : null
+      if (!command) {
+        const latest = (await getSlots(replaceWeddingId, { assertCurrent }))?.find(item => item.id === requestedReplaceSlot.id)
+        if (!current()) return
+        const previousDealId = latest?.deal?.id
+        if (!previousDealId || previousDealId !== requestedReplaceSlot.dealId || latest?.deal?.state !== requestedReplaceSlot.dealState || JSON.stringify(latest?.programEvent) !== JSON.stringify(requestedReplaceSlot.programEvent)) {
+          throw new BookingReviewRequired(t('Выбранный заказ изменился — обновите позицию'))
+        }
+        const policy = await getVendorBookingPolicy(v.id, { assertCurrent })
+        if (!current()) return
+        if (!policy || !['legacy_day', 'resources'].includes(policy.mode) || !/^(0|[1-9]\d{0,18})$/.test(policy.revision)
+          || BigInt(policy.revision) > 9223372036854775807n) {
+          throw new BookingReviewRequired(t('Способ бронирования не подтверждён — обновите анкету'))
+        }
+        const previous = requestedReplaceSlot.external ? null : await getOrderResourceCommitments(previousDealId, { assertCurrent })
+        if (!current()) return
+        if (!requestedReplaceSlot.external && (!previous || !['not_reserved', 'reserved', 'released'].includes(previous.state))) {
+          throw new BookingReviewRequired(t('Прежняя бронь не подтверждена — обновите заказ'))
+        }
+        const kind = resourceReplacement ? 'resources' : 'day'
+        if (policy.mode === 'resources' ? kind !== 'resources' : previous?.state === 'reserved' || kind === 'resources') {
+          throw new BookingReviewRequired(t(resourceReplacement ? 'Способ бронирования изменился — обновите анкету' : 'Для замены нужно согласовать ресурсы.'))
+        }
+        const target = { scope, weddingId: replaceWeddingId, slotId: requestedReplaceSlot.id }
+        const source = { expectedSelectedDealId: previousDealId, vendorId: v.id, expectedPolicyRevision: policy.revision }
+        const packageId = v.packages?.[pkg]?.id
+        if (kind === 'day') {
+          const programEventContext = await readBookingEvent(requestedReplaceSlot, replaceWeddingId, assertCurrent)
+          await verifyDayBeforeBooking(v.id, programEventContext.date, assertCurrent)
+          if (!current()) return
+          command = { ...target, key: newIdempotencyKey(), kind, programEventContext, body: { ...source,
+            expectedSelectedDealState: requestedReplaceSlot.dealState as ReplaceSlotWrite['expectedSelectedDealState'],
+            ...(packageId ? { packageId } : {}), price: { amount: price!, currency: 'RUB' } } }
+        } else {
+          command = replacement.current ?? { ...target, key: newIdempotencyKey(), kind,
+            body: { ...source, packageId: packageId ?? null, replaceSelected: true } }
+          if (command.kind !== kind || command.body.expectedPolicyRevision !== policy.revision) {
+            throw new BookingReviewRequired(t('Способ бронирования изменился — обновите анкету'))
+          }
+        }
       }
       replacement.current = command
       sent = true
@@ -1030,9 +1058,9 @@ function VendorDetailView({ id }: { id: string | undefined }) {
         const result = await prepareResourceOrder(command.weddingId, command.slotId, command.body, command.key, { assertCurrent })
         if (!current()) return
         if (!result || !['candidate', 'contacted', 'negotiating'].includes(result.state)
-          || result.replacesDealId !== previousDealId
+          || result.replacesDealId !== command.body.expectedSelectedDealId
           || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(result.dealId)
-          || result.dealId.toLowerCase() === previousDealId.toLowerCase()) {
+          || result.dealId.toLowerCase() === command.body.expectedSelectedDealId.toLowerCase()) {
           throw new Error(t('Результат замены пока не подтверждён'))
         }
         replacement.current = null
@@ -1040,7 +1068,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
         return
       }
       const result = await replaceSlot(command.weddingId, command.slotId, command.body, command.key,
-        { assertCurrent, programEventContext: slotEventPrecondition(requestedReplaceSlot) })
+        { assertCurrent, programEventContext: command.programEventContext })
       if (!current()) return
       if (result?.id !== command.slotId || result.deal?.vendor?.id !== command.body.vendorId || result.deal.state !== 'booked'
         || typeof result.deal.id !== 'string' || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(result.deal.id)
@@ -1053,15 +1081,16 @@ function VendorDetailView({ id }: { id: string | undefined }) {
     } catch (error) {
       try { assertCurrent() } catch { return }
       const uncertain = sent && (!(error instanceof ApiError) || error.kind !== 'http' || error.status >= 500 || error.code === 'idempotency_in_progress')
+      refreshAfter = !uncertain || replacement.current?.kind !== 'day'
       if (!uncertain) replacement.current = null
       setReplaceUncertain(uncertain)
-      setReplaceError(uncertain ? t('Результат замены пока не подтверждён. Обновите позицию и повторите проверку.')
+      setReplaceError(uncertain ? t('Результат замены пока не подтверждён. Повторите проверку.')
         : error instanceof BookingReviewRequired ? error.message : `${t('Замена не выполнена — обновите позицию.')} ${explainError(error)}`)
     } finally {
       session.close()
       replacing.current = false
       if (alive.current) setReplaceBusy(false)
-      if (current()) refreshSlots()
+      if (refreshAfter && current()) refreshSlots()
     }
   }
 
@@ -1332,46 +1361,9 @@ function VendorDetailView({ id }: { id: string | undefined }) {
         )}
       </div>
 
-      {/* Календарь */}
-      <div className="px-5 mt-5">
-        {/* Заголовок — тот месяц, который и нарисован. Здесь стояло «Июнь 2027»
-            константой, а сетка строилась по месяцу свадьбы. */}
-        <h2 className="font-serif-d text-[19px] px-1 mb-2">{monthTitle(month)}</h2>
-        <div className="card p-4">
-          <div className="grid grid-cols-7 gap-1 text-center text-[10px] text-[var(--soft)] font-semibold mb-1">
-            {[t('Пн'),t('Вт'),t('Ср'),t('Чт'),t('Пт'),t('Сб'),t('Вс')].map(d => <span key={d}>{d}</span>)}
-          </div>
-          {/* Сетка — только с пришедшей занятостью: без неё каждый день
-              выглядит свободным, а это и есть решение, которое здесь принимают. */}
-          {!availKnown ? <AsyncState q={avail} /> : (
-          <div className="grid grid-cols-7 gap-1">
-            {/* Занятость приходит с сервера. Раньше «занятые» дни считались
-                формулой от идентификатора: календарь выглядел настоящим и
-                показывал выдуманные даты — худший вид заглушки, потому что
-                по нему принимают решение. */}
-            {/* Пустые клетки до первого числа: без них числа стоят не под
-                своими днями недели, и «занят в субботу» читается по чужой
-                колонке. */}
-            {Array.from({ length: grid.blanks }).map((_, k) => <div key={`blank-${k}`} />)}
-            {Array.from({ length: grid.days }).map((_, k) => {
-              const day = k + 1
-              const iso = month ? `${month}-${String(day).padStart(2, '0')}` : ''
-              const isWedding = !!calendarDate && iso === calendarDate
-              const busy = busyDates.includes(iso)
-              const held = !busy && holdDates.includes(iso)
-              return (
-                <div key={day} className={cn('aspect-square rounded-xl flex items-center justify-center text-[11.5px] font-medium',
-                  isWedding && !busy && !held && !urgentSearch ? 'grad text-[var(--on-grad)] font-bold' : busy ? 'bg-[var(--rose-soft)] text-[var(--rose-ink)] line-through' : held ? 'bg-[var(--honey)] text-[var(--honey-ink)]' : isWedding ? 'ring-2 ring-[var(--rose)] text-[var(--rose-ink)] font-bold' : 'text-[var(--ink)]')}>
-                  {day}
-                </div>
-              )
-            })}
-          </div>
-          )}
-          <p className="text-[10px] text-[var(--soft)] mt-3 flex items-center gap-1.5"><Calendar size={11} />{resourceMode ? t('Для этой компании согласуются отдельные ресурсы и время. Календарь дней не подтверждает их доступность.') : !policyKnown ? t('Способ бронирования пока неизвестен — свободная дата не подтверждена') : !availKnown ? (avail.loading ? t('Загружаем занятость…') : t('Занятость не загрузилась — свободна ли дата, пока неизвестно')) : !calendarDate ? noCalendarDateCopy : urgentDateHint || (freeOnDate ? t('Ваша дата свободна · зачёркнуты занятые') : heldOnDate ? t('На вашу дату идут переговоры с другой парой — напишите, чтобы узнать, свободен ли он') : t('Ваша дата занята — посмотрите похожих свободных ниже'))}</p>
-          {!policyKnown && <button type="button" className="press min-h-11 text-xs underline" onClick={bookingPolicy.reload}>{t('Обновить способ бронирования')}</button>}
-        </div>
-      </div>
+      <VendorAvailabilityCalendar query={avail} month={month} date={calendarDate} noDateText={noCalendarDateCopy}
+        online={connection.online} ready={availKnown} mode={resourceMode ? 'resources' : dayBooking ? 'legacy_day' : null}
+        status={dayStatus} urgent={!!urgentSearch} refreshPolicy={bookingPolicy.reload} />
 
       {/* Отзывы.
           Раньше здесь у КАЖДОГО подрядчика стояли одни и те же три отзыва,
@@ -1477,6 +1469,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
               key={addScope}
               trigger={acquisitionButton}
               date={eventContext.date}
+              dayStatus={calendarDate === eventContext.date ? dayStatus : 'unknown'}
               packageName={v.packages?.[pkg]?.name}
               price={v.packages?.[pkg]?.price?.amount}
               onConfirm={() => void add(true)}

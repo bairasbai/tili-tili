@@ -2984,6 +2984,13 @@ export interface paths {
                         "application/json": {
                             busyDates?: string[];
                             holdDates?: string[];
+                            /** @description Явные отметки подрядчика о свободных датах на момент проверки календаря. Каждая действует до указанного срока и может стать недействительной раньше при изменении занятости. */
+                            confirmedFreeDates?: {
+                                /** Format: date */
+                                date: string;
+                                /** Format: date-time */
+                                expiresAt: string;
+                            }[];
                         };
                     };
                 };

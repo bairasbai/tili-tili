@@ -351,7 +351,7 @@ function CompareTable({ items, icons, weddingDate, weddingTz, acceptance, slotId
     [t('Рейтинг'), ({ vendor }) => vendor?.rating != null ? `★ ${vendor.rating}` : '—'],
     [t('Отзывы'), ({ vendor }) => vendor?.reviewsCount != null
       ? `${vendor.reviewsCount} ${plural(vendor.reviewsCount, t('отзыв'), t('отзыва'), t('отзывов'))}` : '—'],
-    [t('Свободен на вашу дату'), ({ occupancy, vendor, availabilityObservation }) => !contextKnown || (eventContextExplicit && availabilityObservation?.date !== weddingDate) || vendor?.bookingMode !== 'legacy_day' ? '—' : occupancy === 'free' ? t('Свободен')
+    [t('Календарь на выбранную дату'), ({ occupancy, vendor, availabilityObservation }) => !contextKnown || (eventContextExplicit && availabilityObservation?.date !== weddingDate) || vendor?.bookingMode !== 'legacy_day' ? '—' : occupancy === 'free' ? t('Нет конфликта по календарю')
       : occupancy === 'held' ? t('Идут переговоры с другой парой')
       : occupancy === 'busy' ? t('Занят на вашу дату') : '—'],
     [t('Актуальность доступности'), item => <OfferAvailabilityObservation observation={item.availabilityObservation} />],
