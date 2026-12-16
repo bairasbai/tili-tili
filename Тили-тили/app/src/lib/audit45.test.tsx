@@ -193,10 +193,10 @@ describe('ревью 015: анкета подрядчика (FB1, FB2) и экр
     expect(posts(calls, '/weddings/w1/slots/s-photo/book')[0]!.body).toMatchObject({ vendorId: 'v1', packageId: 'p-big', price: { amount: 9_000_000 } })
   })
 
-  it('FB2: дата под мягкой бронью другой пары — не «свободен на вашу дату»', async () => {
+  it('FB2: дата с переговорами отображается без подтверждения доступности', async () => {
     serve(vendorRoutes({ '/catalog/vendors/v1/availability': { busyDates: [], holdDates: ['2027-06-14'] } }))
     const r = await open('/vendor/v1', 'Забронировать')
-    await waitFor(() => expect(text(r)).toContain('идут переговоры с другой парой'), { timeout: 4000 })
+    await waitFor(() => expect(text(r)).toContain('На эту дату идут переговоры'), { timeout: 4000 })
     expect(text(r)).not.toContain('Свободен на вашу дату')
   })
 

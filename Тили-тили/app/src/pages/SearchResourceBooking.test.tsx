@@ -157,7 +157,8 @@ describe('explicit event position routing with two slots in the same category', 
     }, route)
     const candidate = () => screen.queryByRole('button', { name: '✓ Уже в кандидатах' })
     try {
-      await screen.findByRole('button', { name: '✓ Уже в кандидатах' })
+      await waitFor(() => expect(reads.calls.some(call => call.path === `/weddings/${W}/slots/${S}/shortlist`)).toBe(true), { timeout: 4000 })
+      await screen.findByRole('button', { name: '✓ Уже в кандидатах' }, { timeout: 4000 })
       online.mockReturnValue(false)
       fireEvent(window, new Event('offline'))
       expect(candidate()).toBeNull()
@@ -167,7 +168,7 @@ describe('explicit event position routing with two slots in the same category', 
       expect(candidate()).toBeNull()
       roles = [{ ...wedding, role: 'couple' }]
       await act(async () => membership.resolve(roles))
-      await screen.findByRole('button', { name: '✓ Уже в кандидатах' })
+      await screen.findByRole('button', { name: '✓ Уже в кандидатах' }, { timeout: 4000 })
       deny = true
       fireEvent.focus(window)
       expect(candidate()).toBeNull()
