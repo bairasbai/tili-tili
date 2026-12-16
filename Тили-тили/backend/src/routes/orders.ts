@@ -7,7 +7,7 @@ import { ref } from '../contract/schemas.generated.js'
 import { readKeyHeader } from '../deals/idempotency.js'
 import type { Queryable } from '../plugins/db.js'
 import { lockOrderContext, lockOrderPrincipal, lockOrderReadContext, lockOrderWedding, type OrderActor, type OrderContext } from '../orders/context.js'
-import { assertDeliveryActor, readDelivery, writeDelivery, type DeliveryWrite } from '../orders/delivery.js'
+import { assertDeliveryActor, notifyDelivery, readDelivery, writeDelivery, type DeliveryWrite } from '../orders/delivery.js'
 import type { DeliveryMediaScope, DeliveryUploadInput } from '../media/service.js'
 import { sendManagedFile } from '../media/routes.js'
 import { mediaStorageIdentity } from '../media/config.js'
@@ -208,8 +208,10 @@ export async function orderRoutes(app: FastifyInstance,
     const config = app.appConfig.mediaStorage
     const storageId = config && app.managedMedia ? mediaStorageIdentity(config) : null
     return mutate(request, async (client, scope, order) => {
-      const delivered = await writeDelivery(client, order, scope.actor.userId, body, storageId)
-      await applySafeDealDelivery(client, order, scope.actor.userId, safeDeal?.scope, delivered)
+      const actorId = scope.actor.userId
+      const delivered = await writeDelivery(client, order, actorId, body, storageId)
+      const safeDealApplied = await applySafeDealDelivery(client, order, actorId, safeDeal?.scope, delivered)
+      if (!safeDealApplied) await notifyDelivery(client, order, actorId, delivered.kind)
       return delivered
     },
       async (_client, _scope, order) => assertDeliveryActor(order, body.kind), undefined, () => assertSeatingToken(request))

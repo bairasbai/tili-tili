@@ -176,9 +176,9 @@ export async function safeDealView(client: Queryable, order: OrderContext, actor
 }
 
 export async function applySafeDealDelivery(client: Queryable, order: OrderContext, actor: string, scope: string | undefined,
-  update: { revision: number; kind: 'submitted' | 'accepted' | 'changes_requested' }) {
+  update: { revision: number; kind: 'submitted' | 'accepted' | 'changes_requested' }): Promise<boolean> {
   const row = await loadSafeDeal(client, order.dealId, true)
-  if (!row || row.phase === 'payment_canceled') return
+  if (!row || row.phase === 'payment_canceled') return false
   if (row.provider_scope !== scope) throw safeDealUnavailable()
   if (row.provider_expires_at && row.provider_expires_at <= row.now) {
     throw conflict('safe_deal_processor_expired', 'Срок хранения истёк, обратитесь в поддержку')
@@ -195,6 +195,7 @@ export async function applySafeDealDelivery(client: Queryable, order: OrderConte
   }
   await client.query('update vendor_safe_deals set phase=$2,delivery_revision=$3,review_due_at=$4 where deal_id=$1',
     [order.dealId, phase, update.revision, due?.deadline ?? row.review_due_at])
+  return true
 }
 
 const reasonText = (reason: string) => {

@@ -1,5 +1,5 @@
 import { createElement, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { Download, Check, FileText, Plus, Armchair, Bus, Pencil, Trash2, RefreshCw } from 'lucide-react'
 import { contractTemplates } from '@/lib/contractTemplates'
 import { dressPalettes } from '@/lib/dressPalettes'
@@ -22,6 +22,7 @@ import { DealJournal } from '@/components/DealJournal'
 import { OrderResourcePlan } from '@/components/OrderResourcePlan'
 import { OrderResourceCommitments } from '@/components/OrderResourceCommitments'
 import { getVendorBookingPolicy } from '@/lib/api/orders'
+import { deliveryNoticeDealId } from '@/lib/api/notifications'
 import { listMyWeddings, saveInviteDesign } from '@/lib/api/wedding'
 import { createContract, guestInviteLink } from '@/lib/api/weddingWrite'
 import { chatRouteForVendor } from '@/lib/api/chats'
@@ -78,6 +79,15 @@ const DEAL_STEPS: ReadonlyArray<{ state: DealState; label: string }> = [
 export function Deal() {
   const { slots, slotsState, slotsRefreshing, weddingsState } = useStore()
   const { id } = useParams()
+  const { pathname, search, hash } = useLocation()
+  const deliveryDealId = deliveryNoticeDealId(pathname + search + hash)
+  if (deliveryDealId) return (
+    <div className="pb-28">
+      <TopBar back title={t('Сделка')} fallback="/notifications" />
+      <div className="px-5"><OrderDelivery dealId={deliveryDealId} initiallyOpen /></div>
+    </div>
+  )
+
   const s = slots.find(x => x.dealId === id)
   if (!s) return (
     <div className="pb-28">
