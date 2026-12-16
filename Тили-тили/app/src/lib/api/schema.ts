@@ -6296,6 +6296,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/invite/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Проверить сохранённый гостевой допуск для исходной ссылки
+         * @description Подтверждает совпадение действующей использованной ссылки с действующим токеном её семьи. Ответ не содержит токен или сведения семьи. Проверка не меняет время первого обмена.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["GuestInviteRestoreInput"];
+                };
+            };
+            responses: {
+                /** @description Сохранённый допуск подтверждён */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description `gone` — исходная ссылка или сохранённое разрешение недействительны. */
+                410: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Некорректное тело запроса */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/weddings/{weddingId}/week": {
         parameters: {
             query?: never;
@@ -25421,6 +25480,10 @@ export interface components {
         };
         WeddingItemHistory: {
             items: components["schemas"]["WeddingItem"][];
+        };
+        GuestInviteRestoreInput: {
+            shareCode: string;
+            guestToken: string;
         };
         Guest: {
             id?: string;

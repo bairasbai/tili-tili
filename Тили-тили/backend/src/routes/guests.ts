@@ -1,12 +1,12 @@
 import { runEnrolledFanout } from '../notify/enrolled.js'
 import { assertServicePlanAccess } from '../service-plans/access.js'
 import type { FastifyInstance } from 'fastify'
-import { AppError, conflict, gone, notFound } from '../errors.js'
+import { AppError, conflict, gone, notFound, validationFailed } from '../errors.js'
 import { UUID_ID, uuidv7, isUuid } from '../ids.js'
 import { noteVendorUpdate } from '../vendor/updates.js'
 import { plural } from '../text/plural.js'
 import { isCheckViolation, type Queryable } from '../plugins/db.js'
-import { guestByToken, newGuestToken, newShareCode } from '../guests/access.js'
+import { guestByToken, lockGuestInvitation, newGuestToken, newShareCode } from '../guests/access.js'
 import { readGuestThanks } from '../guests/thanks.js'
 import { familyEventInvitations } from '../guests/event-invitations.js'
 import { assertSeatingToken, lockGuestReadAccess, lockSeatingAccess, requireRole, type Role } from '../wedding/access.js'
@@ -15,6 +15,7 @@ import { syncMainParticipationFromLegacy } from '../wedding/participation.js'
 import { answerGuestRsvp, createLateRequest, guestRsvpEvents } from '../wedding/rsvp-events.js'
 import { loadGuestEventMenu, saveGuestEventChoice } from '../wedding/banquet-menu.js'
 import { readKeyHeader } from '../deals/idempotency.js'
+import { ref } from '../contract/schemas.generated.js'
 import { publishedInvitation } from './invitationDesign.js'
 import { familyHasLodging } from './lodging.js'
 
@@ -1150,6 +1151,37 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
       },
     }
     })
+  })
+
+  app.post('/invite/restore', {
+    schema: { body: ref('GuestInviteRestoreInput') },
+    preValidation: async request => {
+      // The global AJV settings coerce scalars. Require raw strings for both credentials.
+      const body = request.body as { shareCode?: unknown; guestToken?: unknown } | null | undefined
+      const fields: Record<string, string> = {}
+      if (typeof body?.shareCode !== 'string') fields.shareCode = 'нужна строка'
+      if (typeof body?.guestToken !== 'string') fields.guestToken = 'нужна строка'
+      if (Object.keys(fields).length > 0) throw validationFailed(fields)
+    },
+  }, async (request, reply) => {
+    const { shareCode, guestToken } = request.body as { shareCode: string; guestToken: string }
+    const unavailable = () => gone('Ссылка недействительна: уже использована или истекла — попросите пару прислать новую')
+    await db().tx(async client => {
+      const guest = await lockGuestInvitation(client, guestToken).catch((error: unknown) => {
+        if (error instanceof AppError && error.statusCode === 401) throw unavailable()
+        throw error
+      })
+      const identity = [shareCode.toUpperCase(), guest.partyId]
+      const code = await client.query(
+        'select code from guest_invite_codes where code=$1 and party_id=$2 for share', identity,
+      )
+      if (!code.rowCount) throw unavailable()
+      // Check freshness after all waits. Reissue needs the same wedding and family locks.
+      const current = await client.query(`select 1 from guest_invite_codes where code=$1 and party_id=$2
+        and used_at is not null and expires_at > clock_timestamp()`, identity)
+      if (!current.rowCount) throw unavailable()
+    })
+    return reply.code(204).send()
   })
 
   /* ── RSVP по токену ───────────────────────────────────────────────── */

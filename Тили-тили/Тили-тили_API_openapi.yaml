@@ -4792,6 +4792,36 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /invite/restore:
+    post:
+      tags:
+        - guests
+      security: []
+      summary: Проверить сохранённый гостевой допуск для исходной ссылки
+      description: >
+        Подтверждает совпадение действующей использованной ссылки с действующим токеном её семьи.
+        Ответ не содержит токен или сведения семьи. Проверка не меняет время первого обмена.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GuestInviteRestoreInput'
+      responses:
+        '204':
+          description: Сохранённый допуск подтверждён
+        '410':
+          description: '`gone` — исходная ссылка или сохранённое разрешение недействительны.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Некорректное тело запроса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /weddings/{weddingId}/week:
     get:
       tags: [wedding]
@@ -21973,6 +22003,19 @@ components:
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/WeddingItem' } }
+    GuestInviteRestoreInput:
+      type: object
+      additionalProperties: false
+      required: [shareCode, guestToken]
+      properties:
+        shareCode:
+          type: string
+          minLength: 1
+          maxLength: 200
+        guestToken:
+          type: string
+          minLength: 1
+          maxLength: 200
     Guest:
       type: object
       properties:

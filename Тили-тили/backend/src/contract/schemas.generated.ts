@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 411. */
+ * Схем: 412. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -3673,6 +3673,26 @@ export const CONTRACT_SCHEMAS = {
                   "type": "boolean",
                   "readOnly": true,
                   "description": "true — гость уже открыл ссылку. Чтобы выдать новую, нужен POST …/invite-link"
+              }
+          }
+      },
+      "GuestInviteRestoreInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "shareCode",
+              "guestToken"
+          ],
+          "properties": {
+              "shareCode": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+              },
+              "guestToken": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
               }
           }
       },
@@ -19794,6 +19814,7 @@ export type ContractSchemaName =
   | "Fund"
   | "Gift"
   | "Guest"
+  | "GuestInviteRestoreInput"
   | "GuestInvitedEvent"
   | "GuestLodgingPlacement"
   | "GuestPersonRsvp"
