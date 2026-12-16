@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { acceptTillyAction } from '@/lib/api/tillyActions'
 const TillyActionCards = lazy(() => import('@/components/TillyActionCards').then(module => ({ default: module.TillyActionCards })))
 import { Link, useNavigate, useParams } from 'react-router'
@@ -452,11 +452,13 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
   }
 
   const chats = useApi(async () => { assertReader(); const data = await getChats(); assertReader(); return data }, [])
-  const reloadChats = chats.reload
   /* Чат ищем среди своих: чужой идентификатор в адресе не должен открывать
      пустую переписку с работающим полем ввода. */
   const chat = (chats.data ?? []).find(c => c.id === chatId)
   const pairVendorChat = !home && chat?.kind === 'vendor'
+  const reloadVendorChatSummary = useEffectEvent(() => {
+    if (pairVendorChat) chats.reload()
+  })
   const weddingId = chat?.weddingId
   const missing = !!chatId && ready(chats) && !chat
   /*
@@ -574,10 +576,10 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
     const poll = window.setInterval(() => {
       if (!current()) return
       reloadTail.current()
-      if (pairVendorChat) reloadChats()
+      reloadVendorChatSummary()
     }, 30_000)
     return () => { active = false; close(); window.clearInterval(poll); if (typingTimer.current !== undefined) window.clearTimeout(typingTimer.current) }
-  }, [chatId, refused, isOriginCurrent, pairVendorChat, reloadChats])
+  }, [chatId, refused, isOriginCurrent])
 
   /* Прокрутка к последней реплике: без неё новое сообщение приходит за край
      экрана, и человек видит старую переписку, считая, что ничего не пришло. */

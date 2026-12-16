@@ -31,6 +31,7 @@ import { act, render, cleanup, waitFor, fireEvent, screen, within } from '@testi
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { StoreProvider } from './store'
+import { openChatSocket } from '@/lib/api/chats'
 import App from '@/App'
 import { Chat, Chats } from '@/pages/Us'
 import { VendorDashboard } from '@/pages/VendorApp'
@@ -44,7 +45,7 @@ import { formatWeddingDate, monthTitle } from './weddingDate'
    jsdom тянулся бы к серверу и переподключался по таймеру. Остальное — настоящее. */
 vi.mock('@/lib/api/chats', async (orig) => ({
   ...await orig<object>(),
-  openChatSocket: () => () => undefined,
+  openChatSocket: vi.fn(() => () => undefined),
 }))
 
 type Routes = Record<string, unknown>
@@ -265,6 +266,7 @@ describe('T1: /vendor-app/chats и /vendor-app/chats/:id — Chats/Chat в ре�
 
   it('открытый диалог показывает отказ после опроса без новой реплики', async () => {
     couple()
+    vi.mocked(openChatSocket).mockClear()
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     try {
       let leadDeclined = false
@@ -279,6 +281,7 @@ describe('T1: /vendor-app/chats и /vendor-app/chats/:id — Chats/Chat в ре�
       await act(async () => { vi.advanceTimersByTime(30_000) })
       expect((await screen.findByText('Заявка отклонена')).getAttribute('role')).toBe('status')
       expect(gets(calls, '/chats')).toHaveLength(2)
+      expect(openChatSocket).toHaveBeenCalledTimes(1)
     } finally {
       cleanup()
       vi.useRealTimers()
