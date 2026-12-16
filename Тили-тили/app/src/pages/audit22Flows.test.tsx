@@ -558,6 +558,24 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
     await waitFor(() => expect(attempts).toBe(2))
     const posts = calls.filter(c => c.method === 'POST'); expect(posts[0]!.key).toBeTruthy(); expect(posts[1]!.key).not.toBe(posts[0]!.key)
   })
+  it('подарки гостя обновляются при смене приглашения в открытой вкладке', async () => {
+    const first = 'synthetic-gift-guest-first', second = 'synthetic-gift-guest-second'
+    handler = call => {
+      if (call.method === 'GET' && [`/join/${first}/team`, `/join/${second}/team`].includes(call.path)) return json({ vendors: [] })
+      if (call.method !== 'GET' || (call.path !== `/gifts/${first}` && call.path !== `/gifts/${second}`)) return
+      return json({ gifts: [{ id: DEAL, name: call.path.endsWith(first) ? 'Подарок для первой свадьбы' : 'Подарок для второй свадьбы',
+        group: false, price: money(100000), reserved: false }], funds: [], antiGifts: [] })
+    }
+    saveGuestToken(first)
+    mount(<GiftPick />)
+    await screen.findByText('Подарок для первой свадьбы')
+
+    act(() => saveGuestToken(second))
+    await screen.findByText('Подарок для второй свадьбы')
+    expect(screen.queryByText('Подарок для первой свадьбы')).toBeNull()
+    expect(calls.filter(call => call.path.startsWith('/gifts/')).map(call => call.path)).toEqual([`/gifts/${first}`, `/gifts/${second}`])
+  })
+
   it('FE11 failed family RSVP preserves individual choice and food note for retry', async () => {
     saveGuestToken('synthetic-rsvp-a22')
     const rsvpPath = '/rsvp/synthetic-rsvp-a22'

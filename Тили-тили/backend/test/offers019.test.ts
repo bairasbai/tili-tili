@@ -1176,14 +1176,16 @@ describe.skipIf(!live)('019 / US2: запросы и предложения', ()
     const first = await answer(vendor, requestId, { ...customOffer(1), includes })
     expect(first.statusCode, first.body).toBe(201)
     const sent = first.json()
-    const expectedDate = (await app.db!.query(
-      "select ((now() at time zone 'Europe/Moscow')::date + 7)::text as date"
-    )).rows[0]!.date
     const edited = await answer(vendor, requestId, {
       kind: 'offer', baseOfferId: sent.id, changes: { title: 'Уточнённое название', validUntil: null },
     })
     expect(edited.statusCode, edited.body).toBe(201)
     const revised = edited.json()
+    // Срок отсчитывается от записи этой версии по календарю свадьбы.
+    const { rows } = await app.db!.query<{ date: string }>(`select ((o.created_at at time zone w.tz)::date + 7)::text as date
+      from offers o join offer_requests r on r.id=o.request_id join slots s on s.id=r.slot_id
+      join weddings w on w.id=s.wedding_id where o.id=$1`, [revised.id])
+    const expectedDate = rows[0]!.date
     expect(revised).toEqual({ ...sent, id: revised.id, title: 'Уточнённое название', validUntil: expectedDate })
   }, 60_000)
 

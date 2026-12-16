@@ -154,8 +154,9 @@ describe('D3-01 обмен именной ссылки при сохранённ
     expect(localStorage.getItem('tt_guest_token')).toBe('stored-invite')
   })
 
-  it('при 410 просит новую ссылку, сохранённую открывает только по кнопке', async () => {
-    const calls = serve({ '/invite/TEST-CASE': withStatus(410, 'gone', 'Ссылка отозвана') })
+  it('при 410 незнакомой ссылки просит новую и не предлагает сохранённое чужое приглашение', async () => {
+    const gone = withStatus(410, 'gone', 'Ссылка отозвана')
+    const calls = serve({ '/invite/TEST-CASE': gone, '/invite/restore': gone })
     await open('/i/TEST-CASE', 'Ссылка больше не действует')
 
     expect(screen.getByRole('alert').textContent).toContain('Ссылка больше не действует')
@@ -163,8 +164,8 @@ describe('D3-01 обмен именной ссылки при сохранённ
     expect(calls.some(call => call.path === '/rsvp/stored-invite')).toBe(false)
     expect(localStorage.getItem('tt_guest_token')).toBe('stored-invite')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Открыть его' }))
-    await waitFor(() => expect(calls.some(call => call.path === '/rsvp/stored-invite')).toBe(true))
+    expect(screen.queryByRole('button', { name: 'Открыть его' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Открыть сохранённое приглашение' })).toBeNull()
   })
 })
 

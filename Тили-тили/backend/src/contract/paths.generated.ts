@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.146.0).
- * Операций: 466. Путей: 377. */
+ * Операций: 467. Путей: 378. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -151,6 +151,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"PUT","openapi":"/inspiration/likes/{storyId}","url":"/inspiration/likes/:storyId","operationId":null,"summary":"Отметить историю","tag":"catalog"},
   {"method":"POST","openapi":"/integrations/telegram/webhook","url":"/integrations/telegram/webhook","operationId":null,"summary":"Подписанный секретным заголовком входящий запрос Telegram","tag":"guests"},
   {"method":"GET","openapi":"/invite/{shareCode}","url":"/invite/:shareCode","operationId":null,"summary":"Обменять одноразовый код на персональный токен гостя","tag":"guests"},
+  {"method":"POST","openapi":"/invite/restore","url":"/invite/restore","operationId":null,"summary":"Проверить сохранённый гостевой допуск для исходной ссылки","tag":"guests"},
   {"method":"DELETE","openapi":"/invites/{code}","url":"/invites/:code","operationId":null,"summary":"Отозвать приглашение","tag":"invites"},
   {"method":"GET","openapi":"/invites/{code}","url":"/invites/:code","operationId":null,"summary":"Просмотр приглашения (экран /join/:code)","tag":"invites"},
   {"method":"POST","openapi":"/invites/{code}/accept","url":"/invites/:code/accept","operationId":null,"summary":"Принять приглашение (после регистрации/входа)","tag":"invites"},

@@ -305,12 +305,13 @@ function CoupleGiftRow({ g, i, busy, onRemove }: {
  * повторная попытка получает отказ, а не молчаливое «уже ваш».
  */
 export function GiftPick() {
+  const generation = useSyncExternalStore(subscribeGuestDayChanges, guestDayGeneration)
   const token = guestToken()
-  return <GuestGiftPick key={token ?? 'no-guest'} token={token} />
+  return <GuestGiftPick key={`${generation}:${token ?? 'no-guest'}`} token={token} generation={generation} />
 }
-function GuestGiftPick({ token }: { token: string | null }) {
+function GuestGiftPick({ token, generation }: { token: string | null; generation: number }) {
   const nav = useNavigate()
-  const q = useApi(() => token ? getGuestGifts(token) : Promise.resolve(null), [token])
+  const q = useApi(() => token && guestDayIsCurrent(token, generation) ? getGuestGifts(token) : Promise.resolve(null), [token, generation])
   const [confirmId, setConfirmId] = useState<string | null>(null)
   const [fundFor, setFundFor] = useState<string | null>(null)
   const [amount, setAmount] = useState('')
@@ -318,13 +319,13 @@ function GuestGiftPick({ token }: { token: string | null }) {
   const [err, setErr] = useState<string | null>(null)
   const [pending, setPending] = useState(() => readGiftContribution(token))
   const contribution = async (kind: 'gift' | 'fund', id: string, value: number) => {
-    if (!token || guestToken() !== token) return
+    if (!token || !guestDayIsCurrent(token, generation)) return
     const attempt = beginGiftContribution(token, kind, id, value)
     setPending(attempt)
     if (kind === 'gift') await fundGift(token, id, value, attempt.key)
     else await contributeToFund(token, id, value, attempt.key)
     finishGiftContribution(token, attempt.key)
-    if (guestToken() === token) setPending(null)
+    if (guestDayIsCurrent(token, generation)) setPending(null)
   }
 
   const gifts = q.data?.gifts ?? []
@@ -340,11 +341,13 @@ function GuestGiftPick({ token }: { token: string | null }) {
   const taken = gifts.filter(g => g.reserved && !g.mine)
 
   const write = async (id: string, fn: () => Promise<unknown>) => {
-    if (!token) return
+    if (!token || !guestDayIsCurrent(token, generation)) return
     if (busyId) return // второй запрос, пока идёт первый (Enter, двойной тап) — ревью 015
     setBusyId(id)
     setErr(null)
-    try { await fn(); if (guestToken() === token) q.reload() } catch (e) { setErr(explainError(e)) } finally { setBusyId(null) }
+    try { await fn(); if (guestDayIsCurrent(token, generation)) q.reload() } catch (e) {
+      if (guestDayIsCurrent(token, generation)) setErr(explainError(e))
+    } finally { if (guestDayIsCurrent(token, generation)) setBusyId(null) }
   }
   const doReserve = (id: string) => void write(id, async () => { await reserveGift(token!, id); setConfirmId(null) })
   const doRelease = (id: string) => void write(id, () => releaseGift(token!, id))
@@ -392,6 +395,7 @@ function GuestGiftPick({ token }: { token: string | null }) {
             className="press mt-2 px-4 py-2 rounded-full grad text-[var(--on-grad)] disabled:opacity-50">{t('Повторить обещание')}</button>
           <p className="mt-2">{t('Предыдущее обещание могло сохраниться. Новое отдельное обещание будет учтено дополнительно.')}</p>
           <button disabled={!!busyId} onClick={() => {
+            if (!token || !guestDayIsCurrent(token, generation)) return
             finishGiftContribution(token!, pending.key); setPending(null); setFundFor(null); setAmount(''); setErr(null)
           }} className="press mt-2 px-4 py-2 rounded-full card-s disabled:opacity-50">{t('Новое отдельное обещание')}</button>
         </div>}

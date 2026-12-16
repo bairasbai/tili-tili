@@ -383,6 +383,92 @@ describe.skipIf(!live)('ревью старого кода: чаты, гости
     expect(retry.json().guestToken).not.toBe(guest.token)
   })
 
+  const restoreGuestInvite = (shareCode: string, guestToken: string) =>
+    app.inject({ method: 'POST', url: '/invite/restore', payload: { shareCode, guestToken } })
+
+  it('подтверждает только прежний допуск по своей ссылке после окна обмена', async () => {
+    const firstWedding = await newWedding()
+    const secondWedding = await newWedding()
+    const a = await newGuest(firstWedding, 'Семья А')
+    const b = await newGuest(secondWedding, 'Семья Б')
+    const otherFamily = await newGuest(firstWedding, 'Другая семья первой свадьбы')
+    const codes = [a.code, b.code, otherFamily.code]
+    await app.db!.query("update guest_invite_codes set used_at = now() - interval '11 minutes' where code = any($1::text[])", [codes])
+    const inviteState = async () => (await app.db!.query(
+      'select code, used_at, expires_at from guest_invite_codes where code = any($1::text[]) order by code', [codes],
+    )).rows
+    const before = await inviteState()
+    const noPermit = await app.inject({ method: 'GET', url: `/invite/${a.code}` })
+    expect(noPermit.statusCode).toBe(410)
+
+    for (const invite of [a, b, otherFamily, a]) {
+      const restored = await restoreGuestInvite(invite.code.toLowerCase(), invite.token)
+      expect(restored.statusCode, restored.body).toBe(204)
+      expect(restored.body).toBe('')
+      expect(restored.headers['cache-control']).toBe('no-store')
+    }
+    for (const [code, token] of [[a.code, b.token], [b.code, a.token], [a.code, otherFamily.token], [a.code, randomUUID()]]) {
+      const refused = await restoreGuestInvite(code!, token!)
+      expect(refused.statusCode).toBe(410)
+      expect(refused.json()).toEqual(noPermit.json())
+    }
+    expect(await inviteState()).toEqual(before)
+    expect((await app.inject({ method: 'GET', url: `/invite/${a.code}` })).statusCode).toBe(410)
+
+    const reissued = await app.inject({ method: 'POST', url: `/weddings/${firstWedding.weddingId}/guests/${a.guestId}/invite-link`,
+      headers: auth(firstWedding.token) })
+    expect(reissued.statusCode, reissued.body).toBe(200)
+    const renewedCode = (reissued.json().url as string).split('/').pop()!
+    const renewed = await app.inject({ method: 'GET', url: `/invite/${renewedCode}` })
+    expect(renewed.statusCode).toBe(200)
+    const renewedToken = renewed.json().guestToken as string
+    for (const [code, token] of [[a.code, a.token], [a.code, renewedToken], [renewedCode, a.token]]) {
+      const refused = await restoreGuestInvite(code!, token!)
+      expect(refused.statusCode).toBe(410)
+      expect(refused.json()).toEqual(noPermit.json())
+    }
+    expect((await restoreGuestInvite(b.code, b.token)).statusCode).toBe(204)
+    expect((await restoreGuestInvite(otherFamily.code, otherFamily.token)).statusCode).toBe(204)
+    expect((await restoreGuestInvite(renewedCode, renewedToken)).statusCode).toBe(204)
+  })
+
+  it('не подтверждает истёкший или неиспользованный код, архив и пустую семью', async () => {
+    const w = await newWedding()
+    const expired = await newGuest(w, 'Истёкшая ссылка')
+    const unused = await newGuest(w, 'Неиспользованная ссылка')
+    const removed = await newGuest(w, 'Удалённая семья')
+    const archived = await newGuest(w, 'Архивная свадьба')
+    await app.db!.query('update guest_invite_codes set expires_at = now() where code = $1', [expired.code])
+    await app.db!.query('update guest_invite_codes set used_at = null where code = $1', [unused.code])
+    const removedResponse = await app.inject({ method: 'DELETE', url: `/weddings/${w.weddingId}/guests/${removed.guestId}`, headers: auth(w.token) })
+    expect(removedResponse.statusCode, removedResponse.body).toBe(204)
+    const gone = await app.inject({ method: 'GET', url: `/invite/${expired.code}` })
+    expect(gone.statusCode).toBe(410)
+    for (const invite of [expired, unused, removed]) {
+      const refused = await restoreGuestInvite(invite.code, invite.token)
+      expect(refused.statusCode).toBe(410)
+      expect(refused.json()).toEqual(gone.json())
+    }
+    expect((await restoreGuestInvite(archived.code, archived.token)).statusCode).toBe(204)
+    await app.db!.query('update weddings set archived_at = now() where id = $1', [w.weddingId])
+    const refused = await restoreGuestInvite(archived.code, archived.token)
+    expect(refused.statusCode).toBe(410)
+    expect(refused.json()).toEqual(gone.json())
+  })
+
+  it('проверка прежнего допуска отклоняет невалидный JSON и поля', async () => {
+    const restore = (payload?: string) => app.inject({
+      method: 'POST', url: '/invite/restore', headers: { 'content-type': 'application/json' }, payload,
+    })
+    for (const body of [undefined, '{', 'null', '{}', '{"shareCode":7,"guestToken":true}',
+      '{"shareCode":"","guestToken":"token"}', '{"shareCode":"code","guestToken":""}',
+      JSON.stringify({ shareCode: 'c'.repeat(201), guestToken: 'token' }),
+      JSON.stringify({ shareCode: 'code', guestToken: 't'.repeat(201) })]) {
+      expect((await restore(body)).statusCode).toBe(422)
+    }
+    expect((await restore(JSON.stringify({ shareCode: 'c'.repeat(200), guestToken: 't'.repeat(200) }))).statusCode).toBe(410)
+  })
+
   it('D3-08: «не придёт» рукой пары снимает автобус и номер гостя', async () => {
     const w = await newWedding()
     const guest = await newGuest(w, 'Бабушка')
