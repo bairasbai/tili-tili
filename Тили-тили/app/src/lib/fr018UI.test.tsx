@@ -243,7 +243,7 @@ describe('FR018 · actual condition DOM and accepted projection (unit seams)', (
     finish({ items: [] })
     await screen.findByText('Сделка не найдена')
     expect(screen.queryByText('Пара с доступом')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Открыть спор' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Пожаловаться на сделку' })).toBeNull()
   })
 
   it('SC-011 reassigns the original duty to an active employee and keeps the closed assignment visible', async () => {

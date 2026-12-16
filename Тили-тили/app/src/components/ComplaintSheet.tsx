@@ -8,7 +8,7 @@ import { complaintReasonDetailLabels, complaintReasonDetails } from '@/lib/compl
 
 /*
  * Шторка жалобы (§18.2) — одна на четыре места: анкета подрядчика, отзыв в
- * кабинете, сообщение в чате, спор по сделке. До сверки планов 2026-09-18
+ * кабинете, сообщение в чате, жалоба на сделку. До сверки планов 2026-09-18
  * `POST /complaints` жил только на сервере: очередь `/admin/complaints` в
  * панели стояла без единого источника из приложения, а «Открыть спор» на
  * сделке вёл на почту поддержки.
@@ -75,6 +75,9 @@ export function ComplaintSheet({ target, targetId, title, onClose }: {
           </div>
         ) : (
           <>
+            {target === 'deal' && <p className="mt-4 text-[11.5px] text-[var(--soft)]">
+              {t('Финансовый спор по безопасной сделке открывается в «Материалах по сделке».')}
+            </p>}
             <div className="space-y-2 mt-4" role="radiogroup" aria-label={t('Причина')}>
               {CATEGORIES.map(c => (
                 <button

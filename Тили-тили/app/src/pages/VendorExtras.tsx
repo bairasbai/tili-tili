@@ -158,9 +158,9 @@ function VendorDealCardReader({ id }: { id: string }) {
   const capture = useLegacyActionScope(id)
   const menuRequestKeys = useRef(new Map<string, string>())
   const [accessRevision, setAccessRevision] = useState(0)
-  const [dispute, setDispute] = useState(false)
+  const [complaintOpen, setComplaintOpen] = useState(false)
   const recheck = useCallback(() => {
-    setDispute(false)
+    setComplaintOpen(false)
     setAccessRevision(value => value + 1)
   }, [])
   const online = useLiveAccess(recheck)
@@ -287,9 +287,9 @@ function VendorDealCardReader({ id }: { id: string }) {
               <button disabled={!d.chatId} onClick={() => d.chatId && nav(`/vendor-app/chats/${d.chatId}`)} className="press flex-1 h-[48px] rounded-full grad text-[var(--on-grad)] text-[13px] font-semibold disabled:opacity-50">
                 {d.chatId ? t('Написать паре') : t('Пара ещё не писала')}
               </button>
-              <button onClick={() => setDispute(true)} className="press px-5 h-[48px] rounded-full bg-[var(--card)] text-[12.5px] font-semibold" style={{ boxShadow: 'var(--shadow)' }}>{t('Открыть спор')}</button>
+              <button onClick={() => setComplaintOpen(true)} className="press px-5 min-h-[48px] rounded-full bg-[var(--card)] text-[12.5px] font-semibold" style={{ boxShadow: 'var(--shadow)' }}>{t('Пожаловаться на сделку')}</button>
             </div>
-            {dispute && <ComplaintSheet target="deal" targetId={d.id ?? ''} title={`${t('Сделка')}: ${d.coupleName ?? ''}`} onClose={() => setDispute(false)} />}
+            {complaintOpen && <ComplaintSheet target="deal" targetId={id} title={`${t('Сделка')}: ${d.coupleName ?? ''}`} onClose={() => setComplaintOpen(false)} />}
           </>
         )}
       </div>

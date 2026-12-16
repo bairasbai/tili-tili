@@ -3,7 +3,7 @@
  * Хвосты четырёх планов (сверка планов 2026-09-18) — фронт.
  *
  *  Ж1 «Пожаловаться на анкету» → `POST /complaints {vendor}`; «Жалоба принята».
- *  Ж2 «Открыть спор» на сделке → `POST /complaints {deal}`; на почту больше не ведёт.
+ *  Ж2 «Пожаловаться на сделку» → `POST /complaints {deal}`.
  *  Ж3 «Пожаловаться на отзыв» в кабинете → `POST /complaints {review}`.
  *  Ж4 «Пожаловаться на собеседника» в чате — по последней реплике собеседника; в чате Тиля кнопки нет.
  *  У1 «Прочитать все» — один `POST /notifications/read-all`, без поштучных отметок.
@@ -130,14 +130,15 @@ describe('хвосты планов: жалобы (§18.2)', () => {
     expect(body).not.toHaveProperty('reasonDetail')
   })
 
-  it('Ж2: «Открыть спор» на сделке → POST /complaints {deal}; ссылки на почту поддержки нет', async () => {
+  it('Ж2: жалоба пары уходит модерации и не открывает финансовый спор', async () => {
     const deal = { id: 'd1', state: 'booked', vendor: { id: 'v1', name: 'Студия «Пион»', categoryId: 'photo', city: 'Уфа' }, externalName: null, externalPhone: null, packageName: null, price: { amount: 5_000_000, currency: 'RUB' }, paid: { amount: 0, currency: 'RUB' }, paidAt: null, negotiatingUntil: null, bookedAt: '2026-09-01T10:00:00.000Z', doneAt: null, cancelledAt: null }
     const calls = serve(base({ '/weddings/w1/slots': [SLOT('s-photo', 'photo', 'Фотограф', deal)], '/deals/d1/events': [] }))
     const r = await open('/deal/d1', 'Защита сделки')
     expect(text(r)).not.toContain('Написать в поддержку')
     expect(text(r)).not.toContain('Эскроу')
-    const body = await complain(calls, 'Открыть спор', 'Не пришёл или не выполнил')
+    const body = await complain(calls, 'Пожаловаться на сделку', 'Не пришёл или не выполнил')
     expect(body).toMatchObject({ targetKind: 'deal', targetId: 'd1', category: 'no_show' })
+    expect(calls.some(call => call.path.endsWith('/safe-deal/dispute'))).toBe(false)
   })
 
   it('Ж3: кабинет — «Пожаловаться на отзыв» → POST /complaints {review}', async () => {

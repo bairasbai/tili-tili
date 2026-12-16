@@ -150,10 +150,11 @@ export function SafeDealPanel({ dealId, claimPaymentReturn, onPhaseChanged }: Sa
               onClick={() => void run({ name: 'sync' })}>{t('Сверить статус безопасной сделки')}</button>}
           </div>
           {view.canDispute && <form className="space-y-2" onSubmit={submitDispute}>
+            {view.phase !== 'disputed' && <p>{t('После открытия спора выплата приостанавливается до решения.')}</p>}
             <label className="block">{t('Причина спора')}
               <textarea className={fieldClass} name="reason" maxLength={2000} required disabled={busy} />
             </label>
-            <button type="submit" className={actionClass} disabled={busy}>{t(view.phase === 'disputed' ? 'Добавить позицию по спору' : 'Открыть спор')}</button>
+            <button type="submit" className={actionClass} disabled={busy}>{t(view.phase === 'disputed' ? 'Добавить позицию по спору' : 'Открыть финансовый спор')}</button>
           </form>}
           {view.canConsentToPartialRefund && <form className="space-y-2" onSubmit={submitConsent}>
             <label className="block">{t('Сумма частичного возврата в рублях')}

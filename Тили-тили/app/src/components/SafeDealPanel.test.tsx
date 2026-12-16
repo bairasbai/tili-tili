@@ -96,7 +96,7 @@ it('показывает срок приёмки, выдаёт действия 
   await screen.findByText('Work is in the seven-day review period')
   expect(screen.getByText('2,000.50 ₽')).toBeTruthy()
   expect(screen.getByText('Review deadline').nextElementSibling?.querySelector('time')?.dateTime).toBe(deadline)
-  expect(screen.getByRole('button', { name: 'Open a dispute' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Open financial dispute' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Send a test payout' })).toBeNull()
   fireEvent.change(screen.getByLabelText('Partial refund amount in rubles'), { target: { value: '125.50' } })
   fireEvent.click(screen.getByRole('button', { name: 'Agree to a partial refund' }))
@@ -163,7 +163,7 @@ it.each([
 })
 
 it('отправляет причину спора и отдельно сверяет его состояние', async () => {
-  const disputed = { ...initial, phase: 'disputed' }
+  const disputed = { ...initial, phase: 'disputed', canDispute: true }
   const fetcher = serve(route => {
     if (route === path) return json({ ...initial, phase: 'review', canDispute: true })
     if (route === path + '/dispute') return json(disputed)
@@ -171,10 +171,15 @@ it('отправляет причину спора и отдельно свер�
   })
   render(<SafeDealPanel dealId="d1" />)
   const reason = await screen.findByLabelText('Причина спора')
+  const openDispute = screen.getByRole('button', { name: 'Открыть финансовый спор' })
+  expect(screen.getByText('После открытия спора выплата приостанавливается до решения.')).toBeDefined()
   fireEvent.change(reason, { target: { value: '  Результат не соответствует договорённости  ' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Открыть спор' }))
-  await screen.findByText('Спор рассматривается')
-  expect(screen.queryByRole('button', { name: 'Открыть спор' })).toBeNull()
+  fireEvent.click(openDispute)
+  await screen.findByText('Финансовый спор рассматривается')
+  expect(screen.queryByRole('button', { name: 'Открыть финансовый спор' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Добавить позицию по спору' })).toBeDefined()
+  expect(screen.queryByText('После открытия спора выплата приостанавливается до решения.')).toBeNull()
+  expect(fetcher.mock.calls.some(([url]) => String(url).endsWith('/complaints'))).toBe(false)
   expect(String(fetcher.mock.calls[1]?.[0])).toMatch(/\/dispute$/)
   expect(fetcher.mock.calls[1]?.[1]).toMatchObject({
     method: 'POST', body: JSON.stringify({ reason: 'Результат не соответствует договорённости' }),

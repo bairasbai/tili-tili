@@ -9,7 +9,7 @@ export const safeDealPhaseLabels: Record<components['schemas']['VendorSafeDealPh
   held: 'Средства зарезервированы',
   review: 'Результат на семидневной приёмке',
   manual_review: 'Срок приёмки истёк, начата ручная проверка',
-  disputed: 'Спор рассматривается',
+  disputed: 'Финансовый спор рассматривается',
   release_ready: 'Средства готовы к выплате',
   refund_ready: 'Средства готовы к возврату',
   payout_processing: 'Выплата обрабатывается',
