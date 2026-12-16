@@ -509,6 +509,49 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
     expect((await deliveryRead(f, f.vendorOwner)).json()).toMatchObject({ safeDealActions: { canSubmit: true, canReview: false } })
   })
 
+  it('keeps an accepted order payable after a report and blocks payout after a financial dispute', async () => {
+    const f = await fixture()
+    await prepareSafeDeal(f)
+    const path = '/deals/' + f.deal + '/order/safe-deal'
+    const call = (url: string, caller = f.owner, payload?: object) => app.inject({
+      method: payload === undefined ? 'GET' : 'POST', url, headers: caller.headers, ...(payload === undefined ? {} : { payload }),
+    })
+    ok(await call(path + '/checkout', f.owner, {}))
+    ok(await call(path + '/sync', f.owner, {}))
+    ok(await deliveryWrite(f, delivered, f.vendorOwner))
+    ok(await deliveryWrite(f, { kind: 'accepted', expectedRevision: 1 }, f.owner))
+
+    async function expectPayable() {
+      const current = await call(path, f.vendorOwner)
+      expect(current.statusCode, current.body).toBe(200)
+      expect(current.json()).toMatchObject({ phase: 'release_ready', canPayout: true })
+    }
+
+    await expectPayable()
+    const complaint = { targetKind: 'deal', targetId: f.deal, category: 'no_show', text: 'Часть материалов отсутствует' }
+    const reported = await call('/complaints', f.owner, complaint)
+    expect(reported.statusCode, reported.body).toBe(201)
+    expect(reported.json()).toMatchObject({ status: 'new', duplicate: false })
+    const repeated = await call('/complaints', f.owner, complaint)
+    expect(repeated.statusCode).toBe(201)
+    expect(repeated.json()).toMatchObject({ status: 'new', duplicate: true })
+    await expectPayable()
+
+    const dispute = { reason: 'Часть материалов отсутствует' }
+    expect((await call(path + '/dispute', f.helper, dispute)).statusCode).toBe(404)
+    for (const attempt of [1, 2]) {
+      const response = await call(path + '/dispute', f.owner, dispute)
+      expect(response.statusCode, `Попытка ${attempt}: ${response.body}`).toBe(200)
+      expect(response.json()).toMatchObject({ phase: 'disputed', customerStatement: dispute.reason })
+    }
+    const vendorState = await call(path, f.vendorOwner)
+    expect(vendorState.statusCode, vendorState.body).toBe(200)
+    expect(vendorState.json()).toMatchObject({ phase: 'disputed', canPayout: false })
+    const payoutCount = safeDealPayoutCommands.length
+    expect((await call(path + '/payout', f.vendorOwner, { payoutToken: 'test-token-tili' })).statusCode).toBe(409)
+    expect(safeDealPayoutCommands).toHaveLength(payoutCount)
+  })
+
   it('holds the exact price through review, a partial refund and payout recovery', async () => {
     const firstPaymentCommand = safeDealPaymentCommands.length
     const f = await fixture()

@@ -254,7 +254,7 @@ describe('корзина 1: кабинет подрядчика', () => {
     ...over,
   })
 
-  it('Д1: строка сделки открывает карточку — статус, оплаты, договор, журнал, чат; спор → POST /complaints {deal}', async () => {
+  it('Д1: карточка подрядчика отправляет обычную жалобу модерации', async () => {
     vendorSignedIn()
     const calls = serve(cabinet())
     const r = await open('/vendor-app/deals', 'Аня ♥ Боря')
@@ -268,12 +268,13 @@ describe('корзина 1: кабинет подрядчика', () => {
     expect(text(r)).toContain('Аванс внесён')
     expect(text(r)).toContain('Полный день')
     expect(screen.getByText('Написать паре').closest('button')!.hasAttribute('disabled')).toBe(false)
-    fireEvent.click(screen.getByText('Открыть спор'))
+    fireEvent.click(screen.getByRole('button', { name: 'Пожаловаться на сделку' }))
     await waitFor(() => expect(screen.getByRole('dialog', { name: 'Пожаловаться' })).toBeTruthy(), { timeout: 4000 })
     fireEvent.click(screen.getByText('Не пришёл или не выполнил'))
     fireEvent.click(screen.getByText('Отправить жалобу'))
     await waitFor(() => expect(posts(calls, '/complaints')).toHaveLength(1), { timeout: 4000 })
     expect(posts(calls, '/complaints')[0]!.body).toMatchObject({ targetKind: 'deal', targetId: 'd1', category: 'no_show' })
+    expect(posts(calls, '/deals/d1/order/safe-deal/dispute')).toHaveLength(0)
   })
 
   it('Д1b: без чата кнопка «Написать паре» закрыта и названа честно; без договора — «Договора пока нет»', async () => {

@@ -186,7 +186,7 @@ function DealView({ s }: { s: Slot }) {
   const { weddingId, weddingDate, paySlot, cancelBooking, advanceDealTo, refreshSlots } = useStore()
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  const [dispute, setDispute] = useState(false)
+  const [complaintOpen, setComplaintOpen] = useState(false)
   /* Занятость — по ответу сервера, а не по таймеру `useBusy` (700 мс): отмена
      на медленной сети идёт дольше, и второй тап уходил вторым запросом
      (ревью 015, FB7). */
@@ -436,14 +436,12 @@ function DealView({ s }: { s: Slot }) {
         <div className="card p-5">
           <span className="text-[10px] tracking-[.2em] uppercase text-[var(--soft)] font-semibold">{t('Защита сделки')}</span>
           <div className="mt-3 space-y-2.5 text-[12px] text-[var(--soft)] leading-relaxed">
-            <p>💸 <b className="text-[var(--ink)]">{t('Оплата:')}</b> {t('деньги идут напрямую подрядчику — приложение фиксирует факт оплаты, но не держит их у себя.')}</p>
+            <p>💸 <b className="text-[var(--ink)]">{t('Прямая оплата:')}</b> {t('деньги идут напрямую подрядчику — приложение фиксирует факт оплаты, но не держит их у себя.')}</p>
             <p>📅 <b className="text-[var(--ink)]">{t('Отмена:')}</b> {t('условия возврата — в договоре со сторонами. Отмена снимает бронь этого заказа; другие заказы и их обязательства сохраняются.')}</p>
-            <p>⚖️ <b className="text-[var(--ink)]">{t('Спор:')}</b> {t('откройте спор — жалоба уйдёт модерации, а переписка и договор останутся в приложении.')}</p>
+            <p>⚖️ <b className="text-[var(--ink)]">{t('Жалоба:')}</b> {t('Модерация рассмотрит жалобу. Переписка и договор останутся доступны в приложении.')}</p>
           </div>
-          {/* Спор — жалоба на сделку (`POST /complaints`, §18.2): раньше кнопка вела
-              на почту поддержки, и очередь модерации спора не видела. */}
-          <button onClick={() => setDispute(true)} className="press mt-3 w-full h-11 rounded-full bg-[var(--bg)] text-[12px] font-semibold">{t('Открыть спор')}</button>
-          {dispute && s.dealId && <ComplaintSheet target="deal" targetId={s.dealId} title={`${t('Сделка')}: ${s.label}`} onClose={() => setDispute(false)} />}
+          <button onClick={() => setComplaintOpen(true)} className="press mt-3 w-full h-11 rounded-full bg-[var(--bg)] text-[12px] font-semibold">{t('Пожаловаться на сделку')}</button>
+          {complaintOpen && s.dealId && <ComplaintSheet target="deal" targetId={s.dealId} title={`${t('Сделка')}: ${s.label}`} onClose={() => setComplaintOpen(false)} />}
         </div>
         {/* Правила «30 дней» и «блокировки до решения модерации» в коде нет:
             отзыв о сделке принимается только по завершённой, отменённую не
