@@ -312,7 +312,7 @@ describe('FR018 · actual comparison identities and read observation (controlled
     const items = [entry('e1', 1, undefined), entry('e2', 2, undefined, { vendor: { ...PROFILE, id: 'v2', name: 'Resource vendor', bookingMode: 'resources' }, availabilityObservation: null }), entry('e3', 3, undefined, { occupancy: null, availabilityObservation: null })]
     mount('/compare?slot=s1&entries=e1,e2,e3', { '/weddings/w1/slots/s1/shortlist': items })
     await screen.findByRole('table')
-    expect(compareRow('Свободен на вашу дату').map(cell => cell.textContent)).toEqual(['Свободен', '—', '—'])
+    expect(compareRow('Календарь на выбранную дату').map(cell => cell.textContent)).toEqual(['Нет конфликта по календарю', '—', '—'])
     const cells = compareRow('Актуальность доступности')
     expect(cells[0].textContent).toContain('Календарь дня'); expect(cells[0].textContent).toContain('Дата календаря:'); expect(cells[0].textContent).toContain('Время чтения:')
     expect(cells[0].textContent).toContain('14 июня 2027')

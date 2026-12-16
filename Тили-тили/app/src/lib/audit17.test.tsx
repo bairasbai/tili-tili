@@ -208,15 +208,17 @@ describe('анкета подрядчика: галочка и календар�
   })
 
   it('проверенный подрядчик и свободная дата — карточка и значок есть (контроль)', async () => {
-    serve({ ...CATALOG_OK, '/catalog/vendors/v1': { ...VENDOR, verified: true } })
-    const text = await open('/vendor/v1', 'Ваша дата свободна')
+    serve({ ...CATALOG_OK, '/catalog/vendors/v1': { ...VENDOR, verified: true }, '/catalog/vendors/v1/availability': {
+      busyDates: [], confirmedFreeDates: [{ date: '2027-06-14', expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString() }],
+    } })
+    const text = await open('/vendor/v1', 'Подрядчик подтвердил доступность на эту дату')
     expect(text).toContain('Проверен «Тили-тили»')
     expect(text).toContain('Свободен на вашу дату')
   })
 
   it('дата в занятых — «занята», значка нет (контроль)', async () => {
     serve({ ...CATALOG_OK, '/catalog/vendors/v1/availability': { busyDates: ['2027-06-14'] } })
-    const text = await open('/vendor/v1', 'Ваша дата занята')
+    const text = await open('/vendor/v1', 'На эту дату в календаре есть занятость')
     expect(text).not.toContain('Свободен на вашу дату')
   })
 })

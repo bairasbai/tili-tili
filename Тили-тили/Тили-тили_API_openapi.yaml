@@ -2043,6 +2043,19 @@ paths:
                     items:
                       type: string
                       format: date
+                  confirmedFreeDates:
+                    type: array
+                    description: Явные отметки подрядчика о свободных датах на момент проверки календаря. Каждая действует до указанного срока и может стать недействительной раньше при изменении занятости.
+                    items:
+                      type: object
+                      required: [date, expiresAt]
+                      properties:
+                        date:
+                          type: string
+                          format: date
+                        expiresAt:
+                          type: string
+                          format: date-time
         '404':
           $ref: '#/components/responses/NotFound'
   /me/favorites:

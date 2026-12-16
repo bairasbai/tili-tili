@@ -2,16 +2,16 @@
 /* Independent rendered witnesses: real Router, StoreProvider and API client.
  * All people, weddings and HTTP responses below are synthetic fixtures. These
  * tests do not establish PostgreSQL authorization, human consent or booking. */
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StoreProvider, useStore } from '@/lib/store'
 import { saveTokens } from '@/lib/api/client'
 import type { components } from '@/lib/api/schema'
-import { VendorCard } from '@/components/chrome'
 import { VendorDetail, VendorList } from '@/pages/Search'
 import { SlotDetail } from '@/pages/Wedding'
 import { Compare } from '@/pages/Smart'
+import { useVendorDayStatus } from '@/lib/vendorDayAvailability'
 
 const W = '10000000-0000-4000-8000-000000000001'
 const W2 = '10000000-0000-4000-8000-000000000002'
@@ -24,6 +24,7 @@ const D = '50000000-0000-4000-8000-000000000001'
 const OLD = '50000000-0000-4000-8000-000000000002'
 const PREP = `/weddings/${W}/slots/${S}/resource-order`
 const POLICY = `/vendors/${V}/booking-policy`
+const CALENDAR = `/catalog/vendors/${V}/availability`
 const wedding = { id: W, title: 'Анна и Борис', date: '2027-06-14', city: { name: 'Уфа', region: 'Башкортостан' }, tz: 'Asia/Yekaterinburg', members: [{ user: { id: '60000000-0000-4000-8000-000000000001', name: 'Анна' }, role: 'couple' }] }
 const mainEvent = { id: '70000000-0000-4000-8000-000000000001', date: wedding.date, timeZone: wedding.tz, isMain: true }
 const mainEventsPath = '/weddings/' + W + '/events'
@@ -32,6 +33,10 @@ const vendor = { id: V, name: 'Студия Анны', categoryId: 'photo', city
 const policy = { mode: 'resources', revision: '7' } satisfies components['schemas']['VendorBookingPolicy']
 const preparation = { dealId: D, state: 'candidate', orderVersion: '1', created: true } satisfies components['schemas']['ResourceOrderPreparationResult']
 const noCommitments = { revision: '0', state: 'not_reserved', termsId: null, planRevisionId: null, reservation: 'not_reserved' } satisfies components['schemas']['OrderResourceCommitmentView']
+const confirmedCalendar = () => ({
+  busyDates: [], holdDates: [],
+  confirmedFreeDates: [{ date: wedding.date, expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString() }],
+})
 type Call = { method: string; path: string; body: unknown; rawBody: string | null; headers: Headers }
 type Status = { status: number; body: unknown }
 type Handler = (call: Call) => unknown | Promise<unknown>
@@ -152,7 +157,8 @@ describe('explicit event position routing with two slots in the same category', 
     }, route)
     const candidate = () => screen.queryByRole('button', { name: '✓ Уже в кандидатах' })
     try {
-      await screen.findByRole('button', { name: '✓ Уже в кандидатах' })
+      await waitFor(() => expect(reads.calls.some(call => call.path === `/weddings/${W}/slots/${S}/shortlist`)).toBe(true), { timeout: 4000 })
+      await screen.findByRole('button', { name: '✓ Уже в кандидатах' }, { timeout: 4000 })
       online.mockReturnValue(false)
       fireEvent(window, new Event('offline'))
       expect(candidate()).toBeNull()
@@ -162,7 +168,7 @@ describe('explicit event position routing with two slots in the same category', 
       expect(candidate()).toBeNull()
       roles = [{ ...wedding, role: 'couple' }]
       await act(async () => membership.resolve(roles))
-      await screen.findByRole('button', { name: '✓ Уже в кандидатах' })
+      await screen.findByRole('button', { name: '✓ Уже в кандидатах' }, { timeout: 4000 })
       deny = true
       fireEvent.focus(window)
       expect(candidate()).toBeNull()
@@ -494,9 +500,85 @@ describe('catalogue resource order: deliberate preparation, never a day booking'
     await screen.findByText(`Открыт заказ ${OLD}`)
     expect(writes(view.calls)).toEqual([])
   })
+  it('does not claim an unmarked date is confirmed in the vendor profile', async () => {
+    mount({ [POLICY]: { ...policy, mode: 'legacy_day' } })
+    await screen.findByText('Доступность на эту дату не подтверждена')
+    expect(screen.queryByText('● Свободен на вашу дату')).toBeNull()
+    expect(await action('Забронировать')).toBeTruthy()
+  })
+
+  it.each([new Date(Date.now() - 86400 * 1000).toISOString(), '2099-01-01'])('treats invalid or expired confirmation %s as unknown', async expiresAt => {
+    mount({ [POLICY]: { ...policy, mode: 'legacy_day' }, [CALENDAR]: {
+      ...confirmedCalendar(), confirmedFreeDates: [{ date: wedding.date, expiresAt }],
+    } })
+    await screen.findByText('Доступность на эту дату не подтверждена')
+    expect(screen.queryByText('● Свободен на вашу дату')).toBeNull()
+  })
+
+  it('expires a confirmation already on screen at its stated deadline', () => {
+    vi.useFakeTimers()
+    try {
+      const expiresAt = new Date(Date.now() + 1000).toISOString()
+      const { result } = renderHook(() => useVendorDayStatus({ confirmedFreeDates: [{ date: wedding.date, expiresAt }] }, wedding.date))
+      act(() => vi.advanceTimersByTime(999))
+      expect(result.current).toBe('confirmed')
+      act(() => vi.advanceTimersByTime(1))
+      expect(result.current).toBe('unknown')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    [{ busyDates: [wedding.date], holdDates: [] }, 'На эту дату в календаре есть занятость'],
+    [{ busyDates: [], holdDates: [wedding.date] }, 'На эту дату идут переговоры'],
+    [{ busyDates: [], holdDates: [] }, 'Доступность на эту дату не подтверждена'],
+    [failure(503, 'unavailable', 'Календарь временно недоступен'), 'Не удалось проверить дату. Обновите анкету и попробуйте снова'],
+  ] as const)('rechecks a confirmed date before any booking or slot creation', async (changed, notice) => {
+    let reads = 0
+    const view = mount({
+      [POLICY]: { ...policy, mode: 'legacy_day' },
+      [`/weddings/${W}/slots`]: [],
+      [CALENDAR]: () => reads++ === 0 ? confirmedCalendar() : changed,
+    })
+    await screen.findByText('● Свободен на вашу дату')
+    await confirmDayBooking()
+    await screen.findAllByText(notice)
+    await waitFor(() => expect(view.calls.filter(call => call.path === CALENDAR).length).toBeGreaterThan(1))
+    expect(screen.queryByText('● Свободен на вашу дату')).toBeNull()
+    expect(writes(view.calls)).toEqual([])
+  })
+
+  it.each(['catalogue', 'explicit slot'])('%s replays the original booking when its lost response has already made the date busy', async source => {
+    const book = `/weddings/${W}/slots/${S}/book`
+    const booked = { ...slot, tileState: 'booked', deal: { id: D, state: 'booked', vendor: { id: V, name: vendor.name } } }
+    let writesSeen = 0
+    const view = mount({
+      [POLICY]: { ...policy, mode: 'legacy_day' },
+      [CALENDAR]: () => writesSeen > 0 ? { busyDates: [wedding.date] } : confirmedCalendar(),
+      [`/weddings/${W}/slots`]: () => [writesSeen > 0 ? booked : slot],
+      [`POST ${book}`]: () => {
+        if (++writesSeen === 1) throw new TypeError('Synthetic lost booking response')
+        return booked
+      },
+    }, `/vendor/${V}${source === 'explicit slot' ? `?slotId=${S}` : ''}`)
+    await screen.findByText('● Свободен на вашу дату')
+    await confirmDayBooking()
+    await waitFor(() => expect(writes(view.calls).filter(call => call.path === book)).toHaveLength(1))
+    await confirmDayBooking()
+    await screen.findByText('✓ В моей свадьбе!')
+    const bookings = writes(view.calls).filter(call => call.path === book)
+    expect(bookings).toHaveLength(2)
+    expect(bookings[0].headers.get('Idempotency-Key')).toBeTruthy()
+    expect(bookings[1].headers.get('Idempotency-Key')).toBe(bookings[0].headers.get('Idempotency-Key'))
+    expect(bookings[1].rawBody).toBe(bookings[0].rawBody)
+    expect(view.calls.slice(view.calls.indexOf(bookings[0]) + 1, view.calls.indexOf(bookings[1])).some(call => call.path === CALENDAR)).toBe(false)
+  })
+
   it('retains the existing legacy booking action, its chosen price and package', async () => {
     const book = `/weddings/${W}/slots/${S}/book`
-    const view = mount({ [POLICY]: { ...policy, mode: 'legacy_day', revision: '0' }, [`POST ${book}`]: { ...slot, tileState: 'booked', deal: { id: D } } })
+    const view = mount({ [POLICY]: { ...policy, mode: 'legacy_day', revision: '0' }, [CALENDAR]: confirmedCalendar(),
+      [`POST ${book}`]: { ...slot, tileState: 'booked', deal: { id: D } } })
     expect(await screen.findByText('● Свободен на вашу дату')).toBeTruthy()
     const confirmation = await openDayBooking()
     expect(within(confirmation).getByText('Дата оказания услуги')).toBeTruthy()
@@ -795,16 +877,52 @@ describe('replacement precheck preserves the existing promise', () => {
     expect(view.calls.findIndex(call => call.path === replace)).toBeGreaterThan(commitmentsIndex)
     expect(writes(view.calls)[0]?.body).toEqual({ expectedSelectedDealId: OLD, expectedSelectedDealState: 'booked', vendorId: V, packageId: P, price: { amount: 150000, currency: 'RUB' }, expectedPolicyRevision: '7' })
     expect(writes(view.calls)[0]?.headers.get('Idempotency-Key')).toBeTruthy()
+    expect(JSON.parse(writes(view.calls)[0]?.headers.get('X-Program-Event-Context') ?? 'null')).toEqual({
+      id: mainEvent.id, date: mainEvent.date, timeZone: mainEvent.timeZone,
+    })
+  })
+
+  it('does not replace a day booking after the main date changes', async () => {
+    const view = replacement({ [mainEventsPath]: [{ ...mainEvent, date: '2027-06-21' }] })
+    fireEvent.click(await action('Заменить в свадьбе'))
+    await screen.findByText('Данные изменились. Обновите список и повторите действие')
+    expect(writes(view.calls)).toEqual([])
+  })
+
+  it('replays a lost day replacement with the original key and event after the date became busy', async () => {
+    const path = `/weddings/${W}/slots/${S}/replace`
+    const original = { ...slot, tileState: 'booked', deal: { id: OLD, state: 'booked', vendor: { id: V2, name: 'Прежний подрядчик' } } }
+    const successor = { ...slot, tileState: 'booked', deal: { id: D, state: 'booked', vendor: { id: V, name: vendor.name } } }
+    let requests = 0
+    const view = replacement({
+      [`/weddings/${W}/slots`]: () => [requests === 0 ? original : successor],
+      [CALENDAR]: () => requests === 0 ? confirmedCalendar() : { busyDates: [wedding.date] },
+      [`POST ${path}`]: () => {
+        if (++requests === 1) throw new TypeError('Lost response after the replacement committed')
+        return successor
+      },
+    })
+    await screen.findByText('● Свободен на вашу дату')
+    fireEvent.click(await action('Заменить в свадьбе'))
+    fireEvent.click(await action('Проверить и повторить замену'))
+    await screen.findByText('Подрядчик заменён в свадьбе')
+    const commands = writes(view.calls).filter(call => call.path === path)
+    expect(commands).toHaveLength(2)
+    expect(commands[1].headers.get('Idempotency-Key')).toBe(commands[0].headers.get('Idempotency-Key'))
+    expect(commands[1].headers.get('X-Program-Event-Context')).toBe(commands[0].headers.get('X-Program-Event-Context'))
+    expect(commands[1].rawBody).toBe(commands[0].rawBody)
+    expect(view.calls.slice(view.calls.indexOf(commands[0]) + 1, view.calls.indexOf(commands[1])).some(call => call.path === CALENDAR)).toBe(false)
   })
 })
 
 describe('catalogue badges and comparison distinguish day availability from resource mode', () => {
-  it.each(['resources', undefined, 'legacy_day'] as const)('a VendorCard with mode %s only claims free day when known legacy', async bookingMode => {
-    const network = serve()
-    render(<MemoryRouter><StoreProvider><VendorCard v={{ ...vendor, bookingMode }} freeOnDate categoryTitle="Фотограф" onOpen={() => {}} /></StoreProvider></MemoryRouter>)
+  it.each(['resources', undefined, 'legacy_day'] as const)('search filtered by date makes no confirmation claim for mode %s', async bookingMode => {
+    const view = mount({ '/catalog/vendors': { items: [{ ...vendor, bookingMode }], nextCursor: null } }, '/search/photo')
+    fireEvent.click(await screen.findByRole('button', { name: /На дату/ }))
+    await screen.findByText('Подтверждение даты смотрите в анкете подрядчика')
     await screen.findByText('Студия Анны')
-    expect(screen.queryByText('● Свободен на вашу дату') !== null).toBe(bookingMode === 'legacy_day')
-    expect(writes(network.calls)).toEqual([])
+    expect(screen.queryByText('● Свободен на вашу дату')).toBeNull()
+    expect(writes(view.calls)).toEqual([])
   })
   it('the actual shortlist comparison suppresses free occupancy for resource and unknown companies with a legacy positive control', async () => {
     // A stale/adversarial legacy occupancy must never override known resource
@@ -816,8 +934,8 @@ describe('catalogue badges and comparison distinguish day availability from reso
     ]
     const view = mount({ [`/weddings/${W}/slots/${S}/shortlist`]: entries }, `/compare?slot=${S}&entries=e1,e2,e3`)
     const table = await screen.findByRole('table')
-    const row = within(table).getByRole('row', { name: /Свободен на вашу дату/ })
-    expect(within(row).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['—', '—', 'Свободен'])
+    const row = within(table).getByRole('row', { name: /Календарь на выбранную дату/ })
+    expect(within(row).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['—', '—', 'Нет конфликта по календарю'])
     expect(writes(view.calls)).toEqual([])
     expect(view.unexpected).toEqual([])
   })
