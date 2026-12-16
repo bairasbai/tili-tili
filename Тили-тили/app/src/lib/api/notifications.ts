@@ -36,6 +36,18 @@ export function cateringNoticeWedding(link: string): string | undefined {
     .exec(link)?.[1]?.toLowerCase()
 }
 
+const dealIdSegment = '[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}'
+const deliveryNoticePattern = new RegExp(`^/deal/(${dealIdSegment})\\?delivery=1$`)
+const vendorDealNoticePattern = new RegExp(`^/vendor-app/deals/${dealIdSegment}$`)
+
+export function deliveryNoticeDealId(link: string): string | undefined {
+  return deliveryNoticePattern.exec(link)?.[1]
+}
+
+export function isExplicitDealNotice(link: string): boolean {
+  return deliveryNoticePattern.test(link) || vendorDealNoticePattern.test(link)
+}
+
 /**
  * Куда ведёт уведомление.
  *
@@ -53,6 +65,7 @@ export function notificationRoute(link?: string | null, opts: { vendor?: boolean
   const task = /^\/wedding\/checklist\?task=([0-9a-f-]{36})&wedding=([0-9a-f-]{36})$/i.exec(link)
   // The target wedding is resolved by the task API's membership check, not by active UI mode.
   if (task) return link
+  if (deliveryNoticeDealId(link)) return link
   if (cateringNoticeWedding(link)) return link
   if (link === '/catering') return unscopedCateringNoticePath
   const chat = /^\/chats\/([\w-]+)$/.exec(link)

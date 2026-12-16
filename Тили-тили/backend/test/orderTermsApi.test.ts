@@ -180,6 +180,61 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
     materialUrl: 'https://example.invalid/private-gallery', dueOn: '2027-07-14' }
   const nextAction = (f: Fixture, user = f.vendorOwner) => app.inject({ url: `/deals/${f.deal}/order/next-action`, headers: user.headers })
 
+  it('notifies the other side of each delivery step once and keeps private materials out of the inbox', async () => {
+    const f = await fixture()
+    const partner = await actor('Second delivery recipient')
+    await app.db!.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'couple')", [f.wedding, partner.id])
+    const coupleLink = `/deal/${f.deal}?delivery=1`
+    const vendorLink = `/vendor-app/deals/${f.deal}`
+    const inbox = async (recipient: Actor) => {
+      const reply = await app.inject({ url: '/notifications', headers: recipient.headers })
+      expect(reply.statusCode, reply.body).toBe(200)
+      return reply.json<{ kind: string; title: string; body: string; link: string | null; push: { state: string } }[]>()
+        .filter(row => row.link === coupleLink || row.link === vendorLink)
+    }
+    const submitKey = randomUUID()
+    const submitted = await deliveryWrite(f, delivered, f.vendorOwner, submitKey)
+    expect(submitted.statusCode, submitted.body).toBe(200)
+    expect((await deliveryWrite(f, delivered, f.vendorOwner, submitKey)).json()).toEqual(submitted.json())
+    for (const member of [f.owner, partner]) {
+      expect(await inbox(member)).toEqual([expect.objectContaining({
+        kind: 'deal', title: 'Результат сдан', link: coupleLink,
+        push: expect.objectContaining({ state: 'inbox_only' }),
+      })])
+    }
+    await app.db!.query('delete from wedding_members where wedding_id=$1 and user_id=$2', [f.wedding, partner.id])
+    expect((await deliveryRead(f, partner)).statusCode).toBe(404)
+
+    const correction = { kind: 'changes_requested', expectedRevision: 1, comment: 'Синтетическая закрытая правка' }
+    const correctionKey = randomUUID()
+    const changes = await deliveryWrite(f, correction, f.owner, correctionKey)
+    expect(changes.statusCode, changes.body).toBe(200)
+    expect((await deliveryWrite(f, correction, f.owner, correctionKey)).json()).toEqual(changes.json())
+    expect((await deliveryWrite(f, correction, f.owner)).statusCode).toBe(409)
+    expect((await deliveryWrite(f, { ...delivered, expectedRevision: 2 }, f.vendorOwner)).statusCode).toBe(200)
+    const acceptance = { kind: 'accepted', expectedRevision: 3 }
+    expect((await deliveryWrite(f, acceptance, f.helper)).statusCode).toBe(404)
+    const acceptanceKey = randomUUID()
+    const accepted = await deliveryWrite(f, acceptance, f.owner, acceptanceKey)
+    expect(accepted.statusCode, accepted.body).toBe(200)
+    expect((await deliveryWrite(f, acceptance, f.owner, acceptanceKey)).json()).toEqual(accepted.json())
+    const coupleNotices = await inbox(f.owner)
+    expect(coupleNotices.map(n => [n.kind, n.title, n.link])).toEqual([
+      ['deal', 'Результат сдан', coupleLink], ['deal', 'Результат сдан', coupleLink],
+    ])
+    expect(JSON.stringify(coupleNotices)).not.toContain(delivered.materialUrl)
+    expect(JSON.stringify(coupleNotices)).not.toContain(delivered.summary)
+    expect(await inbox(partner)).toHaveLength(1)
+    const vendorNotices = await inbox(f.vendorOwner)
+    expect(vendorNotices.map(n => [n.kind, n.title, n.link])).toEqual([
+      ['deal', 'Результат принят', vendorLink], ['deal', 'Запрошены правки', vendorLink],
+    ])
+    expect(JSON.stringify(vendorNotices)).not.toContain(correction.comment)
+    for (const user of [f.helper, f.coordinator, f.otherVendorOwner, f.outsider]) {
+      expect(await inbox(user)).toEqual([])
+    }
+  })
+
   it('delivers, requests corrections, resubmits and accepts a particular revision without changing the booking', async () => {
     const f = await fixture()
     const before = (await app.db!.query('select to_jsonb(d) deal from deals d where id=$1', [f.deal])).rows[0]
@@ -351,6 +406,10 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
     expect(results.map(reply => reply.statusCode).sort()).toEqual([200, 409])
     expect(results.find(reply => reply.statusCode === 409)!.json().error.code).toBe('order_delivery_stale')
     expect((await deliveryRead(f)).json().steps).toHaveLength(2)
+    const decision = results.find(reply => reply.statusCode === 200)!.json().kind
+    const notices = await app.db!.query('select title from notifications where user_id=$1 and link=$2',
+      [f.vendorOwner.id, `/vendor-app/deals/${f.deal}`])
+    expect(notices.rows).toEqual([{ title: decision === 'accepted' ? 'Результат принят' : 'Запрошены правки' }])
   })
 
   const proposal = (f: Fixture, user = f.owner, key: string | null = randomUUID(), payload: object = proposalBody) => post(f, '/proposals', payload, user, key)
@@ -488,6 +547,8 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
     expect(synced.statusCode, synced.body).toBe(200)
     expect(synced.json().phase).toBe('held')
     const submission = await deliveryWrite(f, delivered, f.vendorOwner)
+    expect((await app.db!.query('select id from notifications where link=$1 or link=$2',
+      [`/deal/${f.deal}?delivery=1`, `/vendor-app/deals/${f.deal}`])).rows).toEqual([])
     expect(submission.statusCode, submission.body).toBe(200)
     const checking = await state('review')
     const reviewMs = new Date(checking.reviewDeadline!).getTime() - Date.now()

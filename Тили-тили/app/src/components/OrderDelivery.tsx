@@ -23,17 +23,18 @@ const action = `press grad px-4 py-2 rounded-full text-[var(--on-grad)] disabled
 
 type DeliveryProps = {
   dealId: string
+  initiallyOpen?: boolean
   onChanged?: (() => void) | undefined
   claimPaymentReturn?: (() => boolean) | undefined
 }
 
-export function OrderDelivery({ dealId, onChanged, claimPaymentReturn }: DeliveryProps) {
-  const key = useLegacySessionKey(dealId)
-  return <OrderDeliveryDisclosure key={key} dealId={dealId} onChanged={onChanged} claimPaymentReturn={claimPaymentReturn} />
+export function OrderDelivery(props: DeliveryProps) {
+  const key = useLegacySessionKey(props.dealId)
+  return <OrderDeliveryDisclosure key={key} {...props} />
 }
 
-function OrderDeliveryDisclosure({ dealId, onChanged, claimPaymentReturn }: DeliveryProps) {
-  const [open, setOpen] = useState(!!claimPaymentReturn)
+function OrderDeliveryDisclosure({ dealId, initiallyOpen, onChanged, claimPaymentReturn }: DeliveryProps) {
+  const [open, setOpen] = useState(!!initiallyOpen || !!claimPaymentReturn)
   const sectionId = useId()
   return (
     <section className="card-s p-4 mt-3">

@@ -3,9 +3,35 @@ import { COMMITTED } from '../deals/state.js'
 import { AppError, conflict, forbidden } from '../errors.js'
 import type { components } from '../contract/api.generated.js'
 import type { OrderContext } from './context.js'
+import { notify, notifyWedding } from '../notify/notify.js'
 
 type DeliveryKind = components['schemas']['OrderDeliveryKind']
 export type DeliveryWrite = components['schemas']['OrderDeliveryWrite']
+
+const deliveryNoticeTitle: Record<DeliveryKind, string> = {
+  submitted: 'Результат сдан',
+  changes_requested: 'Запрошены правки',
+  accepted: 'Результат принят',
+}
+
+export async function notifyDelivery(client: Queryable, order: OrderContext, actorId: string, kind: DeliveryKind): Promise<void> {
+  // Внешняя отправка требует повторной проверки роли в заказе на момент доставки.
+  const notice = { kind: 'deal', title: deliveryNoticeTitle[kind], body: 'Открыть сделку', push: false } as const
+  if (kind === 'submitted') {
+    await notifyWedding(client, order.weddingId, actorId,
+      { ...notice, link: `/deal/${order.dealId}?delivery=1` }, undefined, false, ['couple'])
+    return
+  }
+
+  const { rows: [recipient] } = await client.query<{ user_id: string; tz: string | null }>(
+    `select v.user_id, w.tz from vendors v cross join weddings w
+     where v.id=$1 and w.id=$2 and v.blocked_at is null and v.user_id<>$3`,
+    [order.vendorId, order.weddingId, actorId],
+  )
+  if (recipient) {
+    await notify(client, { ...notice, userId: recipient.user_id, link: `/vendor-app/deals/${order.dealId}` }, undefined, recipient.tz)
+  }
+}
 
 interface DeliveryRow {
   revision: number

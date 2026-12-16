@@ -20,7 +20,7 @@ import { useProgramOnline } from '@/lib/offlineProgramHooks'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { LEGAL_TEXT_VERSION } from '@/lib/legal'
 import { endSession, getMe, getPushSubscriptions, getSessions, patchMe, signOutEverywhere, signOutHere, forgetLocally, withdrawConsent, JOIN_CODE_KEY, SESSION_EXPIRED_STATE } from '@/lib/api/auth'
-import { cateringNoticeWedding, getNotificationChannels, getNotifications, markAllNotificationsRead, markNotificationRead, notificationRoute, unscopedCateringNoticePath, type NotificationPush } from '@/lib/api/notifications'
+import { cateringNoticeWedding, getNotificationChannels, getNotifications, isExplicitDealNotice, markAllNotificationsRead, markNotificationRead, notificationRoute, unscopedCateringNoticePath, type NotificationPush } from '@/lib/api/notifications'
 import { getVendorProfile } from '@/lib/api/vendor'
 import { cancelWedding, listMyWeddings, pickMyWedding } from '@/lib/api/wedding'
 import { getWedding } from '@/lib/api/weddingData'
@@ -519,7 +519,8 @@ function SessionNotifications() {
         setMarkErr(explainError(e))
       })
     }
-    if (to && (ready(vendorProbe) || cateringNoticeWedding(to) || to === unscopedCateringNoticePath)) nav(to)
+    // Карточка конкретной сделки и меню проверяют доступ на своём экране.
+    if (to && (ready(vendorProbe) || isExplicitDealNotice(to) || cateringNoticeWedding(to) || to === unscopedCateringNoticePath)) nav(to)
   }
 
   /* «Прочитать все» — один запрос `POST /notifications/read-all` (план
@@ -595,8 +596,6 @@ function SessionNotifications() {
               const to = notificationRoute(n.link, { vendor: isVendor })
               const pushLabel = n.push?.confirmedDeliveryAt ? 'Доставка push подтверждена'
                 : n.push && PUSH_STATUS_LABEL[n.push.state]
-              /* Переходы, зависящие от роли подрядчика, ждут ответа на пробу анкеты.
-                 Ссылка на меню сама проверяет доступ к свадьбе. */
               return (
                 <button key={n.id} onClick={() => openNotice(n.id, to)} className="press w-full card-s p-4 flex gap-3 fade-up relative text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose)]">
                   {!isRead(n) && <span className="absolute top-4 right-4 w-2 h-2 rounded-full bg-[var(--rose)]" />}

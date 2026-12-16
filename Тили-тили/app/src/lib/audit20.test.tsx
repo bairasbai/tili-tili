@@ -15,7 +15,12 @@ import { MemoryRouter } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { notificationRoute } from '@/lib/api/notifications'
 import { openChatSocket } from '@/lib/api/chats'
+import type { components } from '@/lib/api/schema'
 import App from '@/App'
+
+const DELIVERY_DEAL_ID = '368a34a2-f646-4ebb-88bd-ff9aeb75455c'
+const DELIVERY_NOTICE = `/deal/${DELIVERY_DEAL_ID}?delivery=1`
+const DELIVERY_API = `/deals/${DELIVERY_DEAL_ID}/order/delivery`
 
 describe('ссылки уведомлений → маршруты приложения', () => {
   it('пара: сделка, гости, чек-лист, день X, свадьба, чат', () => {
@@ -43,6 +48,19 @@ describe('ссылки уведомлений → маршруты прилож�
   it('незнакомая ссылка — никуда', () => {
     expect(notificationRoute('/nowhere')).toBeNull()
     expect(notificationRoute(null)).toBeNull()
+  })
+  it('открывает материалы пары и при наличии анкеты подрядчика', () => {
+    expect(notificationRoute(DELIVERY_NOTICE)).toBe(DELIVERY_NOTICE)
+    expect(notificationRoute(DELIVERY_NOTICE, { vendor: true })).toBe(DELIVERY_NOTICE)
+  })
+  it.each([
+    '/deal/d1?delivery=1',
+    `/deal/${DELIVERY_DEAL_ID}?delivery=0`,
+    `${DELIVERY_NOTICE}&delivery=1`,
+    `${DELIVERY_NOTICE}#materials`,
+    `//example.invalid${DELIVERY_NOTICE}`,
+  ])('отклоняет ссылку вне формата материалов %s', link => {
+    expect(notificationRoute(link, { vendor: true })).toBeNull()
   })
 })
 
@@ -96,7 +114,7 @@ function serve(routes: Record<string, Reply>) {
     if (!(path in routes)) return Promise.resolve(json({ error: { code: 'not_found', message: `нет ответа для ${path}` } }, 404))
     const r = routes[path] as { status?: number; body?: unknown }
     if (r && typeof r === 'object' && 'status' in r && typeof r.status === 'number') return Promise.resolve(json(r.body, r.status))
-    return Promise.resolve(json(routes[path]))
+    return Promise.resolve(routes[path]).then(body => json(body))
   }))
   return calls
 }
@@ -119,6 +137,94 @@ function fakeBrowserPush(subscribed: boolean) {
 
 const ME = { id: 'u1', name: 'Аня', phone: '+79990000000', push: {}, quietHours: null }
 const CHANNELS = { inApp: true, webPush: { state: 'configured', applicationServerKey: 'AQID' } }
+
+describe('уведомления о материалах сделки', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    localStorage.setItem('tt_onboarded', '1')
+    localStorage.setItem('tt_auth', JSON.stringify({ accessToken: 'a', refreshToken: 'r' }))
+    localStorage.setItem('tt_wedding_id', JSON.stringify('w1'))
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+
+  it('открывает материалы другой свадьбы из входящих до ответа на запрос анкеты', async () => {
+    const active = { id: 'w1', title: 'Текущая свадьба', date: '2027-06-17', role: 'couple' }
+    const target = { ...active, id: 'w2', title: 'Другая свадьба' }
+    const delivery: components['schemas']['OrderDeliveryView'] = {
+      available: true, actorRole: 'couple', revision: 1, uploadEnabled: false, drafts: [],
+      steps: [{ revision: 1, kind: 'submitted', summary: 'Готовая галерея другой свадьбы', materialUrl: null,
+        dueOn: '2027-06-15', comment: null, createdAt: '2027-06-14T12:00:00Z', files: [] }],
+    }
+    const calls = serve({
+      '/users/me': ME, '/weddings': [active, target], '/weddings/w1': active,
+      '/weddings/w1/slots': [], '/me/favorites': [],
+      '/vendor/profile': new Promise(() => {}),
+      '/notifications': [{ id: 'notice', kind: 'deal', title: 'Подрядчик сдал результат', read: false, link: DELIVERY_NOTICE }],
+      '/notifications/notice/read': { status: 204, body: null },
+      [DELIVERY_API]: delivery,
+    })
+    render(<MemoryRouter initialEntries={['/notifications']}><App /></MemoryRouter>)
+    const notice = await screen.findByRole('button', { name: /Подрядчик сдал результат/ })
+    await waitFor(() => {
+      expect(calls.some(c => c.path === '/vendor/profile')).toBe(true)
+      expect(calls.some(c => c.path === '/weddings/w1/slots')).toBe(true)
+    })
+    fireEvent.click(notice)
+
+    await screen.findByRole('button', { name: 'Материалы по сделке', expanded: true })
+    await screen.findByText('Готовая галерея другой свадьбы')
+    expect(calls.filter(c => c.path === DELIVERY_API).map(c => c.method)).toEqual(['GET'])
+    expect(calls.some(c => c.method === 'POST' && c.path === '/notifications/notice/read')).toBe(true)
+    expect(calls.some(c => c.path === '/weddings/w2/slots')).toBe(false)
+    expect(localStorage.getItem('tt_wedding_id')).toBe(JSON.stringify('w1'))
+  })
+
+  it('открывает конкретную карточку подрядчика до ответа на запрос анкеты', async () => {
+    const calls = serve({
+      '/users/me': ME, '/weddings': [], '/me/favorites': [],
+      '/vendor/profile': new Promise(() => {}),
+      '/notifications': [
+        { id: 'legacy', kind: 'deal', title: 'Обычная ссылка', read: false, link: `/deal/${DELIVERY_DEAL_ID}` },
+        { id: 'list', kind: 'deal', title: 'Список сделок', read: false, link: '/vendor-app/deals' },
+        { id: 'notice', kind: 'deal', title: 'Пара приняла результат', read: false, link: `/vendor-app/deals/${DELIVERY_DEAL_ID}` },
+      ],
+      '/notifications/legacy/read': { status: 204, body: null },
+      '/notifications/list/read': { status: 204, body: null },
+      '/notifications/notice/read': { status: 204, body: null },
+      '/vendor/deals': { items: [{ id: DELIVERY_DEAL_ID, coupleName: 'Саша и Женя', state: 'done' }] },
+      [`/deals/${DELIVERY_DEAL_ID}/events`]: [],
+    })
+    render(<MemoryRouter initialEntries={['/notifications']}><App /></MemoryRouter>)
+    await screen.findByRole('button', { name: /Обычная ссылка/ })
+    await waitFor(() => expect(calls.some(c => c.path === '/vendor/profile')).toBe(true))
+
+    fireEvent.click(screen.getByRole('button', { name: /Обычная ссылка/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Список сделок/ }))
+    expect(calls.some(c => c.path === '/vendor/deals')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: /Пара приняла результат/ }))
+
+    await screen.findByRole('heading', { name: 'Саша и Женя' })
+    expect(calls.some(c => c.method === 'GET' && c.path === '/vendor/deals')).toBe(true)
+    expect(calls.some(c => c.method === 'POST' && c.path === '/notifications/notice/read')).toBe(true)
+  })
+
+  it('показывает отказ сервера по прямой ссылке и не даёт принять результат', async () => {
+    const calls = serve({
+      '/users/me': ME, '/weddings': [], '/me/favorites': [],
+      [DELIVERY_API]: { status: 403, body: { error: { code: 'forbidden', message: 'Доступ к материалам закрыт' } } },
+    })
+    render(<MemoryRouter initialEntries={[DELIVERY_NOTICE]}><App /></MemoryRouter>)
+
+    await screen.findByRole('button', { name: 'Материалы по сделке', expanded: true })
+    await screen.findByText('Доступ к материалам закрыт')
+    expect(screen.queryByRole('button', { name: 'Принять результат' })).toBeNull()
+    expect(calls.filter(c => c.path === DELIVERY_API).map(c => c.method)).toEqual(['GET'])
+  })
+})
 
 describe('push на устройстве', () => {
   beforeEach(() => {
