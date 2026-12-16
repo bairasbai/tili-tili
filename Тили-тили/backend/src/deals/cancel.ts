@@ -29,7 +29,8 @@ import { finishResourceOfferRequests } from '../offers/close.js'
 export async function cancelDeal(
   client: Queryable,
   dealId: string,
-  opts: { actorId: string; sessionId: string; policyVersion: string; note?: string | null; reason?: string | null } & ProgramEventPrecondition,
+  opts: { actorId: string; sessionId: string; policyVersion: string; note?: string | null; reason?: string | null;
+    replacementTargetId?: string } & ProgramEventPrecondition,
 ): Promise<{ from: DealState }> {
   const located = (await client.query<{ wedding_id: string }>('select wedding_id from deals where id=$1', [dealId])).rows[0]
   if (!located) throw notFound('Сделка не найдена')
@@ -39,8 +40,9 @@ export async function cancelDeal(
   if (!wedding) throw notFound('Свадьба не найдена')
   await lockBookingActor(client, { weddingId: wedding.id, ...opts })
   await setTimelineActor(client, opts.actorId)
-  const { rows } = await client.query<{ state: DealState; slot_id: string }>(
-    'select state, slot_id from deals where id = $1 for update',
+  const { rows } = await client.query<{ state: DealState; slot_id: string; selected: boolean }>(
+    `select d.state,d.slot_id,exists(select 1 from slots s where s.id=d.slot_id and s.deal_id=d.id) selected
+      from deals d where d.id=$1 for update of d`,
     [dealId],
   )
   if (!rows[0]) throw notFound('Сделка не найдена')
@@ -68,14 +70,28 @@ export async function cancelDeal(
   await cancelDraftScope(client, dealId, opts.actorId)
   await client.query('update slots set deal_id = null where deal_id = $1', [dealId])
   await finishDayTransition(client, dayTransition, 'cancelled')
+  const abandoned = await client.query(`update resource_order_replacements set phase='abandoned'
+    where new_deal_id=$1 and phase='pending'`, [dealId])
+  const detachedDraft = Boolean(abandoned.rowCount && !rows[0].selected)
   // Ссылка своего подрядчика гаснет любой дверью отмены (ERR-0242) — слот,
   // а не сделка: `external_invites.slot_id` живёт отдельно от `deal_id`.
-  await client.query('update external_invites set revoked_at = now() where slot_id = $1 and revoked_at is null', [
-    rows[0]!.slot_id,
-  ])
+  if (!detachedDraft) {
+    await client.query('update external_invites set revoked_at = now() where slot_id = $1 and revoked_at is null', [rows[0].slot_id])
+  }
   await detachBusRoutes(client, dealId)
   // Лид подрядчика из `won` — обратно в работу (ревью 015).
-  await releaseLead(client, dealId)
+  if (!detachedDraft) await releaseLead(client, dealId)
+
+  // An explicit cancellation of the predecessor closes its pending negotiation.
+  // Atomic confirmation keeps its own target alive for the reservation kernel.
+  if (from === 'booked' || from === 'paid_deposit') {
+    const pending = (await client.query<{ new_deal_id: string }>(`select new_deal_id from resource_order_replacements
+      where old_deal_id=$1 and phase='pending' and new_deal_id is distinct from $2::uuid for update`,
+    [dealId, opts.replacementTargetId ?? null])).rows[0]
+    if (pending) await cancelDeal(client, pending.new_deal_id, {
+      actorId: opts.actorId, sessionId: opts.sessionId, policyVersion: opts.policyVersion, reason: 'Прежняя бронь отменена',
+    })
+  }
 
   return { from }
 }

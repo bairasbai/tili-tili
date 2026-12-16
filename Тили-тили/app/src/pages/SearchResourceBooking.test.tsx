@@ -704,16 +704,53 @@ describe('resource preparation retries and scope boundaries', () => {
   })
 })
 
-function replacement(overrides: Network = {}) {
+function replacement(overrides: Network = {}, target = `replaceSlot=${S}`) {
   const candidate = { id: '70000000-0000-4000-8000-000000000001', slotId: S, position: 1, createdAt: '2026-09-30T10:00:00Z', available: true, occupancy: 'free', vendor: { ...vendor, bookingMode: 'legacy_day' } }
-  return mount({ [POLICY]: { ...policy, mode: 'legacy_day' }, [`/weddings/${W}/slots`]: [{ ...slot, tileState: 'booked', deal: { id: OLD, state: 'booked', vendor: { id: V2, name: 'Прежний подрядчик' }, price: { amount: 270000, currency: 'RUB' } } }], [`/weddings/${W}/slots/${S}/shortlist`]: [candidate], [`/deals/${OLD}/order/resource-commitments`]: noCommitments, ...overrides }, `/vendor/${V}?replaceSlot=${S}`)
+  return mount({ [POLICY]: { ...policy, mode: 'legacy_day' }, [`/weddings/${W}/slots`]: [{ ...slot, tileState: 'booked', deal: { id: OLD, state: 'booked', vendor: { id: V2, name: 'Прежний подрядчик' }, price: { amount: 270000, currency: 'RUB' } } }], [`/weddings/${W}/slots/${S}/shortlist`]: [candidate], [`/deals/${OLD}/order/resource-commitments`]: noCommitments, ...overrides }, `/vendor/${V}?${target}`)
 }
 describe('replacement precheck preserves the existing promise', () => {
-  it('a new resources company refuses legacy cancellation before either write', async () => {
-    const view = replacement({ [POLICY]: policy })
-    fireEvent.click(await action('Заменить в свадьбе'))
+  it('starts a resource replacement with an unpriced package without changing the selected booking', async () => {
+    const view = replacement({ [POLICY]: policy, [`POST ${PREP}`]: { ...preparation, replacesDealId: OLD } })
+    await action('Согласовать замену')
+    fireEvent.click(screen.getByRole('button', { name: /Съёмка праздника/ }))
+    fireEvent.click(await action('Согласовать замену'))
+    await screen.findByText(`Открыт заказ ${D}`)
+    expect(screen.getByLabelText('Тестовый адрес').textContent).toBe(`/deal/${D}?replacement=1`)
+    expect(screen.getByLabelText('Выбранная сделка').textContent).toBe(OLD)
+    expect(writes(view.calls).map(({ path, body }) => ({ path, body }))).toEqual([{
+      path: PREP, body: { vendorId: V, packageId: P2, expectedSelectedDealId: OLD, expectedPolicyRevision: '7', replaceSelected: true },
+    }])
+  })
+  it('recovers a lost preparation response by retrying exactly the same request', async () => {
+    let requests = 0
+    const view = replacement({ [POLICY]: policy, [`POST ${PREP}`]: () => {
+      if (++requests === 1) throw new TypeError('Lost response after creating the draft')
+      return { ...preparation, replacesDealId: OLD }
+    } })
+    fireEvent.click(await action('Согласовать замену'))
     await screen.findByRole('alert')
-    expect(screen.getByRole('alert').textContent).toContain('Для замены нужно согласовать ресурсы.')
+    fireEvent.click(await action('Проверить и повторить замену'))
+    await screen.findByText(`Открыт заказ ${D}`)
+    const [first, second] = prepCalls(view.calls)
+    expect(writes(view.calls)).toHaveLength(2)
+    expect(first?.rawBody).toBe(second?.rawBody)
+    expect(first?.headers.get('Idempotency-Key')).toBeTruthy()
+    expect(first?.headers.get('Idempotency-Key')).toBe(second?.headers.get('Idempotency-Key'))
+    expect(screen.getByLabelText('Выбранная сделка').textContent).toBe(OLD)
+  })
+  it('requires confirmation that the returned draft belongs to this replacement', async () => {
+    const view = replacement({ [POLICY]: policy })
+    fireEvent.click(await action('Согласовать замену'))
+    await screen.findByText(/Результат замены пока не подтверждён/)
+    expect(screen.getByLabelText('Тестовый адрес').textContent).toBe(`/vendor/${V}?replaceSlot=${S}`)
+    expect(writes(view.calls).map(call => call.path)).toEqual([PREP])
+  })
+  it.each(['', `${S}&replaceSlot=${S}`, `${S}&slotId=${S}`])('blocks an ambiguous replacement query %j', async target => {
+    const view = replacement({ [POLICY]: policy }, `replaceSlot=${target}`)
+    await screen.findByText('Анкета подрядчика')
+    await screen.findByText('Похожие специалисты')
+    expect(screen.queryByRole('button', { name: 'Согласовать замену' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Подготовить заказ' })).toBeNull()
     expect(writes(view.calls)).toEqual([])
   })
   it('an old reserved resource commitment also blocks a new legacy company', async () => {

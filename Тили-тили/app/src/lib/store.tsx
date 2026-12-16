@@ -105,13 +105,13 @@ interface Store {
   inviteExternal: (slotId: string, options?: { assertCurrent?: () => void }) => Promise<string | null>
   /** Двинуть сделку вперёд по цепочке состояний. */
   advanceDealTo: (dealId: string, state: string, options?: EventWriteOptions) => Promise<void>
-  cancelBooking: (slotId: string, options?: { assertCurrent?: () => void }) => Promise<void>
+  cancelBooking: (slotId: string, options?: { assertCurrent?: () => void; expectedSelectedDealId?: string | undefined }) => Promise<void>
   /** Убрать своего подрядчика: гасит и выданную ему ссылку-приглашение. */
   removeExternalVendor: (slotId: string, options?: { assertCurrent?: () => void }) => Promise<void>
   /** «Нет, ещё ищем»: снять отметку «уже забронировано вне приложения» (фича 018). */
   unmarkPrebooked: (slotId: string, options?: { assertCurrent?: () => void }) => Promise<void>
   /** Зафиксировать оплату. Без суммы уходит вся цена сделки, как её понимает сервер. */
-  paySlot: (slotId: string, amount?: number) => Promise<void>
+  paySlot: (slotId: string, amount?: number, expectedSelectedDealId?: string) => Promise<void>
   /** Перечитать мозаику: состояние плиток считает сервер. */
   refreshSlots: () => void
   slotsReadScope: SlotsScope | null
@@ -670,7 +670,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
     cancelBooking: async (slotId, options) => {
       options?.assertCurrent?.()
-      await cancelSlot(needWedding(), slotId, options)
+      const expected = options?.expectedSelectedDealId ?? slots.find(slot => slot.id === slotId)?.dealId
+      await cancelSlot(needWedding(), slotId, { ...options, ...(expected ? { expectedSelectedDealId: expected } : {}) })
       options?.assertCurrent?.()
       refreshSlots()
     },
@@ -711,8 +712,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       refreshSlots()
       return res?.url ?? null
     },
-    paySlot: async (slotId, amount) => {
-      await paySlotAmount(needWedding(), slotId, amount)
+    paySlot: async (slotId, amount, expectedSelectedDealId) => {
+      const expected = expectedSelectedDealId ?? slots.find(slot => slot.id === slotId)?.dealId
+      await paySlotAmount(needWedding(), slotId, amount, expected)
       refreshSlots()
     },
     advanceDealTo: async (dealId, state, options) => {

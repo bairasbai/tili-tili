@@ -11,6 +11,7 @@ import { assertTermsProofAvailable, signOrderTermsRead, verifyOrderTermsRead,
   signLegacyAdoptionTermsRead, verifyLegacyAdoptionTermsRead,
   type TermsProofOptions, type TermsReadClaims, type LegacyAdoptionReadClaims } from './terms-token.js'
 import { readResourcePlanSource } from './resource-plan.js'
+import { findPendingReplacementPrimary } from './replacement-assignment.js'
 import { amendmentPrices, applyOrderPriceAmendment, loadOrderPriceBreakdown, orderCanAmendPrice, priceAmendmentOf,
   type OrderPriceAmendment } from './price-amendment.js'
 import { previewOfferPriceChange } from '../offers/price-breakdown.js'
@@ -94,11 +95,15 @@ async function actualSource(client: Queryable, input: OrderInput, context: Order
     'select id,category_id,program_event_id,deal_id from slots where wedding_id=$1 and id=any($2::uuid[]) order by id for share', [input.weddingId, activeAssignments.map(a => a.slotId)])
   const events = await client.query<{ id: string; name: string; kind: string; date: string | null; time_zone: string | null; location: string | null; is_main: boolean }>(
     'select id,name,kind,date::text,time_zone,location,is_main from wedding_events where wedding_id=$1 and (id=any($2::uuid[]) or is_main) order by id for share', [input.weddingId, activeAssignments.map(a => a.programEventId)])
+  const replacement = positions.rows.some(position => position.id === context.slotId && position.deal_id !== null && position.deal_id !== context.dealId.toLowerCase())
+    ? await findPendingReplacementPrimary(client, context) : undefined
   const assignments = activeAssignments.map(a => {
     boundedText(a.label, 'assignment.label')
     const position = positions.rows.find(s => s.id === a.slotId), event = events.rows.find(e => e.id === a.programEventId)
+    const provisional = replacement?.current && position?.id === context.slotId && position.deal_id === replacement.oldDealId &&
+      (position.program_event_id === null ? event?.is_main : position.program_event_id === event?.id)
     if (!position || !event || position.category_id !== context.categoryId ||
-      (position.deal_id !== null && position.deal_id !== input.dealId.toLowerCase()) ||
+      (position.deal_id !== null && position.deal_id !== input.dealId.toLowerCase() && !provisional) ||
       (position.program_event_id !== null && position.program_event_id !== a.programEventId) ||
       (position.id !== context.slotId && (position.program_event_id === null || position.deal_id !== null))) throw validationFailed({ assignments: 'Назначение больше не соответствует позиции или мероприятию' })
     return { id: a.id, slotId: a.slotId, version: a.version, source: a.source, label: a.label,

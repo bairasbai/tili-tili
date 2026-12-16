@@ -58,7 +58,11 @@ function checkedProof(data: Loaded): ResourceCommitmentWrite | null {
   if (plan.current?.lines.some(l => { const p = order.parts.find(p => p.id === l.partId && p.cancelledAt === null); return !p || p.assignmentId !== l.assignmentId || (l.assignmentId === null ? p.kind !== 'deliverable' : !order.assignments.some(a => a.id === l.assignmentId && a.programEventId === l.programEventId && a.cancelledAt === null)) })) return null
   const projected = commitment.planRevisionId === plan.current?.planRevisionId ? commitment.state : 'not_reserved'
   if (plan.reservation !== projected) return null
-  return { expectedOrderVersion: order.version, expectedCommitmentRevision: commitment.revision, termsId: term.id, expectedTermsVersion: term.version, termsDigest: term.digest, planRevisionId: plan.current!.planRevisionId, expectedPolicyRevision: policy.revision }
+  const replacement = catalog.resourceReplacement
+  const replacesDealId = commitment.state === 'not_reserved' ? replacement?.replacesDealId : undefined
+  if ((replacement?.draft && !replacesDealId) || (replacesDealId !== undefined && (!uuid(replacesDealId) || replacesDealId === order.dealId))) return null
+  return { expectedOrderVersion: order.version, expectedCommitmentRevision: commitment.revision, termsId: term.id, expectedTermsVersion: term.version, termsDigest: term.digest, planRevisionId: plan.current!.planRevisionId, expectedPolicyRevision: policy.revision,
+    ...(replacesDealId ? { expectedReplacedDealId: replacesDealId } : {}) }
 }
 function actionFor(data: Loaded): Command['kind'] | null {
   const body = proof(data), { commitment, catalog } = data
@@ -214,11 +218,11 @@ function CommitmentsReader({ dealId, onChanged, open }: Props & { open: boolean 
     {busy && <p>{t('Проверяем актуальную бронь…')}</p>}
     {current && <><p className="font-semibold">{t(current.state === 'reserved' ? 'Ресурсы зарезервированы' : current.state === 'released' ? 'Резерв ресурсов освобождён' : 'Ресурсы не зарезервированы')}</p><p>{t('Редакция брони')}: {current.revision}</p>
       {current.state === 'reserved' && data?.plan?.current && validPlan(data.plan.current) && current.planRevisionId !== data.plan.current.planRevisionId && <p>{t('Действует прежняя бронь. Новый план ещё не зарезервирован.')}</p>}
-      {data?.catalog.actorRole === 'vendor' && <p>{t('Исполнитель видит бронь. Подтвердить или заменить её может пара.')}</p>}
+       {data?.catalog.actorRole === 'vendor' && <p>{t(data.catalog.resourceReplacement?.draft ? 'Пара согласовывает замену. Предложите время и ресурсы для заказа.' : 'Исполнитель видит бронь. Подтвердить или заменить её может пара.')}</p>}
       {!body && <p>{t('Для нового действия нужны актуальный непустой план, режим ресурсов и отдельные подтверждения пары и исполнителя одной редакции условий.')}</p>}
     </>}
     {pending ? <button className={button} disabled={busy} onClick={() => void execute(pending, true)}>{t('Проверить результат запроса')}</button> : <button className={button} disabled={busy} onClick={() => void reread()}>{t('Обновить сведения о брони')}</button>}
-    {body && action === 'commit' && !pending && <button className={button} disabled={busy} onClick={() => void execute({ kind: 'commit', key: newIdempotencyKey(), body })}>{t('Забронировать заказ и ресурсы по согласованному плану')}</button>}
+     {body && action === 'commit' && !pending && <button className={button} disabled={busy} onClick={() => void execute({ kind: 'commit', key: newIdempotencyKey(), body })}>{t(body.expectedReplacedDealId ? 'Подтвердить замену подрядчика и забронировать ресурсы' : 'Забронировать заказ и ресурсы по согласованному плану')}</button>}
     {body && action === 'replace' && !pending && <div className="space-y-2"><p>{t('Прежняя бронь сохраняется до успешной замены. При конфликте ресурсов она останется действовать.')}</p><button className={button} disabled={busy} onClick={() => void execute({ kind: 'replace', key: newIdempotencyKey(), body })}>{t('Заменить бронь по новым согласованным условиям')}</button></div>}
   </div>
 }

@@ -184,7 +184,9 @@ async function dutyCompany(client: Queryable, input: StaffDutyScope, ownerOnly: 
     personIds: memberId ? await locatedMemberUser(client, input.vendorId, memberId) : [], actor: input.actor })
   await lockOrderWedding(client, input.weddingId, write)
   const c = await company(client, input, ownerOnly, memberId ? await locatedMemberUser(client, input.vendorId, memberId) : [], write)
-  const deal = await client.query(`select id from deals where id=$1 and wedding_id=$2 and vendor_id=$3 and state<>'cancelled' for ${write ? 'update' : 'share'}`, [input.dealId, input.weddingId, input.vendorId])
+  const deal = await client.query(`select d.id from deals d where d.id=$1 and d.wedding_id=$2 and d.vendor_id=$3 and d.state<>'cancelled'
+    and not exists(select 1 from resource_order_replacements r where r.new_deal_id=d.id and r.phase='pending')
+    for ${write ? 'update' : 'share'} of d`, [input.dealId, input.weddingId, input.vendorId])
   if (!deal.rowCount) throw notFound('Действующий заказ компании не найден')
   return c
 }
@@ -195,7 +197,8 @@ async function eventAndAssignment(client: Queryable, input: StaffDutyScope & { p
   if (!event) throw validationFailed({ programEventId: 'Нужно существующее событие этой свадьбы' })
   if (input.assignmentId !== undefined && input.assignmentId !== null) {
     checkEntityId(input.assignmentId, 'assignmentId')
-    const assignment = await client.query('select id from order_assignments where wedding_id=$1 and deal_id=$2 and id=$3 and program_event_id=$4 and cancelled_at is null for share', [input.weddingId, input.dealId, input.assignmentId, input.programEventId])
+    const assignment = await client.query(`select id from order_assignments where wedding_id=$1 and deal_id=$2 and id=$3 and program_event_id=$4
+      and cancelled_at is null and source<>'replacement_draft' for share`, [input.weddingId, input.dealId, input.assignmentId, input.programEventId])
     if (!assignment.rowCount) throw validationFailed({ assignmentId: 'Нужно действующее назначение этого заказа на то же событие' })
   }
   return { name: event.name, date: event.date, timeZone: event.time_zone, location: event.location }
@@ -295,9 +298,10 @@ export async function listOwnStaffDuties(client: Queryable, actor: OrderActor, a
      join wedding_events e on (e.wedding_id,e.id)=(s.wedding_id,s.program_event_id)
      where m.user_id=$1 and m.state='active' and m.accepted_at is not null and m.revoked_at is null
        and s.revoked_at is null and ($2::uuid is null or s.id<$2)
+        and not exists(select 1 from resource_order_replacements r where r.new_deal_id=d.id and r.phase='pending')
        and (s.assignment_id is null or exists(select 1 from order_assignments a
          where (a.wedding_id,a.deal_id,a.id,a.program_event_id)=(s.wedding_id,s.deal_id,s.assignment_id,s.program_event_id)
-           and a.cancelled_at is null))
+            and a.cancelled_at is null and a.source<>'replacement_draft'))
      order by s.id desc limit $3`, [actor.userId, after ?? null, size + 1])
   const items: StaffOperationalDuty[] = rows.slice(0, size).map(row => ({
     ...dutyDto(row), memberRole: row.member_role,

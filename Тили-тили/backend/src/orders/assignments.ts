@@ -1,9 +1,11 @@
 import { prepareLegacyCalendarScope } from '../resources/legacy-calendar-scope.js'
+import { lockSlotProgramContext } from '../deals/program-event-context.js'
 import type { Queryable } from '../plugins/db.js'
 import { conflict, forbidden, notFound, validationFailed } from '../errors.js'
 import { uuidv7 } from '../ids.js'
 import { lockOrderPrincipal, lockOrderWedding, type OrderActor } from './context.js'
 import { boundedText, checkEntityId, checkVersion, lockDraftOrder, readOrder, recordOrderChange, type OrderDto, type OrderWriteInput } from './model.js'
+import { findPendingReplacementPrimary } from './replacement-assignment.js'
 
 export interface AdditionalSlotInput { weddingId: string; actor: OrderActor; categoryId: string; programEventId: string; label: string }
 export interface AdditionalSlotDto { id: string; categoryId: string; programEventId: string; label: string }
@@ -39,17 +41,32 @@ export async function createOrderAssignment(client: Queryable, input: CreateOrde
   const slot = await client.query<{ category_id: string; program_event_id: string | null; deal_id: string | null }>(
     'select category_id,program_event_id,deal_id from slots where wedding_id=$1 and id=$2 for update', [input.weddingId, input.slotId])
   const s = slot.rows[0]; if (!s) throw notFound('Позиция услуги не найдена')
-  if (s.deal_id !== null && s.deal_id !== input.dealId.toLowerCase()) throw conflict('slot_taken', 'Позиция занята другим заказом')
+  const replacement = await findPendingReplacementPrimary(client, context)
+  if (replacement) {
+    if (!replacement.current) throw conflict('resource_replacement_source_changed', 'Прежняя бронь изменилась — подготовьте новую замену')
+    if (input.slotId.toLowerCase() !== context.slotId) throw validationFailed({ slotId: 'До бронирования используйте основную позицию замены' })
+    const primary = await lockSlotProgramContext(client, input.weddingId, context.slotId)
+    if (primary.id !== input.programEventId.toLowerCase()) {
+      throw validationFailed({ programEventId: 'Для замены нужно мероприятие основной позиции' })
+    }
+  }
+  if (s.deal_id !== null && s.deal_id !== input.dealId.toLowerCase() && s.deal_id !== replacement?.oldDealId) {
+    throw conflict('slot_taken', 'Позиция занята другим заказом')
+  }
   if (s.category_id !== context.categoryId) throw validationFailed({ slotId: 'Назначение должно соответствовать категории заказа' })
   if (input.slotId.toLowerCase() !== context.slotId && (s.deal_id !== null || s.program_event_id === null)) throw validationFailed({ slotId: 'Создайте отдельную позицию для этого мероприятия' })
   if (s.program_event_id !== null && s.program_event_id !== input.programEventId.toLowerCase()) throw validationFailed({ programEventId: 'Мероприятие отличается от выбранной позиции' })
   const event = await client.query('select id from wedding_events where wedding_id=$1 and id=$2 for share', [input.weddingId, input.programEventId])
   if (!event.rows[0]) throw notFound('Мероприятие не найдено')
-  const occupied = await client.query('select id from order_assignments where slot_id=$1 and cancelled_at is null for update', [input.slotId])
+  const occupied = await client.query(`select id from order_assignments where slot_id=$1 and cancelled_at is null
+    and case when $2::boolean then source='replacement_draft' and deal_id=$3 else source<>'replacement_draft' end
+    for update`, [input.slotId, replacement !== undefined, input.dealId])
   if (occupied.rows[0]) throw conflict('slot_taken', 'В этой позиции уже есть назначение')
   const id = uuidv7()
-  await client.query("insert into order_assignments(id,wedding_id,deal_id,slot_id,program_event_id,source,label,created_by) values($1,$2,$3,$4,$5,'structured',$6,$7)",
-    [id, input.weddingId, input.dealId, input.slotId, input.programEventId, input.label, input.actor.userId])
+  await client.query(`insert into order_assignments(id,wedding_id,deal_id,slot_id,program_event_id,source,label,created_by)
+    values($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [id, input.weddingId, input.dealId, input.slotId, input.programEventId,
+      replacement ? 'replacement_draft' : 'structured', input.label, input.actor.userId])
   return recordOrderChange(client, input, 'order.assignment_created', id)
 }
 export interface CancelOrderAssignmentInput extends OrderWriteInput { assignmentId: string; expectedAssignmentVersion: string }

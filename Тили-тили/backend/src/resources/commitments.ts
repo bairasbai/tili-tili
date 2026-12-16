@@ -59,6 +59,9 @@ function validateCommit(input: CommitResourceInput, extra: readonly string[] = [
     throw validationFailed({ termsDigest: 'Нужен точный отпечаток согласованных условий' })
   }
 }
+export function validateResourceCommitment(input: CommitResourceInput): void {
+  validateCommit(input)
+}
 async function head(client: Queryable, input: Pick<OrderInput, 'weddingId' | 'dealId'>, create = false): Promise<{ head: Head; version: Version | null }> {
   if (create) await client.query(`insert into deal_resource_commitments(wedding_id,deal_id) values($1,$2) on conflict(deal_id) do nothing`, [input.weddingId, input.dealId])
   const h = (await client.query<Head>(`select revision::text,state,current_version_id from deal_resource_commitments
@@ -209,11 +212,20 @@ async function publishHead(client: Queryable, scope: LockedScope, version: { id:
     [scope.weddingId, scope.dealId, version.revision, version.state, version.id])
 }
 
-async function reserve(client: Queryable, input: CommitResourceInput, replacement: boolean, enforcePlan = false): Promise<CommitmentView> {
+async function reserve(client: Queryable, input: CommitResourceInput, replacement: boolean, enforcePlan = false,
+  previousVendorDealId?: string): Promise<CommitmentView> {
   validateCommit(input)
   const context = await lockOrderContext(client, input.weddingId, input.dealId, input.actor)
   if (context.actorRole !== 'couple') throw forbidden('Бронь ресурсов подтверждает участник пары')
   if (!context.vendorId) throw conflict('resource_vendor_required', 'Для брони нужен действующий исполнитель')
+  const vendorReplacement = (await client.query<{ phase: string; old_deal_id: string; old_state: string }>(`
+    select r.phase,r.old_deal_id,d.state as old_state from resource_order_replacements r
+    join deals d on d.id=r.old_deal_id where r.wedding_id=$1 and r.slot_id=$2 and r.new_deal_id=$3 for update of r`,
+  [input.weddingId, context.slotId, input.dealId])).rows[0]
+  if (previousVendorDealId === undefined ? vendorReplacement && vendorReplacement.phase !== 'committed'
+    : vendorReplacement?.phase !== 'pending' || vendorReplacement.old_deal_id !== previousVendorDealId || vendorReplacement.old_state !== 'cancelled') {
+    throw conflict('resource_replacement_confirmation_required', 'Этот заказ бронируется вместе с подтверждением замены подрядчика')
+  }
   const selected = (await client.query<{ deal_id: string | null; prebooked_at: Date | null }>('select deal_id,prebooked_at from slots where wedding_id=$1 and id=$2', [input.weddingId, context.slotId])).rows[0]
   if (!selected || selected.prebooked_at !== null || (selected.deal_id !== null && selected.deal_id !== input.dealId.toLowerCase())) {
     throw conflict('resource_slot_changed', 'Позиция уже относится к другому обязательству')
@@ -293,6 +305,10 @@ async function mapExclusion<T>(action: () => Promise<T>): Promise<T> {
 }
 export async function commitAgreedOrderResources(client: Queryable, input: CommitResourceInput, enforcePlan = false): Promise<CommitmentView> {
   return mapExclusion(() => reserve(client, input, false, enforcePlan))
+}
+export async function commitVendorReplacementResources(client: Queryable, input: CommitResourceInput,
+  previousDealId: string, enforcePlan: boolean): Promise<CommitmentView> {
+  return mapExclusion(() => reserve(client, input, false, enforcePlan, previousDealId))
 }
 export async function replaceAgreedOrderResources(client: Queryable, input: CommitResourceInput): Promise<CommitmentView> {
   return mapExclusion(() => reserve(client, input, true))

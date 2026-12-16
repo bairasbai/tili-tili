@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.146.0).
- * Операций: 465. Путей: 376. */
+ * Операций: 466. Путей: 377. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -120,6 +120,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/deals/{dealId}/order/resource-commitments/replace","url":"/deals/:dealId/order/resource-commitments/replace","operationId":"replaceOrderResources","summary":"Заменить действующую бронь после нового согласования","tag":"bookings"},
   {"method":"GET","openapi":"/deals/{dealId}/order/resource-plan","url":"/deals/:dealId/order/resource-plan","operationId":"getOrderResourcePlan","summary":"Прочитать план ресурсов своего заказа","tag":"bookings"},
   {"method":"PATCH","openapi":"/deals/{dealId}/order/resource-plan","url":"/deals/:dealId/order/resource-plan","operationId":"saveOrderResourcePlan","summary":"Сохранить новую редакцию плана ресурсов","tag":"bookings"},
+  {"method":"POST","openapi":"/deals/{dealId}/order/resource-vendor-replacement/cancel","url":"/deals/:dealId/order/resource-vendor-replacement/cancel","operationId":"cancelVendorResourceReplacement","summary":"Закрыть только черновик замены подрядчика","tag":"bookings"},
   {"method":"GET","openapi":"/deals/{dealId}/order/safe-deal","url":"/deals/:dealId/order/safe-deal","operationId":"getVendorSafeDeal","summary":"Статус тестовой безопасной сделки","tag":"bookings"},
   {"method":"POST","openapi":"/deals/{dealId}/order/safe-deal/cancel-checkout","url":"/deals/:dealId/order/safe-deal/cancel-checkout","operationId":"cancelVendorSafeDealCheckout","summary":"Запросить отмену тестовой оплаты","tag":"bookings"},
   {"method":"POST","openapi":"/deals/{dealId}/order/safe-deal/checkout","url":"/deals/:dealId/order/safe-deal/checkout","operationId":"checkoutVendorSafeDeal","summary":"Начать тестовое удержание","tag":"bookings"},

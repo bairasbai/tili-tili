@@ -16,7 +16,7 @@ import { OrderResourcePlan } from '@/components/OrderResourcePlan'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { getVendorAnalytics, getVendorDeals, getVendorLeads, getVendorOfferRequests, getVendorProfile, getVendorReviews, leadAction, replyToReview, type VendorOfferRequest } from '@/lib/api/vendor'
 import { getDealEvents } from '@/lib/api/slots'
-import { getVendorOrderNextAction } from '@/lib/api/orders'
+import { getOrderCatalog, getVendorOrderNextAction } from '@/lib/api/orders'
 import { cn, pct, plural } from '@/lib/utils'
 import { fmt } from '@/lib/money'
 import { getI18nLang, t } from '@/lib/i18n'
@@ -176,6 +176,11 @@ function VendorDealCardReader({ id }: { id: string }) {
   const next = useApi(() => activeDealId ? getVendorOrderNextAction(activeDealId, capture()) : Promise.resolve(null), [activeDealId, capture])
   const reloadNext = next.reload
   const action = ready(next) && !next.refreshing && next.data ? orderNextAction[next.data.action] : undefined
+  const pendingDealId = ['candidate', 'contacted', 'negotiating'].includes(d?.state ?? '') ? activeDealId : undefined
+  const catalog = useApi(() => pendingDealId ? getOrderCatalog(pendingDealId, capture()) : Promise.resolve(null), [pendingDealId, capture, accessRevision])
+  const checkedCatalog = ready(catalog) && !catalog.refreshing && catalog.data?.actorRole === 'vendor' ? catalog.data : null
+  const replacement = pendingDealId ? checkedCatalog?.resourceReplacement : undefined
+  const showOrderActions = !pendingDealId || checkedCatalog && !replacement?.stale
   const price = d?.price?.amount ?? null
   const paid = d?.paid?.amount ?? null
   const serviceDate = d?.programEvent !== undefined ? d.programEvent?.date : d?.weddingDate
@@ -194,7 +199,9 @@ function VendorDealCardReader({ id }: { id: string }) {
             {d.programEvent && <p className="text-[11px] text-[var(--soft)]">{[d.programEvent.name, d.programEvent.timeZone, d.programEvent.location].filter(Boolean).join(' · ')}</p>}
             <section className="card p-4 text-sm" aria-label={t('Следующий шаг по заказу')} aria-live="polite" aria-busy={next.loading || next.refreshing}>
               <h2 className="text-xs font-semibold mb-1">{t('Следующий шаг по заказу')}</h2>
-              {action ? action.section
+               {replacement?.stale ? <p>{t('Прежняя бронь пары изменилась. Пара может закрыть согласование.')}</p>
+                 : !showOrderActions ? <p>{t(catalog.loading || catalog.refreshing ? 'Проверяем состояние заказа…' : 'Следующий шаг пока неизвестен')}</p>
+                 : action ? action.section
                 ? <button type="button" className="underline text-left min-h-11" onClick={() => openOrderSection(action.section)}>{t(action.label)}</button>
                 : <p>{t(action.label)}</p>
                 : <p>{t(next.loading || next.refreshing ? 'Проверяем состояние заказа…' : 'Следующий шаг пока неизвестен')}</p>}
@@ -229,7 +236,7 @@ function VendorDealCardReader({ id }: { id: string }) {
               {d.packageIncludes && d.packageIncludes.length > 0 && <ul className="mt-2 list-disc pl-4 text-[11px] text-[var(--ink2)]">{d.packageIncludes.map((part, index) => <li key={index}>{part}</li>)}</ul>}
               <OfferComparisonTerms terms={d.comparisonTerms} />
               <OfferPriceBreakdownView breakdown={d.priceBreakdown} />
-              {d.state !== 'cancelled' && d.state !== 'done' && <OrderPricePreview key={id} dealId={id} breakdown={d.priceBreakdown}
+               {showOrderActions && d.state !== 'cancelled' && d.state !== 'done' && <OrderPricePreview key={id} dealId={id} breakdown={d.priceBreakdown}
                 onPublished={termsId => { setPublishedPrice({ dealId: id, termsId }); reloadNext() }} />}
               {d.holdUntil && <p className="text-[11px] text-[var(--honey-deep)] mt-1">{t('держим до')} {new Date(d.holdUntil).toLocaleString(locale, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</p>}
               {/* Только раскрытые подрядчику известные суммы; без ответа — прочерк. */}
@@ -262,14 +269,16 @@ function VendorDealCardReader({ id }: { id: string }) {
               {d.contract && <ContractAttachments key={id} dealId={id} />}
             </div>
 
-            <div id="vendor-order-draft"><OrderDraft dealId={id} onChanged={reloadNext} /></div>
-            {d.state !== 'cancelled' && <OrderStaffDuties dealId={id} event={d.programEvent} />}
-            <div id="vendor-order-delivery"><OrderDelivery dealId={id} onChanged={reloadNext} /></div>
-            <OrderResourcePlan dealId={id} onChanged={reloadNext} />
-            <OrderTerms key={priceProposal} dealId={id} initiallyOpen={priceProposal !== null} onChanged={reloadNext}
-              onPriceChanged={() => { q.reload(); events.reload() }} />
-            <DealEventMoveLinks dealId={id} />
-            <OrderResourceCommitments dealId={id} onChanged={() => { q.reload(); reloadNext() }} />
+             {showOrderActions && <>
+               <div id="vendor-order-draft"><OrderDraft dealId={id} onChanged={reloadNext} /></div>
+               {d.state !== 'cancelled' && <OrderStaffDuties dealId={id} event={d.programEvent} />}
+               <div id="vendor-order-delivery"><OrderDelivery dealId={id} onChanged={reloadNext} /></div>
+               <OrderResourcePlan dealId={id} onChanged={reloadNext} />
+               <OrderTerms key={priceProposal} dealId={id} initiallyOpen={priceProposal !== null} onChanged={reloadNext}
+                 onPriceChanged={() => { q.reload(); events.reload() }} />
+               <DealEventMoveLinks dealId={id} />
+               <OrderResourceCommitments dealId={id} onChanged={() => { q.reload(); reloadNext() }} />
+             </>}
             {d.busRoutes && d.busRoutes.length > 0 && (
               <div className="card p-5">
                 <span className="text-[10px] tracking-[.2em] uppercase text-[var(--soft)] font-semibold">{t('Маршруты для гостей')}</span>

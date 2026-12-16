@@ -1,7 +1,7 @@
 import { prepareCalendarFinancialDraft, prepareLegacyCalendarScope } from '../resources/legacy-calendar-scope.js'
 import { createHash } from 'node:crypto'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { AppError, conflict, forbidden, notFound } from '../errors.js'
+import { AppError, conflict, forbidden, notFound, validationFailed } from '../errors.js'
 import { UUID_ID } from '../ids.js'
 import { ref } from '../contract/schemas.generated.js'
 import { readKeyHeader } from '../deals/idempotency.js'
@@ -19,6 +19,7 @@ import { publishOrderTerms, loadOrderTerms, acceptOrderTerms, publishOrderPriceA
 import { assertTermsProofAvailable } from '../orders/terms-token.js'
 import { loadOrderResourcePlan, saveOrderResourcePlan, type ResourcePlanLineInput } from '../orders/resource-plan.js'
 import { prepareCatalogResourceOrder, type ResourceOrderPreparationInput, type ResourceOrderPreparationResult } from '../orders/resource-order.js'
+import { cancelPendingVendorReplacement, confirmVendorReplacement, loadVendorReplacement } from '../orders/resource-vendor-replacement.js'
 import { commitAgreedOrderResources, replaceAgreedOrderResources, loadOrderResourceCommitments, adoptLegacyOrderResources,
   type CommitResourceInput, type AdoptLegacyResourceInput } from '../resources/commitments.js'
 import { lockLegacyBookingCompanies } from '../resources/booking-boundary.js'
@@ -77,15 +78,23 @@ export async function orderRoutes(app: FastifyInstance,
       `select a.id as assignment_id,a.program_event_id,e.time_zone from order_assignments a
        join wedding_events e on e.id=a.program_event_id and e.wedding_id=a.wedding_id
        where a.wedding_id=$1 and a.deal_id=$2 order by a.id for share of e`, [scope.weddingId, scope.dealId])
-    const positions = context.actorRole === 'couple' ? await client.query<{ id: string; program_event_id: string | null; label: string }>(
-      `select s.id,s.program_event_id,s.label from slots s where s.wedding_id=$1 and s.category_id=$2
-       and ((s.id=$3 and s.deal_id=$4) or (s.deal_id is null and s.program_event_id is not null))
+    const resourceReplacement = await loadVendorReplacement(client, context)
+    const predecessor = ['candidate', 'contacted', 'negotiating'].includes(context.state)
+      ? resourceReplacement?.replacesDealId ?? null : null
+    const positions = context.actorRole === 'couple' && !resourceReplacement?.stale
+      ? await client.query<{ id: string; program_event_id: string | null; label: string }>(
+      `select s.id,case when $5::uuid is null then s.program_event_id else coalesce(s.program_event_id,
+         (select e.id from wedding_events e where e.wedding_id=s.wedding_id and e.is_main)) end as program_event_id,s.label
+       from slots s where s.wedding_id=$1 and s.category_id=$2 and ($5::uuid is null or s.id=$3)
+       and ((s.id=$3 and (s.deal_id=$4 or s.deal_id=$5)) or (s.deal_id is null and s.program_event_id is not null))
        and not exists(select 1 from order_assignments a where a.wedding_id=s.wedding_id and a.slot_id=s.id
-         and a.cancelled_at is null and a.deal_id<>$4) order by s.created_at,s.id for share of s`,
-      [scope.weddingId, context.categoryId, context.slotId, scope.dealId]) : { rows: [] }
+          and a.cancelled_at is null and a.source<>'replacement_draft' and a.deal_id<>$4
+          and not(s.id=$3 and a.deal_id is not distinct from $5::uuid)) order by s.created_at,s.id for share of s`,
+       [scope.weddingId, context.categoryId, context.slotId, scope.dealId, predecessor]) : { rows: [] }
     return { weddingId: scope.weddingId, primarySlotId: context.slotId, actorRole: context.actorRole, timeZone: wedding.tz,
       dealState: context.state, vendorId: context.vendorId,
-      draftEditable: context.state !== 'cancelled',
+      draftEditable: context.state !== 'cancelled' && !resourceReplacement?.stale,
+      ...(resourceReplacement ? { resourceReplacement } : {}),
       assignmentTimeZones: zones.rows.map(row => ({ assignmentId: row.assignment_id, programEventId: row.program_event_id, timeZone: row.time_zone })),
       eligiblePositions: positions.rows.map(row => ({ slotId: row.id, programEventId: row.program_event_id, isPrimary: row.id === context.slotId, label: row.label })),
       category, executionKinds: EXECUTION_KINDS }
@@ -337,8 +346,10 @@ export async function orderRoutes(app: FastifyInstance,
           'select request_hash,status,body from idempotency_keys where key=$1 for update', [key])).rows[0]
         if (!cached || cached.status === null) throw conflict('idempotency_in_progress', 'Запрос ещё выполняется')
         if (cached.request_hash !== hash) throw conflict('idempotency_key_reused', 'Ключ уже использован для другого запроса')
-        const fresh = await prepareCatalogResourceOrder(client, { ...scope, ...body, actor: currentActor,
-          expectedSelectedDealId: cached.body.dealId })
+        const fresh = await prepareCatalogResourceOrder(client, {
+          ...scope, ...body, actor: currentActor,
+          expectedSelectedDealId: body.replaceSelected ? body.expectedSelectedDealId : cached.body.dealId,
+        }, body.replaceSelected ? cached.body.dealId : undefined)
         return { ...fresh, created: cached.body.created }
       }
       const result = await prepareCatalogResourceOrder(client, { ...scope, ...body, actor: currentActor })
@@ -351,15 +362,26 @@ export async function orderRoutes(app: FastifyInstance,
       'select role from wedding_members where wedding_id=$1 and user_id=$2 for share', [scope.weddingId, scope.actor.userId])).rows[0]
     if (member?.role !== 'couple') throw forbidden('Бронь ресурсов подтверждает участник пары')
   }
+  app.post('/deals/:dealId/order/resource-vendor-replacement/cancel',
+    { preHandler: app.requireConsent, schema: { params } }, request => db().tx(async client => {
+      return cancelPendingVendorReplacement(client, await input(client, request))
+    }))
   app.get('/deals/:dealId/order/resource-commitments', { preHandler: app.requireConsent, schema: { params } }, request =>
     db().tx(async client => loadOrderResourceCommitments(client, await input(client, request))))
   for (const suffix of ['', '/replace'] as const) {
-    app.post(`/deals/:dealId/order/resource-commitments${suffix}`, options(ref('OrderResourceCommitmentWrite')), request =>
-      mutate(request, (client, scope) => {
-        const command = { ...scope, ...request.body as Omit<CommitResourceInput, keyof OrderInput> }
-        return suffix ? replaceAgreedOrderResources(client, command)
-          : commitAgreedOrderResources(client, command, app.appConfig.servicePlanAccessEnforced)
-      }, coupleBeforeReplay, (client, scope) => loadOrderResourceCommitments(client, scope)))
+    app.post(`/deals/:dealId/order/resource-commitments${suffix}`, options(ref('OrderResourceCommitmentWrite')), request => {
+      const { expectedReplacedDealId, ...proof } = request.body as components['schemas']['OrderResourceCommitmentWrite']
+      if (suffix && expectedReplacedDealId) throw validationFailed({ expectedReplacedDealId: 'Замена подрядчика подтверждается в новом заказе' })
+      const enforcePlan = app.appConfig.servicePlanAccessEnforced
+      const confirm = (client: Queryable, scope: OrderInput, previousDealId: string) =>
+        confirmVendorReplacement(client, { ...scope, ...proof }, previousDealId, enforcePlan)
+      return mutate(request, (client, scope) => {
+        if (expectedReplacedDealId) return confirm(client, scope, expectedReplacedDealId)
+        const command: CommitResourceInput = { ...scope, ...proof }
+        return suffix ? replaceAgreedOrderResources(client, command) : commitAgreedOrderResources(client, command, enforcePlan)
+      }, coupleBeforeReplay, (client, scope) => expectedReplacedDealId
+        ? confirm(client, scope, expectedReplacedDealId) : loadOrderResourceCommitments(client, scope))
+    })
   }
   app.get('/deals/:dealId/order/resource-plan', { preHandler: app.requireConsent, schema: { params } }, request =>
     db().tx(async client => loadOrderResourcePlan(client, await input(client, request))))

@@ -7,6 +7,7 @@ import type { ResourceKind } from '../resources/model.js'
 import { lockOrderContext } from './context.js'
 import { boundedText, checkEntityId, checkVersion, lockDraftOrder, objectValues, recordOrderChange,
   sameJson, validatePartDetails, type OrderInput, type OrderWriteInput } from './model.js'
+import { findPendingReplacementPrimary } from './replacement-assignment.js'
 
 export interface ResourcePlanLineInput { partId: string; resourceId: string; capacityWindowId: string | null;
   quantity: number; startsAt: string; endsAt: string; timeZone: string; setupMinutes: number; teardownMinutes: number;
@@ -165,17 +166,21 @@ async function material(client:Queryable,input:Pick<OrderInput,'weddingId'|'deal
     [input.weddingId,input.dealId,partIds])).rows
   if(parts.length!==partIds.length||parts.some(p=>p.cancelled_at!==null))fail('invalid','Нужны действующие части этого заказа')
   const assignmentIds=[...new Set(parts.flatMap(p=>p.assignment_id?[p.assignment_id]:[]))].sort()
-  const assignments=(await client.query<{id:string;slot_id:string;program_event_id:string;version:string;cancelled_at:Date|null}>(
-    'select id,slot_id,program_event_id,version::text,cancelled_at from order_assignments where wedding_id=$1 and deal_id=$2 and id=any($3::uuid[]) order by id for share',
+  const assignments=(await client.query<{id:string;slot_id:string;program_event_id:string;version:string;cancelled_at:Date|null;source:string}>(
+    'select id,slot_id,program_event_id,version::text,cancelled_at,source from order_assignments where wedding_id=$1 and deal_id=$2 and id=any($3::uuid[]) order by id for share',
     [input.weddingId,input.dealId,assignmentIds])).rows
+  const replacement=assignments.some(a=>a.source==='replacement_draft')
+    ? await findPendingReplacementPrimary(client,{...input,slotId:root.slot_id}) : undefined
   const slots=(await client.query<{id:string;category_id:string;program_event_id:string|null;deal_id:string|null}>(
     'select id,category_id,program_event_id,deal_id from slots where wedding_id=$1 and id=any($2::uuid[]) order by id for share',[input.weddingId,assignments.map(a=>a.slot_id)])).rows
-  const events=(await client.query<{id:string}>('select id from wedding_events where wedding_id=$1 and id=any($2::uuid[]) order by id for share',
+  const events=(await client.query<{id:string;is_main:boolean}>('select id,is_main from wedding_events where wedding_id=$1 and id=any($2::uuid[]) order by id for share',
     [input.weddingId,assignments.map(a=>a.program_event_id)])).rows
   if(assignments.length!==assignmentIds.length||assignments.some(a=>{
-    const s=slots.find(s=>s.id===a.slot_id)
-    return a.cancelled_at!==null||!s||!events.some(e=>e.id===a.program_event_id)||s.category_id!==root.category_id||
-      (s.deal_id!==null&&s.deal_id!==input.dealId.toLowerCase())||(s.program_event_id!==null&&s.program_event_id!==a.program_event_id)||
+    const s=slots.find(s=>s.id===a.slot_id),event=events.find(e=>e.id===a.program_event_id)
+    if(a.cancelled_at!==null||!s||!event||s.category_id!==root.category_id)return true
+    if(a.source==='replacement_draft')return !replacement?.current||s.id!==root.slot_id||s.deal_id!==replacement.oldDealId||
+      (s.program_event_id===null?!event.is_main:s.program_event_id!==event.id)
+    return (s.deal_id!==null&&s.deal_id!==input.dealId.toLowerCase())||(s.program_event_id!==null&&s.program_event_id!==a.program_event_id)||
       (s.id!==root.slot_id&&(s.deal_id!==null||s.program_event_id===null))
   })||parts.some(p=>p.kind!=='deliverable'&&p.assignment_id===null))fail('invalid','Назначение или мероприятие больше не соответствует заказу')
   const zoneNames=[...new Set(lines.map(l=>l.timeZone))]

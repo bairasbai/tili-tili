@@ -33,6 +33,11 @@ import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyAction
 import { legacyCommandAttempt, uncertainLegacyCommand, type LegacyCommandAttempt } from '@/lib/legacyCommandAttempt'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 
+type ReplacementCommand = { scope: string; weddingId: string; slotId: string; key: string } & (
+  { kind: 'day'; body: ReplaceSlotWrite } |
+  { kind: 'resources'; body: ResourceOrderPreparationWrite & { replaceSelected: true } }
+)
+
 class BookingReviewRequired extends Error {}
 
 function selectedWeddingIs(weddingId: string | null) {
@@ -661,7 +666,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
   const [replaced, setReplaced] = useState(false)
   const [replaceUncertain, setReplaceUncertain] = useState(false)
   const replacing = useRef(false)
-  const replacement = useRef<{ scope: string; weddingId: string; slotId: string; body: ReplaceSlotWrite; key: string } | null>(null)
+  const replacement = useRef<ReplacementCommand | null>(null)
   const [chatBusy, setChatBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   /* Жалоба на анкету (§18.2) — своя шторка, `POST /complaints`. */
@@ -691,11 +696,11 @@ function VendorDetailView({ id }: { id: string | undefined }) {
   const cats = useApi(() => getCategories(), [])
   const v = detail.data
   const cat = (cats.data ?? []).find(c => c.id === v?.categoryId)
-  const replaceSlotId = new URLSearchParams(location.search).get('replaceSlot')
   const slotIntent = new URLSearchParams(location.search), explicitSlot = slotIntent.has('slotId'), explicitId = slotIntent.get('slotId')
+  const replaceSlotId = slotIntent.getAll('replaceSlot').length === 1 ? slotIntent.get('replaceSlot') : null
   const urgentSearch = readReplacementSearch(slotIntent)
   const searchCity = urgentSearch?.city ?? currentCity
-  const replaceIntent = !!replaceSlotId
+  const replaceIntent = slotIntent.has('replaceSlot')
   const slot = explicitSlot ? slots.find(s => s.id === explicitId && s.categoryId === v?.categoryId) : slots.find(s => s.categoryId === v?.categoryId)
   const requestedReplaceSlot = replaceSlotId ? slots.find(s => s.id === replaceSlotId && s.categoryId === v?.categoryId) : undefined
   const contextSlot = replaceIntent ? requestedReplaceSlot : slot
@@ -816,6 +821,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
     ? shortlistEntries.find(entry => entry.vendor?.id === v.id && entry.available === true && entry.occupancy !== 'busy')
     : undefined
   const replaceReady = candidateAccessReady && ready(shortlist) && !shortlist.refreshing && ready(detail)
+  const paymentBlocksResourceReplacement = resourceMode && (requestedReplaceSlot?.dealState === 'paid_deposit' || (requestedReplaceSlot?.paid ?? 0) > 0)
   const canReplace = !explicitSlot && replaceReady
     && role === 'couple'
     && eventContext.acquisitionReady
@@ -827,13 +833,17 @@ function VendorDetailView({ id }: { id: string | undefined }) {
     && ['candidate', 'contacted', 'negotiating', 'booked', 'paid_deposit'].includes(requestedReplaceSlot.dealState ?? '')
     && requestedReplaceSlot.vendorId !== v?.id
     && !!replaceEntry
-  const replacementScope = JSON.stringify([weddingId, slotsState, role, replaceSlotId, weddingDate, requestedReplaceSlot?.programEvent,
+    && !paymentBlocksResourceReplacement
+  const resourceReplacement = resourceMode && requestedReplaceSlot?.dealState === 'booked'
+  const replacementScope = JSON.stringify([weddingId, slotsState, role, location.search, weddingDate, requestedReplaceSlot?.programEvent,
     requestedReplaceSlot?.dealId, requestedReplaceSlot?.dealState, requestedReplaceSlot?.vendorId,
     requestedReplaceSlot?.external, v?.id, v?.packages?.[pkg]?.id, v?.packages?.[pkg]?.price?.amount])
   const currentReplacementScope = useRef(replacementScope)
   currentReplacementScope.current = replacementScope
+  const captureReplacement = useLegacyActionScope(replacementScope, weddingId)
   const replaceIntentError = !replaceIntent || replaceError || replaced || !replaceReady ? null
     : role !== 'couple' ? t('Замену брони может подтвердить только пара')
+    : paymentBlocksResourceReplacement ? t('Сначала урегулируйте оплату прежней сделки')
     : !requestedReplaceSlot || requestedReplaceSlot.categoryId !== v?.categoryId
       || !['booked', 'paid'].includes(requestedReplaceSlot.state) || !requestedReplaceSlot.dealId
       || requestedReplaceSlot.dealState === 'done' || requestedReplaceSlot.vendorId === v?.id
@@ -963,10 +973,12 @@ function VendorDetailView({ id }: { id: string | undefined }) {
   const replaceBooking = async () => {
     const price = v?.packages?.[pkg]?.price?.amount
     const replaceWeddingId = weddingId
-    if (!canReplace || !replaceWeddingId || !requestedReplaceSlot || !v?.id || price == null || price <= 0 || replacing.current) return
+    if (!canReplace || !replaceWeddingId || !requestedReplaceSlot || !v?.id || replacing.current || !policyKnown || (!resourceReplacement && (price == null || price <= 0))) return
+    let origin: ReturnType<typeof captureReplacement>
+    try { origin = captureReplacement(); origin.assertCurrent() } catch { return }
     const scope = replacementScope
     const session = beginLocalSessionAction()
-    const current = () => alive.current && currentReplacementScope.current === scope && selectedWeddingIs(replaceWeddingId)
+    const current = () => origin.isCurrent() && alive.current && currentReplacementScope.current === scope && selectedWeddingIs(replaceWeddingId)
     const assertCurrent = () => { session.assertCurrent(); if (!current()) throw new Error('scope_changed') }
     replacing.current = true
     setReplaceError(null)
@@ -980,37 +992,53 @@ function VendorDetailView({ id }: { id: string | undefined }) {
       }
       const latest = (await getSlots(replaceWeddingId, { assertCurrent }))?.find(item => item.id === requestedReplaceSlot.id)
       if (!current()) return
-      if (!latest?.deal || latest.deal.id !== requestedReplaceSlot.dealId || latest.deal.state !== requestedReplaceSlot.dealState || JSON.stringify(latest.programEvent) !== JSON.stringify(requestedReplaceSlot.programEvent)) {
+      const previousDealId = latest?.deal?.id
+      if (!previousDealId || previousDealId !== requestedReplaceSlot.dealId || latest?.deal?.state !== requestedReplaceSlot.dealState || JSON.stringify(latest?.programEvent) !== JSON.stringify(requestedReplaceSlot.programEvent)) {
         throw new BookingReviewRequired(t('Выбранный заказ изменился — обновите позицию'))
       }
-      // The old promise remains until the replacement route is known to be
-      // compatible. Resource replacement needs its separate agreed-plan flow.
       const policy = await getVendorBookingPolicy(v.id, { assertCurrent })
       if (!current()) return
       if (!policy || !['legacy_day', 'resources'].includes(policy.mode) || !/^(0|[1-9]\d{0,18})$/.test(policy.revision)
         || BigInt(policy.revision) > 9223372036854775807n) {
         throw new BookingReviewRequired(t('Способ бронирования не подтверждён — обновите анкету'))
       }
-      const previous = requestedReplaceSlot.external ? null : await getOrderResourceCommitments(requestedReplaceSlot.dealId!, { assertCurrent })
+      const previous = requestedReplaceSlot.external ? null : await getOrderResourceCommitments(previousDealId, { assertCurrent })
       if (!current()) return
       if (!requestedReplaceSlot.external && (!previous || !['not_reserved', 'reserved', 'released'].includes(previous.state))) {
         throw new BookingReviewRequired(t('Прежняя бронь не подтверждена — обновите заказ'))
       }
-      if (policy.mode === 'resources' || previous?.state === 'reserved') {
-        throw new BookingReviewRequired(t('Для замены нужно согласовать ресурсы.'))
+      const kind = resourceReplacement ? 'resources' : 'day'
+      if (policy.mode === 'resources' ? kind !== 'resources' : previous?.state === 'reserved' || kind === 'resources') {
+        throw new BookingReviewRequired(t(resourceReplacement ? 'Способ бронирования изменился — обновите анкету' : 'Для замены нужно согласовать ресурсы.'))
       }
       if (replacement.current && replacement.current.scope !== scope) replacement.current = null
-      const command = replacement.current ?? { scope, weddingId: replaceWeddingId, slotId: requestedReplaceSlot.id,
-        body: { expectedSelectedDealId: requestedReplaceSlot.dealId!,
+      const target = { scope, weddingId: replaceWeddingId, slotId: requestedReplaceSlot.id }
+      const source = { expectedSelectedDealId: previousDealId, vendorId: v.id, expectedPolicyRevision: policy.revision }
+      const packageId = v.packages?.[pkg]?.id
+      const command: ReplacementCommand = replacement.current ?? (kind === 'resources'
+        ? { ...target, key: newIdempotencyKey(), kind, body: { ...source, packageId: packageId ?? null, replaceSelected: true } }
+        : { ...target, key: newIdempotencyKey(), kind, body: { ...source,
           expectedSelectedDealState: requestedReplaceSlot.dealState as ReplaceSlotWrite['expectedSelectedDealState'],
-          vendorId: v.id, ...(v.packages?.[pkg]?.id ? { packageId: v.packages[pkg]!.id } : {}),
-          price: { amount: price, currency: 'RUB' }, expectedPolicyRevision: policy.revision }, key: newIdempotencyKey() }
-      if (command.body.expectedPolicyRevision !== policy.revision) {
+          ...(packageId ? { packageId } : {}), price: { amount: price!, currency: 'RUB' } } })
+      if (command.kind !== kind || command.body.expectedPolicyRevision !== policy.revision) {
         replacement.current = null
         throw new BookingReviewRequired(t('Способ бронирования изменился — обновите анкету'))
       }
       replacement.current = command
       sent = true
+      if (command.kind === 'resources') {
+        const result = await prepareResourceOrder(command.weddingId, command.slotId, command.body, command.key, { assertCurrent })
+        if (!current()) return
+        if (!result || !['candidate', 'contacted', 'negotiating'].includes(result.state)
+          || result.replacesDealId !== previousDealId
+          || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(result.dealId)
+          || result.dealId.toLowerCase() === previousDealId.toLowerCase()) {
+          throw new Error(t('Результат замены пока не подтверждён'))
+        }
+        replacement.current = null
+        nav(`/deal/${result.dealId}?replacement=1`)
+        return
+      }
       const result = await replaceSlot(command.weddingId, command.slotId, command.body, command.key,
         { assertCurrent, programEventContext: slotEventPrecondition(requestedReplaceSlot) })
       if (!current()) return
@@ -1255,8 +1283,8 @@ function VendorDetailView({ id }: { id: string | undefined }) {
                 <h3 className="font-semibold text-[var(--ink)]">{t('Перед заменой')}</h3>
                 <p>{t('Прежний подрядчик')}: {requestedReplaceSlot?.vendor ?? t('название не указано')}</p>
                 <p>{t('Новый подрядчик')}: {v.name ?? t('название не указано')} · {t('Пакет')}: {v.packages?.[pkg]?.name ?? t('название не указано')}</p>
-                <p>{t('Если замена завершится успешно, прежний заказ будет отменён. Восстановление прежней брони не гарантируется.')}</p>
-                {!requestedReplaceSlot?.external && <p>{t('После отмены прежнего заказа дата освобождается, если её не удерживает другая бронь этой свадьбы.')}</p>}
+                <p>{t(resourceReplacement ? 'Прежняя бронь действует до подтверждения замены.' : 'Если замена завершится успешно, прежний заказ будет отменён. Восстановление прежней брони не гарантируется.')}</p>
+                {!resourceReplacement && !requestedReplaceSlot?.external && <p>{t('После отмены прежнего заказа дата освобождается, если её не удерживает другая бронь этой свадьбы.')}</p>}
                 <p>{t('Замена не оформляет возврат денег. Условия возврата и удержаний уточните у прежнего подрядчика.')}</p>
               </section>
             )}
@@ -1264,8 +1292,8 @@ function VendorDetailView({ id }: { id: string | undefined }) {
             {replaced ? (
               <p role="status" className="text-[11px] font-semibold text-[var(--sage-ink)]">{t('Подрядчик заменён в свадьбе')}</p>
             ) : canReplace ? (
-              <button type="button" disabled={replaceBusy || v.packages?.[pkg]?.price?.amount == null} onClick={() => void replaceBooking()} className="press px-4 h-10 rounded-full grad text-[var(--on-grad)] text-[11px] font-semibold disabled:opacity-50">
-                {replaceBusy ? t('Заменяем подрядчика…') : replaceUncertain ? t('Проверить и повторить замену') : t('Заменить в свадьбе')}
+              <button type="button" disabled={replaceBusy || !policyKnown || bookingPolicy.refreshing || (!resourceReplacement && (v.packages?.[pkg]?.price?.amount ?? 0) <= 0)} onClick={() => void replaceBooking()} className="press px-4 h-10 rounded-full grad text-[var(--on-grad)] text-[11px] font-semibold disabled:opacity-50">
+                {replaceBusy ? t(resourceReplacement ? 'Подготавливаем заказ…' : 'Заменяем подрядчика…') : replaceUncertain ? t('Проверить и повторить замену') : t(resourceReplacement ? 'Согласовать замену' : 'Заменить в свадьбе')}
               </button>
             ) : null}
           </div>

@@ -2,7 +2,7 @@ import { prepareLegacyCalendarScope } from '../resources/legacy-calendar-scope.j
 import { runEnrolledFanout, finishEnrolledFanoutAfterReceipt } from '../notify/enrolled.js'
 import { randomBytes } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
-import { AppError, conflict, notFound } from '../errors.js'
+import { AppError, conflict, notFound, validationFailed } from '../errors.js'
 import { UUID_ID, uuidv7, isUuid } from '../ids.js'
 import { buildPage, encodeCursor, parsePageQuery } from '../pagination.js'
 import { notify } from '../notify/notify.js'
@@ -90,6 +90,30 @@ export async function slotRoutes(app: FastifyInstance): Promise<void> {
     )
     if (!rows[0]) throw notFound('Слот не найден')
     return rows[0]
+  }
+
+  function expectedSelectedDeal(body: unknown): string | undefined {
+    if (!body || typeof body !== 'object' || !('expectedSelectedDealId' in body)) return undefined
+    if (typeof body.expectedSelectedDealId !== 'string' || !isUuid(body.expectedSelectedDealId)) {
+      throw validationFailed({ expectedSelectedDealId: 'Укажите сделку, открытую на экране' })
+    }
+    return body.expectedSelectedDealId.toLowerCase()
+  }
+
+  /** Read after pinning the wedding. A stale action must never follow a new slot pointer. */
+  async function selectedDealForWrite(client: Queryable, weddingId: string, slotId: string,
+    expected: string | undefined, allowEmpty = false): Promise<string | null> {
+    const selected = (await slotOf(client, weddingId, slotId)).deal_id
+    if (expected !== undefined) {
+      if (selected !== expected && !(allowEmpty && selected === null)) {
+        throw conflict('slot_selection_changed', 'Подрядчик изменился. Откройте текущую сделку.')
+      }
+    } else if (selected !== null) {
+      const replacement = await client.query(`select 1 from resource_order_replacements
+        where wedding_id=$1 and slot_id=$2 and phase='committed' limit 1`, [weddingId, slotId])
+      if (replacement.rowCount) throw conflict('slot_selection_required', 'Откройте текущую сделку после замены подрядчика.')
+    }
+    return selected
   }
 
   /* ── мозаика ──────────────────────────────────────────────────────── */
@@ -248,21 +272,34 @@ export async function slotRoutes(app: FastifyInstance): Promise<void> {
     })
   })
 
-  app.post('/weddings/:weddingId/slots/:slotId/cancel', async (request, reply) => {
+  app.post('/weddings/:weddingId/slots/:slotId/cancel', {
+    schema: {
+      body: {
+        type: ['object', 'null'],
+        properties: { expectedSelectedDealId: UUID_ID },
+      },
+    },
+  }, async (request, reply) => {
     const weddingId = request.member!.weddingId
     const { slotId } = request.params as { slotId: string }
+    const expected = expectedSelectedDeal(request.body)
+    const caller = { ...request.caller!, policyVersion: app.appConfig.policyVersion }
+    const scope = { weddingId, slotId, actorId: caller.userId, sessionId: caller.sessionId,
+      policyVersion: caller.policyVersion, eventContext: readProgramEventContext(request) }
 
     return withIdempotency(db(), request, reply, 'slots.cancel', (tx) =>
       tx(async (client) => {
-        const slot = await slotOf(client, weddingId, slotId)
-        if (!slot.deal_id) throw conflict('slot_empty', 'В этом слоте нечего отменять')
-        await cancelDeal(client, slot.deal_id, { actorId: request.caller!.userId,
-          sessionId: request.caller!.sessionId, policyVersion: app.appConfig.policyVersion, eventContext: readProgramEventContext(request) })
+        await prepareLegacyCalendarScope(client, { weddingIds: [weddingId], actor: caller })
+        await lockOrderWedding(client, weddingId)
+        await lockBookingActor(client, scope)
+        const dealId = await selectedDealForWrite(client, weddingId, slotId, expected)
+        if (!dealId) throw conflict('slot_empty', 'В этом слоте нечего отменять')
+        await cancelDeal(client, dealId, scope)
         return { status: 200, body: (await loadSlot(client, slotId, true))! }
       }, { afterReceipt: async () => { await assertSeatingToken(request) } }),
       true, async client => {
-        await lockBookingReplay(client, { weddingId, slotId, actorId: request.caller!.userId,
-          sessionId: request.caller!.sessionId, policyVersion: app.appConfig.policyVersion, eventContext: readProgramEventContext(request) })
+        await lockBookingReplay(client, scope)
+        if (expected) await selectedDealForWrite(client, weddingId, slotId, expected, true)
         await assertSeatingToken(request)
       },
     )
@@ -276,7 +313,7 @@ export async function slotRoutes(app: FastifyInstance): Promise<void> {
         body: {
           type: 'object',
           additionalProperties: false,
-          properties: { amount: MONEY_SCHEMA },
+          properties: { amount: MONEY_SCHEMA, expectedSelectedDealId: UUID_ID },
         },
       },
     },
@@ -284,20 +321,21 @@ export async function slotRoutes(app: FastifyInstance): Promise<void> {
       const weddingId = request.member!.weddingId
       const { slotId } = request.params as { slotId: string }
       const body = (request.body ?? {}) as { amount?: { amount: number } }
+      const expected = expectedSelectedDeal(request.body)
 
       return withIdempotency(db(), request, reply, 'slots.pay', (tx) =>
         tx(async (client) => {
-          const slot = await slotOf(client, weddingId, slotId)
-          if (!slot.deal_id) throw conflict('slot_empty', 'В этом слоте нет сделки')
-
           await lockFinanceAccess(client, weddingId, request.caller!.userId)
-          const deal = await lockDeal(client, weddingId, slot.deal_id)
+          const dealId = await selectedDealForWrite(client, weddingId, slotId, expected)
+          if (!dealId) throw conflict('slot_empty', 'В этом слоте нет сделки')
+          const deal = await lockDeal(client, weddingId, dealId)
           await recordPayment(client, deal, request.caller!.userId, body.amount?.amount)
           return { status: 200, body: (await loadSlot(client, slotId, true))! }
         }),
         true, async client => {
           await lockBookingReplay(client, { weddingId, slotId, actorId: request.caller!.userId,
             sessionId: request.caller!.sessionId, policyVersion: app.appConfig.policyVersion })
+          if (expected) await selectedDealForWrite(client, weddingId, slotId, expected)
           await assertSeatingToken(request)
         },
       )
