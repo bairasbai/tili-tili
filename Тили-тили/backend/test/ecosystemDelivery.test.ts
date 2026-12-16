@@ -91,7 +91,8 @@ async function prepareDeliveryDatabase(): Promise<string> {
   const dir = join(root, run); mkdirSync(dir); isolation = { run, dir, name, url: url.toString(), parent: null, own: null, createdOID: null }
   const migrationsDir = join(backend, 'migrations'), cli = join(backend, 'node_modules', 'node-pg-migrate', 'bin', 'node-pg-migrate.js')
   const migrationNames = readdirSync(migrationsDir).filter(n => /^[0-9]{13}_[a-z0-9_]+\.cjs$/.test(n)).sort().map(n => n.slice(0, -4))
-  assert.equal(migrationNames.length, 162); assert.equal(migrationNames.at(-1), '1765880000000_offer_resource_agreement')
+  assert.equal(migrationNames.length, 163); assert.equal(migrationNames.at(-1), '1765890000000_resource_vendor_replacement')
+  assert.equal(sourcePins.find(pin => pin.file === join(migrationsDir, '1765890000000_resource_vendor_replacement.cjs'))!.sha256, '52D0336CECF39EB710A23F3A5F7909BACC3B7C9FC6F956C168C234A7371DE2E5')
   const sources = [fileURLToPath(import.meta.url), cli, ...readdirSync(migrationsDir).filter(n => /\.(cjs|sql)$/.test(n)).sort().map(n => join(migrationsDir, n))]
   const sourcePins = sources.map(file => { const bytes = readFileSync(file); return { file, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex').toUpperCase() } })
   assert.equal(sourcePins.find(pin => pin.file === join(migrationsDir, '1765190000000_complete_wedding_date_task.cjs'))!.sha256, 'C9B99DDC88307B31B7B98F9D9A1D55F96F3FC93ADFE3E28C723723D0FDACCDBC')

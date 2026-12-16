@@ -109,7 +109,9 @@ export async function readOrder(client: Queryable, input: Pick<OrderInput, 'wedd
       where o.wedding_id=$1 and o.deal_id=$2`, [input.weddingId, input.dealId])
   const r = root.rows[0]; if (!r) throw notFound('Заказ не найден')
   const assignments = await client.query<{ id: string; slot_id: string; program_event_id: string; version: string; source: 'legacy' | 'structured'; label: string; cancelled_at: Date | null }>(
-    'select id,slot_id,program_event_id,version::text,source,label,cancelled_at from order_assignments where wedding_id=$1 and deal_id=$2 order by created_at,id', [input.weddingId, input.dealId])
+    `select id,slot_id,program_event_id,version::text,
+      case when source='replacement_draft' then 'structured' else source end as source,label,cancelled_at
+      from order_assignments where wedding_id=$1 and deal_id=$2 order by created_at,id`, [input.weddingId, input.dealId])
   const parts = await client.query<{ id: string; kind: ExecutionKind; version: string; assignment_id: string | null; source: 'legacy' | 'structured'; title: string; details: PartDetails[ExecutionKind]; cancelled_at: Date | null }>(
     'select id,kind,version::text,assignment_id,source,title,details,cancelled_at from order_parts where wedding_id=$1 and deal_id=$2 order by created_at,id', [input.weddingId, input.dealId])
   return { dealId: input.dealId.toLowerCase(), version: r.version, schemaVersion: 1, source: r.source,

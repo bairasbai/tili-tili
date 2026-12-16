@@ -142,6 +142,30 @@ describe('quiet commitment UI through real HTTP wrappers with controlled replies
     expect(writes(h.calls)[0]?.body).toEqual({ expectedOrderVersion: '2', expectedCommitmentRevision: '0', termsId: term, expectedTermsVersion: '1', termsDigest: digest, planRevisionId: planId, expectedPolicyRevision: '3' })
     expect(writes(h.calls)[0]?.headers.get('Idempotency-Key')).toBeTruthy(); expect(JSON.stringify(writes(h.calls))).not.toContain('never-store-this-read-token')
   })
+  it('submits the exact previous deal with the agreed replacement proof', async () => {
+    const previous = id(91)
+    const h = harness()
+    h.state.catalog.resourceReplacement = { replacesDealId: previous }
+    render(<OrderResourceCommitments dealId={deal} />)
+    await open()
+    click('Подтвердить замену подрядчика и забронировать ресурсы')
+    await screen.findByText('Ресурсы зарезервированы')
+    expect(writes(h.calls)).toHaveLength(1)
+    expect(writes(h.calls)[0]).toMatchObject({
+      path: `/deals/${deal}/order/resource-commitments`,
+      body: { expectedReplacedDealId: previous, planRevisionId: planId, termsId: term },
+    })
+  })
+  it('shows the new vendor only the pending arrangements and no confirmation action', async () => {
+    const h = harness()
+    h.state.catalog.actorRole = 'vendor'
+    h.state.catalog.resourceReplacement = { draft: true }
+    render(<OrderResourceCommitments dealId={deal} />)
+    await open()
+    expect(screen.getByText('Пара согласовывает замену. Предложите время и ресурсы для заказа.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Подтвердить замену|Забронировать заказ/ })).toBeNull()
+    expect(writes(h.calls)).toEqual([])
+  })
   it.each(['done', 'cancelled', 'booked', 'paid_deposit'] as const)('does not initially book ledgerless %s', async state => {
     const h = harness(); h.state.catalog.dealState = state; render(<OrderResourceCommitments dealId={deal} />); await open(); expect(screen.queryByRole('button', { name: book })).toBeNull(); expect(screen.queryByRole('button', { name: replace })).toBeNull()
   })

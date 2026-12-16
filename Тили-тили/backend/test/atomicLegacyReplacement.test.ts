@@ -12,6 +12,7 @@ import type { OrderDto } from '../src/orders/model.js'
 import type { ResourcePlanView } from '../src/orders/resource-plan.js'
 import type { TermsView } from '../src/orders/terms.js'
 import { setAvailabilityPolicy } from '../src/resources/policy.js'
+import type { components } from '../src/contract/api.generated.js'
 import { disposablePgPort } from './disposablePgPort.js'
 
 const DATABASE = process.env.TEST_DATABASE_URL, POLICY = '2026-09-02', DATE = '2027-06-14'
@@ -126,12 +127,21 @@ describe.sequential('registered atomic legacy replacement with actual PostgreSQL
     return ok<{ revision: string }>(await app.inject({ method: 'PATCH', url: `/vendors/${c.id}/availability-policy`, headers: headers(c.owner), payload: { mode: value, expectedRevision: revision } }))
   }
   const book = (pair: Actor, w: { id: string; slot: string }, c: Company) => app.inject({ method: 'POST', url: `/weddings/${w.id}/slots/${w.slot}/book`, headers: headers(pair), payload: { vendorId: c.id, packageId: c.packageId, price: { amount: 15000, currency: 'RUB' } } })
-  async function ledger(pair: Actor, w: { id: string; slot: string }, c: Company) {
-    const r = await resource(c), policy = await mode(c, 'resources')
-    const prepared = ok<{ dealId: string; orderVersion: string }>(await app.inject({ method: 'POST', url: `/weddings/${w.id}/slots/${w.slot}/resource-order`, headers: headers(pair), payload: { vendorId: c.id, packageId: c.packageId, expectedSelectedDealId: null, expectedPolicyRevision: policy.revision } }))
+  type ResourceDraft = { dealId: string; orderVersion: string }
+  type Capacity = Awaited<ReturnType<typeof resource>>
+  type PrimaryEvent = { slotId: string; programEventId: string }
+  async function agreeResources(pair: Actor, c: Company, prepared: ResourceDraft, r: Capacity, policyRevision: string, quantity = 5,
+    primary?: PrimaryEvent) {
     const path = `/deals/${prepared.dealId}/order`
-    const order = ok<OrderDto>(await app.inject({ method: 'POST', url: `${path}/parts`, headers: headers(c.owner), payload: { expectedVersion: prepared.orderVersion, kind: 'deliverable', assignmentId: null, title: 'Actual bouquet delivery', details: { dueAt: '2027-06-15T12:00:00Z' } } }))
-    const plan = ok<ResourcePlanView>(await app.inject({ method: 'PATCH', url: `${path}/resource-plan`, headers: headers(c.owner), payload: { expectedVersion: order.version, expectedPlanRevision: '0', lines: [{ partId: order.parts[0]!.id, resourceId: r.capacity, capacityWindowId: r.window, quantity: 5, startsAt: '2027-06-13T07:00:00Z', endsAt: '2027-06-13T09:00:00Z', timeZone: 'Europe/Moscow', setupMinutes: 10, teardownMinutes: 15, travelBeforeMinutes: 20, travelAfterMinutes: 25 }] } }))
+    const assigned = primary ? ok<OrderDto>(await app.inject({ method: 'POST', url: `${path}/assignments`, headers: headers(pair),
+      payload: { ...primary, expectedVersion: prepared.orderVersion, label: 'Additional ceremony installation' } })) : null
+    const assignmentId = assigned?.assignments[0]?.id ?? null
+    const startsAt = '2027-06-13T07:00:00.000Z', endsAt = '2027-06-13T09:00:00.000Z'
+    const order = ok<OrderDto>(await app.inject({ method: 'POST', url: `${path}/parts`, headers: headers(c.owner),
+      payload: { expectedVersion: assigned?.version ?? prepared.orderVersion, kind: primary ? 'timed_service' : 'deliverable',
+        assignmentId, title: 'Actual bouquet delivery', details: primary ? { startsAt, endsAt } : { dueAt: '2027-06-15T12:00:00Z' } } }))
+    const plan = ok<ResourcePlanView>(await app.inject({ method: 'PATCH', url: `${path}/resource-plan`, headers: headers(c.owner), payload: { expectedVersion: order.version, expectedPlanRevision: '0', lines: [{ partId: order.parts[0]!.id, resourceId: r.capacity, capacityWindowId: r.window, quantity, startsAt, endsAt, timeZone: 'Europe/Moscow', setupMinutes: 10, teardownMinutes: 15, travelBeforeMinutes: 20, travelAfterMinutes: 25 }] } }))
+    if (primary) expect(plan.current?.lines[0]).toMatchObject({ assignmentId, programEventId: primary.programEventId, startsAt, endsAt })
     const published = ok<TermsView>(await app.inject({ method: 'POST', url: `${path}/terms/proposals`, headers: headers(pair), payload: { expectedOrderVersion: plan.orderVersion, expectedTermsRevision: '0' } }))
     expect(published.selected!.snapshot.schemaVersion).toBe(2); expect(published.selected!.snapshot.resourcePlan).toEqual(plan.current)
     for (const person of [pair, c.owner]) {
@@ -141,16 +151,30 @@ describe.sequential('registered atomic legacy replacement with actual PostgreSQL
     const accepted = ok<TermsView>(await app.inject({ url: `${path}/terms`, headers: pair.headers })), selected = accepted.selected!
     expect(accepted.agreedTermsId).toBe(selected.id); expect(selected.receipts.map(p => p.party).sort()).toEqual(['customer', 'performer'])
     expect(new Set(selected.receipts.map(p => p.userId)).size).toBe(2); expect(new Set(selected.receipts.map(p => p.sessionId)).size).toBe(2)
-    ok(await app.inject({ method: 'POST', url: `${path}/resource-commitments`, headers: headers(pair), payload: { expectedOrderVersion: plan.orderVersion, expectedCommitmentRevision: '0', termsId: selected.id, expectedTermsVersion: selected.version, termsDigest: selected.digest, planRevisionId: plan.current!.planRevisionId, expectedPolicyRevision: policy.revision } }))
+    return { expectedOrderVersion: plan.orderVersion, expectedCommitmentRevision: '0', termsId: selected.id, expectedTermsVersion: selected.version, termsDigest: selected.digest, planRevisionId: plan.current!.planRevisionId, expectedPolicyRevision: policyRevision }
+  }
+  const commitResources = (dealId: string, pair: Actor, payload: object, key?: string) =>
+    app.inject({ method: 'POST', url: `/deals/${dealId}/order/resource-commitments`, headers: headers(pair, key), payload })
+  async function ledger(pair: Actor, w: { id: string; slot: string }, c: Company, primary?: PrimaryEvent) {
+    const r = await resource(c), policy = await mode(c, 'resources')
+    const prepared = ok<ResourceDraft>(await app.inject({ method: 'POST', url: `/weddings/${w.id}/slots/${w.slot}/resource-order`, headers: headers(pair), payload: { vendorId: c.id, packageId: c.packageId, expectedSelectedDealId: null, expectedPolicyRevision: policy.revision } }))
+    ok(await commitResources(prepared.dealId, pair, await agreeResources(pair, c, prepared, r, policy.revision, 5, primary)))
     expect((await app.db!.query('select used from resource_capacity_windows where id=$1', [r.window])).rows).toEqual([{ used: 5 }])
     return { deal: prepared.dealId, policyRevision: policy.revision, ...r }
   }
-  async function fixture(options: { date?: string | null; external?: boolean; resourceOld?: boolean; paid?: boolean; legacyState?: Exclude<State, 'paid_deposit'> } = {}) {
+  async function fixture(options: { date?: string | null; external?: boolean; resourceOld?: boolean; paid?: boolean; includeRecordedPayments?: boolean; additionalPrimary?: boolean; legacyState?: Exclude<State, 'paid_deposit'> } = {}) {
     const pair = await actor(), helper = await actor(), coordinator = await actor(), pseudoVendor = await actor(), stranger = await actor()
     const old = await company(), next = await company(), third = await company(), w = await wedding(pair, options.date === undefined ? DATE : options.date)
     await app.db!.query("insert into wedding_members(wedding_id,user_id,role) values($1,$2,'helper'),($1,$3,'coordinator'),($1,$4,'vendor')", [w.id, helper.id, coordinator.id, pseudoVendor.id])
+    let primary: PrimaryEvent | undefined
+    if (options.additionalPrimary) {
+      const programEventId = randomUUID()
+      await app.db!.query("insert into wedding_events(id,wedding_id,name,kind,date,time_zone) values($1,$2,'Actual floral ceremony','second_day','2027-06-13','Europe/Moscow')", [programEventId, w.id])
+      await app.db!.query('update slots set program_event_id=$2 where id=$1', [w.slot, programEventId])
+      primary = { slotId: w.slot, programEventId }
+    }
     let oldDeal: string, oldLedger: Awaited<ReturnType<typeof ledger>> | null = null
-    if (options.resourceOld) { oldLedger = await ledger(pair, w, old); oldDeal = oldLedger.deal }
+    if (options.resourceOld) { oldLedger = await ledger(pair, w, old, primary); oldDeal = oldLedger.deal }
     else if (options.external) oldDeal = ok<Slot>(await app.inject({ method: 'POST', url: `/weddings/${w.id}/slots/${w.slot}/external`, headers: pair.headers, payload: { vendorName: 'Actual external florist', phone: '+79990008888', price: { amount: 15000, currency: 'RUB' } } })).deal.id
     else if (options.legacyState) oldDeal = (await seedUntrackedSlotDeal(app, { weddingId: w.id, slotId: w.slot,
       vendorId: old.id, packageId: old.packageId, price: 15000, state: options.legacyState })).dealId
@@ -174,14 +198,21 @@ describe.sequential('registered atomic legacy replacement with actual PostgreSQL
     await app.db!.query("insert into guests(id,wedding_id,name,rsvp_token) values($1,$2,'Synthetic retained passenger',$3)", [guest, w.id, randomUUID()])
     await app.db!.query('insert into bus_bookings(bus_id,guest_id) values($1,$2)', [bus, guest])
     await app.db!.query("insert into payment_installments(id,deal_id,title,amount,due) values($1,$2,'Actual retained obligation',15000,'2027-06-14')", [randomUUID(), oldDeal])
-    await app.db!.query("insert into payments(id,deal_id,kind,amount,status,payment_method,visibility) values($1,$2,'deposit',200,'recorded','cash','private'),($3,$2,'refund',100,'recorded','cash','private')", [randomUUID(), oldDeal, randomUUID()])
+    if (options.includeRecordedPayments ?? true) {
+      await app.db!.query("insert into payments(id,deal_id,kind,amount,status,payment_method,visibility) values($1,$2,'deposit',200,'recorded','cash','private'),($3,$2,'refund',100,'recorded','cash','private')", [randomUUID(), oldDeal, randomUUID()])
+    }
     const requestIds = [randomUUID(), randomUUID()]
     for (const [index, c] of [next, third].entries()) {
-      await app.db!.query("insert into offer_requests(id,slot_id,vendor_id,wedding_date,created_by,wishes) values($1,$2,$3,$4,$5,'Synthetic pending quote')", [requestIds[index], w.slot, c.id, options.date === undefined ? DATE : options.date, pair.id])
+      const eventContext = primary ? { id: primary.programEventId, isMain: false, date: '2027-06-13', timeZone: 'Europe/Moscow',
+        name: 'Actual floral ceremony', kind: 'second_day', location: null } : null
+      await app.db!.query(`insert into offer_requests(id,slot_id,vendor_id,wedding_date,created_by,wishes,program_event_context)
+        values($1,$2,$3,$4,$5,'Synthetic pending quote',$6::jsonb)`,
+      [requestIds[index], w.slot, c.id, eventContext?.date ?? (options.date === undefined ? DATE : options.date),
+        pair.id, eventContext ? JSON.stringify(eventContext) : null])
       await app.db!.query("insert into offers(id,request_id,kind,title,price,valid_until,created_by) values($1,$2,'offer','Synthetic existing quote',24000,'2027-06-01',$3)", [randomUUID(), requestIds[index], c.owner.id])
     }
     const accountIds = [pair, helper, coordinator, pseudoVendor, stranger, old.owner, next.owner, third.owner].map(a => a.id)
-    return { pair, helper, coordinator, pseudoVendor, stranger, old, next, third, wedding: w.id, slot: w.slot, oldDeal, oldLedger, invite, bus, requestIds, accountIds, weddingIds: [w.id], companyIds: [old.id, next.id, third.id], state: options.paid ? 'paid_deposit' as State : options.legacyState ?? 'booked' as State }
+    return { pair, helper, coordinator, pseudoVendor, stranger, old, next, third, wedding: w.id, slot: w.slot, oldDeal, oldLedger, primary, invite, bus, requestIds, accountIds, weddingIds: [w.id], companyIds: [old.id, next.id, third.id], state: options.paid ? 'paid_deposit' as State : options.legacyState ?? 'booked' as State }
   }
   type Fixture = Awaited<ReturnType<typeof fixture>>
   const body = (f: Fixture, c = f.next): Body => ({ expectedSelectedDealId: f.oldDeal, expectedSelectedDealState: f.state, vendorId: c.id, packageId: c.packageId, price: { amount: 24000, currency: 'RUB' }, expectedPolicyRevision: '0' })
@@ -227,6 +258,222 @@ describe.sequential('registered atomic legacy replacement with actual PostgreSQL
     expect((await app.db!.query('select revoked_at is not null revoked from external_invites where token=$1', [f.invite])).rows).toEqual([{ revoked: true }])
     return selected
   }
+
+  type ReplacementDraft = ResourceDraft & { replacesDealId: string }
+  type ReplacementCatalog = { resourceReplacement?: { draft?: boolean; replacesDealId?: string; pendingDealId?: string } }
+  const catalog = (dealId: string, person: Actor) => app.inject({ url: `/deals/${dealId}/order/catalog`, headers: person.headers })
+  const prepareReplacement = (f: Fixture, policyRevision: string, company = f.next, person = f.pair, key?: string) => app.inject({
+    method: 'POST', url: `/weddings/${f.wedding}/slots/${f.slot}/resource-order`, headers: headers(person, key),
+    payload: { vendorId: company.id, packageId: company.packageId, expectedSelectedDealId: f.oldDeal,
+      expectedPolicyRevision: policyRevision, replaceSelected: true },
+  })
+  const cancelReplacement = (dealId: string, person: Actor) => app.inject({
+    method: 'POST', url: `/deals/${dealId}/order/resource-vendor-replacement/cancel`, headers: headers(person),
+  })
+  async function oldPromise(f: Fixture) {
+    const db = app.db!
+    return {
+      financial: await retainedMoney(f),
+      slot: (await db.query('select * from slots where id=$1', [f.slot])).rows,
+      status: (await db.query('select state from deals where id=$1', [f.oldDeal])).rows,
+      events: (await db.query('select * from deal_events where deal_id=$1 order by id', [f.oldDeal])).rows,
+      day: (await db.query('select * from vendor_busy_dates where deal_id=$1 order by date', [f.oldDeal])).rows,
+      allocations: (await db.query('select * from resource_allocations where deal_id=$1 order by id', [f.oldDeal])).rows,
+      invite: (await db.query('select revoked_at from external_invites where token=$1', [f.invite])).rows,
+      route: (await db.query('select deal_id from bus_routes where id=$1', [f.bus])).rows,
+    }
+  }
+  async function capacityUsed(window: string, expected: number) {
+    expect((await app.db!.query('select used from resource_capacity_windows where id=$1', [window])).rows).toEqual([{ used: expected }])
+  }
+  async function replacementSelected(f: Fixture, winner: ReplacementDraft, capacity: Capacity, quantity: number) {
+    const db = app.db!
+    expect((await db.query('select deal_id from slots where id=$1', [f.slot])).rows).toEqual([{ deal_id: winner.dealId }])
+    expect((await db.query('select state from deals where id=any($1::uuid[]) order by state::text', [[f.oldDeal, winner.dealId]])).rows).toEqual([{ state: 'booked' }, { state: 'cancelled' }])
+    expect((await db.query("select from_state,to_state from deal_events where deal_id=$1 and to_state='cancelled'", [f.oldDeal])).rows).toEqual([{ from_state: 'booked', to_state: 'cancelled' }])
+    expect((await db.query('select quantity,capacity_window_id from resource_allocations where deal_id=$1 and released_at is null', [winner.dealId])).rows).toEqual([{ quantity, capacity_window_id: capacity.window }])
+    expect((await db.query('select id from resource_allocations where deal_id=$1 and released_at is null', [f.oldDeal])).rows).toEqual([])
+    expect((await db.query('select date from vendor_busy_dates where deal_id=any($1::uuid[])', [[f.oldDeal, winner.dealId]])).rows).toEqual([])
+    await capacityUsed(capacity.window, quantity)
+  }
+
+  it.each([false, true])('resource contractor replacement commits agreed resources once and releases the old promise (old resource ledger=%s)', async resourceOld => {
+    const f = await fixture({ resourceOld, includeRecordedPayments: false, additionalPrimary: resourceOld }), capacity = await resource(f.next), policy = await mode(f.next, 'resources')
+    const before = await oldPromise(f), key = randomUUID()
+    const draft = ok<ReplacementDraft>(await prepareReplacement(f, policy.revision, f.next, f.pair, key))
+    expect(draft.replacesDealId).toBe(f.oldDeal)
+    expect(draft.dealId).not.toBe(f.oldDeal)
+    expect(ok<ReplacementDraft>(await prepareReplacement(f, policy.revision, f.next, f.pair, key))).toEqual(draft)
+    expect(ok<ReplacementCatalog>(await catalog(f.oldDeal, f.pair)).resourceReplacement).toMatchObject({ pendingDealId: draft.dealId })
+    expect(ok<ReplacementCatalog>(await catalog(draft.dealId, f.pair)).resourceReplacement).toMatchObject({ replacesDealId: f.oldDeal })
+    expect(ok<ReplacementCatalog>(await catalog(draft.dealId, f.next.owner)).resourceReplacement).toEqual({ draft: true })
+    expect(ok<ReplacementCatalog>(await catalog(f.oldDeal, f.old.owner)).resourceReplacement).toBeUndefined()
+    error(await catalog(draft.dealId, f.old.owner), 'not_found', 404)
+    if (f.primary) {
+      const read = ok<components['schemas']['OrderCatalog']>(await catalog(draft.dealId, f.pair))
+      expect(read.eligiblePositions).toContainEqual(expect.objectContaining({ ...f.primary, isPrimary: true }))
+    }
+    const agreed = await agreeResources(f.pair, f.next, draft, capacity, policy.revision, 5, f.primary)
+    const assignmentsForSlot = () => app.db!.query<{ id: string; deal_id: string; source: string; version: string }>(
+      'select id,deal_id,source,version::text from order_assignments where slot_id=$1 and cancelled_at is null order by source',
+      [f.slot]).then(result => result.rows)
+    const beforeAssignments = f.primary ? await assignmentsForSlot() : []
+    if (f.primary) expect(beforeAssignments.map(row => [row.deal_id, row.source]))
+      .toEqual([[draft.dealId, 'replacement_draft'], [f.oldDeal, 'structured']])
+    if (f.primary) {
+      const view = await app.db!.query<{ roots: { dealId: string }[] }>(
+        "select event_move_source_snapshot($1,$2)->'roots' roots", [f.wedding, f.primary.programEventId])
+      expect(view.rows[0]!.roots.map(root => root.dealId)).toEqual([f.oldDeal])
+    }
+    error(await commitResources(draft.dealId, f.pair, agreed), 'resource_replacement_confirmation_required')
+    await refused(f, () => app.inject({ method: 'PATCH', url: `/deals/${draft.dealId}`, headers: headers(f.pair),
+      payload: { state: 'booked' } }), 'resource_replacement_confirmation_required')
+    expect(await oldPromise(f)).toEqual(before)
+    await capacityUsed(capacity.window, 0)
+
+    const confirmation = { ...agreed, expectedReplacedDealId: f.oldDeal }, commitKey = randomUUID()
+    const first = ok(await commitResources(draft.dealId, f.pair, confirmation, commitKey))
+    expect(first).toMatchObject({ state: 'reserved', revision: '1' })
+    await replacementSelected(f, draft, capacity, 5)
+    if (f.primary) {
+      const afterAssignments = await assignmentsForSlot()
+      expect(afterAssignments).toEqual([{ ...beforeAssignments[0], source: 'structured' }])
+    }
+    expect(await retainedMoney(f)).toEqual(before.financial)
+    if (f.oldLedger) await capacityUsed(f.oldLedger.window, 0)
+    const committed = await snapshot(f)
+    expect(ok(await commitResources(draft.dealId, f.pair, confirmation, commitKey))).toEqual(first)
+    error(await cancelReplacement(draft.dealId, f.pair), 'resource_replacement_already_committed')
+    for (const action of ['cancel', 'pay']) {
+      const url = `/weddings/${f.wedding}/slots/${f.slot}/${action}`
+      error(await app.inject({ method: 'POST', url, headers: headers(f.pair),
+        payload: { expectedSelectedDealId: f.oldDeal } }), 'slot_selection_changed')
+      error(await app.inject({ method: 'POST', url, headers: headers(f.pair), payload: {} }), 'slot_selection_required')
+    }
+    expect(await snapshot(f)).toEqual(committed)
+    if (!resourceOld) {
+      const slotUrl = `/weddings/${f.wedding}/slots/${f.slot}`
+      ok(await app.inject({ method: 'POST', url: slotUrl + '/cancel', headers: headers(f.pair),
+        payload: { expectedSelectedDealId: draft.dealId } }))
+      const current = ok<Slot>(await book(f.pair, { id: f.wedding, slot: f.slot }, f.third))
+      expect(current.deal).toMatchObject({ state: 'booked', vendor: { id: f.third.id } })
+      for (const action of ['pay', 'cancel']) {
+        error(await app.inject({ method: 'POST', url: `${slotUrl}/${action}`, headers: headers(f.pair),
+          payload: {} }), 'slot_selection_required')
+      }
+      expect(await app.db!.query('select state from deals where id=$1', [current.deal.id])).toMatchObject({ rows: [{ state: 'booked' }] })
+      expect(await app.db!.query('select id from payments where deal_id=$1', [current.deal.id])).toMatchObject({ rows: [] })
+    }
+    if (resourceOld) {
+      await resource(f.third)
+      const thirdPolicy = await mode(f.third, 'resources')
+      const successor = ok<ReplacementDraft>(await prepareReplacement({ ...f, oldDeal: draft.dealId }, thirdPolicy.revision, f.third))
+      expect(successor.replacesDealId).toBe(draft.dealId)
+      expect(ok<ReplacementCatalog>(await catalog(draft.dealId, f.pair)).resourceReplacement).toMatchObject({ pendingDealId: successor.dealId })
+      expect(ok<ReplacementCatalog>(await catalog(draft.dealId, f.next.owner)).resourceReplacement).toBeUndefined()
+      expect(ok<ReplacementCatalog>(await catalog(successor.dealId, f.third.owner)).resourceReplacement).toEqual({ draft: true })
+      await replacementSelected(f, draft, capacity, 5)
+    }
+  })
+
+  it('resource contractor replacement withdrawal keeps the selected allocation, event, and live old contractor links', async () => {
+    const f = await fixture({ resourceOld: true, includeRecordedPayments: false }), capacity = await resource(f.next), policy = await mode(f.next, 'resources')
+    const before = await oldPromise(f)
+    expect(before.allocations).toHaveLength(1)
+    expect(before.invite).toEqual([{ revoked_at: null }])
+    expect(before.route).toEqual([{ deal_id: f.oldDeal }])
+    const draft = ok<ReplacementDraft>(await prepareReplacement(f, policy.revision))
+    const agreed = await agreeResources(f.pair, f.next, draft, capacity, policy.revision)
+    expect(ok(await cancelReplacement(draft.dealId, f.pair))).toEqual({ state: 'cancelled' })
+    expect(ok(await cancelReplacement(draft.dealId, f.pair))).toEqual({ state: 'cancelled' })
+    expect(await oldPromise(f)).toEqual(before)
+    expect(ok<ReplacementCatalog>(await catalog(f.oldDeal, f.pair)).resourceReplacement?.pendingDealId).toBeUndefined()
+    expect((await app.db!.query('select state from deals where id=$1', [draft.dealId])).rows).toEqual([{ state: 'cancelled' }])
+    error(await commitResources(draft.dealId, f.pair, { ...agreed, expectedReplacedDealId: f.oldDeal }), 'forbidden', 403)
+    await capacityUsed(capacity.window, 0)
+    expect(await oldPromise(f)).toEqual(before)
+    const fresh = ok<ReplacementDraft>(await prepareReplacement(f, policy.revision))
+    expect(fresh.dealId).not.toBe(draft.dealId)
+    expect(fresh.replacesDealId).toBe(f.oldDeal)
+  })
+
+  it('resource contractor replacement closes the detached draft for both parties after an independent cancellation', async () => {
+    const f = await fixture({ includeRecordedPayments: false }), capacity = await resource(f.next), policy = await mode(f.next, 'resources')
+    const draft = ok<ReplacementDraft>(await prepareReplacement(f, policy.revision))
+    const agreement = await agreeResources(f.pair, f.next, draft, capacity, policy.revision)
+
+    ok(await app.inject({ method: 'POST', url: `/weddings/${f.wedding}/slots/${f.slot}/cancel`, headers: headers(f.pair),
+      payload: { expectedSelectedDealId: f.oldDeal } }))
+    expect(ok<components['schemas']['OrderCatalog']>(await catalog(draft.dealId, f.pair))).toMatchObject({
+      dealState: 'cancelled', draftEditable: false, resourceReplacement: { replacesDealId: f.oldDeal },
+    })
+    expect(ok<components['schemas']['OrderCatalog']>(await catalog(draft.dealId, f.next.owner))).toMatchObject({
+      dealState: 'cancelled', draftEditable: false,
+    })
+    error(await commitResources(draft.dealId, f.pair, { ...agreement, expectedReplacedDealId: f.oldDeal }), 'forbidden', 403)
+    expect(ok(await cancelReplacement(draft.dealId, f.pair))).toEqual({ state: 'cancelled' })
+    expect((await app.db!.query('select deal_id from slots where id=$1', [f.slot])).rows).toEqual([{ deal_id: null }])
+    await capacityUsed(capacity.window, 0)
+  })
+
+  it('resource contractor replacement rechecks pair membership for requests and cached preparation after the caller becomes a helper', async () => {
+    const f = await fixture({ includeRecordedPayments: false }), capacity = await resource(f.next), policy = await mode(f.next, 'resources'), key = randomUUID()
+    await refused(f, () => prepareReplacement(f, policy.revision, f.next, f.helper), 'forbidden', 403)
+    await refused(f, () => prepareReplacement(f, policy.revision, f.next, f.stranger), 'not_found', 404)
+    const draft = ok<ReplacementDraft>(await prepareReplacement(f, policy.revision, f.next, f.pair, key))
+    const agreed = await agreeResources(f.pair, f.next, draft, capacity, policy.revision)
+    const confirmation = { ...agreed, expectedReplacedDealId: f.oldDeal }
+    await refused(f, () => commitResources(draft.dealId, f.helper, confirmation), 'not_found', 404)
+    await refused(f, () => commitResources(draft.dealId, f.old.owner, confirmation), 'not_found', 404)
+    await app.db!.query("update wedding_members set role='helper' where wedding_id=$1 and user_id=$2", [f.wedding, f.pair.id])
+    await refused(f, () => prepareReplacement(f, policy.revision, f.next, f.pair, key), 'forbidden', 403)
+    await refused(f, () => commitResources(draft.dealId, f.pair, confirmation), 'not_found', 404)
+    error(await catalog(draft.dealId, f.pair), 'not_found', 404)
+  })
+
+  it('resource contractor replacement declines after a manual deposit and preserves the recorded payment', async () => {
+    const f = await fixture({ includeRecordedPayments: false }), capacity = await resource(f.next), policy = await mode(f.next, 'resources')
+    const draft = ok<ReplacementDraft>(await prepareReplacement(f, policy.revision))
+    const agreed = await agreeResources(f.pair, f.next, draft, capacity, policy.revision)
+    const paid = ok<Slot>(await app.inject({ method: 'POST', url: `/weddings/${f.wedding}/slots/${f.slot}/pay`,
+      headers: headers(f.pair), payload: { amount: { amount: 1000, currency: 'RUB' } } }))
+    expect(paid.deal).toMatchObject({ id: f.oldDeal, state: 'paid_deposit' })
+    const before = await snapshot(f)
+    error(await commitResources(draft.dealId, f.pair, { ...agreed, expectedReplacedDealId: f.oldDeal }), 'resource_replacement_payment_exists')
+    expect(await snapshot(f)).toEqual(before)
+    await capacityUsed(capacity.window, 0)
+  })
+
+  it('resource contractor replacement leaves the losing booking and event intact when two weddings compete for capacity', async () => {
+    const a = await fixture({ resourceOld: true, includeRecordedPayments: false })
+    const b = await fixture({ resourceOld: true, includeRecordedPayments: false }), target = a.next
+    const capacity = await resource(target), policy = await mode(target, 'resources')
+    const attempts = await Promise.all([a, b].map(async f => {
+      const before = await oldPromise(f), draft = ok<ReplacementDraft>(await prepareReplacement(f, policy.revision, target))
+      const agreed = await agreeResources(f.pair, target, draft, capacity, policy.revision, 6)
+      return { f, before, draft, payload: { ...agreed, expectedReplacedDealId: f.oldDeal } }
+    }))
+    const requests = attempts.map(({ f, draft, payload }) => {
+      const key = randomUUID()
+      return () => commitResources(draft.dealId, f.pair, payload, key)
+    })
+    const replies = await Promise.all(requests.map(send => send()))
+    expect(replies.map(r => r.statusCode).sort(), replies.map(r => r.body).join('\n')).toEqual([200, 409])
+    for (const [index, reply] of replies.entries()) {
+      const { f, before, draft } = attempts[index]!
+      if (reply.statusCode === 200) {
+        await replacementSelected(f, draft, capacity, 6)
+        expect(await retainedMoney(f)).toEqual(before.financial)
+        await capacityUsed(f.oldLedger!.window, 0)
+      } else {
+        expect(['calendar_scope_changed', 'resource_capacity_exhausted']).toContain(reply.json().error.code)
+        error(await requests[index]!(), 'resource_capacity_exhausted')
+        expect(await oldPromise(f)).toEqual(before)
+        expect((await app.db!.query('select id from resource_allocations where deal_id=$1', [draft.dealId])).rows).toEqual([])
+        await capacityUsed(f.oldLedger!.window, 5)
+      }
+    }
+  })
 
   it.each([false, true])('one registered replacement atomically cancels old and books new while preserving old money/program (paid=%s)', async paid => {
     const f = await fixture({ paid }), before = await retainedMoney(f)
@@ -407,7 +654,7 @@ describe.sequential('registered atomic legacy replacement with actual PostgreSQL
     expect([row.pid, row.backend_start, row.xact_start, row.datname, row.usename])
       .toEqual([known.pid, known.backend_start, known.xact_start, known.datname, known.usename])
   }
-  async function observeConcurrentWeddingTree(root: CalendarIdentity, workers: CalendarIdentity[]) {
+  async function observeConcurrentWeddingTree(root: CalendarIdentity, workers: CalendarIdentity[], workerSql = calendarPrefixCommand) {
     let observed: (CalendarActivity & { path: number[]; paths: number[][] })[] = []
     for (let attempt = 0; attempt < 120; attempt++) {
       expect(workers.length).toBeLessThanOrEqual(2)
@@ -429,7 +676,7 @@ describe.sequential('registered atomic legacy replacement with actual PostgreSQL
             if (visited.has(pid) || visited.size >= pids.length) return null
             const row = byPid.get(pid)
             if (!row || !workers.some(who => who.pid === pid) || row.state !== 'active' || row.wait_event_type !== 'Lock'
-              || calendarSql(row.query) !== calendarPrefixCommand || row.blockers.length === 0) return null
+              || calendarSql(row.query) !== workerSql || row.blockers.length === 0) return null
             const next = new Set(visited); next.add(pid); const paths: number[][] = []
             for (const blocker of new Set(row.blockers)) {
               if (!pids.includes(blocker)) return null
@@ -674,6 +921,57 @@ describe.sequential('registered atomic legacy replacement with actual PostgreSQL
       // Keep every pre-existing row, including the actual changed profile;
       // exclude only the one target slot and the explicitly tracked NULL claim.
       for (const [index, rows] of before.entries()) expect(after[index]).toEqual(expect.arrayContaining(index === 3 ? rows.filter(r => r.row.id !== empty) : rows))
+  })
+  it('resource contractor replacement creates one draft for two waiting preparations and replays only the winning request', async () => {
+    const f = await fixture({ includeRecordedPayments: false })
+    const choices = await Promise.all([f.next, f.third].map(async company => {
+      await resource(company)
+      return { company, revision: (await mode(company, 'resources')).revision, key: randomUUID() }
+    }))
+    const before = await oldPromise(f), db = app.db!, originalTx = db.tx, runTx = db.tx.bind(db)
+    const workers: CalendarIdentity[] = [], requests: Promise<Reply>[] = []
+    let ready!: (identity: CalendarIdentity) => void, release!: () => void
+    const acquired = new Promise<CalendarIdentity>(resolve => { ready = resolve })
+    const permission = new Promise<void>(resolve => { release = resolve })
+    const holder = runTx(async client => {
+      const identity = await calendarIdentity(client)
+      expect((await client.query('select id from weddings where id=$1 for update', [f.wedding])).rows).toEqual([{ id: f.wedding }])
+      ready(identity)
+      await permission
+    })
+    try {
+      const holderIdentity = await Promise.race([acquired, holder.then(() => { throw new Error('Wedding lock holder ended before the race') })])
+      db.tx = action => runTx(async client => {
+        workers.push(await calendarIdentity(client))
+        return action(client)
+      })
+      for (const { company, revision, key } of choices) requests.push(prepareReplacement(f, revision, company, f.pair, key))
+      const drained = Promise.allSettled(requests)
+      await observeConcurrentWeddingTree(holderIdentity, workers, 'select id from weddings where id=any($1::uuid[]) order by id for update')
+      db.tx = originalTx
+      release()
+      await holder
+      const replies = (await drained).map(result => {
+        if (result.status === 'rejected') throw result.reason
+        return result.value
+      })
+      expect(replies.map(r => r.statusCode).sort(), replies.map(r => r.body).join('\n')).toEqual([200, 409])
+      const winnerIndex = replies.findIndex(r => r.statusCode === 200), winningChoice = choices[winnerIndex]!
+      const draft = ok<ReplacementDraft>(replies[winnerIndex]!)
+      const loser = replies.find(r => r.statusCode === 409)!.json<{ error: { code: string } }>()
+      expect(['resource_replacement_pending', 'calendar_scope_changed']).toContain(loser.error.code)
+      expect(draft.replacesDealId).toBe(f.oldDeal)
+      expect((await db.query('select id,vendor_id from deals where wedding_id=$1 and id<>$2', [f.wedding, f.oldDeal])).rows)
+        .toEqual([{ id: draft.dealId, vendor_id: winningChoice.company.id }])
+      const after = await snapshot(f)
+      expect(ok<ReplacementDraft>(await prepareReplacement(f, winningChoice.revision, winningChoice.company, f.pair, winningChoice.key))).toEqual(draft)
+      expect(await snapshot(f)).toEqual(after)
+      expect(await oldPromise(f)).toEqual(before)
+    } finally {
+      db.tx = originalTx
+      release()
+      await Promise.allSettled([holder, ...requests])
+    }
   })
   it('two concurrent choices for one selected slot produce exactly one cancellation and one new root', async () => {
     const f = await fixture(), financial = await retainedMoney(f); let release!: () => void, ready!: () => void, holderPid = 0

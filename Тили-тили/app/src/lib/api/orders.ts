@@ -59,6 +59,8 @@ export const patchOrderExternalContact = (dealId: string, body: OrderExternalCon
 export const getVendorBookingPolicy = (vendorId: string, options?: { assertCurrent?: () => void }) => api.get(url('/vendors/{vendorId}/booking-policy', { vendorId }), options)
 export const prepareResourceOrder = (weddingId: string, slotId: string, body: ResourceOrderPreparationWrite, key: string, options?: { assertCurrent?: () => void }) =>
   api.post(url('/weddings/{weddingId}/slots/{slotId}/resource-order', { weddingId, slotId }), body, { ...options, idempotencyKey: key })
+export const cancelResourceVendorReplacement = (dealId: string, options?: OrderRequestOptions) =>
+  api.post(url('/deals/{dealId}/order/resource-vendor-replacement/cancel', { dealId }), {}, options)
 export const getOrderResourceCommitments = (dealId: string, options?: { assertCurrent?: () => void }) => api.get(url('/deals/{dealId}/order/resource-commitments', { dealId }), options)
 export const commitOrderResources = (dealId: string, body: ResourceCommitmentWrite, key: string, options?: OrderRequestOptions) =>
   api.post(url('/deals/{dealId}/order/resource-commitments', { dealId }), body, { ...options, idempotencyKey: key })

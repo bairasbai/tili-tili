@@ -213,13 +213,19 @@ export async function dealRoutes(app: FastifyInstance): Promise<void> {
            * читал её до замка, и две правки суммы подряд писали в журнал
            * «изменена: 100 000 → 80 000» обе — вторая от той же старой
            * суммы (ревью 015, D6). */
-          const { rows: fresh } = await client.query<{ state: DealState; price: string | null; vendor_id: string | null; resource_pending: boolean }>(
-            `select state, price::text as price, vendor_id, ${RESOURCE_OFFER_PENDING} as resource_pending from deals d where id = $1 for update`,
+           const { rows: fresh } = await client.query<{ state: DealState; price: string | null; vendor_id: string | null;
+             resource_pending: boolean; replacement_pending: boolean }>(
+             `select state, price::text as price, vendor_id, ${RESOURCE_OFFER_PENDING} as resource_pending,
+               exists(select 1 from resource_order_replacements where new_deal_id=d.id and phase='pending') replacement_pending
+             from deals d where id=$1 for update of d`,
             [dealId],
           )
           const from = fresh[0]!.state
           if (eventContext) assertProgramEventContext(await lockSlotProgramContext(client, deal.wedding_id, deal.slot_id), eventContext)
           const startsCommitment = body.state !== undefined && COMMITTED.includes(body.state) && !COMMITTED.includes(from)
+           if (fresh[0]!.replacement_pending && (body.state === 'negotiating' || startsCommitment)) {
+             throw conflict('resource_replacement_confirmation_required', 'Подрядчика заменяют через согласование и бронь нового заказа')
+           }
           if (fresh[0]!.resource_pending && (body.state === 'negotiating' || startsCommitment)) {
             throw conflict('resource_booking_required', 'Для выбранного предложения согласуйте и забронируйте ресурсы')
           }

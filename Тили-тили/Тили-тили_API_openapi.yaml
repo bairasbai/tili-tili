@@ -2951,6 +2951,16 @@ paths:
           schema:
             type: string
             maxLength: 128
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expectedSelectedDealId:
+                  type: string
+                  format: uuid
+                  description: Сделка, показанная перед отменой. Обязательна для позиции с подтверждённой ресурсной заменой.
       responses:
         '200':
           description: OK
@@ -2963,7 +2973,8 @@ paths:
         '409':
           description: >-
             `bad_transition` — выполненная работа (`done`) не снимается; `already_cancelled` — уже отменена;
-            `slot_empty` — слот и так пуст; `idempotency_key_reused`/`idempotency_in_progress` — см. описание
+            `slot_empty` — слот и так пуст; `idempotency_key_reused`/`idempotency_in_progress` — см. описание.
+            Если выбран другой заказ или при подтверждённой замене отсутствует ожидаемый ID, операция отклоняется.
           content:
             application/json:
               schema:
@@ -3013,6 +3024,10 @@ paths:
               properties:
                 amount:
                   $ref: '#/components/schemas/Money'
+                expectedSelectedDealId:
+                  type: string
+                  format: uuid
+                  description: Сделка, показанная перед авансом или оплатой. Обязательна для позиции с подтверждённой ресурсной заменой.
       responses:
         '200':
           description: OK
@@ -16828,6 +16843,7 @@ paths:
         цены и снимка пакета. Бронь, дневная занятость, платёж и уведомление подрядчику не создаются. При повторе ключа
         текущие права и выбранный источник проверяются вновь; оплаченный или забронированный заказ нельзя выдать за
         новый черновик. Мероприятие без даты не получает выдуманное время.
+        При replaceSelected создаёт отдельный заказ на замену, сохраняя выбранную бронь и её ресурсы.
       security:
         - bearerAuth: []
       parameters:
@@ -17029,6 +17045,45 @@ paths:
           версия или мощность; выполненный заказ не принимает новую бронь: null
         '422':
           $ref: '#/components/responses/Validation'
+  /deals/{dealId}/order/resource-vendor-replacement/cancel:
+    post:
+      tags:
+        - bookings
+      operationId: cancelVendorResourceReplacement
+      summary: Закрыть только черновик замены подрядчика
+      description: >-
+        Текущая пара закрывает ожидание замены. Повтор завершённой отмены возвращает её состояние.
+        Если замена уже подтверждена, операция возвращает конфликт и сохраняет действующую бронь.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: dealId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Согласование замены закрыто
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [state]
+                properties:
+                  state:
+                    type: string
+                    enum: [cancelled]
+        '401':
+          description: Нужна текущая сессия
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Подтверждённая замена или изменившийся заказ
   /deals/{dealId}/order/resource-adoption:
     post:
       tags:
@@ -27179,6 +27234,24 @@ components:
         draftEditable:
           type: boolean
           description: Отменённый финансовый корень сохраняет историю, но его черновик больше не исполняется
+        resourceReplacement:
+          type: object
+          additionalProperties: false
+          description: Связь заказа на замену. Только паре доступны идентификаторы прежнего заказа и ожидающего черновика.
+          properties:
+            replacesDealId:
+              type: string
+              format: uuid
+            pendingDealId:
+              type: string
+              format: uuid
+            draft:
+              type: boolean
+              enum: [true]
+            stale:
+              type: boolean
+              enum: [true]
+              description: Прежняя бронь уже не выбрана. Этот черновик можно закрыть.
         timeZone:
           type: string
           nullable: true
@@ -27505,6 +27578,10 @@ components:
           type: string
           format: uuid
           nullable: true
+        replaceSelected:
+          type: boolean
+          enum: [true]
+          description: Согласовать замену действующей брони, указанной в expectedSelectedDealId.
         expectedPolicyRevision:
           type: string
           pattern: ^[1-9][0-9]{0,18}$
@@ -27531,6 +27608,9 @@ components:
             - negotiating
         created:
           type: boolean
+        replacesDealId:
+          type: string
+          format: uuid
     OrderResourceCommitmentWrite:
       type: object
       additionalProperties: false
@@ -27546,6 +27626,10 @@ components:
         expectedOrderVersion:
           type: string
           pattern: ^[1-9][0-9]{0,18}$
+        expectedReplacedDealId:
+          type: string
+          format: uuid
+          description: При первой брони по черновику замены подтверждает переключение с указанного действующего заказа.
         expectedCommitmentRevision:
           type: string
           pattern: ^(0|[1-9][0-9]{0,18})$

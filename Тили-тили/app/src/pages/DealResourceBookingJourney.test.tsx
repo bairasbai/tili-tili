@@ -77,9 +77,9 @@ function ScopeControls() {
     <button onClick={() => saveTokens({ accessToken: 'new-subject-session', refreshToken: 'new-subject-refresh' })}>Новая сессия</button>
   </aside>
 }
-function mount(overrides: Network = {}, state: NonNullable<SlotDeal['state']> = 'negotiating') {
+function mount(overrides: Network = {}, state: NonNullable<SlotDeal['state']> = 'negotiating', address = `/deal/${D}`) {
   const f = fixtures(state), calls = serve({ ...f.routes, ...overrides })
-  const view = render(<MemoryRouter initialEntries={[`/deal/${D}`]}><StoreProvider><ScopeControls /><Routes>
+  const view = render(<MemoryRouter initialEntries={[address]}><StoreProvider><ScopeControls /><Routes>
     <Route path="/deal/:id" element={<Deal />} /><Route path="/wedding" element={<p>Моя свадьба</p>} />
   </Routes></StoreProvider></MemoryRouter>)
   return { ...view, ...f, calls }
@@ -126,6 +126,98 @@ it('показывает загрузку при переходе в тольк�
   expect(await screen.findByText(PANEL)).toBeTruthy()
   expect(screen.getByText('Согласование времени и ресурсов')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Написали' })).toBeNull()
+})
+
+describe('replacement draft uses its own deal address while the old slot stays booked', () => {
+  const cancelDraft = `${PATCH}/order/resource-vendor-replacement/cancel`
+  function replacement({ confirmedDuringCancel = false, stale = false }: { confirmedDuringCancel?: boolean; stale?: boolean } = {}) {
+    const original = fixtures('booked')
+    const oldSlot = { ...original.slot, deal: { ...original.financial, id: D2 } }
+    let state: 'candidate' | 'cancelled' | 'booked' = 'candidate'
+    let revoked = false
+    const h = mount({
+      [`/weddings/${W}/slots`]: () => [state === 'booked' ? original.slot : oldSlot],
+      [`/deals/${D2}/order/catalog`]: () => ({ ...original.catalog, resourceReplacement: state === 'candidate' ? { pendingDealId: D } : undefined }),
+      [`${PATCH}/order/catalog`]: () => revoked ? failure(404, 'not_found', 'Заказ не найден')
+        : { ...original.catalog, draftEditable: state !== 'cancelled' && !stale, dealState: state,
+          resourceReplacement: { replacesDealId: D2, ...(stale && state === 'candidate' ? { stale: true } : {}) } },
+      [`POST ${cancelDraft}`]: () => {
+        if (confirmedDuringCancel) {
+          state = 'booked'
+          return failure(409, 'resource_replacement_already_committed', 'Замена уже подтверждена')
+        }
+        state = 'cancelled'
+        throw new TypeError('Response lost after cancellation')
+      },
+    }, 'booked', `/deal/${D}?replacement=1`)
+    return { ...h, revoke: () => { revoked = true } }
+  }
+
+  it('opens the server draft directly after a reload and links back to the old booking', async () => {
+    const h = replacement()
+    expect(await screen.findByText('Прежняя бронь действует до подтверждения замены.')).toBeTruthy()
+    const back = screen.getByRole('link', { name: 'Вернуться к прежней сделке' })
+    expect(back.getAttribute('href')).toBe(`/deal/${D2}?replacement=resume`)
+    expect(screen.getByLabelText('Текущая сделка').textContent).toBe('booked')
+    expect(screen.queryByRole('button', { name: 'Отменить бронь' })).toBeNull()
+    expect(writes(h.calls)).toEqual([])
+    fireEvent.click(back)
+    const resume = await screen.findByRole('link', { name: 'Продолжить согласование замены' })
+    expect(resume.getAttribute('href')).toBe(`/deal/${D}?replacement=1`)
+    fireEvent.click(resume)
+    await screen.findByRole('button', { name: 'Отменить согласование замены' })
+    expect(writes(h.calls)).toEqual([])
+  })
+
+  it('checks a lost cancellation through GET and sends cancellation only to the draft', async () => {
+    const h = replacement()
+    fireEvent.click(await action('Отменить согласование замены'))
+    fireEvent.click(await action('Подтвердить отмену замены'))
+    await screen.findByText('Согласование замены отменено')
+    const mutations = writes(h.calls)
+    expect(mutations.map(({ method, path, body }) => ({ method, path, body }))).toEqual([
+      { method: 'POST', path: cancelDraft, body: {} },
+    ])
+    expect(mutations[0]?.headers.get('Idempotency-Key')).toBeNull()
+    expect(screen.getByLabelText('Текущая сделка').textContent).toBe('booked')
+    fireEvent.click(screen.getByRole('link', { name: 'Вернуться к прежней сделке' }))
+    await screen.findByText('Замена сейчас не согласовывается')
+  })
+
+  it('reads the new booked deal when another tab confirms before cancellation locks the draft', async () => {
+    const h = replacement({ confirmedDuringCancel: true })
+    fireEvent.click(await action('Отменить согласование замены'))
+    fireEvent.click(await action('Подтвердить отмену замены'))
+    await screen.findByText('Подрядчик заменён в свадьбе')
+    const opened = await screen.findByRole('link', { name: 'Открыть текущую сделку' })
+    expect(opened.getAttribute('href')).toBe(`/deal/${D}`)
+    expect(screen.queryByRole('button', { name: 'Отменить согласование замены' })).toBeNull()
+    expect(writes(h.calls).map(({ method, path }) => ({ method, path }))).toEqual([{ method: 'POST', path: cancelDraft }])
+  })
+
+  it('keeps cancellation available for a stale draft while the order editors and confirmation are closed', async () => {
+    const h = replacement({ stale: true })
+    await screen.findByText('Прежняя бронь изменилась. Закройте согласование и начните новое.')
+    expect(screen.queryByText('Прежняя бронь действует до подтверждения замены.')).toBeNull()
+    expect(screen.queryByText('Состав заказа')).toBeNull()
+    expect(screen.queryByText('План ресурсов заказа')).toBeNull()
+    expect(screen.queryByText(PANEL)).toBeNull()
+    fireEvent.click(await action('Отменить согласование замены'))
+    fireEvent.click(await action('Подтвердить отмену замены'))
+    await screen.findByText('Согласование замены отменено')
+    expect(writes(h.calls).map(({ method, path }) => ({ method, path }))).toEqual([{ method: 'POST', path: cancelDraft }])
+  })
+
+  it('hides the draft and its controls when the couple loses access on return', async () => {
+    const h = replacement()
+    await action('Отменить согласование замены')
+    h.revoke()
+    fireEvent.focus(window)
+    await screen.findByText('Согласование замены недоступно')
+    expect(screen.queryByRole('link', { name: 'Вернуться к прежней сделке' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Отменить согласование замены' })).toBeNull()
+    expect(writes(h.calls)).toEqual([])
+  })
 })
 
 it('открывает раздел после возврата и сверяет платёж только один раз после ответа сервера', async () => {
@@ -283,13 +375,13 @@ describe('existing financial and journal paths retain their meaning', () => {
   })
   it('booked payment uses the real pay endpoint, preserves price and never rebooks resources', async () => {
     const h = mount({}, 'booked'); fireEvent.click(await action('✓ Отметить оплату')); await action('Выполнено')
-    expect(writes(h.calls).map(c => ({ path: c.path, body: c.body }))).toEqual([{ path: `/weddings/${W}/slots/${S}/pay`, body: {} }]); expect(policyCalls(h.calls)).toEqual([])
+    expect(writes(h.calls).map(c => ({ path: c.path, body: c.body }))).toEqual([{ path: `/weddings/${W}/slots/${S}/pay`, body: { expectedSelectedDealId: D } }]); expect(policyCalls(h.calls)).toEqual([])
     expect(h.financial.price?.amount).toBe(300000); expect(h.financial.paid?.amount).toBe(300000)
   })
   it('cancellation waits for explicit confirmation and uses the original slot cancel API', async () => {
     const h = mount({}, 'booked'); fireEvent.click(await action('Отменить сделку')); expect(writes(h.calls)).toEqual([])
     fireEvent.click(await action('Точно отменить?')); await screen.findByText('Моя свадьба')
-    expect(writes(h.calls).map(c => ({ path: c.path, body: c.body }))).toEqual([{ path: `/weddings/${W}/slots/${S}/cancel`, body: {} }]); expect(policyCalls(h.calls)).toEqual([])
+    expect(writes(h.calls).map(c => ({ path: c.path, body: c.body }))).toEqual([{ path: `/weddings/${W}/slots/${S}/cancel`, body: { expectedSelectedDealId: D } }]); expect(policyCalls(h.calls)).toEqual([])
   })
   it('done exposes neither cancellation nor a second completion action', async () => {
     const h = mount({}, 'done'); await screen.findByText('Работа выполнена — отмена невозможна')

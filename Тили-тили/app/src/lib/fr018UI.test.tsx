@@ -225,6 +225,19 @@ describe('FR018 · actual condition DOM and accepted projection (unit seams)', (
     expect(screen.getByRole('button', { name: 'Материалы по сделке' }).getAttribute('aria-expanded')).toBe('true')
   })
 
+  it('shows a stale replacement to the new vendor and suppresses its order actions', async () => {
+    const page = mount('/vendor-app/deals/d1', {
+      '/vendor/deals': { items: [{ id: 'd1', state: 'candidate', coupleName: 'Synthetic couple' }] },
+      '/deals/d1/order/catalog': { actorRole: 'vendor', dealState: 'candidate', draftEditable: false, resourceReplacement: { draft: true, stale: true } },
+    })
+    await screen.findByText('Прежняя бронь пары изменилась. Пара может закрыть согласование.')
+    expect(screen.queryByRole('button', { name: 'Заполнить бриф' })).toBeNull()
+    expect(screen.queryByText('Состав заказа')).toBeNull()
+    expect(screen.queryByText('План ресурсов заказа')).toBeNull()
+    expect(screen.queryByText('Бронь ресурсов заказа')).toBeNull()
+    expect(posts(page.calls)).toEqual([])
+  })
+
   it('checks the vendor deal again before showing the couple, offer and actions after focus', async () => {
     const items = [{ id: 'd1', state: 'booked', coupleName: 'Пара с доступом', leadId: 'lead1' }]
     let reply: unknown = { items }

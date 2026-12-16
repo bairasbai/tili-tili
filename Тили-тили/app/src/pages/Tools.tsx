@@ -21,6 +21,7 @@ import { DealEventMoveLinks } from '@/components/EventMoveReview'
 import { DealJournal } from '@/components/DealJournal'
 import { OrderResourcePlan } from '@/components/OrderResourcePlan'
 import { OrderResourceCommitments } from '@/components/OrderResourceCommitments'
+import { ResourceReplacementDeal, ResumeResourceReplacement } from '@/components/OrderResourceReplacement'
 import { getVendorBookingPolicy } from '@/lib/api/orders'
 import { deliveryNoticeDealId } from '@/lib/api/notifications'
 import { listMyWeddings, saveInviteDesign } from '@/lib/api/wedding'
@@ -77,7 +78,7 @@ const DEAL_STEPS: ReadonlyArray<{ state: DealState; label: string }> = [
 ]
 
 export function Deal() {
-  const { slots, slotsState, slotsRefreshing, weddingsState } = useStore()
+  const { slots, slotsState, slotsRefreshing, weddingsState, weddingId, refreshSlots } = useStore()
   const { id } = useParams()
   const { pathname, search, hash } = useLocation()
   const deliveryDealId = deliveryNoticeDealId(pathname + search + hash)
@@ -89,6 +90,10 @@ export function Deal() {
   )
 
   const s = slots.find(x => x.dealId === id)
+  const [replacementMode, ...extraModes] = new URLSearchParams(search).getAll('replacement')
+  if (id && replacementMode === '1' && extraModes.length === 0) {
+    return <ResourceReplacementDeal dealId={id} selected={!!s} onChanged={scope => { if (weddingId === scope) refreshSlots() }} />
+  }
   if (!s) return (
     <div className="pb-28">
       <TopBar back title={t('Сделка')} />
@@ -234,7 +239,7 @@ function DealView({ s }: { s: Slot }) {
       session.assertCurrent()
       if (!active.current || sessionGeneration.current !== gen || scope.current !== initialScope || JSON.parse(localStorage.getItem('tt_wedding_id') ?? 'null') !== weddingId) throw new Error('Deal scope changed')
     }
-    try { check(); await cancelBooking(s.id, { assertCurrent: check }); check(); setConfirmCancel(false); nav('/wedding') }
+    try { check(); await cancelBooking(s.id, { assertCurrent: check, expectedSelectedDealId: s.dealId }); check(); setConfirmCancel(false); nav('/wedding') }
     finally { session.close() }
   })
 
@@ -389,6 +394,9 @@ function DealView({ s }: { s: Slot }) {
         {money && s.dealId && <OrderTerms key={priceProposal ?? s.dealId} dealId={s.dealId} initiallyOpen={priceProposal !== null} onPriceChanged={refreshSlots} paymentScheduleWeddingId={weddingId} />}
         {money && s.dealId && <DealEventMoveLinks dealId={s.dealId} />}
         {money && s.dealId && <OrderResourceCommitments dealId={s.dealId} onChanged={refreshSlots} openRequest={resourceOpenRequest} />}
+        {money && s.dealId && (s.dealState === 'booked' || s.dealState === 'paid_deposit') && (
+          <ResumeResourceReplacement dealId={s.dealId} initiallyOpen={searchParams.get('replacement') === 'resume'} />
+        )}
         {money && s.dealId && <DealJournal dealId={s.dealId} revision={`${s.dealState ?? ''}:${s.paid ?? 0}:${s.price ?? ''}`} />}
 
         {/* Маршруты для гостей — только у живой брони в слоте «Транспорт»: до
@@ -413,7 +421,7 @@ function DealView({ s }: { s: Slot }) {
           ) : s.resourceAgreementPending ? (
             <div className="card-s py-3.5 text-[13px] font-semibold text-center">{t('Согласование времени и ресурсов')}</div>
           ) : s.dealState === 'booked' ? (
-            <button disabled={busy} onClick={() => guard(() => paySlot(s.id))} className="press card-s py-3.5 text-[13px] font-semibold text-[var(--sage-deep)] disabled:opacity-50">{busy ? t('Проводим…') : t('✓ Отметить оплату')}</button>
+            <button disabled={busy} onClick={() => guard(() => paySlot(s.id, undefined, s.dealId))} className="press card-s py-3.5 text-[13px] font-semibold text-[var(--sage-deep)] disabled:opacity-50">{busy ? t('Проводим…') : t('✓ Отметить оплату')}</button>
           ) : next ? (
             <button disabled={busy || !s.dealId} onClick={() => guard(() => next.state === 'booked' ? agreeBooking() : advance(next.state))} className="press card-s py-3.5 text-[13px] font-semibold disabled:opacity-50">{busy ? t('Проводим…') : t(next.state === 'booked' ? 'Согласовать бронирование' : next.label)}</button>
           ) : (

@@ -5,13 +5,16 @@ import { uuidv7 } from '../ids.js'
 import type { OfferComparisonTerms } from '../offers/comparison-terms.js'
 import { lockOrderPrincipal, lockOrderWedding, type OrderActor } from './context.js'
 import { boundedText, checkEntityId, checkVersion, objectValues } from './model.js'
+import { findPendingVendorReplacement, readReplacementSource, recordPendingVendorReplacement } from './resource-vendor-replacement.js'
 
 export interface ResourceOrderPreparationInput {
   weddingId: string; slotId: string; actor: OrderActor; vendorId: string; packageId: string | null
   expectedSelectedDealId: string | null; expectedPolicyRevision: string
+  replaceSelected?: true
 }
 export interface ResourceOrderPreparationResult {
   dealId: string; orderVersion: string; state: 'candidate' | 'contacted' | 'negotiating'; created: boolean
+  replacesDealId?: string
 }
 interface Slot { category_id: string; deal_id: string | null; prebooked_at: Date | null }
 interface SelectedDeal { id: string; vendor_id: string | null; package_id: string | null; state: string }
@@ -24,7 +27,9 @@ const inputKeys = ['weddingId','slotId','actor','vendorId','packageId','expected
 
 function validate(input: ResourceOrderPreparationInput): void {
   const value = objectValues(input, 'resourceOrder')
-  if (Object.keys(value).length !== inputKeys.length || Object.keys(value).some(k => !inputKeys.includes(k as typeof inputKeys[number]))) {
+  if (inputKeys.some(key => !Object.hasOwn(value, key)) ||
+    Object.keys(value).some(k => k !== 'replaceSelected' && !inputKeys.includes(k as typeof inputKeys[number])) ||
+    (Object.hasOwn(value, 'replaceSelected') && value.replaceSelected !== true)) {
     throw validationFailed({ resourceOrder: 'Нужен точный состав полей подготовки заказа' })
   }
   const actor = objectValues(input.actor, 'actor')
@@ -36,6 +41,9 @@ function validate(input: ResourceOrderPreparationInput): void {
   checkEntityId(input.actor.sessionId, 'sessionId'); boundedText(input.actor.policyVersion, 'policyVersion', 100)
   if (input.packageId !== null) checkEntityId(input.packageId, 'packageId')
   if (input.expectedSelectedDealId !== null) checkEntityId(input.expectedSelectedDealId, 'expectedSelectedDealId')
+  if (input.replaceSelected && input.expectedSelectedDealId === null) {
+    throw validationFailed({ expectedSelectedDealId: 'Для замены нужна действующая прежняя бронь' })
+  }
   checkVersion(input.expectedPolicyRevision, input.expectedPolicyRevision, 'expectedPolicyRevision')
   if (BigInt(input.expectedPolicyRevision) > 9223372036854775807n) {
     throw validationFailed({ expectedPolicyRevision: 'Версия вне допустимого диапазона' })
@@ -58,15 +66,17 @@ async function lockPackage(client: Queryable, vendorId: string, packageId: strin
   return row
 }
 
-export async function prepareCatalogResourceOrder(client: Queryable, input: ResourceOrderPreparationInput): Promise<ResourceOrderPreparationResult> {
+export async function prepareCatalogResourceOrder(client: Queryable, input: ResourceOrderPreparationInput,
+  replayDraftId?: string): Promise<ResourceOrderPreparationResult> {
   validate(input)
-  return prepareResourceOrder(client, input)
+  if (replayDraftId !== undefined) checkEntityId(replayDraftId, 'dealId')
+  return prepareResourceOrder(client, input, undefined, replayDraftId)
 }
 
 /** Use the persisted offer snapshot. Only the package's optional FK comes from the live catalogue. */
 export function prepareOfferedResourceOrder(
   client: Queryable,
-  input: Omit<ResourceOrderPreparationInput, 'expectedSelectedDealId' | 'expectedPolicyRevision'>,
+  input: Omit<ResourceOrderPreparationInput, 'expectedSelectedDealId' | 'expectedPolicyRevision' | 'replaceSelected'>,
   snapshot: OfferedPackage,
 ): Promise<ResourceOrderPreparationResult> {
   return prepareResourceOrder(client, { ...input, expectedSelectedDealId: null, expectedPolicyRevision: null }, snapshot)
@@ -77,6 +87,7 @@ async function prepareResourceOrder(
   client: Queryable,
   input: Omit<ResourceOrderPreparationInput, 'expectedPolicyRevision'> & { expectedPolicyRevision: string | null },
   offer?: OfferedPackage,
+  replayDraftId?: string,
 ): Promise<ResourceOrderPreparationResult> {
   const weddingId = input.weddingId.toLowerCase(), slotId = input.slotId.toLowerCase(), vendorId = input.vendorId.toLowerCase()
   let packageId = input.packageId?.toLowerCase() ?? null
@@ -92,8 +103,11 @@ async function prepareResourceOrder(
   if (slot.prebooked_at !== null || slot.deal_id !== expectedDealId) {
     throw conflict('resource_order_slot_changed', 'Выбор исполнителя изменился — обновите позицию')
   }
+  const replacement = input.replaceSelected && expectedDealId !== null ? { weddingId, slotId, oldDealId: expectedDealId } : null
+  const previous = replacement ? await readReplacementSource(client, replacement) : null
+  if (previous?.vendorId === vendorId) throw validationFailed({ vendorId: 'Для замены нужен другой исполнитель' })
   let selected: SelectedDeal | null = null, orderVersion: string | null = null
-  if (expectedDealId !== null) {
+  if (expectedDealId !== null && !replacement) {
     selected = (await client.query<SelectedDeal>(`select id,vendor_id,package_id,state from deals
       where wedding_id=$1 and slot_id=$2 and id=$3 for update`, [weddingId, slotId, expectedDealId])).rows[0] ?? null
     if (!selected || !['candidate','contacted','negotiating'].includes(selected.state) || selected.vendor_id !== vendorId || selected.package_id !== packageId) {
@@ -104,7 +118,7 @@ async function prepareResourceOrder(
     orderVersion = order.version
   }
   const assignments = await client.query<{ deal_id: string }>(`select deal_id from order_assignments
-    where wedding_id=$1 and slot_id=$2 and cancelled_at is null order by id for share`, [weddingId, slotId])
+    where wedding_id=$1 and slot_id=$2 and cancelled_at is null and source<>'replacement_draft' order by id for share`, [weddingId, slotId])
   if (assignments.rows.some(a => a.deal_id !== expectedDealId)) {
     throw conflict('slot_assigned', 'Позиция уже связана с назначением другого заказа')
   }
@@ -129,6 +143,10 @@ async function prepareResourceOrder(
     if (!live.rowCount) packageId = null
   }
   const snapshot = offer ?? await lockPackage(client, vendorId, packageId)
+  if (replacement && previous) {
+    const draft = await findPendingVendorReplacement(client, replacement, previous, vendorId, packageId, replayDraftId)
+    if (draft) return { ...draft, created: false, replacesDealId: replacement.oldDealId }
+  }
   if (selected) {
     // Catalogue changes never rewrite the already selected financial terms.
     return { dealId: selected.id, orderVersion: orderVersion!, state: selected.state as ResourceOrderPreparationResult['state'], created: false }
@@ -139,8 +157,12 @@ async function prepareResourceOrder(
     values($1,$2,$3,$4,'candidate',$5,'RUB',$6,$7,$8::jsonb,$9::jsonb)`, [dealId, weddingId, slotId, vendorId, snapshot?.price ?? null,
     packageId, snapshot?.name ?? null, snapshot === null ? null : JSON.stringify(snapshot.items),
     offer?.comparisonTerms == null ? null : JSON.stringify(offer.comparisonTerms)])
-  const claimed = await client.query(`update slots set deal_id=$3 where wedding_id=$1 and id=$2 and deal_id is null and prebooked_at is null`, [weddingId, slotId, dealId])
-  if (claimed.rowCount !== 1) throw conflict('resource_order_slot_changed', 'Выбор исполнителя изменился — обновите позицию')
+  if (replacement && previous) {
+    await recordPendingVendorReplacement(client, replacement, previous, dealId, packageId)
+  } else {
+    const claimed = await client.query(`update slots set deal_id=$3 where wedding_id=$1 and id=$2 and deal_id is null and prebooked_at is null`, [weddingId, slotId, dealId])
+    if (claimed.rowCount !== 1) throw conflict('resource_order_slot_changed', 'Выбор исполнителя изменился — обновите позицию')
+  }
   const order = (await client.query<{ version: string }>(`update deal_orders set source='structured'
     where wedding_id=$1 and deal_id=$2 returning version::text`, [weddingId, dealId])).rows[0]
   if (!order) throw conflict('resource_order_source_changed', 'Не удалось создать источник заказа')
@@ -150,6 +172,8 @@ async function prepareResourceOrder(
   await client.query(`insert into deal_events(id,deal_id,from_state,to_state,actor_id,notified_at)
     values($1,$2,null,'candidate',$3,clock_timestamp())`, [uuidv7(), dealId, input.actor.userId])
   await client.query("insert into audit_log(actor_id,action,entity,entity_id,diff) values($1,'order.resource_order_prepared','order',$2,$3::jsonb)",
-    [input.actor.userId, dealId, JSON.stringify({ draftOnly: true, slotId, vendorId, packageId, state: 'candidate' })])
-  return { dealId, orderVersion: order.version, state: 'candidate', created: true }
+    [input.actor.userId, dealId, JSON.stringify({ draftOnly: true, slotId, vendorId, packageId, state: 'candidate',
+      ...(replacement ? { replacesDealId: replacement.oldDealId } : {}) })])
+  return { dealId, orderVersion: order.version, state: 'candidate', created: true,
+    ...(replacement ? { replacesDealId: replacement.oldDealId } : {}) }
 }

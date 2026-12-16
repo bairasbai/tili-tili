@@ -40,13 +40,13 @@ const lodging = reviewedMigrationPins(129)
 const staff = reviewedMigrationPins(130)
 const supportScope = reviewedMigrationPins(131), agreementScope = reviewedMigrationPins(132), availabilityScope = reviewedMigrationPins(133), externalScope = reviewedMigrationPins(134)
 const weddingDateScope = reviewedMigrationPins(135), priceScope = reviewedMigrationPins(136)
-const currentScope = reviewedMigrationPins(162), currentNames = currentScope.map(p => p.name)
+const currentScope = reviewedMigrationPins(163), currentNames = currentScope.map(p => p.name)
 const media = { name: '1764830000000_managed_portfolio_media', sha256: '2FCDAA78A7350E8A2C01649B6F500C1FC8A727A3616E440B62BED9C2522F059C' }
 const album = { name: '1764840000000_managed_guest_album', sha256: '7C6BC9569EFFA42992D23F3EF680D5FDFAB17F56DAE9B954A26B9DC8F8E89700' }
 const paths = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: repo, encoding: 'utf8' }).split('\0').filter(Boolean)
 const contract = { name: '1764850000000_managed_contract_attachment', sha256: '870F039C20CFB231536BE7F6A51C2AFB431F419A58317144956E7646474EE2C3' }
 const batch = { name: '1764860000000_planb_notification_batches', sha256: 'A741850B56DF5A289675C5F1B57544CF253747F426C96FAAE1ABCEA3024366AA' }
-const source = { kind: 'c04_c05_current_source162_v1' as const, backend, repo, files: paths.map(path => ({ path, sha256: fileSHA(join(repo, path)) })) }
+const source = { kind: 'c04_c05_current_source163_v1' as const, backend, repo, files: paths.map(path => ({ path, sha256: fileSHA(join(repo, path)) })) }
 const required = [
   'test-support/c04-c05-managed-media-migrations.json', 'test-support/managed-media-migration-drill.mjs', 'test/c04C05ManagedMediaAdmission.test.ts',
   'migrations/1764830000000_managed_portfolio_media.cjs', 'src/media/config.ts', 'src/media/storage.ts', 'src/media/scanner.ts', 'src/media/photo.ts',
@@ -126,6 +126,7 @@ const required = [
   'migrations/1765870000000_album_photo_moderation_receipt.cjs',
   'test-support/album-photo-moderation-migration-drill.mjs',
   'migrations/1765880000000_offer_resource_agreement.cjs',
+  'migrations/1765890000000_resource_vendor_replacement.cjs', 'test-support/resource-vendor-replacement-migration-drill.mjs',
   'test-support/offer-resource-agreement-migration-drill.mjs',
   'src/routes/servicePlanBilling.ts',
   'src/service-plans/manualOrders.ts',
@@ -260,7 +261,7 @@ describe('independently pinned managed-media admissions', () => {
     expect(source.files.some(f => f.path === path)).toBe(true)
     expect(() => verifySource({ ...source, files: source.files.filter(f => f.path !== path) })).toThrow()
   })
-  it.each(['1765820000000_external_vendor_message_retries', '1765830000000_complaint_reason_detail', '1765840000000_vendor_verification_declarations', '1765850000000_vendor_safe_deal', '1765860000000_vendor_verification_private_upload', '1765870000000_album_photo_moderation_receipt', '1765880000000_offer_resource_agreement'])(
+  it.each(['1765820000000_external_vendor_message_retries', '1765830000000_complaint_reason_detail', '1765840000000_vendor_verification_declarations', '1765850000000_vendor_safe_deal', '1765860000000_vendor_verification_private_upload', '1765870000000_album_photo_moderation_receipt', '1765880000000_offer_resource_agreement', '1765890000000_resource_vendor_replacement'])(
     'requires the reviewed migration bytes for %s', name => {
       expect(currentNames).toContain(name)
       expect(verifyMigrationDirectory(directory, currentScope)).toEqual(currentNames)

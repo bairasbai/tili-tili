@@ -125,7 +125,7 @@ async function lockUncommittedBookingContext(
  * without pretending to be a booking; other events await resource agreements. */
 export async function assertLegacyBookingSlotReady(client: Queryable, scope: { weddingId: string; slotId: string } & ProgramEventPrecondition): Promise<SlotProgramContext> {
   const assigned = await client.query(`select id from order_assignments
-    where wedding_id=$1 and slot_id=$2 and cancelled_at is null for update`, [scope.weddingId, scope.slotId])
+    where wedding_id=$1 and slot_id=$2 and cancelled_at is null and source<>'replacement_draft' for update`, [scope.weddingId, scope.slotId])
   if (assigned.rows[0]) throw conflict('slot_assigned', 'Позиция связана с другим заказом — сначала отмените её назначение')
   return assertLegacyBookingEventReady(client, scope)
 }
@@ -137,7 +137,8 @@ export async function assertLegacyBookingEventReady(client: Queryable, scope: { 
   assertProgramEventContext(event, scope.eventContext, true)
   {
     const other = await client.query(`select a.id from order_assignments a join deals d on d.id=a.deal_id
-      where d.wedding_id=$1 and d.slot_id=$2 and a.cancelled_at is null and a.program_event_id is distinct from $3::uuid limit 1`,
+      where d.wedding_id=$1 and d.slot_id=$2 and a.cancelled_at is null and a.source<>'replacement_draft'
+        and a.program_event_id is distinct from $3::uuid limit 1`,
     [scope.weddingId, scope.slotId, event.id])
     if (other.rowCount) throw conflict('event_move_scope_incomplete', 'Заказ связан с несколькими мероприятиями — нужно отдельное согласование всего заказа')
   }

@@ -91,8 +91,9 @@ export const replaceSlot = (weddingId: string, slotId: string, body: ReplaceSlot
   api.post(url('/weddings/{weddingId}/slots/{slotId}/replace', { weddingId, slotId }), body, { ...options, idempotencyKey })
 
 /** Отменить бронь. Дата уходит обратно в календарь подрядчика. */
-export const cancelSlot = (weddingId: string, slotId: string, options?: { assertCurrent?: () => void }) =>
-  api.post(slotPath(weddingId, slotId, 'cancel'), {}, { ...options, idempotencyKey: newIdempotencyKey() })
+export const cancelSlot = (weddingId: string, slotId: string, options?: { assertCurrent?: () => void; expectedSelectedDealId?: string | undefined }) =>
+  api.post(slotPath(weddingId, slotId, 'cancel'), options?.expectedSelectedDealId
+    ? { expectedSelectedDealId: options.expectedSelectedDealId } : {}, { ...options, idempotencyKey: newIdempotencyKey() })
 
 /**
  * Зафиксировать оплату по сделке.
@@ -101,10 +102,11 @@ export const cancelSlot = (weddingId: string, slotId: string, options?: { assert
  * (доплата/полная)», а не «аванс». Первая оплата двигает сделку в
  * `paid_deposit`, дальше меняется только сумма оплаченного.
  */
-export const paySlotAmount = (weddingId: string, slotId: string, amount?: number) =>
+export const paySlotAmount = (weddingId: string, slotId: string, amount?: number, expectedSelectedDealId?: string) =>
   api.post(
     slotPath(weddingId, slotId, 'pay'),
-    amount != null ? { amount: { amount, currency: 'RUB' } } : {},
+    { ...(amount != null ? { amount: { amount, currency: 'RUB' as const } } : {}),
+      ...(expectedSelectedDealId ? { expectedSelectedDealId } : {}) },
     { idempotencyKey: newIdempotencyKey() },
   )
 

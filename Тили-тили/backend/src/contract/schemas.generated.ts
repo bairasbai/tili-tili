@@ -7720,6 +7720,34 @@ export const CONTRACT_SCHEMAS = {
                   "type": "boolean",
                   "description": "Отменённый финансовый корень сохраняет историю, но его черновик больше не исполняется"
               },
+              "resourceReplacement": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "Связь заказа на замену. Только паре доступны идентификаторы прежнего заказа и ожидающего черновика.",
+                  "properties": {
+                      "replacesDealId": {
+                          "type": "string",
+                          "format": "uuid"
+                      },
+                      "pendingDealId": {
+                          "type": "string",
+                          "format": "uuid"
+                      },
+                      "draft": {
+                          "type": "boolean",
+                          "enum": [
+                              true
+                          ]
+                      },
+                      "stale": {
+                          "type": "boolean",
+                          "enum": [
+                              true
+                          ],
+                          "description": "Прежняя бронь уже не выбрана. Этот черновик можно закрыть."
+                      }
+                  }
+              },
               "timeZone": {
                   "type": [
                       "string",
@@ -8605,6 +8633,11 @@ export const CONTRACT_SCHEMAS = {
               "expectedOrderVersion": {
                   "type": "string",
                   "pattern": "^[1-9][0-9]{0,18}$"
+              },
+              "expectedReplacedDealId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "При первой брони по черновику замены подтверждает переключение с указанного действующего заказа."
               },
               "expectedCommitmentRevision": {
                   "type": "string",
@@ -11611,6 +11644,10 @@ export const CONTRACT_SCHEMAS = {
               },
               "created": {
                   "type": "boolean"
+              },
+              "replacesDealId": {
+                  "type": "string",
+                  "format": "uuid"
               }
           }
       },
@@ -11641,6 +11678,13 @@ export const CONTRACT_SCHEMAS = {
                       "null"
                   ],
                   "format": "uuid"
+              },
+              "replaceSelected": {
+                  "type": "boolean",
+                  "enum": [
+                      true
+                  ],
+                  "description": "Согласовать замену действующей брони, указанной в expectedSelectedDealId."
               },
               "expectedPolicyRevision": {
                   "type": "string",

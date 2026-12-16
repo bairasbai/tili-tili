@@ -3982,7 +3982,17 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uuid
+                         * @description Сделка, показанная перед отменой. Обязательна для позиции с подтверждённой ресурсной заменой.
+                         */
+                        expectedSelectedDealId?: string;
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -3994,7 +4004,7 @@ export interface paths {
                     };
                 };
                 400: components["responses"]["BadRequest"];
-                /** @description `bad_transition` — выполненная работа (`done`) не снимается; `already_cancelled` — уже отменена; `slot_empty` — слот и так пуст; `idempotency_key_reused`/`idempotency_in_progress` — см. описание */
+                /** @description `bad_transition` — выполненная работа (`done`) не снимается; `already_cancelled` — уже отменена; `slot_empty` — слот и так пуст; `idempotency_key_reused`/`idempotency_in_progress` — см. описание. Если выбран другой заказ или при подтверждённой замене отсутствует ожидаемый ID, операция отклоняется. */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -4056,6 +4066,11 @@ export interface paths {
                 content: {
                     "application/json": {
                         amount?: components["schemas"]["Money"];
+                        /**
+                         * Format: uuid
+                         * @description Сделка, показанная перед авансом или оплатой. Обязательна для позиции с подтверждённой ресурсной заменой.
+                         */
+                        expectedSelectedDealId?: string;
                     };
                 };
             };
@@ -22960,7 +22975,7 @@ export interface paths {
         put?: never;
         /**
          * Подготовить выбранный финансовый заказ для согласования ресурсов
-         * @description Только текущая пара. Создаёт один выбранный черновик candidate или возвращает тот же заказ без изменения его цены и снимка пакета. Бронь, дневная занятость, платёж и уведомление подрядчику не создаются. При повторе ключа текущие права и выбранный источник проверяются вновь; оплаченный или забронированный заказ нельзя выдать за новый черновик. Мероприятие без даты не получает выдуманное время.
+         * @description Только текущая пара. Создаёт один выбранный черновик candidate или возвращает тот же заказ без изменения его цены и снимка пакета. Бронь, дневная занятость, платёж и уведомление подрядчику не создаются. При повторе ключа текущие права и выбранный источник проверяются вновь; оплаченный или забронированный заказ нельзя выдать за новый черновик. Мероприятие без даты не получает выдуманное время. При replaceSelected создаёт отдельный заказ на замену, сохраняя выбранную бронь и её ресурсы.
          */
         post: operations["prepareResourceOrder"];
         delete?: never;
@@ -23007,6 +23022,26 @@ export interface paths {
          * @description Отдельное действие текущей пары по новой редакции, принятой обеими сторонами. До успешного завершения прежняя бронь сохраняется. Неизменённые строки используют прежние обязательства без повторного расхода мощности. Цена и платежи остаются в том же финансовом заказе; повтор ключа возвращает текущую бронь.
          */
         post: operations["replaceOrderResources"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/order/resource-vendor-replacement/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Закрыть только черновик замены подрядчика
+         * @description Текущая пара закрывает ожидание замены. Повтор завершённой отмены возвращает её состояние. Если замена уже подтверждена, операция возвращает конфликт и сохраняет действующую бронь.
+         */
+        post: operations["cancelVendorResourceReplacement"];
         delete?: never;
         options?: never;
         head?: never;
@@ -28126,6 +28161,20 @@ export interface components {
             actorRole: "couple" | "vendor";
             /** @description Отменённый финансовый корень сохраняет историю, но его черновик больше не исполняется */
             draftEditable: boolean;
+            /** @description Связь заказа на замену. Только паре доступны идентификаторы прежнего заказа и ожидающего черновика. */
+            resourceReplacement?: {
+                /** Format: uuid */
+                replacesDealId?: string;
+                /** Format: uuid */
+                pendingDealId?: string;
+                /** @enum {boolean} */
+                draft?: true;
+                /**
+                 * @description Прежняя бронь уже не выбрана. Этот черновик можно закрыть.
+                 * @enum {boolean}
+                 */
+                stale?: true;
+            };
             /** @description Реальный часовой пояс свадьбы; отсутствие не заменяется поясом зрителя */
             timeZone: string | null;
             assignmentTimeZones: {
@@ -28234,6 +28283,11 @@ export interface components {
             packageId: string | null;
             /** Format: uuid */
             expectedSelectedDealId: string | null;
+            /**
+             * @description Согласовать замену действующей брони, указанной в expectedSelectedDealId.
+             * @enum {boolean}
+             */
+            replaceSelected?: true;
             expectedPolicyRevision: string;
         };
         ResourceOrderPreparationResult: {
@@ -28243,9 +28297,16 @@ export interface components {
             /** @enum {string} */
             state: "candidate" | "contacted" | "negotiating";
             created: boolean;
+            /** Format: uuid */
+            replacesDealId?: string;
         };
         OrderResourceCommitmentWrite: {
             expectedOrderVersion: string;
+            /**
+             * Format: uuid
+             * @description При первой брони по черновику замены подтверждает переключение с указанного действующего заказа.
+             */
+            expectedReplacedDealId?: string;
             expectedCommitmentRevision: string;
             /** Format: uuid */
             termsId: string;
@@ -30743,6 +30804,47 @@ export interface operations {
                 content?: never;
             };
             422: components["responses"]["Validation"];
+        };
+    };
+    cancelVendorResourceReplacement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Согласование замены закрыто */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        state: "cancelled";
+                    };
+                };
+            };
+            /** @description Нужна текущая сессия */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Подтверждённая замена или изменившийся заказ */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     adoptLegacyOrderResources: {
