@@ -401,17 +401,35 @@ export class ManagedMediaService {
     })
   }
   async guestAlbum(token: string, environment: string, card?: string) {
-    return { photos: await this.listGuestAlbum(token, undefined, card), uploadEnabled: this.canIssue(environment) }
+    const { photos, unreviewedOwnPhotoCount } = await this.readGuestAlbum(token, undefined, card)
+    return { photos, uploadEnabled: this.canIssue(environment),
+      ...(unreviewedOwnPhotoCount ? { unreviewedOwnPhotoCount } : {}) }
   }
-  listGuestAlbum(token: string, expectedWeddingId?: string, card?: string) {
+  async listGuestAlbum(token: string, expectedWeddingId?: string) {
+    return (await this.readGuestAlbum(token, expectedWeddingId)).photos
+  }
+  private readGuestAlbum(token: string, expectedWeddingId?: string, card?: string) {
     return this.albumOwner(token, async (q, guest) => {
       if (expectedWeddingId !== undefined && guest.weddingId !== expectedWeddingId) throw notFound('Свадьба не найдена')
       if (card !== undefined && albumCardScope(guest.weddingId) !== card) {
         throw new AppError(404, 'album_card_mismatch', 'Откройте личное приглашение на свадьбу с этой карточки')
       }
-      const { rows } = await q.query<AlbumPhotoRow>(`select id,url,approved,created_at,media_upload_id from album_photos
-        where wedding_id=$1 and approved order by created_at desc,id desc`, [guest.weddingId])
-      return rows.map(albumPhotoDto)
+      // Read both results together: a photo approved concurrently is either counted or public in this snapshot.
+      const { rows } = await q.query<(AlbumPhotoRow | { id: null }) & { unreviewed_count: number }>(`
+        select published.id,published.url,published.approved,published.created_at,published.media_upload_id,own.unreviewed_count
+          from (
+            select count(*)::int as unreviewed_count
+              from media_uploads upload
+              join album_photos photo on photo.media_upload_id=upload.id and photo.wedding_id=upload.album_wedding_id
+             where upload.album_wedding_id=$1 and upload.album_party_id=$2 and upload.album_guest_id=$3
+               and upload.state='ready' and photo.uploaded_by=$3 and not photo.approved and photo.moderated_at is null
+          ) own
+          left join album_photos published on published.wedding_id=$1 and published.approved
+         order by published.created_at desc,published.id desc`, [guest.weddingId, guest.partyId, guest.guestId])
+      return {
+        photos: rows.flatMap(row => row.id === null ? [] : [albumPhotoDto(row)]),
+        unreviewedOwnPhotoCount: rows[0]!.unreviewed_count,
+      }
     }, false)
   }
   async export(request: FastifyRequest) {
