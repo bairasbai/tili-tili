@@ -4,7 +4,10 @@ import type { Queryable } from '../plugins/db.js'
 import { uuidv7, isUuid } from '../ids.js'
 import { buildPage, encodeCursor, parsePageQuery, timestampKey, type PageQuery } from '../pagination.js'
 import { assertOpen, chatForUser, type ChatKind } from '../chats/access.js'
-import { sendChatMessage } from '../chats/post.js'
+import { applyMessageEditEffects, assertNotClosed, sendChatMessage } from '../chats/post.js'
+import { editChatMessage, editMessageSchema, messageEditFields, parseMessageIds, supportsMessageEditing, type EditMessageInput } from '../chats/edit.js'
+import { withChatAccess } from '../realtime/access.js'
+import { bearer } from '../plugins/auth.js'
 import { openLead } from '../vendor/leads.js'
 import { publicTillyAction, type TillyActionRow } from '../tilly/actions.js'
 import { assertSeatingToken, lockGuestReadAccess } from '../wedding/access.js'
@@ -30,6 +33,9 @@ export interface MessageRow {
   chat_id: string
   sender_id: string | null
   guest_id: string | null
+  external_author_identity: string | null
+  edit_version: number
+  edited_at: Date | null
   guest_name: string | null
   text: string
   attachments: { url?: string } | null
@@ -50,17 +56,20 @@ export const CREATED_AT_US = `${timestampKey('m.created_at')} as created_at_us`
  * Страница ленты от свежих к старым: открывая чат, человек видит последнее.
  * Берётся `limit + 1` строка — лишняя отвечает «есть ли ещё» (`buildPage`).
  */
-export async function messagePage(db: Queryable, chatId: string, page: PageQuery, tillyViewer?: string): Promise<MessageRow[]> {
+export async function messagePage(
+  db: Queryable, chatId: string, page: PageQuery, tillyViewer?: string, ids?: string[],
+): Promise<MessageRow[]> {
   const { rows } = await db.query<MessageRow>(
     `select m.id, m.chat_id, m.sender_id, m.guest_id, g.name as guest_name, m.text, m.attachments, m.created_at,
-            ${CREATED_AT_US}
+            m.edited_at, m.edit_version, m.external_author_identity, ${CREATED_AT_US}
        from messages m
        left join guests g on g.id = m.guest_id
       where m.chat_id = $1
         and ($2::text is null or (m.created_at, m.id) < ($2::timestamptz, $3::uuid))
+        and ($5::uuid[] is null or m.id = any($5))
       order by m.created_at desc, m.id desc
       limit $4`,
-    [chatId, page.cursor?.sort ?? null, page.cursor?.id ?? null, page.limit + 1],
+    [chatId, page.cursor?.sort ?? null, page.cursor?.id ?? null, page.limit + 1, ids ?? null],
   )
   if (tillyViewer && rows.length) {
     const actions = await db.query<TillyActionRow>(
@@ -97,10 +106,12 @@ export async function messagePage(db: Queryable, chatId: string, page: PageQuery
  * Марины на одной свадьбе — не редкость. Без читателя (живой канал, куда
  * одна и та же реплика уходит всем) — `null`: «не знаем», а не «не моя».
  */
-export type MessageViewer = { userId: string } | { guestId: string } | null
+export type MessageViewer = { userId: string } | { guestId: string } | { externalIdentity: string } | null
 
 export function toMessage(r: MessageRow, kind: ChatKind, viewer: MessageViewer = null) {
   const systemHere = kind !== 'tilly' && kind !== 'external'
+  const own = isMine(r, viewer)
+  const legacyExternal = viewer && 'externalIdentity' in viewer && r.external_author_identity === null && r.sender_id === null
   return {
     id: r.id,
     chatId: r.chat_id,
@@ -110,15 +121,19 @@ export function toMessage(r: MessageRow, kind: ChatKind, viewer: MessageViewer =
     sentAt: r.created_at.toISOString(),
     system: systemHere && r.sender_id === null && r.guest_id === null,
     guestName: r.guest_name,
-    mine: isMine(r, viewer),
+    mine: legacyExternal ? true : own,
+    ...messageEditFields(r, supportsMessageEditing(kind) && own === true),
     ...(kind === 'tilly' ? { actions: (r.tilly_actions ?? []).map(row => publicTillyAction(row, viewer && 'userId' in viewer ? viewer.userId : undefined)) } : {}),
   }
 }
 
-export function isMine(r: { sender_id: string | null; guest_id: string | null }, viewer: MessageViewer): boolean | null {
+export function isMine(
+  r: Pick<MessageRow, 'sender_id' | 'guest_id'> & Partial<Pick<MessageRow, 'external_author_identity'>>, viewer: MessageViewer,
+): boolean | null {
   if (!viewer) return null
   if ('userId' in viewer) return r.sender_id !== null && r.sender_id === viewer.userId
-  return r.guest_id !== null && r.guest_id === viewer.guestId
+  if ('guestId' in viewer) return r.guest_id !== null && r.guest_id === viewer.guestId
+  return r.external_author_identity === viewer.externalIdentity
 }
 
 /* Уведомление участникам чата — вместе с отправкой реплики в `chats/post.ts`;
@@ -288,7 +303,17 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
     const { chat } = await chatForUser(db(), chatId, request.caller!.userId)
     assertOpen(chat)
 
-    const page = parsePageQuery(request.query as { limit?: unknown; cursor?: unknown })
+    const query = request.query as { limit?: unknown; cursor?: unknown; ids?: unknown }
+    const ids = parseMessageIds(query.ids)
+    const userId = request.caller!.userId
+    if (ids) {
+      return withChatAccess(app, chatId, bearer(request), async (client, current) => {
+        if (!supportsMessageEditing(current.kind)) throw notFound('Чат не найден')
+        const rows = await messagePage(client, chatId, { limit: ids.length, cursor: null }, undefined, ids)
+        return { items: rows.map(row => toMessage(row, current.kind, { userId })), nextCursor: null }
+      })
+    }
+    const page = parsePageQuery(query)
     const read = async (client: Queryable) => {
     const rows = await messagePage(client, chatId, page, chat.kind === 'tilly' ? request.caller!.userId : undefined)
 
@@ -344,6 +369,24 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(201).send(warning ? { ...message, warning } : message)
     },
   )
+
+  app.patch('/chats/:chatId/messages/:messageId', {
+    preHandler: app.requireConsent,
+    schema: { body: editMessageSchema(4000) },
+  }, async request => {
+    const { chatId, messageId } = request.params as { chatId: string; messageId: string }
+    const userId = request.caller!.userId
+    const body = request.body as EditMessageInput
+    const { message, previousText } = await withChatAccess(app, chatId, bearer(request), async (client, chat, recheckToken) => {
+      if (!supportsMessageEditing(chat.kind)) throw notFound('Сообщение не найдено')
+      await assertNotClosed(client, chat)
+      const changed = await editChatMessage(client, chatId, messageId, { userId }, body, recheckToken)
+      if (changed.previousText !== null) await applyMessageEditEffects(client, chat, userId, changed.message, changed.previousText)
+      return changed
+    })
+    if (previousText !== null) await app.realtime.publish({ chatId, type: 'message', actorId: userId, payload: { editedMessageId: message.id } })
+    return { id: message.id, text: message.text, ...messageEditFields(message, true) }
+  })
 
   /* ── «печатает…» ──────────────────────────────────────────────────── */
   /* Кто когда последний раз сообщал о наборе. Хранится в памяти процесса

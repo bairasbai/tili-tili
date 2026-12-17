@@ -675,6 +675,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       id: string
       target_kind: string
       target_id: string
+      chat_message_id: string | null
       category: string
       reason_detail: string | null
       text: string | null
@@ -682,7 +683,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       created_at: Date
       key: string
     }>(
-      `select id, target_kind, target_id, category, reason_detail, text, status, created_at, ${timestampKey('created_at')} as key
+      `select id, target_kind, target_id, chat_message_id, category, reason_detail, text, status, created_at, ${timestampKey('created_at')} as key
          from complaints
         where status = 'new'
           and ($1::text is null or (created_at, id) > ($1::timestamptz, $2::uuid))
@@ -697,6 +698,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
         id: r.id,
         targetKind: r.target_kind,
         targetId: r.target_id,
+        ...(r.chat_message_id ? { hasRelatedMessage: true } : {}),
         category: r.category,
         ...(r.reason_detail === null ? {} : { reasonDetail: r.reason_detail }),
         text: r.text ?? '',
@@ -705,6 +707,46 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       })),
       nextCursor: paged.nextCursor,
     }
+  })
+
+  app.get('/admin/complaints/:complaintId/message-revisions', {
+    preHandler: app.requireConsent,
+    // Выполняется после общего onSend, который ставит no-store для JSON.
+    onSend: async (_request, reply, payload) => {
+      reply.header('Cache-Control', 'private, no-store')
+      return payload
+    },
+  }, async (request) => {
+    const staffId = await requireStaff(request)
+    const { complaintId } = request.params as { complaintId: string }
+    if (!isUuid(complaintId)) throw notFound('Жалоба на сообщение не найдена')
+
+    return db().tx(async client => {
+      await lockOrderPrincipal(client, { userId: staffId, sessionId: request.caller!.sessionId, policyVersion: app.appConfig.policyVersion })
+      const staff = await client.query('select id from users where id=$1 and is_staff and deleted_at is null for share', [staffId])
+      if (!staff.rows[0]) throw forbidden('Раздел для сотрудников платформы')
+
+      const { rows } = await client.query<{
+        message_id: string; target_kind: string; text: string; edit_version: number
+        revision: number | null; previous_text: string | null; edited_at: Date | null
+      }>(`
+        select m.id as message_id, c.target_kind, m.text, m.edit_version, r.revision, r.previous_text, r.edited_at
+          from complaints c
+          join messages m on m.id=case when c.target_kind='message' then c.target_id else c.chat_message_id end
+          left join chat_message_revisions r on r.message_id=m.id and r.edited_at + interval '720 hours' > statement_timestamp()
+         where c.id=$1 and c.status='new' and (c.target_kind='message'
+            or (c.target_kind='vendor' and c.reporter_id is null and c.chat_message_id is not null))
+         order by r.revision desc`, [complaintId])
+      const message = rows[0]
+      if (!message) throw notFound('Жалоба на сообщение не найдена')
+      await audit(staffId, 'complaint.message_revisions_view', 'message', message.message_id, { complaintId }, client)
+      await assertSeatingToken(request)
+      return {
+        items: rows.flatMap(r => r.revision === null || r.previous_text === null || r.edited_at === null
+          ? [] : [{ revision: r.revision - 1, text: r.previous_text, replacedAt: r.edited_at.toISOString() }]),
+        ...(message.target_kind === 'vendor' ? { current: { revision: message.edit_version, text: message.text } } : {}),
+      }
+    })
   })
 
   app.post(

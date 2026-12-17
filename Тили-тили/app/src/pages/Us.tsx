@@ -9,9 +9,11 @@ import { useStore } from '@/lib/store'
 import { cn, copyText, goBack } from '@/lib/utils'
 import { getI18nLang, t, reloadToRoot } from '@/lib/i18n'
 import { ComplaintSheet } from '@/components/ComplaintSheet'
+import { ChatMessageEdit, ChatMessageEditedMark } from '@/components/ChatMessageEdit'
+import { preferChatMessageRevision } from '@/lib/chatMessageRevision'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { api, ApiError, beginLocalSessionAction, isAuthorized, onSessionChanged, onSessionExpired, url } from '@/lib/api/client'
-import { getChats, getMessages, openChatSocket, sendMessage, sendTyping } from '@/lib/api/chats'
+import { editMessage, getChats, getMessages, getMessageRevisions, openChatSocket, sendMessage, sendTyping } from '@/lib/api/chats'
 import { getWedding } from '@/lib/api/weddingData'
 import { applyReferralCode, getMe, getReferral, signOutEverywhere } from '@/lib/api/auth'
 import { DatePicker } from '@/components/DatePicker'
@@ -475,7 +477,7 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
     setHistory(prev => {
       const base = prev.chatId === chatId ? prev : NO_HISTORY
       const byId = { ...base.byId }
-      for (const m of items) if (m.id) byId[m.id] = m
+      for (const m of items) if (m.id) byId[m.id] = byId[m.id] ? preferChatMessageRevision(byId[m.id]!, m) : m
       return { chatId, byId, next: next === undefined ? base.next : next }
     })
   }
@@ -518,8 +520,24 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
   /* Хвост добавляем и здесь: его ответ и запись на склад приходят одной
      пачкой, но полагаться на порядок обновлений состояния незачем. */
   const merged: Record<string, Message> = { ...history.byId }
-  for (const m of tail?.items ?? []) if (m.id) merged[m.id] = m
+  for (const m of tail?.items ?? []) {
+    if (m.id) merged[m.id] = merged[m.id] ? preferChatMessageRevision(merged[m.id]!, m) : m
+  }
   const messages = Object.values(merged).sort(bySentAt)
+  const canEditMessages = chat?.kind === 'day' || chat?.kind === 'vendor' || chat?.kind === 'external'
+  const rereadMessages = async (ids: string[]) => {
+    for (let start = 0; start < ids.length; start += 100) {
+      assertReader()
+      const page = await getMessageRevisions(chatId, ids.slice(start, start + 100), { assertCurrent: assertReader })
+      remember(page?.items ?? [])
+    }
+  }
+  const refreshVisibleRevisions = useEffectEvent((editedId?: string) => {
+    if (!canEditMessages || !isReaderCurrent()) return
+    const tailIds = new Set(tail?.items?.map(m => m.id) ?? [])
+    const ids = editedId ? (merged[editedId] ? [editedId] : []) : Object.keys(history.byId).filter(id => !tailIds.has(id))
+    void rereadMessages(ids).catch(refuse)
+  })
 
   const me = useApi(() => { assertReader(); return getMe({ assertCurrent: assertReader }) }, [])
   const myId = me.data?.id
@@ -557,7 +575,10 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
       chatId,
       e => {
         if (!current()) return
-        if (e.type === 'message') reloadTail.current()
+        if (e.type === 'message') {
+          reloadTail.current()
+          if (e.editedMessageId) { refreshVisibleRevisions(e.editedMessageId); reloadVendorChatSummary() }
+        }
         /* Хаб доставляет событие и его автору (D4-08): без сравнения три точки
            «печатает» появлялись под собственным полем ввода при каждом
            нажатии клавиши. Пока свой идентификатор неизвестен — не показываем:
@@ -571,14 +592,29 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
       /* Состояние канала сообщает он сам. Раньше экран выводил его из
          пришедшего события и больше не менял: сокет закрывался вместе с
          истечением токена, а подпись до конца сеанса обещала «связь живая». */
-      value => { if (current()) setLive(value) },
+      value => {
+        if (!current()) return
+        setLive(value)
+        if (value) refreshVisibleRevisions()
+      },
     )
-    const poll = window.setInterval(() => {
+    const refresh = () => {
       if (!current()) return
       reloadTail.current()
+      refreshVisibleRevisions()
       reloadVendorChatSummary()
-    }, 30_000)
-    return () => { active = false; close(); window.clearInterval(poll); if (typingTimer.current !== undefined) window.clearTimeout(typingTimer.current) }
+    }
+    const poll = window.setInterval(refresh, 30_000)
+    window.addEventListener('focus', refresh)
+    window.addEventListener('online', refresh)
+    return () => {
+      active = false
+      close()
+      window.clearInterval(poll)
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('online', refresh)
+      if (typingTimer.current !== undefined) window.clearTimeout(typingTimer.current)
+    }
   }, [chatId, refused, isOriginCurrent])
 
   /* Прокрутка к последней реплике: без неё новое сообщение приходит за край
@@ -646,7 +682,8 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
 
   /* Последняя реплика собеседника — цель жалобы; в чате Тиля жаловаться не на кого. */
   const reportable = chat && chat.kind !== 'tilly'
-    ? [...messages].reverse().find(m => !m.system && m.senderId !== null && m.senderId !== myId)?.id ?? null
+    ? [...messages].reverse().find(m => !m.system && m.mine !== true &&
+      (m.senderId ? m.senderId !== myId : !!m.guestName || chat.kind === 'external'))?.id ?? null
     : null
   return (
     <div className="h-dvh flex flex-col">
@@ -721,7 +758,8 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
               <p className="text-center text-[12px] text-[var(--soft)] py-6">{t('Сообщений пока нет — напишите первым')}</p>
             )}
             {messages.map(m => {
-              const mine = !!myId && m.senderId === myId
+              const mine = m.mine === true || (!!myId && m.senderId === myId)
+              const messageId = m.id
               /* Системная запись — по признаку сервера, не по тексту: «⚠ Заеду
                  за тортом в 12» читалось как предупреждение платформы, а сдвиг
                  тайминга рисовался репликой ушедшего (D4-15, фича 005).
@@ -756,9 +794,27 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
                         приходит отдельным системным сообщением от сервера — его
                         видят обе стороны, и рисовать его на пузыре не нужно. */}
                     {m.text}
+                    {mine && canEditMessages && !closedChat && messageId && m.editableUntil &&
+                      <ChatMessageEdit
+                        message={{ id: messageId, text: m.text ?? '', revision: m.revision ?? 0, editedAt: m.editedAt ?? null, editableUntil: m.editableUntil }}
+                        maxLength={4000}
+                        onSave={async body => {
+                          assertReader()
+                          try {
+                            const updated = await editMessage(chatId, messageId, body, { assertCurrent: assertReader })
+                            remember([{ ...m, ...updated }])
+                            return updated
+                          } catch (error) {
+                            if (privateFailure(error)) reloadTail.current()
+                            throw error
+                          }
+                        }}
+                        onRefresh={() => rereadMessages([messageId])}
+                      />}
                     {chat?.kind === 'tilly' && weddingId && m.id && !!m.actions?.length && <Suspense fallback={<p>{t('Загружаем…')}</p>}><TillyActionCards weddingId={weddingId} messageId={m.id} actions={m.actions} accept={(actionId, assertCurrent) => acceptTillyAction(weddingId, actionId, assertCurrent)} /></Suspense>}
                     <span className={cn('block text-[9px] mt-1 text-right', mine ? 'text-white/70' : 'text-[var(--soft)]')}>
                       {m.sentAt ? new Date(m.sentAt).toLocaleTimeString(getI18nLang() === 'en' ? 'en-GB' : 'ru-RU', { hour: '2-digit', minute: '2-digit' }) : ''}
+                      {m.editedAt && <> · <ChatMessageEditedMark editedAt={m.editedAt} /></>}
                     </span>
                   </div>
                 </div>

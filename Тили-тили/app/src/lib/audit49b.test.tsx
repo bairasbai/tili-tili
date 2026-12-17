@@ -119,13 +119,16 @@ describe('FL-02 · /guest-vendor/:token — кабинет гостя-подря
   })
 
 
-  it('сохраняет черновик и ключ после потери успешного ответа и возврата сети', async () => {
+  it.each([false, true])('сохраняет ключ после потери ответа и возврата сети, реплика исправлена: %s', async (edited) => {
     const path = '/guest-vendor/tok1/messages'
     let sends = 0
     let reads = 0
     let finishStaleRead!: (value: unknown) => void
     const staleRead = new Promise<unknown>(resolve => { finishStaleRead = resolve })
-    const receipt = { id: 'm2', chatId: 'c1', text: 'Буду в 16:00', sentAt: '2027-06-13T11:00:00.000Z', mine: true }
+    const sentText = 'Буду в 16:00'
+    const receipt = { id: 'm2', chatId: 'c1', text: edited ? 'Буду в 16:30' : sentText,
+      sentAt: '2027-06-13T11:00:00.000Z', mine: true, revision: edited ? 1 : 0,
+      editedAt: edited ? '2027-06-13T11:01:00.000Z' : null }
     const calls = serve({
       '/guest-vendor/tok1': { weddingDate: '2027-06-14', slot: SLOT, chatId: 'c1', holdHours: 72, timeline: TIMELINE },
       '/guest-vendor/tok1/timeline': PROGRAM,
@@ -140,12 +143,12 @@ describe('FL-02 · /guest-vendor/:token — кабинет гостя-подря
     })
     await open('/guest-vendor/tok1', 'Церемония')
     const input = await screen.findByPlaceholderText<HTMLInputElement>('Сообщение…')
-    fireEvent.change(input, { target: { value: receipt.text } })
+    fireEvent.change(input, { target: { value: sentText } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeNull())
     const firstKey = posts(calls, path)[0]?.idempotencyKey
     expect(firstKey).toBeTruthy()
-    expect(input.value).toBe(receipt.text)
+    expect(input.value).toBe(sentText)
     expect(screen.queryByText('Сообщение отправлено')).toBeNull()
 
     const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
@@ -155,10 +158,10 @@ describe('FL-02 · /guest-vendor/:token — кабинет гостя-подря
       online.mockReturnValue(true)
       fireEvent(window, new Event('online'))
       const retry = await screen.findByPlaceholderText<HTMLInputElement>('Сообщение…')
-      expect(retry.value).toBe(receipt.text)
+      expect(retry.value).toBe(sentText)
       await screen.findByText(receipt.text)
       await act(async () => finishStaleRead(withStatus(403, 'forbidden', 'Ответ старой проверки')))
-      expect(retry.value).toBe(receipt.text)
+      expect(retry.value).toBe(sentText)
       expect(screen.queryByText('Ответ старой проверки')).toBeNull()
       expect(posts(calls, path)).toHaveLength(1)
       fireEvent.keyDown(retry, { key: 'Enter' })
@@ -167,6 +170,156 @@ describe('FL-02 · /guest-vendor/:token — кабинет гостя-подря
       expect(retry.value).toBe('')
       expect(screen.getAllByText(receipt.text)).toHaveLength(1)
     } finally { online.mockRestore() }
+  })
+
+  it('проверяет ту же правку после перечитывания программы и потери квитанции', async () => {
+    const path = '/guest-vendor/tok1/messages'
+    const patchPath = path + '/m1'
+    const original = {
+      ...MESSAGES_INITIAL.items[0]!, mine: true, revision: 0,
+      editableUntil: new Date(Date.now() + 60_000).toISOString(),
+    }
+    const changed = { ...original, text: 'Встречаемся у южного входа', revision: 1, editedAt: new Date().toISOString() }
+    let committed = false
+    let finishFirst!: (reply: unknown) => void
+    const failedResponse = new Promise<unknown>(resolve => { finishFirst = resolve })
+    const unavailable = withStatus(503, 'service_unavailable', 'Временно недоступно')
+    const calls = serve({
+      '/guest-vendor/tok1': { weddingDate: '2027-06-14', slot: SLOT, chatId: 'c1', holdHours: 72, timeline: TIMELINE },
+      '/guest-vendor/tok1/timeline': PROGRAM,
+      [path]: (call: Call) => call.method === 'GET' ? { items: [committed ? changed : original], nextCursor: null } : null,
+      [patchPath]: (call: Call) => {
+        if (call.method !== 'PATCH') return null
+        if (committed) return changed
+        committed = true
+        return failedResponse
+      },
+    })
+    const patches = () => calls.filter(call => call.method === 'PATCH' && call.path === patchPath)
+    try {
+      await open('/guest-vendor/tok1', original.text)
+      fireEvent.click(await screen.findByRole('button', { name: 'Редактировать сообщение' }))
+      fireEvent.change(screen.getByRole('textbox', { name: 'Сообщение' }), { target: { value: changed.text } })
+      fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+      await waitFor(() => expect(patches()).toHaveLength(1))
+
+      fireEvent(window, new Event('focus'))
+      await waitFor(() => expect(gets(calls, '/guest-vendor/tok1/timeline').length).toBeGreaterThan(1))
+      await waitFor(() => expect(screen.getAllByText(changed.text).length).toBeGreaterThan(0))
+      await act(async () => finishFirst(unavailable))
+      fireEvent.click(await screen.findByRole('button', { name: 'Проверить сохранение' }))
+
+      await waitFor(() => expect(patches()).toHaveLength(2))
+      expect(patches()[1]!.body).toEqual(patches()[0]!.body)
+      expect(patches()[1]!.body).toMatchObject({ text: changed.text, expectedRevision: 0, editKey: expect.any(String) })
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Проверить сохранение' })).toBeNull())
+      expect(screen.getAllByText(changed.text)).toHaveLength(1)
+    } finally {
+      finishFirst(unavailable)
+    }
+  })
+
+  it.each([false, true])('поздний ответ не удаляет новую отправку правки, тот же ключ: %s', async sameKey => {
+    const path = '/guest-vendor/tok1/messages'
+    const patchPath = path + '/m1'
+    const original = { ...MESSAGES_INITIAL.items[0]!, mine: true, revision: 0,
+      editableUntil: new Date(Date.now() + 60_000).toISOString() }
+    const a = { ...original, text: 'Редакция А', revision: 1, editedAt: new Date().toISOString() }
+    const b = { ...a, text: 'Редакция Б', revision: 2 }
+    const final = sameKey ? a : b
+    const unavailable = withStatus(503, 'service_unavailable', 'Чат временно недоступен')
+    let replyA!: (v: unknown) => void
+    let replyB!: (v: unknown) => void
+    const deferredA = new Promise(resolve => { replyA = resolve })
+    const deferredB = new Promise(resolve => { replyB = resolve })
+    let current = original
+    let failHistory = false
+    let sends = 0
+    let editRequests = 0
+    const calls = serve({
+      '/guest-vendor/tok1': { weddingDate: '2027-06-14', slot: SLOT, chatId: 'c1', holdHours: 72, timeline: TIMELINE },
+      '/guest-vendor/tok1/timeline': PROGRAM,
+      [path]: (call: Call) => {
+        if (call.method === 'POST') return { id: 'send-' + ++sends, sentAt: original.sentAt, mine: true, ...call.body as { text: string } }
+        if (failHistory) { failHistory = false; return unavailable }
+        return { items: [current], nextCursor: null }
+      },
+      [patchPath]: () => {
+        editRequests++
+        if (editRequests === 1) {
+          if (!sameKey) current = a
+          return deferredA
+        }
+        if (editRequests === 2) { current = final; return deferredB }
+        return final
+      },
+    })
+    const patches = () => calls.filter(call => call.method === 'PATCH' && call.path === patchPath)
+    const edit = async (value: string) => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Редактировать сообщение' }))
+      fireEvent.change(screen.getByRole('textbox', { name: 'Сообщение' }), { target: { value } })
+      fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    }
+    const send = (value: string) => {
+      fireEvent.change(screen.getByPlaceholderText('Сообщение…'), { target: { value } })
+      fireEvent.click(screen.getByRole('button', { name: 'Отправить' }))
+    }
+    try {
+      await open('/guest-vendor/tok1', original.text)
+      await edit(a.text)
+      await waitFor(() => expect(patches()).toHaveLength(1))
+      const readsBefore = gets(calls, path).length
+      failHistory = true
+      send('Перечитать историю')
+      await waitFor(() => expect(gets(calls, path)).toHaveLength(readsBefore + 1))
+      await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Сообщение' })).toBeNull())
+
+      send('Повторить чтение')
+      const recovered = await screen.findByRole('button', { name: 'Проверить сохранение' })
+      if (sameKey) fireEvent.click(recovered)
+      else {
+        fireEvent.keyDown(screen.getByRole('textbox', { name: 'Сообщение' }), { key: 'Escape' })
+        await edit(b.text)
+      }
+      await waitFor(() => expect(patches()).toHaveLength(2))
+
+      await act(async () => replyA(sameKey ? withStatus(429, 'rate_limit', 'Слишком много запросов') : a))
+      fireEvent(window, new Event('focus'))
+      await waitFor(() => expect(gets(calls, '/guest-vendor/tok1/timeline').length).toBeGreaterThan(1))
+      const retry = await screen.findByRole('button', { name: 'Проверить сохранение' })
+      await act(async () => replyB(unavailable))
+      fireEvent.click(retry)
+      await waitFor(() => expect(patches()).toHaveLength(3))
+      expect(patches()[2]!.body).toEqual(patches()[1]!.body)
+      expect(patches()[2]!.body).toMatchObject({ text: final.text, expectedRevision: sameKey ? 0 : 1 })
+      if (sameKey) expect(patches()[1]!.body).toEqual(patches()[0]!.body)
+    } finally {
+      replyA(a)
+      replyB(unavailable)
+    }
+  })
+
+  it('404 отдельной реплики сохраняет программу и действующую внешнюю ссылку', async () => {
+    const path = '/guest-vendor/tok1/messages'
+    const original = {
+      ...MESSAGES_INITIAL.items[0]!, mine: true, revision: 0,
+      editableUntil: new Date(Date.now() + 60_000).toISOString(),
+    }
+    const refusal = 'Эта реплика больше недоступна'
+    serve({
+      '/guest-vendor/tok1': { weddingDate: '2027-06-14', slot: SLOT, chatId: 'c1', holdHours: 72, timeline: TIMELINE },
+      '/guest-vendor/tok1/timeline': PROGRAM,
+      [path]: { items: [original], nextCursor: null },
+      [path + '/m1']: withStatus(404, 'not_found', refusal),
+    })
+    await open('/guest-vendor/tok1', original.text)
+    fireEvent.click(await screen.findByRole('button', { name: 'Редактировать сообщение' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Сообщение' }), { target: { value: 'Новая редакция' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await screen.findByText(refusal)
+    expect(screen.getByText('Церемония')).toBeTruthy()
+    expect(screen.getByText(original.text)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Проверить сохранение' })).toBeNull()
   })
 
   it('пустой успешный ответ не подтверждает отправку и не выбрасывает черновик', async () => {

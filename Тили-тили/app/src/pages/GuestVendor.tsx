@@ -1,12 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 import { Send } from 'lucide-react'
 import { ApiError, newIdempotencyKey } from '@/lib/api/client'
 import { useApi, explainError } from '@/lib/api/useApi'
 import { ErrorState } from '@/components/AsyncState'
+import { ChatMessageEdit, ChatMessageEditedMark, type ChatMessageEditInput } from '@/components/ChatMessageEdit'
 import { OfflineProgramView, ProgramReader } from '@/components/ProgramReader'
 import { useExternalProgramNamespace, useProgramOnline } from '@/lib/offlineProgramHooks'
-import { acknowledgeExternalProgram, getExternalProgram, getGuestVendor, getGuestVendorMessages, postGuestVendorMessage } from '@/lib/api/guestVendor'
+import {
+  acknowledgeExternalProgram, editGuestVendorMessage, getExternalProgram, getGuestVendor,
+  getGuestVendorMessageRevisions, getGuestVendorMessages, postGuestVendorMessage,
+} from '@/lib/api/guestVendor'
+import { mergeChatMessageRevisions, preferChatMessageRevision } from '@/lib/chatMessageRevision'
 import { formatWeddingDate } from '@/lib/weddingDate'
 import { t } from '@/lib/i18n'
 
@@ -178,6 +183,17 @@ function useGuestVendorComposer(token: string) {
   const [status, setStatus] = useState<'idle' | 'sending' | 'sent'>('idle')
   const [error, setError] = useState<string | null>(null)
   const [historyVersion, setHistoryVersion] = useState(0)
+  const [editAttempts, setEditAttempts] = useState<ReadonlyMap<string, ChatMessageEditInput>>(() => new Map())
+  const rememberEdit = useCallback((id: string, input: ChatMessageEditInput | null, finishedAttempt?: ChatMessageEditInput) => {
+    setEditAttempts(current => {
+      const stored = current.get(id)
+      if (stored === input || (!input && (!stored || stored !== finishedAttempt))) return current
+      const next = new Map(current)
+      if (input) next.set(id, input)
+      else next.delete(id)
+      return next
+    })
+  }, [])
   const pending = useRef<ChatAttempt | null>(null)
   const inFlight = useRef<ChatRequest | null>(null)
   const setDraft = useCallback((value: string) => {
@@ -197,6 +213,7 @@ function useGuestVendorComposer(token: string) {
 
   const discard = useCallback(() => {
     pending.current = null
+    setEditAttempts(current => current.size ? new Map() : current)
     cancelWaiting()
     setDraft('')
     setStatus('idle')
@@ -244,7 +261,8 @@ function useGuestVendorComposer(token: string) {
     try {
       const receipt = await postGuestVendorMessage(token, attempt.text, attempt.idempotencyKey, controller.signal)
       if (inFlight.current !== request) return
-      if (!receipt?.id || !receipt.sentAt || receipt.mine !== true || receipt.text !== attempt.text) {
+      const confirmsText = receipt?.text === attempt.text || (typeof receipt?.text === 'string' && (receipt?.revision ?? 0) > 0)
+      if (!receipt?.id || !receipt.sentAt || receipt.mine !== true || !confirmsText) {
         setStatus('idle')
         setError(t('Не удалось подтвердить отправку. Повторите попытку.'))
         return
@@ -266,26 +284,112 @@ function useGuestVendorComposer(token: string) {
     }
   })()
 
-  return { draft, status, error, historyVersion, change, send, discard, suspend }
+  return { draft, status, error, historyVersion, change, send, discard, suspend, editAttempts, rememberEdit }
 }
 
 type GuestVendorComposer = ReturnType<typeof useGuestVendorComposer>
 
-/* Без сокета у внешней ссылки перечитываем чат после квитанции. */
+type VendorMessage = NonNullable<NonNullable<Awaited<ReturnType<typeof getGuestVendorMessages>>>['items']>[number]
+
+/* Открытая внешняя ссылка обновляет хвост без WebSocket. */
 function GuestVendorChat({ token, onRefused, composer }: {
   token: string; onRefused: (error: ApiError) => void; composer: GuestVendorComposer
 }) {
   const { start: startRead } = useLatestLinkRequest()
-  const q = useApi(() => getGuestVendorMessages(token, undefined, startRead()), [token, startRead, composer.historyVersion])
+  const q = useApi(() => getGuestVendorMessages(token, undefined, startRead()), [token, startRead])
+  const { reload } = q
+  const [knownEdits, setKnownEdits] = useState<VendorMessage[]>([])
+  const receivedHistory = useRef(composer.historyVersion)
+  const messageRequests = useRef(new Set<AbortController>())
+  const abortMessages = useCallback(() => {
+    for (const request of messageRequests.current) request.abort()
+    messageRequests.current.clear()
+  }, [])
+  useLayoutEffect(() => abortMessages, [abortMessages])
+
+  useEffect(() => {
+    if (receivedHistory.current === composer.historyVersion) return
+    receivedHistory.current = composer.historyVersion
+    reload()
+  }, [composer.historyVersion, reload])
+
+  useEffect(() => {
+    const refresh = () => { if (navigator.onLine && document.visibilityState !== 'hidden') reload() }
+    const visibility = () => {
+      if (document.visibilityState === 'hidden') abortMessages()
+      else refresh()
+    }
+    const poll = window.setInterval(refresh, 30_000)
+    window.addEventListener('focus', refresh)
+    window.addEventListener('online', refresh)
+    window.addEventListener('offline', abortMessages)
+    window.addEventListener('pagehide', abortMessages)
+    document.addEventListener('visibilitychange', visibility)
+    return () => {
+      window.clearInterval(poll)
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('online', refresh)
+      window.removeEventListener('offline', abortMessages)
+      window.removeEventListener('pagehide', abortMessages)
+      document.removeEventListener('visibilitychange', visibility)
+    }
+  }, [abortMessages, reload])
+
   const refusal = isLinkRefusal(q.failure) ? q.failure : null
   useEffect(() => {
-    if (refusal) onRefused(refusal)
-  }, [refusal, onRefused])
+    if (!refusal) return
+    abortMessages()
+    onRefused(refusal)
+  }, [abortMessages, refusal, onRefused])
   if (refusal) return null
 
-  const items = q.data?.items ?? []
+  const tail = q.data?.items ?? []
+  const byId = new Map(knownEdits.map(item => [item.id, item]))
+  const items = tail.map(item => {
+    const saved = byId.get(item.id)
+    return saved ? preferChatMessageRevision(saved, item) : item
+  })
   const sending = composer.status === 'sending'
   const send = () => composer.send(onRefused)
+
+  function remember(updates: VendorMessage[]) {
+    const visibleIds = new Set(tail.map(item => item.id))
+    setKnownEdits(current => mergeChatMessageRevisions(current.filter(item => visibleIds.has(item.id)), updates))
+  }
+
+  async function runMessageRequest<T>(action: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (!navigator.onLine || document.visibilityState === 'hidden') {
+      throw new ApiError('network', 0, 'network', 'Нет связи с сервером')
+    }
+    const request = new AbortController()
+    messageRequests.current.add(request)
+    try {
+      const result = await action(request.signal)
+      request.signal.throwIfAborted()
+      return result
+    } catch (error) {
+      // A missing message does not invalidate an otherwise valid invitation.
+      if (!request.signal.aborted && isLinkRefusal(error) && error.status !== 404) {
+        abortMessages()
+        onRefused(error)
+      }
+      throw error
+    } finally {
+      messageRequests.current.delete(request)
+    }
+  }
+
+  async function edit(item: VendorMessage, id: string, body: ChatMessageEditInput) {
+    const result = await runMessageRequest(signal => editGuestVendorMessage(token, id, body, signal))
+    if (!result || result.id !== id) throw new Error('Invalid chat edit receipt')
+    remember([{ ...item, ...result }])
+    return result
+  }
+
+  async function refreshMessage(id: string) {
+    const result = await runMessageRequest(signal => getGuestVendorMessageRevisions(token, [id], signal))
+    remember(result?.items ?? [])
+  }
 
   return (
     <section aria-label={t('Написать паре')} className="border-t border-[var(--line)] pt-5 mt-6">
@@ -295,19 +399,29 @@ function GuestVendorChat({ token, onRefused, composer }: {
       ) : (
         <div className="mt-3 space-y-2">
           {!q.loading && items.length === 0 && <p className="text-[11.5px] text-[var(--soft)]">{t('Сообщений пока нет')}</p>}
-          {items.map(m => (
-            <p key={m.id} className="text-[12.5px]">
-              {/* Отправитель — по `mine` от сервера (как в `GuestDayChat`): у
-                  своего подрядчика нет аккаунта, поэтому пустой `senderId` в
-                  этом виде чата однозначно значит «подрядчик», а `mine`
-                  решает, чья это реплика для читающего. */}
-              {!m.mine && <span className="block text-[9.5px] text-[var(--soft)]">{t('Пара')}</span>}
-              {m.text}
-            </p>
-          ))}
+          {items.map(item => {
+            const id = item.id
+            if (!id) return null
+            return (
+              <div key={id} className="text-[12.5px]">
+                {!item.mine && <span className="block text-[9.5px] text-[var(--soft)]">{item.senderId === null ? t('Подрядчик') : t('Пара')}</span>}
+                <p>{item.text}</p>
+                {item.editedAt && (
+                  <p className="text-[10px] text-[var(--soft)]"><ChatMessageEditedMark editedAt={item.editedAt} /></p>
+                )}
+                {item.mine && (
+                  <ChatMessageEdit maxLength={4000}
+                    message={{ id, text: item.text ?? '', revision: item.revision ?? 0, editedAt: item.editedAt ?? null, editableUntil: item.editableUntil ?? null }}
+                    recovery={composer.editAttempts.get(id)}
+                    onRecoveryChange={(input, finishedAttempt) => composer.rememberEdit(id, input, finishedAttempt)}
+                    onSave={body => edit(item, id, body)} onRefresh={() => refreshMessage(id)} />
+                )}
+              </div>
+            )
+          })}
         </div>
       )}
-      <p className="text-[10px] text-[var(--soft)] mt-3">{t('Обновите страницу, чтобы увидеть новые сообщения')}</p>
+      <p className="text-[10px] text-[var(--soft)] mt-3">{t('обновление раз в 30 секунд')}</p>
       <div className="flex gap-2.5 mt-3">
         <input value={composer.draft} readOnly={sending} onChange={e => composer.change(e.target.value)} onKeyDown={e => e.key === 'Enter' && !e.repeat && !sending && send()}
           placeholder={t('Сообщение…')} className="flex-1 bg-[var(--card)] rounded-full px-5 h-[44px] text-[13px] outline-none placeholder:text-[var(--soft2)]" style={{ boxShadow: 'var(--shadow)' }} />

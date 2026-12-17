@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useLocation, useNavigate, useParams } from 'react-router'
 import { ChevronRight, ClipboardCheck, ConciergeBell, Flag, Headset, Plus, Search, ShieldCheck, Tags, Trash2 } from 'lucide-react'
 import { Tile, TopBar } from '@/components/chrome'
-import { AsyncState, num, ready } from '@/components/AsyncState'
+import { AsyncState, ErrorState, num, ready } from '@/components/AsyncState'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { ApiError } from '@/lib/api/client'
 import { getI18nLang, t } from '@/lib/i18n'
@@ -20,6 +21,7 @@ import {
   decideConcierge,
   decideVendor,
   decideVerification,
+  fetchComplaintMessageRevisions,
   getAdminCategories,
   getAdminMetrics,
   getComplaints,
@@ -822,6 +824,38 @@ const reasonLabel = (category: string | undefined) =>
 
 type ComplaintAction = 'dismiss' | 'warn' | 'downrank' | 'block'
 type ComplaintPage = Awaited<ReturnType<typeof getComplaints>>
+type ComplaintMessageHistory = { complaintId: string } & (
+  | { state: 'loading' }
+  | { state: 'error'; error: unknown }
+  | ({ state: 'ready' } & Awaited<ReturnType<typeof fetchComplaintMessageRevisions>>)
+)
+
+function ComplaintMessageHistoryView({ history, retry }: { history: ComplaintMessageHistory; retry: () => void }) {
+  if (history.state === 'loading') return <p role="status" className="text-xs text-[var(--soft)]">{t('Загружаем…')}</p>
+  if (history.state === 'error') {
+    const message = explainError(history.error)
+    if (history.error instanceof ApiError && [403, 404, 410].includes(history.error.status)) {
+      return <p role="alert" className="text-xs text-[var(--rose-ink)]">{message}</p>
+    }
+    return <ErrorState error={message} retry={retry} />
+  }
+  return <>
+    {history.current && <div className="rounded-xl bg-[var(--bg)] px-3 py-2 mb-2">
+      <p className="text-[11px] text-[var(--soft)]">{t('Текущая версия:')} {history.current.revision}</p>
+      <p className="mt-1 whitespace-pre-wrap break-words text-[12.5px] text-[var(--ink2)]">{history.current.text}</p>
+    </div>}
+    {!history.items.length && <p role="status" className="text-xs text-[var(--soft)]">{t('Предыдущих версий сообщения нет')}</p>}
+    <ol className="space-y-2">
+    {history.items.map(item => <li key={item.revision} className="rounded-xl bg-[var(--bg)] px-3 py-2">
+      <p className="flex flex-wrap gap-x-2 text-[11px] text-[var(--soft)]">
+        <span>{t('Версия сообщения')} {item.revision}</span>
+        <span>{t('Изменено')} <time dateTime={item.replacedAt}>{fmtDateTime(item.replacedAt)}</time></span>
+      </p>
+      <p className="mt-1 whitespace-pre-wrap break-words text-[12.5px] text-[var(--ink2)]">{item.text}</p>
+    </li>)}
+    </ol>
+  </>
+}
 
 /**
  * Санкции, применимые к цели жалобы.
@@ -858,17 +892,82 @@ function AdminComplaintQueue() {
   const [busy, setBusy] = useState<string | null>(null)
   const pending = useRef(false)
   const [err, setErr] = useState<string | null>(null)
+  const [history, setHistory] = useState<ComplaintMessageHistory | null>(null)
+  const historyRequest = useRef<symbol | null>(null)
+  const closeHistory = useCallback(() => {
+    historyRequest.current = null
+    setHistory(null)
+  }, [])
+
+  useEffect(() => {
+    const hide = () => {
+      if (historyRequest.current !== null) flushSync(closeHistory)
+    }
+    const onVisibility = () => { if (document.visibilityState === 'hidden') hide() }
+    window.addEventListener('pagehide', hide)
+    window.addEventListener('offline', hide)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('pagehide', hide)
+      window.removeEventListener('offline', hide)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [closeHistory])
 
   const items = [...(q.data?.items ?? []), ...pages.flatMap(p => p.items ?? [])]
   const next = pages.length ? (pages[pages.length - 1]?.nextCursor ?? null) : (q.data?.nextCursor ?? null)
   const overdue = (iso: string | undefined) => !!iso && now - Date.parse(iso) > OVERDUE_MS
 
-  const reload = () => { setPages([]); q.reload() }
+  useEffect(() => {
+    if (history?.state !== 'ready' || !history.items.length) return
+    const lifetime = 30 * 24 * 60 * 60 * 1000
+    const expiresAt = Math.min(...history.items.map(item => Date.parse(item.replacedAt) + lifetime))
+    const timer = window.setTimeout(() => {
+      setHistory(current => current === history
+        ? { ...history, items: history.items.filter(item => Date.parse(item.replacedAt) + lifetime > Date.now()) }
+        : current)
+    }, Math.min(Math.max(0, expiresAt - Date.now()), 2_147_483_647))
+    return () => window.clearTimeout(timer)
+  }, [history])
+
+  const reload = () => { closeHistory(); setPages([]); q.reload() }
+
+  const loadHistory = async (complaintId: string, checking = false) => {
+    const scope = capture()
+    if (!scope.isCurrent()) return
+    const request = Symbol()
+    historyRequest.current = request
+    if (!checking) setHistory({ complaintId, state: 'loading' })
+    const current = () => scope.isCurrent() && historyRequest.current === request
+    try {
+      const result = await fetchComplaintMessageRevisions(complaintId, { assertCurrent: () => {
+        if (!current()) throw new Error('Complaint message history closed')
+      } })
+      if (current()) setHistory({ complaintId, state: 'ready', ...result })
+    } catch (error) {
+      if (current()) setHistory({ complaintId, state: 'error', error })
+    }
+  }
+  const openHistory = (id: string) => { void loadHistory(id) }
+  const revalidate = useEffectEvent((id: string) => loadHistory(id, true))
+  const visibleComplaint = history?.state === 'ready' ? history.complaintId : null
+  useEffect(() => {
+    if (!visibleComplaint) return
+    let stopped = false
+    let timer: number
+    async function check() {
+      await revalidate(visibleComplaint!)
+      if (!stopped) timer = window.setTimeout(check, 15_000)
+    }
+    timer = window.setTimeout(check, 15_000)
+    return () => { stopped = true; window.clearTimeout(timer) }
+  }, [visibleComplaint])
 
   const decide = (id: string, action: ComplaintAction) => void (async () => {
     const reason = publicReason[id]?.trim()
     const scope = capture()
     if (!reason || pending.current || !scope.isCurrent()) return
+    if (history?.complaintId === id) closeHistory()
     pending.current = true
     setBusy(id)
     setErr(null)
@@ -883,7 +982,10 @@ function AdminComplaintQueue() {
       /* Двое модераторов открыли одну жалобу: второй должен увидеть, что
          опоздал, а не молча получить «ошибку сервера». */
       if (e instanceof ApiError && e.status === 404) { setErr(t('Жалоба уже разобрана')); reload() }
-      else setErr(explainError(e))
+      else {
+        if (e instanceof ApiError && e.status === 403) closeHistory()
+        setErr(explainError(e))
+      }
     } finally {
       pending.current = false
       if (scope.isCurrent()) setBusy(null)
@@ -901,7 +1003,10 @@ function AdminComplaintQueue() {
       scope.assertCurrent()
       setPages(p => [...p, page])
     } catch (e) {
-      if (scope.isCurrent()) setErr(explainError(e))
+      if (scope.isCurrent()) {
+        if (e instanceof ApiError && e.status === 403) closeHistory()
+        setErr(explainError(e))
+      }
     } finally {
       pending.current = false
       if (scope.isCurrent()) setBusy(null)
@@ -912,13 +1017,16 @@ function AdminComplaintQueue() {
     <div className="pb-10">
       <TopBar back fallback="/admin" title={t('Жалобы')} sub={t('Нерассмотренные, старейшие сверху')} />
       <div className="px-5 mt-3 space-y-2.5">
-        <AsyncState q={q} forbiddenText={denied()} />
+        <AsyncState q={{ ...q, reload }} forbiddenText={denied()} />
         {ready(q) && items.length === 0 && (
           <p className="text-[12.5px] text-[var(--soft)] py-6 text-center">{t('Нерассмотренных жалоб нет')}</p>
         )}
         {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{err}</p>}
         {ready(q) && items.map(c => {
           const id = c.id ?? ''
+          const shownHistory = history?.complaintId === id ? history : null
+          const historyRegion = `complaint-message-history-${id}`
+          const historyButton = `${historyRegion}-toggle`
           return (
             <div key={id} className="card p-4">
               <div className="flex items-start gap-2">
@@ -937,6 +1045,21 @@ function AdminComplaintQueue() {
                   решение принимается вслепую. */}
               {c.targetKind === 'vendor' && c.targetId && (
                 <button onClick={() => nav(`/admin/moderation/${c.targetId ?? ''}`)} className="press text-[11px] font-bold text-[var(--sage-deep)] mt-2.5">{t('Открыть анкету →')}</button>
+              )}
+              {id && c.status === 'new' && (c.targetKind === 'message' || c.hasRelatedMessage) && (
+                <div className="mt-2">
+                  <button id={historyButton} type="button" aria-expanded={shownHistory !== null} aria-controls={historyRegion}
+                    onClick={() => shownHistory ? closeHistory() : openHistory(id)}
+                    className="press min-h-11 px-1 text-left text-xs font-bold text-[var(--sage-deep)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose)]">
+                    {t('Предыдущие версии сообщения')}
+                  </button>
+                  <div id={historyRegion} role="region" aria-labelledby={historyButton} hidden={!shownHistory}>
+                    {shownHistory && <ComplaintMessageHistoryView history={shownHistory} retry={() => {
+                      document.getElementById(historyButton)?.focus({ preventScroll: true })
+                      openHistory(id)
+                    }} />}
+                  </div>
+                </div>
               )}
 
               <label className="block mt-3 text-[12px] font-semibold">

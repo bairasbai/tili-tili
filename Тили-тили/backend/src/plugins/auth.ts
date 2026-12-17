@@ -27,7 +27,7 @@ declare module 'fastify' {
   }
 }
 
-function bearer(request: FastifyRequest): string {
+export function bearer(request: FastifyRequest): string {
   const header = request.headers.authorization
   if (!header || !header.startsWith('Bearer ')) throw unauthorized('Нужен заголовок Authorization: Bearer')
   return header.slice('Bearer '.length).trim()

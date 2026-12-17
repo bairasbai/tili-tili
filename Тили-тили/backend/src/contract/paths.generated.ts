@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.146.0).
- * Операций: 467. Путей: 378. */
+ * Операций: 471. Путей: 382. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -23,6 +23,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/admin/complaint-appeals/{appealId}","url":"/admin/complaint-appeals/:appealId","operationId":null,"summary":"Назначить, вернуть или решить апелляцию","tag":"admin"},
   {"method":"GET","openapi":"/admin/complaints","url":"/admin/complaints","operationId":null,"summary":"Очередь жалоб","tag":"admin"},
   {"method":"POST","openapi":"/admin/complaints/{complaintId}","url":"/admin/complaints/:complaintId","operationId":null,"summary":"Решение по жалобе","tag":"admin"},
+  {"method":"GET","openapi":"/admin/complaints/{complaintId}/message-revisions","url":"/admin/complaints/:complaintId/message-revisions","operationId":null,"summary":"Предыдущие версии сообщения по открытой жалобе","tag":"admin"},
   {"method":"GET","openapi":"/admin/concierge","url":"/admin/concierge","operationId":null,"summary":"Очередь заявок консьержу","tag":"admin"},
   {"method":"POST","openapi":"/admin/concierge/{requestId}","url":"/admin/concierge/:requestId","operationId":null,"summary":"Состояние заявки консьержу","tag":"admin"},
   {"method":"GET","openapi":"/admin/metrics","url":"/admin/metrics","operationId":null,"summary":"Дашборд платформы","tag":"admin"},
@@ -72,6 +73,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/chats","url":"/chats","operationId":null,"summary":"Список чатов пользователя","tag":"chats"},
   {"method":"GET","openapi":"/chats/{chatId}/messages","url":"/chats/:chatId/messages","operationId":null,"summary":"История сообщений","tag":"chats"},
   {"method":"POST","openapi":"/chats/{chatId}/messages","url":"/chats/:chatId/messages","operationId":null,"summary":"Отправить сообщение","tag":"chats"},
+  {"method":"PATCH","openapi":"/chats/{chatId}/messages/{messageId}","url":"/chats/:chatId/messages/:messageId","operationId":null,"summary":"Изменить отправленное сообщение","tag":"chats"},
   {"method":"POST","openapi":"/chats/{chatId}/typing","url":"/chats/:chatId/typing","operationId":null,"summary":"Индикатор «печатает…» (WebSocket-fallback)","tag":"chats"},
   {"method":"GET","openapi":"/chats/{chatId}/ws","url":"/chats/:chatId/ws","operationId":null,"summary":"Живой канал чата (WebSocket)","tag":"chats"},
   {"method":"POST","openapi":"/chats/vendor/{vendorId}","url":"/chats/vendor/:vendorId","operationId":null,"summary":"Открыть/создать чат с подрядчиком («Написать»)","tag":"chats"},
@@ -142,6 +144,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/guest-vendor/{token}","url":"/guest-vendor/:token","operationId":null,"summary":"Кабинет гостя-подрядчика","tag":"bookings"},
   {"method":"GET","openapi":"/guest-vendor/{token}/messages","url":"/guest-vendor/:token/messages","operationId":null,"summary":"Переписка своего подрядчика с парой","tag":"bookings"},
   {"method":"POST","openapi":"/guest-vendor/{token}/messages","url":"/guest-vendor/:token/messages","operationId":null,"summary":"Написать паре","tag":"bookings"},
+  {"method":"PATCH","openapi":"/guest-vendor/{token}/messages/{messageId}","url":"/guest-vendor/:token/messages/:messageId","operationId":null,"summary":"Изменить отправленное сообщение","tag":"bookings"},
   {"method":"GET","openapi":"/guest-vendor/{token}/timeline","url":"/guest-vendor/:token/timeline","operationId":null,"summary":"Разрешённая программа внешнего исполнителя по ссылке","tag":"bookings"},
   {"method":"POST","openapi":"/guest-vendor/{token}/timeline/ack","url":"/guest-vendor/:token/timeline/ack","operationId":null,"summary":"Подтверждение точного снимка по ссылке внешнего исполнителя","tag":"bookings"},
   {"method":"GET","openapi":"/health","url":"/health","operationId":null,"summary":"Жив ли процесс","tag":"health"},
@@ -164,6 +167,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"GET","openapi":"/join/{guestToken}/day","url":"/join/:guestToken/day","operationId":null,"summary":"День свадьбы глазами гостя","tag":"logistics-guest"},
   {"method":"GET","openapi":"/join/{guestToken}/day-chat/messages","url":"/join/:guestToken/day-chat/messages","operationId":null,"summary":"Чат дня X глазами гостя","tag":"logistics-guest"},
   {"method":"POST","openapi":"/join/{guestToken}/day-chat/messages","url":"/join/:guestToken/day-chat/messages","operationId":null,"summary":"Гость пишет в чат дня X","tag":"logistics-guest"},
+  {"method":"PATCH","openapi":"/join/{guestToken}/day-chat/messages/{messageId}","url":"/join/:guestToken/day-chat/messages/:messageId","operationId":null,"summary":"Изменить отправленное сообщение","tag":"logistics-guest"},
   {"method":"GET","openapi":"/join/{guestToken}/hotels","url":"/join/:guestToken/hotels","operationId":null,"summary":"Отельные блоки для семейного приглашения","tag":"logistics-guest"},
   {"method":"POST","openapi":"/join/{guestToken}/hotels","url":"/join/:guestToken/hotels","operationId":null,"summary":"Подать семейную заявку на номер","tag":"logistics-guest"},
   {"method":"GET","openapi":"/join/{guestToken}/menu-vote","url":"/join/:guestToken/menu-vote","operationId":null,"summary":"Меню всех персон семейного приглашения","tag":"logistics-guest"},

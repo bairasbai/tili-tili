@@ -3,7 +3,9 @@ import type { Db, Queryable } from '../plugins/db.js'
 import { AppError, conflict, quotaExceeded } from '../errors.js'
 import { uuidv7 } from '../ids.js'
 import { notify } from '../notify/notify.js'
-import { assertOpen, chatForUser, rolesSeeing, type ChatKind } from './access.js'
+import { lockOrderWedding } from '../orders/context.js'
+import { assertOpen, chatForUser, rolesSeeing, type ChatKind, type ChatRow } from './access.js'
+import { messageEditFields, supportsMessageEditing } from './edit.js'
 import { hasLink, looksLikePayoutBypass, PAYOUT_WARNING } from './guard.js'
 
 /*
@@ -27,6 +29,9 @@ export interface SentMessage {
   text: string
   attachmentUrl: string | null
   sentAt: string
+  revision: number
+  editedAt: string | null
+  editableUntil: string | null
   system: false
   guestName: null
   /** В живой канал уходит всем — своя ли реплика, каждый экран решает по `senderId`; автору в ответе — `true`. */
@@ -91,7 +96,7 @@ export async function notifyOthers(
       userId: row.user_id,
       kind: 'chat',
       title: 'Новое сообщение',
-      body: text.length > 120 ? `${text.slice(0, 119)}…` : text,
+      body: supportsMessageEditing(kind) ? 'Откройте переписку' : text.length > 120 ? `${text.slice(0, 119)}…` : text,
       link: `/chats/${chatId}`,
     }, new Date(), tz)
   }
@@ -103,7 +108,7 @@ export async function notifyOthers(
  * чтения (потому чат не удаляется вместе с подрядчиком), но сообщение
  * в неё легло бы в никуда — 409, а не 201 с молчанием в ответ.
  */
-async function assertNotClosed(db: Queryable, chat: { kind: ChatKind; deal_id: string | null }): Promise<void> {
+export async function assertNotClosed(db: Queryable, chat: { kind: ChatKind; deal_id: string | null }): Promise<void> {
   if (chat.kind !== 'external' || !chat.deal_id) return
   const { rows } = await db.query<{ cancelled: boolean }>(`select (state = 'cancelled') as cancelled from deals where id = $1`, [
     chat.deal_id,
@@ -130,34 +135,97 @@ async function onFirstMessage(
   chatId: string,
   chat: { kind: ChatKind; wedding_id: string; vendor_id: string | null },
   userId: string,
-  text: string,
+  message: { id: string; text: string },
 ): Promise<void> {
   if (chat.kind !== 'vendor' || !chat.vendor_id) return
-  const { rows } = await db.query<{ n: string; owner: string | null }>(
-    `select (select count(*)::text from messages m where m.chat_id = $1) as n,
-            (select v.user_id from vendors v where v.id = $2) as owner`,
+  const { rows: [first] } = await db.query<{ id: string; owner: string | null }>(
+    `select m.id, v.user_id as owner from messages m join vendors v on v.id=$2
+      where m.chat_id=$1 order by m.created_at, m.id limit 1`,
     [chatId, chat.vendor_id],
   )
-  // Считаем ДО вставки, поэтому первое сообщение — это ноль предыдущих.
-  if (Number(rows[0]!.n) > 0) return
-  const fromVendor = rows[0]!.owner === userId
+  if (first?.id !== message.id) return
+  const fromVendor = first.owner === userId
 
   if (!fromVendor) {
-    await db.query('update leads set message = $3 where vendor_id = $1 and wedding_id = $2 and message is null', [
-      chat.vendor_id,
-      chat.wedding_id,
-      text,
-    ])
+    await updateChatLead(db, `with selected as (
+      select id from leads where vendor_id=$1 and wedding_id=$2 and message is null order by id for update nowait
+    )
+    update leads set message=$3, initial_chat_message_id=$4 where id in (select id from selected)`,
+    [chat.vendor_id, chat.wedding_id, message.text, message.id])
     return
   }
 
-  if (hasLink(text)) {
-    await db.query(
-      `insert into complaints (id, reporter_id, target_kind, target_id, category, text)
-       values ($1, null, 'vendor', $2, 'spam', $3)`,
-      [uuidv7(), chat.vendor_id, `Ссылка в первом сообщении: ${text.slice(0, 500)}`],
-    )
+  if (hasLink(message.text)) await recordFirstVendorLink(db, chat.vendor_id, message.id)
+}
+
+async function updateChatLead(db: Queryable, sql: string, values: string[]) {
+  try {
+    await db.query(sql, values)
+  } catch (error) {
+    if ((error as { code?: string }).code === '55P03') {
+      throw conflict('chat_lead_busy', 'Заявку сейчас обновляют. Повторите позже')
+    }
+    throw error
   }
+}
+
+const FIRST_VENDOR_LINK = 'Ссылка в первом сообщении подрядчика'
+
+async function recordFirstVendorLink(db: Queryable, vendorId: string, messageId: string) {
+  await db.query(
+    `insert into complaints (id, reporter_id, target_kind, target_id, category, text, chat_message_id)
+     select $1, null, 'vendor', $2, 'spam', $3, $4
+     where not exists (select 1 from complaints where chat_message_id=$4 and reporter_id is null)`,
+    [uuidv7(), vendorId, FIRST_VENDOR_LINK, messageId],
+  )
+}
+
+export async function applyMessageEditEffects(
+  db: Queryable, chat: ChatRow, userId: string, message: { id: string; text: string }, previousText: string,
+) {
+  if (chat.kind !== 'external') await storePayoutWarning(db, chat.id, message.text)
+  if (chat.kind !== 'vendor' || !chat.vendor_id) return
+
+  const { rows: [first] } = await db.query<{ id: string; owner_id: string }>(
+    `select m.id, v.user_id as owner_id from messages m join vendors v on v.id=$2
+      where m.chat_id=$1 order by m.created_at,m.id limit 1`,
+    [chat.id, chat.vendor_id],
+  )
+  if (!first) return
+  if (first.owner_id !== userId) {
+    await updateChatLead(db, `with selected as (
+      select id from leads where vendor_id=$1 and wedding_id=$2 and (initial_chat_message_id=$5 or
+        (initial_chat_message_id is null and message=$4 and $5=(
+          select id from messages where chat_id=$6 and sender_id is not null and sender_id<>$7
+            and (text=$4 or id=$5) order by created_at,id limit 1
+        )))
+      order by id for update nowait
+    )
+    update leads set message=$3, initial_chat_message_id=$5 where id in (select id from selected)`,
+    [chat.vendor_id, chat.wedding_id, message.text, previousText, message.id, chat.id, first.owner_id])
+    return
+  }
+  if (first.id !== message.id) return
+
+  if (hasLink(previousText)) {
+    try {
+      await db.query(
+        `with legacy as (
+           select id from complaints
+           where target_kind='vendor' and target_id=$1 and reporter_id is null and category='spam' and text=$3
+           order by id for update nowait
+         )
+         update complaints set text=$2, chat_message_id=$4 where id in (select id from legacy)`,
+        [chat.vendor_id, FIRST_VENDOR_LINK, `Ссылка в первом сообщении: ${previousText.slice(0, 500)}`, message.id],
+      )
+    } catch (error) {
+      if ((error as { code?: string }).code === '55P03') {
+        throw conflict('message_moderation_busy', 'Сообщение сейчас проверяют. Повторите правку позже')
+      }
+      throw error
+    }
+  }
+  if (hasLink(message.text)) await recordFirstVendorLink(db, chat.vendor_id, message.id)
 }
 
 /**
@@ -284,7 +352,6 @@ async function prepareChatMessage(db: Queryable, input: SendInput) {
   assertOpen(chat)
   await assertNotClosed(db, chat)
   const coldOutreachTarget = await resolveColdOutreachTarget(db, chatId, chat.kind, userId)
-  await onFirstMessage(db, chatId, chat, userId, input.text)
   return { chat, coldOutreachTarget }
 }
 
@@ -305,11 +372,19 @@ async function storePreparedChatMessage(app: FastifyInstance, client: Queryable,
    * не сохраняется, иначе счётчик на экране и переписка расходились бы.
    * 429 без Retry-After — это квота, а не частота: сбросится в полночь
    * по поясу свадьбы, о чём и сказано. */
+  if (chat.kind === 'vendor') {
+    // Decisions on a lead lock the wedding before taking the same chat.
+    // Match the edit path and pin the sender before taking its INSERT foreign key.
+    await lockOrderWedding(client, chat.wedding_id, false)
+    await client.query('select id from users where id=$1 for key share', [userId])
+  }
+  if (chat.kind === 'vendor' || chat.kind === 'tilly') {
+    await client.query('select id from chats where id = $1 for update', [chatId])
+  }
   if (coldOutreachTarget) {
     await assertNotColdOutreach(client, chatId, userId, coldOutreachTarget, app.appConfig.coldOutreachPerDay)
   }
   if (chat.kind === 'tilly') {
-    await client.query('select id from chats where id = $1 for update', [chatId])
     const quota = await app.tilly.quota(client, chatId, chat.wedding_id)
     if (quota.used >= quota.limit) {
       throw quotaExceeded(
@@ -319,10 +394,12 @@ async function storePreparedChatMessage(app: FastifyInstance, client: Queryable,
     }
   }
   const { rows } = await client.query<{ created_at: Date }>(
-    `insert into messages (id, chat_id, sender_id, text, attachments)
-     values ($1,$2,$3,$4,$5) returning created_at`,
+    `insert into messages (id, chat_id, sender_id, text, attachments, created_at)
+     values ($1,$2,$3,$4,$5,clock_timestamp()) returning created_at`,
     [id, chatId, userId, input.text, attachments],
   )
+
+  await onFirstMessage(client, chatId, chat, userId, { id, text: input.text })
 
   const message: SentMessage = {
     id,
@@ -331,6 +408,7 @@ async function storePreparedChatMessage(app: FastifyInstance, client: Queryable,
     text: input.text,
     attachmentUrl: input.attachmentUrl ?? null,
     sentAt: rows[0]!.created_at.toISOString(),
+    ...messageEditFields({ created_at: rows[0]!.created_at, edit_version: 0, edited_at: null }, false),
     system: false,
     // Реплика участника: имя гостя бывает только у реплик по ссылке гостя.
     guestName: null,
@@ -348,7 +426,9 @@ export async function publishChatMessage(app: FastifyInstance, db: Db,
   const { chatId, text, id } = message
   // Сначала живому каналу, потом уведомление: у кого чат открыт,
   // тот увидит сообщение, а не значок о нём.
-  await app.realtime.publish({ chatId, type: 'message', actorId: userId, payload: { message } })
+  await app.realtime.publish({ chatId, type: 'message', actorId: userId,
+    payload: supportsMessageEditing(chat.kind) ? { messageId: id } : { message },
+  })
   await notifyOthers(db, chatId, chat.wedding_id, chat.kind, userId, text, notifyCouple)
   if (warning?.inserted) await app.realtime.publish({ chatId, type: 'message', actorId: 'system' })
 
@@ -358,5 +438,6 @@ export async function publishChatMessage(app: FastifyInstance, db: Db,
    * выглядело бы как поломка, а «думаю…» без модели — как обман. */
   if (chat.kind === 'tilly') app.tilly.answer({ chatId, weddingId: chat.wedding_id, userId, questionMessageId: id })
 
-  return { message: { ...message, mine: true }, warning: warning?.text ?? null }
+  const editable = messageEditFields({ created_at: new Date(message.sentAt), edit_version: 0, edited_at: null }, supportsMessageEditing(chat.kind))
+  return { message: { ...message, ...editable, mine: true }, warning: warning?.text ?? null }
 }

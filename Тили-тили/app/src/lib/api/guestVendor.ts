@@ -1,4 +1,5 @@
 import { api, url } from './client'
+import type { ChatMessageEditInput } from './chats'
 
 /*
  * Свой подрядчик слота — без регистрации, по ссылке из приглашения.
@@ -31,6 +32,12 @@ export const acknowledgeExternalProgram = (token: string, readToken: string, eta
 /** Переписка своего подрядчика с парой; `cursor` — курсор следующей страницы (контракт: `nextCursor`). */
 export const getGuestVendorMessages = (token: string, cursor?: string, signal?: AbortSignal) =>
   api.get(`${url('/guest-vendor/{token}/messages', { token })}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}` as '/guest-vendor/{token}/messages', linkScope(signal))
+
+export const getGuestVendorMessageRevisions = (token: string, ids: string[], signal?: AbortSignal) =>
+  api.get(`${url('/guest-vendor/{token}/messages', { token })}?ids=${encodeURIComponent(ids.join(','))}` as '/guest-vendor/{token}/messages', linkScope(signal))
+
+export const editGuestVendorMessage = (token: string, messageId: string, body: ChatMessageEditInput, signal?: AbortSignal) =>
+  api.patch(url('/guest-vendor/{token}/messages/{messageId}', { token, messageId }), body, linkScope(signal))
 
 /** Повтор одной отправки возвращает прежнюю квитанцию. */
 export const postGuestVendorMessage = (token: string, text: string, idempotencyKey: string, signal: AbortSignal) =>

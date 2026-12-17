@@ -494,6 +494,10 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
       const weddingId = found[0]!.wedding_id
 
       if (body.action === 'decline') {
+        const declineResult = (lead: LeadRow) => {
+          const { message, ...receiptBody } = toLead(lead)
+          return { status: 200, body: { ...receiptBody, message }, receiptBody }
+        }
         const lockDecline = async (client: Queryable) => {
           await lockOrderWedding(client, weddingId)
           await lockOrderPrincipal(client, { userId, sessionId, policyVersion: app.appConfig.policyVersion })
@@ -514,7 +518,7 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
               if (body.text && request.headers['idempotency-key']) {
                 throw conflict('lead_already_declined', 'Заявка уже отклонена. Новая причина не отправлена.')
               }
-              return { status: 200, body: toLead(lead) }
+              return declineResult(lead)
             }
 
             if (body.text) {
@@ -526,7 +530,7 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
               kind: 'deal', title: 'Заявка отклонена', body: 'Подрядчик отклонил заявку.',
               link: lead.chat_id ? `/us/chats/${lead.chat_id}` : '/search',
             }, new Date(), false, ['couple'])
-            return { status: 200, body: toLead({ ...lead, state: 'declined', hold_until: null }) }
+            return declineResult({ ...lead, state: 'declined', hold_until: null })
           })
           if (stored) {
             // Ответ уже сохранён. Сбой живого канала не должен удалять квитанцию действия.
@@ -535,7 +539,10 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
             })
           }
           return result
-        }, false, async client => { await lockDecline(client) })
+        }, false, undefined, async (client, replay) => {
+          const lead = await lockDecline(client)
+          return { ...replay, body: { ...(replay.body as ReturnType<typeof toLead>), message: lead.message ?? '' } }
+        })
       }
       // Выигранный лид — это состоявшаяся сделка. Возвращать его в работу
       // из кабинета нельзя: состояние сделки живёт в своей машине (этап 4).

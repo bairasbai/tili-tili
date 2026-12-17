@@ -1,8 +1,9 @@
 import type { FastifyInstance } from 'fastify'
 import { verifyAccessToken } from '../auth/tokens.js'
-import { assertOpen, chatForUser } from '../chats/access.js'
+import { assertOpen, chatForUser, type ChatRow } from '../chats/access.js'
 import { COMMITTED, type DealState } from '../deals/state.js'
 import { AppError, notFound, unauthorized } from '../errors.js'
+import type { Queryable } from '../plugins/db.js'
 import { lockOrderPrincipal, lockOrderWedding } from '../orders/context.js'
 
 const expired = () => new AppError(401, 'token_expired', 'Срок действия токена истёк')
@@ -17,14 +18,21 @@ export async function authorizeChatToken(app: FastifyInstance, chatId: string, t
   return { claims, chat }
 }
 
-/** A synchronous socket write runs while every authority source remains pinned.
- * No browser acknowledgement or network promise is awaited inside this scope. */
+/** A synchronous socket write runs while every authority source remains pinned. */
 export async function withChatDeliveryAccess(
   app: FastifyInstance, chatId: string, token: string, write: () => void,
 ): Promise<void> {
+  await withChatAccess(app, chatId, token, () => write())
+}
+
+/** Keep the same live authorization for delivery and transactional message edits. */
+export async function withChatAccess<T>(
+  app: FastifyInstance, chatId: string, token: string,
+  action: (client: Queryable, chat: ChatRow, recheckToken: () => Promise<void>) => T | Promise<T>,
+): Promise<T> {
   const { claims, chat: admitted } = await authorizeChatToken(app, chatId, token)
   if (!app.db) throw new AppError(503, 'db_unavailable', 'База недоступна')
-  await app.db.tx(async client => {
+  return app.db.tx(async client => {
     // Same wedding -> principal -> membership -> deal/vendor order as private
     // order reads. Plain admission above is not relied on after a lock wait.
     await lockOrderWedding(client, admitted.wedding_id, false)
@@ -57,11 +65,14 @@ export async function withChatDeliveryAccess(
 
     // Signature/identity/expiry are checked again after all waits, with pins
     // held through the immediately following synchronous write.
-    const secret = app.appConfig.jwtAccessSecret
-    if (!secret) throw unauthorized('Сервер не настроен для проверки токенов')
-    const current = await verifyAccessToken(secret, token)
-    if (current.sub !== claims.sub || current.sid !== claims.sid) throw unauthorized('Сессия завершена')
-    if (current.exp * 1000 <= Date.now()) throw expired()
-    write()
+    const recheckToken = async () => {
+      const secret = app.appConfig.jwtAccessSecret
+      if (!secret) throw unauthorized('Сервер не настроен для проверки токенов')
+      const current = await verifyAccessToken(secret, token)
+      if (current.sub !== claims.sub || current.sid !== claims.sid) throw unauthorized('Сессия завершена')
+      if (current.exp * 1000 <= Date.now()) throw expired()
+    }
+    await recheckToken()
+    return action(client, chat, recheckToken)
   })
 }
