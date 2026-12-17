@@ -14,7 +14,8 @@ import { replaceLegacySlotBooking, type ReplaceLegacySlotInput } from '../deals/
 import { bookVendor, lockBookingActor, lockBookingContext, lockBookingReplay } from '../deals/book.js'
 import { assertProgramEventContext, lockSlotProgramContext, readProgramEventContext } from '../deals/program-event-context.js'
 import { lockFinanceAccess, lockDeal, recordPayment } from '../payments/model.js'
-import { CREATED_AT_US } from './chats.js'
+import { messagePage, toMessage } from './chats.js'
+import { editChatMessage, editMessageSchema, messageEditFields, parseMessageIds, type EditMessageInput } from '../chats/edit.js'
 import {
   DEAL_COLUMNS,
   DEAL_JOINS,
@@ -553,7 +554,9 @@ export async function slotRoutes(app: FastifyInstance): Promise<void> {
   /* ── переписка своего подрядчика с парой ──────────────────────────── */
   app.get('/guest-vendor/:token/messages', async (request, reply) => {
     const { token } = request.params as { token: string }
-    const page = parsePageQuery(request.query as { limit?: unknown; cursor?: unknown })
+    const query = request.query as { limit?: unknown; cursor?: unknown; ids?: unknown }
+    const ids = parseMessageIds(query.ids)
+    const page = ids ? { limit: ids.length, cursor: null } : parsePageQuery(query)
     reply.header('cache-control', 'no-store')
     return db().tx(async client => {
       const access = await lockExternalProgramAccess(client, token, false)
@@ -563,19 +566,14 @@ export async function slotRoutes(app: FastifyInstance): Promise<void> {
        * миграции, снят — дата не ключ. */
       const chatId = await externalChatId(client, access.weddingId, access.slotId, access.dealId)
 
-      const { rows } = await client.query<MessageRow>(
-        `select m.id, m.chat_id, m.sender_id, m.text, m.attachments, m.created_at, ${CREATED_AT_US}
-           from messages m
-          where m.chat_id = $1
-            and ($2::text is null or (m.created_at, m.id) < ($2::timestamptz, $3::uuid))
-          order by m.created_at desc, m.id desc
-          limit $4`,
-        [chatId, page.cursor?.sort ?? null, page.cursor?.id ?? null, page.limit + 1],
-      )
+      const rows = await messagePage(client, chatId, page, undefined, ids)
       // Курсор — по микросекундам строки, как в `GET /chats/{id}/messages` (D4-23).
       const paged = buildPage(rows, page.limit, (r) => encodeCursor(r.created_at_us, r.id))
       await assertExternalLinkNotExpired(client, access.expiresAt)
-      return { items: paged.items.map(toMessage), nextCursor: paged.nextCursor }
+      return {
+        items: paged.items.map(row => toMessage(row, 'external', { externalIdentity: access.inviteId })),
+        nextCursor: paged.nextCursor,
+      }
     })
   })
 
@@ -604,21 +602,23 @@ export async function slotRoutes(app: FastifyInstance): Promise<void> {
          * с правами, входом и восстановлением, которых у него не будет.
          * В этом виде чата системных записей не бывает, поэтому пустой
          * отправитель читается однозначно (контракт, Message.senderId). */
-        const { id, sentAt, inserted } = await recordExternalChatMessage(client, access, chatId, text, key)
+        const { row, inserted } = await recordExternalChatMessage(client, access, chatId, text, key)
         const message = {
-          id,
+          id: row.id,
           chatId,
           senderId: null,
-          text,
+          text: row.text,
           attachmentUrl: null,
-          sentAt,
+          sentAt: row.created_at.toISOString(),
+          ...messageEditFields(row, false),
           system: false,
           // Гостей в чате со своим подрядчиком не бывает — имя гостя всегда пустое (фича 009).
           guestName: null,
           // Всем по живому каналу — без признака; автору в ответе — своя (фича 014).
           mine: null as boolean | null,
         }
-        if (!inserted) return { message, recipients: null }
+        const own = { ...message, ...messageEditFields(row, row.external_author_identity === access.inviteId), mine: true }
+        if (!inserted) return { message, own, recipients: null }
 
         /* Получатели — только те, кому чат external виден по матрице,
          * не все участники свадьбы: тело не должно утекать помощнику (ERR-0106). */
@@ -627,25 +627,40 @@ export async function slotRoutes(app: FastifyInstance): Promise<void> {
           [access.weddingId, rolesSeeing('external')],
         )
         await assertExternalLinkNotExpired(client, access.expiresAt)
-        return { message, recipients: { members, tz: access.tz } }
+        return { message, own, recipients: { members, tz: access.tz } }
       })
-      const { message, recipients } = committed
-      if (!recipients) return reply.code(201).send({ ...message, mine: true })
+      const { message, own, recipients } = committed
+      if (!recipients) return reply.code(201).send(own)
       const { chatId } = message
       // Publish only a committed message, never a later rolled-back denial.
-      await app.realtime.publish({ chatId, type: 'message', actorId: 'external', payload: { message } })
+      await app.realtime.publish({ chatId, type: 'message', actorId: 'external', payload: { messageId: message.id } })
       for (const m of recipients.members) {
         await notify(db(), {
           userId: m.user_id,
           kind: 'chat',
           title: 'Сообщение от своего подрядчика',
-          body: text.length > 120 ? `${text.slice(0, 119)}…` : text,
+          body: 'Откройте переписку',
           link: `/chats/${chatId}`,
         }, new Date(), recipients.tz)
       }
-      return reply.code(201).send({ ...message, mine: true })
+      return reply.code(201).send(own)
     },
   )
+
+  app.patch('/guest-vendor/:token/messages/:messageId', {
+    schema: { body: editMessageSchema(4000) },
+  }, async request => {
+    const { token, messageId } = request.params as { token: string; messageId: string }
+    const { chatId, message, previousText } = await db().tx(async client => {
+      const access = await lockExternalProgramAccess(client, token, false)
+      const chatId = await externalChatId(client, access.weddingId, access.slotId, access.dealId)
+      const changed = await editChatMessage(client, chatId, messageId, { externalIdentity: access.inviteId },
+        request.body as EditMessageInput, () => assertExternalLinkNotExpired(client, access.expiresAt))
+      return { chatId, ...changed }
+    })
+    if (previousText !== null) await app.realtime.publish({ chatId, type: 'message', actorId: 'external', payload: { editedMessageId: message.id } })
+    return { id: message.id, text: message.text, ...messageEditFields(message, true) }
+  })
 
   /**
    * Чат сделки со своим подрядчиком: заводится вместе с ней, но у сделок,
@@ -687,29 +702,4 @@ const toTimelineEvent = (r: TimelineRow) => ({
   icon: r.icon,
   outdoor: r.outdoor,
   forGuests: r.for_guests,
-})
-
-interface MessageRow {
-  id: string
-  chat_id: string
-  sender_id: string | null
-  text: string
-  attachments: { url?: string } | null
-  created_at: Date
-  created_at_us: string
-}
-
-const toMessage = (r: MessageRow) => ({
-  id: r.id,
-  chatId: r.chat_id,
-  senderId: r.sender_id,
-  text: r.text,
-  attachmentUrl: r.attachments?.url ?? null,
-  sentAt: r.created_at.toISOString(),
-  // В чате со своим подрядчиком системных записей не бывает: пустой
-  // отправитель здесь — сам подрядчик (контракт, Message.senderId).
-  system: false,
-  guestName: null,
-  // Читает подрядчик без аккаунта: своя реплика — та, где отправитель пуст.
-  mine: r.sender_id === null,
 })

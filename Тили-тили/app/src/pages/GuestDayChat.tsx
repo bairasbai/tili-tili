@@ -3,8 +3,10 @@ import { flushSync } from 'react-dom'
 import { useNavigate } from 'react-router'
 import { ChevronLeft, Send } from 'lucide-react'
 import { AsyncState } from '@/components/AsyncState'
+import { ChatMessageEdit, ChatMessageEditedMark, type ChatMessageEditInput } from '@/components/ChatMessageEdit'
 import { ApiError } from '@/lib/api/client'
-import { getGuestDayMessages, guestToken, postGuestDayMessage } from '@/lib/api/guest'
+import { editGuestDayMessage, getGuestDayMessageRevisions, getGuestDayMessages, guestToken, postGuestDayMessage } from '@/lib/api/guest'
+import { mergeChatMessageRevisions } from '@/lib/chatMessageRevision'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { guestDayGeneration, guestDayIsCurrent, guestDayRefusal, refuseGuestDay, subscribeGuestDayChanges } from '@/lib/guestDayOffline'
 import { getI18nLang, t } from '@/lib/i18n'
@@ -70,27 +72,63 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
   const [err, setErr] = useState<string | null>(null)
   const [writeBlock, setWriteBlock] = useState<WriteBlock | null>(null)
   const [posted, setPosted] = useState<DayMessage[]>([])
+  const postedRef = useRef<DayMessage[]>([])
+  const readRequest = useRef<AbortController | null>(null)
+  const messageRequests = useRef(new Set<AbortController>())
   const sendingRef = useRef(false)
+  const remember = useCallback((items: DayMessage[]) => {
+    if (!items.length) return
+    postedRef.current = mergeChatMessageRevisions(postedRef.current, items)
+    setPosted(postedRef.current)
+  }, [])
+  const forgetPosted = useCallback(() => {
+    postedRef.current = []
+    setPosted([])
+  }, [])
+  const abortRequests = useCallback(() => {
+    readRequest.current?.abort()
+    for (const request of messageRequests.current) request.abort()
+    messageRequests.current.clear()
+  }, [])
   const alive = useRef(false)
   const current = useCallback(() => alive.current && guestDayIsCurrent(token, generation), [token, generation])
   useLayoutEffect(() => {
     alive.current = true
-    return () => { alive.current = false }
-  }, [])
+    return () => { alive.current = false; abortRequests() }
+  }, [abortRequests])
 
   const readSequence = useRef(0)
   const q = useApi<ChatRead | null>(async () => {
     if (!navigator.onLine || document.visibilityState === 'hidden') return null
     const sequence = ++readSequence.current
+    readRequest.current?.abort()
+    const request = new AbortController()
+    readRequest.current = request
     try {
       const result = await getGuestDayMessages(token)
-      return { items: result?.items ?? [], sequence }
+      request.signal.throwIfAborted()
+      const items = result?.items ?? []
+      const tailIds = new Set(items.map(item => item.id))
+      const olderIds = postedRef.current.flatMap(item => item.id && !tailIds.has(item.id) ? [item.id] : [])
+      const older: DayMessage[] = []
+      for (let start = 0; start < olderIds.length; start += 100) {
+        const page = await getGuestDayMessageRevisions(token, olderIds.slice(start, start + 100), request.signal)
+        older.push(...(page?.items ?? []))
+      }
+      request.signal.throwIfAborted()
+      if (sequence === readSequence.current && current()) {
+        const postedIds = new Set(postedRef.current.map(item => item.id))
+        remember([...items, ...older].filter(item => postedIds.has(item.id)))
+      }
+      return { items, sequence }
     } catch (error) {
-      if (sequence === readSequence.current && current()) keepFocus()
+      if (sequence === readSequence.current && current() && !request.signal.aborted) keepFocus()
       if (error instanceof ApiError && error.status === 423) return { locked: t(error.message), sequence }
       throw error
+    } finally {
+      if (readRequest.current === request) readRequest.current = null
     }
-  }, [current, keepFocus, token])
+  }, [current, keepFocus, remember, token])
   const { reload } = q
   const [suspended, setSuspended] = useState(() => document.visibilityState === 'hidden')
   const [checking, setChecking] = useState(false)
@@ -113,6 +151,7 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
   useEffect(() => {
     const suspend = () => {
       keepFocus()
+      abortRequests()
       recheckPending.current = false
       // The document may be frozen immediately after pagehide.
       flushSync(() => setSuspended(true))
@@ -126,7 +165,7 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
       window.removeEventListener('pagehide', suspend)
       document.removeEventListener('visibilitychange', visibility)
     }
-  }, [keepFocus])
+  }, [abortRequests, keepFocus])
 
   useLayoutEffect(() => {
     if (q.loading || q.refreshing) return
@@ -144,10 +183,11 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
   useEffect(() => {
     if (!accessRefused(q.failure) || !current()) return
     keepFocus()
+    abortRequests()
     setText('')
-    setPosted([])
+    forgetPosted()
     if (linkExpired(q.failure)) refuseGuestDay(token, q.failure)
-  }, [current, keepFocus, q.failure, token])
+  }, [abortRequests, current, forgetPosted, keepFocus, q.failure, token])
 
   useEffect(() => {
     if (!online || suspended) return
@@ -166,7 +206,7 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
   const visible = online && !suspended && !checking && !q.loading && activeBlock?.kind !== 'denied' && tail !== null
   const writable = visible && !locked
   const messages = visible
-    ? Array.from(new Map([...posted, ...tail].map(item => [item.id, item])).values()).sort(bySentAt)
+    ? mergeChatMessageRevisions(posted, tail).sort(bySentAt)
     : []
   const scrollRef = useRef<HTMLDivElement>(null)
   const lastId = messages.at(-1)?.id
@@ -175,33 +215,73 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
     if (target) target.scrollTop = target.scrollHeight
   }, [lastId])
 
+  function canWrite() {
+    return writable && !recheckPending.current && navigator.onLine && document.visibilityState !== 'hidden' && current()
+  }
+
+  function refuseWrite(error: unknown) {
+    if (linkExpired(error)) {
+      keepFocus()
+      abortRequests()
+      refuseGuestDay(token, error)
+    } else if (accessRefused(error)) {
+      keepFocus()
+      abortRequests()
+      setWriteBlock({ kind: 'denied', after: readSequence.current, message: explainError(error) })
+      setText('')
+      forgetPosted()
+      recheckAccess(true)
+    } else if (error instanceof ApiError && error.status === 423) {
+      keepFocus()
+      abortRequests()
+      setWriteBlock({ kind: 'locked', after: readSequence.current, message: t(error.message) })
+    } else return false
+    return true
+  }
+
+  async function runMessageRequest<T>(action: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (!canWrite()) throw new ApiError('http', 409, 'chat_rechecking', 'Проверяем доступ…')
+    const request = new AbortController()
+    messageRequests.current.add(request)
+    try {
+      const result = await action(request.signal)
+      request.signal.throwIfAborted()
+      if (!canWrite()) throw new DOMException('Chat access changed', 'AbortError')
+      return result
+    } catch (error) {
+      if (current() && !request.signal.aborted) refuseWrite(error)
+      throw error
+    } finally {
+      messageRequests.current.delete(request)
+    }
+  }
+
+  async function edit(item: DayMessage, id: string, body: ChatMessageEditInput) {
+    const result = await runMessageRequest(signal => editGuestDayMessage(token, id, body, signal))
+    if (!result || result.id !== id) throw new Error('Invalid chat edit receipt')
+    remember([{ ...item, ...result }])
+    return result
+  }
+
+  async function refreshMessage(id: string) {
+    const result = await runMessageRequest(signal => getGuestDayMessageRevisions(token, [id], signal))
+    remember(result?.items ?? [])
+  }
+
   async function send() {
     const body = text.trim()
-    if (!body || !writable || q.refreshing || recheckPending.current || !navigator.onLine
-      || document.visibilityState === 'hidden' || !current() || sendingRef.current) return
+    if (!body || !canWrite() || q.refreshing || sendingRef.current) return
     sendingRef.current = true
     setSending(true)
     setErr(null)
     try {
       const message = await postGuestDayMessage(token, body)
       if (!current()) return
-      if (message?.id) setPosted(items => [...items, message])
+      if (message?.id) remember([message])
       setText('')
     } catch (error) {
       if (!current()) return
-      if (linkExpired(error)) {
-        keepFocus()
-        refuseGuestDay(token, error)
-      } else if (accessRefused(error)) {
-        keepFocus()
-        setWriteBlock({ kind: 'denied', after: readSequence.current, message: explainError(error) })
-        setText('')
-        setPosted([])
-        recheckAccess(true)
-      } else if (error instanceof ApiError && error.status === 423) {
-        keepFocus()
-        setWriteBlock({ kind: 'locked', after: readSequence.current, message: t(error.message) })
-      } else setErr(explainError(error))
+      if (!refuseWrite(error)) setErr(explainError(error))
     } finally {
       sendingRef.current = false
       if (current()) setSending(false)
@@ -217,11 +297,13 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
           : suspended || checking || q.loading ? <p role="status" className="py-6 text-center text-[var(--soft)]">{t('Проверяем доступ…')}</p>
           : !locked && <AsyncState q={{ ...q, reload: recheck }} forbiddenText={q.forbiddenText} />}
         {visible && !messages.length && <p className="text-center text-[12px] text-[var(--soft)] py-6">{t('Сообщений пока нет — напишите первым')}</p>}
-        {messages.filter(item => item.id).map(item => {
-          if (item.system === true) return <p key={item.id} className="text-center text-[11px] text-[var(--soft)] leading-relaxed px-6 py-2">⚠ {item.text}</p>
+        {messages.map(item => {
+          const id = item.id
+          if (!id) return null
+          if (item.system === true) return <p key={id} className="text-center text-[11px] text-[var(--soft)] leading-relaxed px-6 py-2">⚠ {item.text}</p>
           const mine = item.mine === true
           return (
-            <div key={item.id} className={cn('flex fade-up', mine ? 'justify-end' : 'justify-start')}>
+            <div key={id} className={cn('flex fade-up', mine ? 'justify-end' : 'justify-start')}>
               <div className={cn('max-w-[78%] px-4 py-3 text-[13px] leading-relaxed',
                 mine ? 'grad text-[var(--on-grad)] rounded-br-[6px]' : 'card rounded-bl-[6px] text-[var(--ink)]')}
                 style={{ borderRadius: 18 }}>
@@ -229,7 +311,13 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
                 {item.text}
                 <span className={cn('block text-[9px] mt-1 text-right', mine ? 'text-white/70' : 'text-[var(--soft)]')}>
                   {item.sentAt ? new Date(item.sentAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) : ''}
+                  {item.editedAt && <> · <ChatMessageEditedMark editedAt={item.editedAt} /></>}
                 </span>
+                {mine && writable && (
+                  <ChatMessageEdit maxLength={2000}
+                    message={{ id, text: item.text ?? '', revision: item.revision ?? 0, editedAt: item.editedAt ?? null, editableUntil: item.editableUntil ?? null }}
+                    onSave={body => edit(item, id, body)} onRefresh={() => refreshMessage(id)} />
+                )}
               </div>
             </div>
           )

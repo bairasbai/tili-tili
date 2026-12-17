@@ -1,5 +1,6 @@
 import { api, ApiError, newIdempotencyKey, url } from './client'
 import { safeGet, safeSet } from '../usePersist'
+import type { ChatMessageEditInput } from './chats'
 import { acceptGuestDayRead, guestDayGeneration, guestDayIsCurrent, guestDayTokenChanged, forgetGuestMainCopy, guestMainCopyFence, refuseGuestDay, rememberGuestDay,
   acceptGuestEventRead, guestEventIsCurrent, guestEventNamespace, guestEventReadTicket, refuseGuestEvent, rememberGuestEvent, trackGuestEventRead,
   guestEventStorageFence, reserveGuestRead, type GuestEventSelector, type GuestEventReadTicket } from '../guestDayOffline'
@@ -272,6 +273,12 @@ export async function getGuestEventDaySnapshot(token: string, selector: GuestEve
  */
 export const getGuestDayMessages = (token: string, limit = 50) =>
   api.get(`${url('/join/{guestToken}/day-chat/messages', { guestToken: token })}?limit=${limit}` as '/join/{guestToken}/day-chat/messages', { auth: false })
+
+export const getGuestDayMessageRevisions = (guestToken: string, ids: string[], signal?: AbortSignal) =>
+  api.get(`${url('/join/{guestToken}/day-chat/messages', { guestToken })}?ids=${encodeURIComponent(ids.join(','))}` as '/join/{guestToken}/day-chat/messages', { auth: false, signal })
+
+export const editGuestDayMessage = (guestToken: string, messageId: string, body: ChatMessageEditInput, signal?: AbortSignal) =>
+  api.patch(url('/join/{guestToken}/day-chat/messages/{messageId}', { guestToken, messageId }), body, { auth: false, signal })
 
 /** Реплика гостя в общий чат дня: сервер подписывает её именем гостя (`guestName`). */
 export const postGuestDayMessage = (token: string, text: string) =>

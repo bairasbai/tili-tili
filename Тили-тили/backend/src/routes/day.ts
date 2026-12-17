@@ -11,6 +11,7 @@ import { albumCardScope, albumPhotoDto } from '../media/service.js'
 import { assertServicePlanAccess, requiresWeddingPlan } from '../service-plans/access.js'
 import { lockScope as lockServicePlanScope } from '../service-plans/orders.js'
 import { messagePage, notifyOthers, toMessage } from './chats.js'
+import { editChatMessage, editMessageSchema, messageEditFields, parseMessageIds, type EditMessageInput } from '../chats/edit.js'
 import { lockWeddingNotificationAudience, notifyWedding } from '../notify/notify.js'
 import { noteVendorUpdate } from '../vendor/updates.js'
 import { plural } from '../text/plural.js'
@@ -119,9 +120,9 @@ async function carrierDeal(db: Queryable, weddingId: string, dealId: string): Pr
  */
 const guestDayLinkGone = () => gone('Ссылка недействительна: отозвана или истекла — попросите пару прислать новую')
 
-async function guestOfDay(db: Queryable, token: string): Promise<GuestCaller> {
+async function guestOfDay(db: Queryable, token: string, pin = false): Promise<GuestCaller> {
   try {
-    return await guestByToken(db, token)
+    return await (pin ? lockGuestInvitation(db, token) : guestByToken(db, token))
   } catch (error) {
     if (error instanceof AppError && error.statusCode === 401) {
       throw guestDayLinkGone()
@@ -1486,16 +1487,21 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
    * а у гостя его нет. */
   app.get('/join/:guestToken/day-chat/messages', async (request, reply) => {
     const { guestToken } = request.params as { guestToken: string }
-    const guest = await guestOfDay(db(), guestToken)
-    const day = await guestDayOf(guest.weddingId)
-    const window = guestChatWindow(day)
-    if (!window.open || !day.chat_id) return chatClosedForGuests(reply, window, day.tz)
+    const query = request.query as { limit?: unknown; cursor?: unknown; ids?: unknown }
+    const ids = parseMessageIds(query.ids)
+    const page = ids ? { limit: ids.length, cursor: null } : parsePageQuery(query)
+    const result = await db().tx(async client => {
+      const guest = await guestOfDay(client, guestToken, true)
+      const day = await guestDayOf(guest.weddingId, client, true)
+      const window = guestChatWindow(day, day.captured_at.getTime())
+      if (!window.open || !day.chat_id) return { closed: { window, tz: day.tz } } as const
 
-    const page = parsePageQuery(request.query as { limit?: unknown; cursor?: unknown })
-    const rows = await messagePage(db(), day.chat_id, page)
-    // Курсор — по микросекундам строки, как в `GET /chats/{id}/messages` (D4-23).
-    const paged = buildPage(rows, page.limit, (r) => encodeCursor(r.created_at_us, r.id))
-    return { items: paged.items.map((r) => toMessage(r, 'day', { guestId: guest.guestId })), nextCursor: paged.nextCursor }
+      const rows = await messagePage(client, day.chat_id, page, undefined, ids)
+      // Курсор — по микросекундам строки, как в `GET /chats/{id}/messages` (D4-23).
+      const paged = buildPage(rows, page.limit, (r) => encodeCursor(r.created_at_us, r.id))
+      return { page: { items: paged.items.map(row => toMessage(row, 'day', { guestId: guest.guestId })), nextCursor: paged.nextCursor } }
+    })
+    return result.closed ? chatClosedForGuests(reply, result.closed.window, result.closed.tz) : result.page
   })
 
   app.post(
@@ -1535,18 +1541,45 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
         text,
         attachmentUrl: null,
         sentAt: rows[0]!.created_at.toISOString(),
+        ...messageEditFields({ created_at: rows[0]!.created_at, edit_version: 0, edited_at: null }, false),
         system: false,
         guestName: guest.name,
         // Всем по живому каналу — без признака; автору в ответе — своя (фича 014).
         mine: null as boolean | null,
       }
       // Сначала живому каналу, потом уведомление — как у реплики участника.
-      await app.realtime.publish({ chatId, type: 'message', actorId: `guest:${guest.guestId}`, payload: { message } })
+      await app.realtime.publish({ chatId, type: 'message', actorId: `guest:${guest.guestId}`, payload: { messageId: id } })
       // Команде — тем же путём и тем же получателям, что от участника; автора-пользователя нет.
       await notifyOthers(db(), chatId, guest.weddingId, 'day', null, text)
-      return reply.code(201).send({ ...message, mine: true })
+      return reply.code(201).send({ ...message, ...messageEditFields({ created_at: rows[0]!.created_at, edit_version: 0, edited_at: null }, true), mine: true })
     },
   )
+
+  app.patch('/join/:guestToken/day-chat/messages/:messageId', {
+    schema: { body: editMessageSchema(2000) },
+  }, async (request, reply) => {
+    const { guestToken, messageId } = request.params as { guestToken: string; messageId: string }
+    const result = await db().tx(async client => {
+      const guest = await guestOfDay(client, guestToken, true)
+      const day = await guestDayOf(guest.weddingId, client, true)
+      const window = guestChatWindow(day, day.captured_at.getTime())
+      if (!window.open || !day.chat_id) return { closed: { window, tz: day.tz } } as const
+
+      const chatId = day.chat_id
+      const changed = await editChatMessage(client, chatId, messageId, { guestId: guest.guestId },
+        request.body as EditMessageInput, async () => {
+          const current = await guestDayOf(guest.weddingId, client, true)
+          if (!guestChatWindow(current, current.captured_at.getTime()).open) {
+            throw new AppError(423, 'chat_closed_for_guests', 'Чат дня X закрыт для гостей')
+          }
+        })
+      return { chatId, guestId: guest.guestId, ...changed }
+    })
+    if (result.closed) return chatClosedForGuests(reply, result.closed.window, result.closed.tz)
+    const { chatId, guestId, message, previousText } = result
+    if (previousText !== null) await app.realtime.publish({ chatId, type: 'message', actorId: `guest:${guestId}`, payload: { editedMessageId: message.id } })
+    return { id: message.id, text: message.text, ...messageEditFields(message, true) }
+  })
 
   /* ── альбом ───────────────────────────────────────────────────────── */
   app.get('/weddings/:weddingId/album/card', async request => {

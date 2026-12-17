@@ -376,7 +376,7 @@ describe.skipIf(!live)('фича 005: чат по сделке, пакет сд�
         expect(first.json()).toMatchObject({ id: expect.stringMatching(/^.{14}7/), sentAt: expect.any(String), mine: true })
         const firstNotices = await notices(chatId)
         expect(firstNotices.map(n => n.user_id)).toEqual(recipients)
-        expect(firstNotices.map(n => n.body)).toEqual([text, text])
+        expect(firstNotices.map(n => n.body)).toEqual(['Откройте переписку', 'Откройте переписку'])
 
         const repeated = await sayByToken(token, text, headers)
         expect(repeated.statusCode, repeated.body).toBe(201)
@@ -399,8 +399,14 @@ describe.skipIf(!live)('фича 005: чат по сделке, пакет сд�
         expect(left.json()).toEqual(right.json())
         expect(left.json().id).not.toBe(first.json().id)
         expect(await messageCount(chatId)).toBe(2)
-        expect((await notices(chatId)).filter(n => n.body === raceText).map(n => n.user_id)).toEqual(recipients)
+        const alreadyNotified = new Set(firstNotices.map(n => n.id))
+        const raceNotices = (await notices(chatId)).filter(n => !alreadyNotified.has(n.id))
+        expect(raceNotices.map(n => n.user_id)).toEqual(recipients)
+        expect(raceNotices.map(n => n.body)).toEqual(['Откройте переписку', 'Откройте переписку'])
         expect(publish).toHaveBeenCalledTimes(2)
+        expect(publish).toHaveBeenNthCalledWith(2, {
+          chatId, type: 'message', actorId: 'external', payload: { messageId: left.json().id },
+        })
 
         const isolated = await sayByToken(siblingToken, text, headers)
         expect(isolated.statusCode, isolated.body).toBe(201)

@@ -113,6 +113,9 @@ export const getComplaints = (cursor?: string | null, scope?: Pick<EventWriteOpt
  * экран и не предлагает того, чего не будет. Заметка остаётся в журнале —
  * нарушителю она не уходит.
  */
+export const fetchComplaintMessageRevisions = (complaintId: string, scope?: Pick<EventWriteOptions, 'assertCurrent'>) =>
+  api.get(url('/admin/complaints/{complaintId}/message-revisions', { complaintId }), scope)
+
 export const decideComplaint = (
   complaintId: string,
   action: 'dismiss' | 'warn' | 'downrank' | 'block',

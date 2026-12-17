@@ -669,8 +669,10 @@ async function ownedRequest<T>(method: Method, path: string, body: unknown, opts
       const vendorProgram = /^\/vendor\/weddings\/([^/?]+)\/timeline(?:\/ack)?\/?$/.exec(path)
       if (vendorProgram) forgetOfflinePrograms({ registeredOnly: true, weddingId: decodeURIComponent(vendorProgram[1]!) }, responseError)
       else if (method === 'GET' && /^\/vendor\/programs(?:\?|$)/.test(path)) forgetOfflinePrograms({ registeredOnly: true }, responseError)
-      const external = /^\/guest-vendor\/([^/?]+)(?:\/(?:timeline(?:\/ack)?|messages))?\/?$/.exec(path)
-      if (external) {
+      const pathname = path.split('?', 1)[0]!
+      const external = /^\/guest-vendor\/([^/?]+)(?:\/(?:timeline(?:\/ack)?|messages(?:\/[^/?]+)?))?\/?$/.exec(pathname)
+      // A missing or foreign message does not revoke a still-valid program link.
+      if (external && !(method === 'PATCH' && responseError.status === 404)) {
         let namespace: string | null = null
         if (!opts.signal.aborted) {
           try {

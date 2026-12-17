@@ -1,5 +1,6 @@
-import { accessTokenForWs, api, reportConsentOutdated, url } from './client'
+import { accessTokenForWs, api, reportConsentOutdated, url, type EventWriteOptions } from './client'
 import { getMe } from './auth'
+import type { components } from './schema'
 
 /*
  * Чаты: список, история, отправка, «печатает…» и живой канал.
@@ -21,6 +22,17 @@ export const getChats = () => api.get('/chats')
 export const getMessages = (chatId: string, limit = 50) =>
   api.get(`${url('/chats/{chatId}/messages', { chatId })}?limit=${limit}` as '/chats/{chatId}/messages')
 
+export type ChatMessageEditInput = components['schemas']['ChatMessageEdit']
+export type ChatMessageEditReceipt = components['schemas']['ChatMessageEditReceipt']
+
+type ChatScope = Pick<EventWriteOptions, 'assertCurrent'>
+
+export const getMessageRevisions = (chatId: string, ids: string[], scope?: ChatScope) =>
+  api.get(`${url('/chats/{chatId}/messages', { chatId })}?ids=${encodeURIComponent(ids.join(','))}` as '/chats/{chatId}/messages', scope)
+
+export const editMessage = (chatId: string, messageId: string, body: ChatMessageEditInput, scope?: ChatScope) =>
+  api.patch(url('/chats/{chatId}/messages/{messageId}', { chatId, messageId }), body, scope)
+
 export const sendMessage = (chatId: string, text: string) =>
   api.post(url('/chats/{chatId}/messages', { chatId }), { text })
 
@@ -39,6 +51,7 @@ export interface ChatEvent {
   type: 'message' | 'typing' | 'error'
   chatId?: string
   actorId?: string
+  editedMessageId?: string
   status?: number
   code?: string
 }

@@ -7110,6 +7110,8 @@ export interface paths {
                 query?: {
                     limit?: components["parameters"]["Limit"];
                     cursor?: components["parameters"]["Cursor"];
+                    /** @description До 100 идентификаторов через запятую для сверки уже показанных реплик. При указании ids курсор не используется. */
+                    ids?: components["parameters"]["MessageIds"];
                 };
                 header?: never;
                 path: {
@@ -7214,6 +7216,59 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/chats/{chatId}/messages/{messageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Изменить отправленное сообщение
+         * @description Автор с действующим доступом пишет новую редакцию в чате подрядчика, внешнего исполнителя или Дня X. Окно правки — 24 часа с отправки. Повтор той же операции возвращает актуальную реплику. Другая редакция, истёкшее окно или повтор ключа с другим запросом возвращают 409.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    chatId: string;
+                    messageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ChatMessageEdit"];
+                };
+            };
+            responses: {
+                /** @description Актуальная реплика после правки */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatMessageEditReceipt"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+                422: components["responses"]["Validation"];
+                423: components["responses"]["Locked"];
+            };
+        };
         trace?: never;
     };
     "/chats/{chatId}/ws": {
@@ -10622,6 +10677,8 @@ export interface paths {
                 query?: {
                     limit?: components["parameters"]["Limit"];
                     cursor?: components["parameters"]["Cursor"];
+                    /** @description До 100 идентификаторов через запятую для сверки уже показанных реплик. При указании ids курсор не используется. */
+                    ids?: components["parameters"]["MessageIds"];
                 };
                 header?: never;
                 path: {
@@ -10730,6 +10787,65 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/guest-vendor/{token}/messages/{messageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Изменить отправленное сообщение
+         * @description Внешний подрядчик может изменить свою реплику по той же действующей ссылке, по которой отправил её. Окно правки — 24 часа с отправки. Повтор той же операции возвращает актуальную реплику. Другая редакция, истёкшее окно или повтор ключа с другим запросом возвращают 409.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    token: string;
+                    messageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ChatMessageEdit"];
+                };
+            };
+            responses: {
+                /** @description Актуальная реплика после правки */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatMessageEditReceipt"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+                /** @description Ссылка отозвана или истекла */
+                410: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
+            };
+        };
         trace?: never;
     };
     "/weddings/{weddingId}/logistics/buses": {
@@ -12208,6 +12324,8 @@ export interface paths {
                 query?: {
                     limit?: components["parameters"]["Limit"];
                     cursor?: components["parameters"]["Cursor"];
+                    /** @description До 100 идентификаторов через запятую для сверки уже показанных реплик. При указании ids курсор не используется. */
+                    ids?: components["parameters"]["MessageIds"];
                 };
                 header?: never;
                 path: {
@@ -12340,6 +12458,66 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/join/{guestToken}/day-chat/messages/{messageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Изменить отправленное сообщение
+         * @description Гость может изменить собственную реплику в действующем приглашении и открытом чате. Длина до 2000 символов. Окно правки — 24 часа с отправки. Повтор той же операции возвращает актуальную реплику. Другая редакция, истёкшее окно или повтор ключа с другим запросом возвращают 409.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    guestToken: string;
+                    messageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ChatMessageEdit"];
+                };
+            };
+            responses: {
+                /** @description Актуальная реплика после правки */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatMessageEditReceipt"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+                /** @description Ссылка отозвана или истекла */
+                410: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
+                423: components["responses"]["Locked"];
+            };
+        };
         trace?: never;
     };
     "/join/{guestToken}/team": {
@@ -20051,6 +20229,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/complaints/{complaintId}/message-revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Предыдущие версии сообщения по открытой жалобе
+         * @description Доступно модерации по открытой жалобе, привязанной к конкретному сообщению. Срок выдачи каждой предыдущей версии — 30 дней с правки. Просмотр журналируется.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    complaintId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Предыдущие версии сообщения от новой к старой */
+                200: {
+                    headers: {
+                        /** @description private, no-store */
+                        "Cache-Control"?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Текущий текст реплики по автоматической жалобе на первую ссылку. */
+                            current?: {
+                                revision: number;
+                                text: string;
+                            };
+                            items: {
+                                revision: number;
+                                text: string;
+                                /** Format: date-time */
+                                replacedAt: string;
+                            }[];
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/concierge": {
         parameters: {
             query?: never;
@@ -25948,7 +26184,31 @@ export interface components {
                 limitPerDay: number;
             } | null;
         };
+        ChatMessageEdit: {
+            text: string;
+            expectedRevision: number;
+            /** Format: uuid */
+            editKey: string;
+        };
+        ChatMessageEditReceipt: {
+            id: string;
+            text: string;
+            revision: number;
+            /** Format: date-time */
+            editedAt: string | null;
+            /** Format: date-time */
+            editableUntil: string | null;
+        };
         Message: {
+            /** @description Номер версии текста, исходная реплика имеет номер 0. */
+            revision?: number;
+            /** Format: date-time */
+            editedAt?: string | null;
+            /**
+             * Format: date-time
+             * @description Окончание окна правки для текущего автора. null при отсутствии права.
+             */
+            editableUntil?: string | null;
             /** @description Только предложения серверного Тиля; обычный текст не исполняется */
             actions?: components["schemas"]["TillyAction"][];
             id?: string;
@@ -27299,6 +27559,8 @@ export interface components {
             /** @enum {string} */
             targetKind?: "vendor" | "review" | "message" | "deal";
             targetId?: string;
+            /** @description Открытая автоматическая жалоба связана с конкретной репликой. */
+            hasRelatedMessage?: boolean;
             /** @enum {string} */
             category?: "fraud" | "content" | "no_show" | "spam";
             reasonDetail?: components["schemas"]["ComplaintReasonDetail"];
@@ -29533,6 +29795,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description До 100 идентификаторов через запятую для сверки уже показанных реплик. При указании ids курсор не используется. */
+        MessageIds: string;
         MoveEventId: string;
         MoveProposalId: string;
         /**

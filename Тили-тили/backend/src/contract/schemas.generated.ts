@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 412. */
+ * Схем: 414. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -1044,6 +1044,66 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "ChatMessageEdit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "text",
+              "expectedRevision",
+              "editKey"
+          ],
+          "properties": {
+              "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4000
+              },
+              "expectedRevision": {
+                  "type": "integer",
+                  "minimum": 0
+              },
+              "editKey": {
+                  "type": "string",
+                  "format": "uuid"
+              }
+          }
+      },
+      "ChatMessageEditReceipt": {
+          "type": "object",
+          "required": [
+              "id",
+              "text",
+              "revision",
+              "editedAt",
+              "editableUntil"
+          ],
+          "properties": {
+              "id": {
+                  "type": "string"
+              },
+              "text": {
+                  "type": "string"
+              },
+              "revision": {
+                  "type": "integer",
+                  "minimum": 0
+              },
+              "editedAt": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date-time"
+              },
+              "editableUntil": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date-time"
+              }
+          }
+      },
       "City": {
           "type": "object",
           "properties": {
@@ -1127,6 +1187,10 @@ export const CONTRACT_SCHEMAS = {
               },
               "targetId": {
                   "type": "string"
+              },
+              "hasRelatedMessage": {
+                  "type": "boolean",
+                  "description": "Открытая автоматическая жалоба связана с конкретной репликой."
               },
               "category": {
                   "type": "string",
@@ -6362,6 +6426,26 @@ export const CONTRACT_SCHEMAS = {
       "Message": {
           "type": "object",
           "properties": {
+              "revision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Номер версии текста, исходная реплика имеет номер 0."
+              },
+              "editedAt": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date-time"
+              },
+              "editableUntil": {
+                  "type": [
+                      "string",
+                      "null"
+                  ],
+                  "format": "date-time",
+                  "description": "Окончание окна правки для текущего автора. null при отсутствии права."
+              },
               "actions": {
                   "type": "array",
                   "maxItems": 3,
@@ -19756,6 +19840,8 @@ export type ContractSchemaName =
   | "CategoriesUpdated"
   | "Category"
   | "Chat"
+  | "ChatMessageEdit"
+  | "ChatMessageEditReceipt"
   | "City"
   | "CityRef"
   | "CloseServicePlanManualOrder"

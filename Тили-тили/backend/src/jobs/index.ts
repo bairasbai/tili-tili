@@ -50,6 +50,7 @@ export async function cleanup(app: FastifyInstance): Promise<Record<string, numb
   }
   await drop('otp_codes', DELETE_OLD_SMS_RESERVATIONS)
   await drop('idempotency_keys', "delete from idempotency_keys where created_at < now() - interval '1 day'")
+  await drop('chat_message_revisions', "delete from chat_message_revisions where edited_at + interval '720 hours' <= statement_timestamp()")
   // Account withdrawal and delivery can hold these rows. Expiry can wait for
   // the next pass. Use the tuple IDs only within the statement that locks them.
   for (const table of ['account_recovery_challenges', 'account_recovery_mail', 'account_recovery_limits', 'account_recovery_requests']) {
