@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { OfferPriceEditor } from '@/components/OfferPriceBreakdown'
 import { ApiError, newIdempotencyKey } from '@/lib/api/client'
 import type { components } from '@/lib/api/schema'
@@ -155,41 +155,66 @@ function OfferItemsEditor({ items, onChange }: { items: string[]; onChange: (ite
   )
 }
 
-export function VendorOfferEditor({ request, packages, refreshing, onReload, onReplyFocus }: {
+type OfferRevision = {
+  key: string
   request: VendorOfferRequest
   packages: VendorPackage[]
+}
+type RetainedOfferDraft = { origin: OfferRevision; value: OfferDraft }
+type EditorActions = {
   refreshing: boolean
   onReload: () => void
   onReplyFocus: () => void
+}
+
+export function VendorOfferEditor({ request, packages, ...actions }: EditorActions & Omit<OfferRevision, 'key'>) {
+  const [retained, setRetained] = useState<RetainedOfferDraft | null>(null)
+  const latest = { key: JSON.stringify([request, packages]), request, packages }
+  return <OfferRevisionEditor key={retained?.origin.key ?? latest.key} latest={latest} retained={retained} setRetained={setRetained} {...actions} />
+}
+
+function OfferRevisionEditor({ latest, retained, setRetained, refreshing, onReload, onReplyFocus }: EditorActions & {
+  latest: OfferRevision
+  retained: RetainedOfferDraft | null
+  setRetained: Dispatch<SetStateAction<RetainedOfferDraft | null>>
 }) {
-  const [initial] = useState(() => restoreDraft(request, packages[0]))
-  const [draft, setDraft] = useState(initial)
+  const origin = retained?.origin ?? latest
+  const { request, packages } = origin
+  const initial = restoreDraft(request, packages[0])
+  const draft = retained?.value ?? initial
   const { mode, packageId, title, includes, message, validUntil, quotedTerms, quotedPricing } = draft
   const price = mode === 'package' ? draft.packagePrice : draft.customPrice ?? draft.packagePrice
   const snapshot = initial.packageId === snapshotPackage && request.offer?.kind === 'offer' ? request.offer : null
-  const [open, setOpen] = useState(!request.offer)
+  const [open, setOpen] = useState(!latest.request.offer || retained !== null)
   const [openedByUser, setOpenedByUser] = useState(false)
   const replyFocus = useInlineFormFocus<HTMLButtonElement>(open && openedByUser)
   const conditionsHintId = useId()
-  const [busy, setBusy] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
   const busyRef = useRef(false)
   const sendButton = useRef<HTMLButtonElement>(null)
   const reloadButton = useRef<HTMLButtonElement>(null)
   const [error, setError] = useState<string | null>(null)
-  const [superseded, setSuperseded] = useState(false)
+  const [revision, setRevision] = useState({ observed: latest.key, conflict: false })
+  if (revision.observed !== latest.key) setRevision({ observed: latest.key, conflict: true })
+  const superseded = revision.conflict || origin.key !== latest.key
+  const busy = submitting && !superseded
+  const visibleError = superseded ? t('Ответ уже изменён. Перечитайте последнюю версию перед сохранением.') : error
   const attempt = useRef<{ fingerprint: string; key: string } | null>(null)
   const submission = vendorOfferSubmission(draft, initial, request.offer)
   const fingerprint = submission.ok ? JSON.stringify(submission.body) : null
   useLayoutEffect(() => {
     if (attempt.current?.fingerprint !== fingerprint) attempt.current = null
   }, [fingerprint])
-  const capture = useLegacyActionScope(JSON.stringify([request, packages, draft]))
+  const capture = useLegacyActionScope(JSON.stringify([latest.key, draft]))
 
   const update = (changes: Partial<OfferDraft>) => {
     busyRef.current = false
-    setBusy(false)
+    setSubmitting(false)
     if (!superseded) setError(null)
-    setDraft(current => ({ ...current, ...changes }))
+    setRetained(current => {
+      const value = { ...(current?.value ?? initial), ...changes }
+      return !superseded && JSON.stringify(value) === JSON.stringify(initial) ? null : { origin, value }
+    })
   }
 
   const choosePackage = (id: string) => {
@@ -199,9 +224,11 @@ export function VendorOfferEditor({ request, packages, refreshing, onReload, onR
 
   const close = () => {
     attempt.current = null
-    setDraft(initial)
+    busyRef.current = false
+    setSubmitting(false)
+    setRetained(null)
     setError(null)
-    setSuperseded(false)
+    setRevision({ observed: latest.key, conflict: false })
     setOpen(false)
   }
 
@@ -222,7 +249,7 @@ export function VendorOfferEditor({ request, packages, refreshing, onReload, onR
       attempt.current = { fingerprint: bodyFingerprint, key: newIdempotencyKey() }
     }
     busyRef.current = true
-    setBusy(true)
+    setSubmitting(true)
     setError(null)
     try {
       await sendVendorOffer(request.id, body, attempt.current.key, { assertCurrent: action.assertCurrent })
@@ -233,10 +260,10 @@ export function VendorOfferEditor({ request, packages, refreshing, onReload, onR
     } catch (cause) {
       if (!action.isCurrent()) return
       const conflict = cause instanceof ApiError && cause.status === 409 && cause.code === 'offer_superseded'
-      setSuperseded(conflict)
-      setError(conflict ? t('Ответ уже изменён. Перечитайте последнюю версию перед сохранением.') : explainError(cause))
+      setRevision({ observed: latest.key, conflict })
+      setError(conflict ? null : explainError(cause))
     } finally {
-      if (action.isCurrent()) { busyRef.current = false; setBusy(false) }
+      if (action.isCurrent()) { busyRef.current = false; setSubmitting(false) }
     }
   }
 
@@ -308,11 +335,14 @@ export function VendorOfferEditor({ request, packages, refreshing, onReload, onR
         className={cn('w-full min-h-20 rounded-[14px] bg-[var(--bg)] px-3 py-2.5 text-[12px] resize-y', replyFocusStyle)}
       />
       {mode !== 'decline' && !validUntil && <p className="text-[10px] text-[var(--soft)]">{t('Если срок не выбрать, предложение действует семь дней')}</p>}
-      {error && <p role="alert" className="text-[11px] text-[var(--rose-ink)]">{error}</p>}
+      {visibleError && <p role="alert" className="text-[11px] text-[var(--rose-ink)]">{visibleError}</p>}
       {superseded && <button ref={reloadButton} type="button" disabled={refreshing} onClick={reload}
         className={cn('press text-left text-[11px] font-semibold text-[var(--rose-deep)] underline', replyFocusStyle)}>{t('Перечитать — несохранённые правки заменятся')}</button>}
       <div className="flex gap-2">
-        {request.offer && <button type="button" disabled={busy} onClick={close} className="press flex-1 h-10 rounded-full bg-[var(--track)] text-[11px] font-semibold disabled:opacity-50">{t('Отмена')}</button>}
+        {latest.request.offer && <button type="button" disabled={busy} onClick={event => {
+          if (origin.key !== latest.key && document.activeElement === event.currentTarget) onReplyFocus()
+          close()
+        }} className="press flex-1 h-10 rounded-full bg-[var(--track)] text-[11px] font-semibold disabled:opacity-50">{t('Отмена')}</button>}
         <button ref={sendButton} type="button" aria-disabled={busy || superseded || refreshing} onClick={() => void submit()}
           className={cn('press flex-1 h-10 rounded-full grad text-[var(--on-grad)] text-[11px] font-semibold aria-disabled:opacity-50', replyFocusStyle)}>{busy ? t('Отправляем…') : mode === 'decline' ? t('Отправить отказ') : t('Отправить предложение')}</button>
       </div>

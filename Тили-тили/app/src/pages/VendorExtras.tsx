@@ -138,7 +138,7 @@ function VendorOfferRequestsView() {
                 <p className="text-[var(--soft)]">{requestCloseReason(request.closeReason)}</p>
                 {request.closeReason === 'resource_agreement' && <Link to="/vendor-app/deals" className={cn('inline-block underline', offerReplyFocus)}>{t('Открыть сделки')}</Link>}
               </div>
-                : ready(profile) && <VendorOfferEditor key={JSON.stringify([profile.data?.id, request, packages])} request={request} packages={packages} refreshing={q.refreshing} onReload={q.reload}
+                : ready(profile) && <VendorOfferEditor key={JSON.stringify([profile.data?.id, request.id, request.weddingDate, request.programEvent])} request={request} packages={packages} refreshing={q.refreshing} onReload={q.reload}
                   onReplyFocus={() => document.activeElement?.closest('article')?.focus()} />}
             </article>
           ))}
