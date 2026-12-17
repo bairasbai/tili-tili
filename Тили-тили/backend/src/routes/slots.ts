@@ -603,22 +603,21 @@ export async function slotRoutes(app: FastifyInstance): Promise<void> {
          * В этом виде чата системных записей не бывает, поэтому пустой
          * отправитель читается однозначно (контракт, Message.senderId). */
         const { row, inserted } = await recordExternalChatMessage(client, access, chatId, text, key)
+        // Квитанция подтверждает проверенный текст отправки. Актуальная редакция читается из ленты.
         const message = {
           id: row.id,
           chatId,
           senderId: null,
-          text: row.text,
+          text,
           attachmentUrl: null,
           sentAt: row.created_at.toISOString(),
-          ...messageEditFields(row, false),
+          ...messageEditFields({ created_at: row.created_at, edited_at: null, edit_version: 0 },
+            row.external_author_identity === access.inviteId),
           system: false,
-          // Гостей в чате со своим подрядчиком не бывает — имя гостя всегда пустое (фича 009).
           guestName: null,
-          // Всем по живому каналу — без признака; автору в ответе — своя (фича 014).
-          mine: null as boolean | null,
+          mine: true,
         }
-        const own = { ...message, ...messageEditFields(row, row.external_author_identity === access.inviteId), mine: true }
-        if (!inserted) return { message, own, recipients: null }
+        if (!inserted) return { message, recipients: null }
 
         /* Получатели — только те, кому чат external виден по матрице,
          * не все участники свадьбы: тело не должно утекать помощнику (ERR-0106). */
@@ -627,10 +626,10 @@ export async function slotRoutes(app: FastifyInstance): Promise<void> {
           [access.weddingId, rolesSeeing('external')],
         )
         await assertExternalLinkNotExpired(client, access.expiresAt)
-        return { message, own, recipients: { members, tz: access.tz } }
+        return { message, recipients: { members, tz: access.tz } }
       })
-      const { message, own, recipients } = committed
-      if (!recipients) return reply.code(201).send(own)
+      const { message, recipients } = committed
+      if (!recipients) return reply.code(201).send(message)
       const { chatId } = message
       // Publish only a committed message, never a later rolled-back denial.
       await app.realtime.publish({ chatId, type: 'message', actorId: 'external', payload: { messageId: message.id } })
@@ -643,7 +642,7 @@ export async function slotRoutes(app: FastifyInstance): Promise<void> {
           link: `/chats/${chatId}`,
         }, new Date(), recipients.tz)
       }
-      return reply.code(201).send(own)
+      return reply.code(201).send(message)
     },
   )
 

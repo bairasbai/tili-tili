@@ -221,7 +221,7 @@ describe.skipIf(!databaseUrl)('message edits and complaint-only history', () => 
     expect((await patch()).statusCode).toBe(410)
   })
 
-  it('does not hand old external authorship to a replacement link or duplicate a send replay', async () => {
+  it('replays an unchanged external send receipt after an edit and preserves link authorship', async () => {
     const prefix = `/weddings/${weddingId}/slots`
     const slots = await app.inject({ method: 'GET', url: prefix, headers: owner.headers })
     expect(slots.statusCode, slots.body).toBe(200)
@@ -237,22 +237,29 @@ describe.skipIf(!databaseUrl)('message edits and complaint-only history', () => 
     const token = await invite()
     const path = `/guest-vendor/${token}/messages`
     const sendKey = randomUUID()
-    const send = () => app.inject({ method: 'POST', url: path, headers: { 'idempotency-key': sendKey }, payload: { text: 'external original' } })
+    const send = (text = 'external original') => app.inject({ method: 'POST', url: path, headers: { 'idempotency-key': sendKey }, payload: { text } })
     const sent = await send()
     expect(sent.statusCode, sent.body).toBe(201)
-    const { id, sentAt } = sent.json()
+    const { id } = sent.json()
     const patch = (link: string) => app.inject({ method: 'PATCH', url: `/guest-vendor/${link}/messages/${id}`,
       payload: { expectedRevision: 0, editKey: randomUUID(), text: 'external current' } })
     const edited = await patch(token)
     expect(edited.statusCode, edited.body).toBe(200)
     const replay = await send()
     expect(replay.statusCode, replay.body).toBe(201)
-    expect(replay.json()).toMatchObject({ id, sentAt, revision: 1, text: 'external current' })
+    expect(replay.json()).toEqual(sent.json())
+    const current = await app.inject({ method: 'GET', url: path })
+    expect(current.statusCode).toBe(200)
+    expect(current.json().items).toEqual([expect.objectContaining({ id, revision: 1, text: 'external current' })])
+    const wrongRequest = await send('external different')
+    expect(wrongRequest.statusCode).toBe(409)
+    expect(wrongRequest.json().error.code).toBe('idempotency_key_reused')
     const replacement = await invite()
     expect((await patch(replacement)).statusCode).toBe(404)
     const read = await app.inject({ method: 'GET', url: `/guest-vendor/${replacement}/messages` })
     expect(read.json().items).toEqual([expect.objectContaining({ id, text: 'external current', editableUntil: null })])
     await app.db!.query('update external_invites set revoked_at=clock_timestamp() where token=$1', [token])
     expect((await patch(token)).statusCode).toBe(410)
+    expect((await send()).statusCode).toBe(410)
   })
 })
