@@ -5,7 +5,8 @@ import { createContext, startTransition, useCallback, useContext, useId, useMemo
 import type { Slot, SlotState } from './types'
 import type { components } from './api/schema'
 import { setI18nLang, type Lang } from './i18n'
-import { ApiError, accessTokenForWs, beginLocalSessionAction, isAuthorized, onSessionChanged, onSessionExpired } from './api/client'
+import { ApiError, CONSENT_OUTDATED_KEY, accessTokenForWs, beginLocalSessionAction, isAuthorized, onSessionChanged, onSessionExpired } from './api/client'
+import { discardQuizDraft } from './quizDraftStorage'
 import { offlineScope } from './offlineAccess'
 import { useLiveAccess, useProgramOnline } from './offlineProgramHooks'
 import { forgetReferenceDrafts } from './weddingMoodboard'
@@ -534,6 +535,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     let wasAuthorized = isAuthorized()
     let monitor = beginLocalSessionAction()
     const change = () => {
+      discardQuizDraft()
       forgetReferenceDrafts()
       const authorized = isAuthorized()
       if (wasAuthorized) {
@@ -556,7 +558,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     const stop = onSessionChanged(change)
     const storage = (event: StorageEvent) => {
-      if (event.storageArea !== localStorage || (event.key !== null && event.key !== 'tt_auth')) return
+      if (event.storageArea !== localStorage) return
+      if (event.key === CONSENT_OUTDATED_KEY && event.newValue === '1') discardQuizDraft()
+      if (event.key !== null && event.key !== 'tt_auth') return
       try { monitor.assertCurrent() } catch { change() }
     }
     window.addEventListener('storage', storage)

@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { ChevronLeft, Check, MapPin, Search, CalendarDays, Heart, UserRound } from 'lucide-react'
 import { useStore, EMPTY_QUIZ, type QuizAnswers } from '@/lib/store'
+import { useQuizDraft } from '@/lib/useQuizDraft'
 import { cn } from '@/lib/utils'
 import { CityPicker } from '@/components/CityPicker'
 import { DatePicker } from '@/components/DatePicker'
 import { formatWeddingDate } from '@/lib/weddingDate'
 import { t } from '@/lib/i18n'
-import { api, ApiError, beginLocalSessionAction, isAuthorized, onSessionChanged, onSessionExpired } from '@/lib/api/client'
+import { api, ApiError, beginLocalSessionAction, consentOutdated, isAuthorized, onSessionChanged, onSessionExpired } from '@/lib/api/client'
 import { patchMe } from '@/lib/api/auth'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
 import type { components } from '@/lib/api/schema'
@@ -113,9 +114,9 @@ const steps: Step[] = [
 
 export default function Quiz() {
   const [sessionRevision, setSessionRevision] = useState(0)
+  const reset = useCallback(() => setSessionRevision(value => value + 1), [])
   useEffect(() => {
     const owner = beginLocalSessionAction()
-    const reset = () => setSessionRevision(value => value + 1)
     const inspect = () => { try { owner.assertCurrent() } catch { reset() } }
     const changed = onSessionChanged(inspect), expired = onSessionExpired(reset)
     // The action retains queued A→B→A storage evidence even when storage is A again.
@@ -124,21 +125,20 @@ export default function Quiz() {
     }
     window.addEventListener('storage', storage)
     return () => { owner.close(); changed(); expired(); window.removeEventListener('storage', storage) }
-  }, [sessionRevision])
-  return <QuizView key={sessionRevision} />
+  }, [reset, sessionRevision])
+  return <QuizView key={sessionRevision} resetView={reset} />
 }
 
-function QuizView() {
+function QuizView({ resetView }: { resetView: () => void }) {
   const nav = useNavigate()
-  const { finishOnboarding, saveQuizDraft, city, cityRegion, setCity, setWeddingId, adoptWeddings } = useStore()
-  const [i, setI] = useState(0)
-  const [answers, setAnswers] = useState<Record<number, string[]>>({})
+  const { finishOnboarding, saveQuizDraft, city: defaultCity, cityRegion: defaultRegion, setCity, setWeddingId, adoptWeddings } = useStore()
+  const total = steps.length + 1 // + шаг города
+  const { draft, updateDraft, finishDraft, assertDraftCurrent } = useQuizDraft(total - 1, resetView)
+  const { step: i, answers, date, venue, ownEdit, partner, attentionMode } = draft
+  const city = draft.city?.name ?? defaultCity
+  const cityRegion = draft.city?.region ?? defaultRegion
   const [picker, setPicker] = useState(false)
   const [datePicker, setDatePicker] = useState(false)
-  const [date, setDate] = useState<string | null>(null)
-  const [venue, setVenue] = useState('')
-  const [partner, setPartner] = useState('')
-  const [attentionMode, setAttentionMode] = useState<components['schemas']['WeddingAttention']['mode']>('essential')
   /* Своё имя: пока его не трогали — то, что в профиле. Производная, а не эффект с
      `setState`: профиль может прийти, когда человек уже печатает, и тогда
      напечатанное важнее. */
@@ -147,7 +147,7 @@ function QuizView() {
   const reconnect = useCallback(() => setReadRevision(value => value + 1), [])
   const online = useProgramOnline(reconnect)
   useEffect(() => {
-    if (!online || !navigator.onLine || !isAuthorized()) return
+    if (!online || !navigator.onLine || !isAuthorized() || consentOutdated()) return
     let alive = true
     const owner = beginLocalSessionAction()
     const disconnect = () => { alive = false }
@@ -169,7 +169,6 @@ function QuizView() {
     // Pending responses cannot replace it after disconnect, unmount or a scope change.
     return () => { alive = false; owner.close(); window.removeEventListener('offline', disconnect) }
   }, [online, readRevision])
-  const [ownEdit, setOwnEdit] = useState<string | null>(null)
   const ownName = ownEdit ?? profileName
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -182,7 +181,6 @@ function QuizView() {
   /* «Сегодня» снимается один раз за жизнь экрана: время в теле компонента
    * запрещено (R-04), а квиз не переживает полуночи. */
   const [today] = useState(() => new Date())
-  const total = steps.length + 1 // + шаг города
   const cityDone = i === CITY_STEP && !!answers[CITY_STEP]
   const s = i < CITY_STEP ? steps[i] : steps[i - 1]
   const sel = answers[i] ?? []
@@ -193,28 +191,32 @@ function QuizView() {
     : i === NAME_STEP ? ownName.trim().length > 0 && partner.trim().length > 0
     : sel.length > 0
 
-  const pick = (o: string) => {
-    setAnswers(a => {
-      const cur = a[i] ?? []
-      if (!s?.multi) return { ...a, [i]: [o] }
-      if (cur.includes(o)) return { ...a, [i]: cur.filter(x => x !== o) }
-      /* «Пока ничего» снимает выбранное, выбранное — «Пока ничего». */
-      if (o === NOTHING_BOOKED) return { ...a, [i]: [o] }
-      return { ...a, [i]: [...cur.filter(x => x !== NOTHING_BOOKED), o] }
-    })
+  const pick = (option: string) => {
+    /* «Пока ничего» снимает прежние отметки, а при выборе подрядчика снимается само. */
+    let selected = [option]
+    if (s?.multi) {
+      if (sel.includes(option)) selected = sel.filter(item => item !== option)
+      else if (option !== NOTHING_BOOKED) selected = [...sel.filter(item => item !== NOTHING_BOOKED), option]
+    }
+    updateDraft({ answers: { ...answers, [i]: selected } })
   }
+  const pickCity = (name: string, region: string) => {
+    setCity(name, region)
+    updateDraft({ city: { name, region }, answers: { ...answers, [CITY_STEP]: [name] } })
+  }
+  const pickDate = (date: string | null, answer: string) =>
+    updateDraft({ date, answers: { ...answers, [DATE_STEP]: [answer] } })
   const next = () => {
-    if (!last) return setI(i + 1)
+    if (!last) return updateDraft({ step: i + 1 })
     void create()
   }
-  /* «Пропустить вопрос» — ответа нет: выбранный было вариант снимается, иначе его
-     код (формат, «кто планирует», «уже забронировано») ушёл бы на сервер (ревью PR
-     фичи 018). На шаге города очищается необязательное название площадки. */
+  /* При пропуске выбранный вариант снимается. На шаге города очищается название площадки. */
   const skip = () => {
-    if (i === DATE_STEP) setDate(null)
-    if (i === CITY_STEP) setVenue('')
-    if (i !== CITY_STEP) setAnswers(a => { const rest = { ...a }; delete rest[i]; return rest })
-    next()
+    const step = i + 1
+    if (i === CITY_STEP) return updateDraft({ step, venue: '' })
+    const remaining = { ...answers }
+    delete remaining[i]
+    updateDraft({ step, answers: remaining, date: i === DATE_STEP ? null : date })
   }
 
   /*
@@ -233,6 +235,7 @@ function QuizView() {
     // Connectivity is checked at invocation too: the offline event may not have
     // reached the render yet. A pending action is never replayed on reconnect.
     if (creation.current || !live.current || !navigator.onLine) return
+    try { assertDraftCurrent() } catch { return }
     const owner = beginLocalSessionAction()
     const attempt = { disconnected: false }
     creation.current = attempt
@@ -240,7 +243,7 @@ function QuizView() {
     window.addEventListener('offline', disconnect)
     const ownsView = () => {
       if (!live.current) return false
-      try { owner.assertCurrent(); return true } catch { return false }
+      try { assertDraftCurrent(); owner.assertCurrent(); return true } catch { return false }
     }
     const canApply = () => ownsView() && !attempt.disconnected && navigator.onLine
     const assertCurrent = () => {
@@ -283,6 +286,7 @@ function QuizView() {
         quizAnswers: { ...collected },
       }, { assertCurrent })
       assertCurrent()
+      finishDraft()
       setWeddingId(id)
       finishOnboarding(collected)
       nav('/home')
@@ -308,6 +312,7 @@ function QuizView() {
           if (!ownsView()) return
           if (!canApply()) { saveQuizDraft(collected); return }
           setErr(t('У вас уже есть свадьба — открываем её'))
+          finishDraft()
           setWeddingId(existing)
           finishOnboarding()
           if (list) adoptWeddings(list)
@@ -334,7 +339,7 @@ function QuizView() {
     <div className="min-h-dvh flex flex-col">
       <div className="flex items-center gap-3 px-5 pt-6">
         {i > 0 ? (
-          <button onClick={() => setI(i - 1)} className="press w-10 h-10 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
+          <button onClick={() => updateDraft({ step: i - 1 })} className="press w-10 h-10 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
             <ChevronLeft size={18} />
           </button>
         ) : <div className="w-10" />}
@@ -357,7 +362,7 @@ function QuizView() {
             )}
           </button>
           <button
-            onClick={() => { setDate(null); setAnswers(a => ({ ...a, [DATE_STEP]: [NOT_DECIDED] })) }}
+            onClick={() => pickDate(null, NOT_DECIDED)}
             aria-pressed={!date && sel.includes(NOT_DECIDED)}
             className={cn('press w-full mt-2.5 card-s p-4 flex items-center justify-between text-left text-[14px]',
               !date && sel.includes(NOT_DECIDED) && 'ring-2 ring-[var(--rose)]')}
@@ -380,7 +385,7 @@ function QuizView() {
             <UserRound size={16} className="text-[var(--rose-ink)]" />
             <input
               value={ownName}
-              onChange={e => setOwnEdit(e.target.value.slice(0, 120))}
+              onChange={e => updateDraft({ ownEdit: e.target.value.slice(0, 120) })}
               autoComplete="given-name"
               placeholder={t('Ваше имя')}
               aria-label={t('Ваше имя')}
@@ -391,7 +396,7 @@ function QuizView() {
             <Heart size={16} className="text-[var(--rose-ink)]" />
             <input
               value={partner}
-              onChange={e => setPartner(e.target.value.slice(0, 120))}
+              onChange={e => updateDraft({ partner: e.target.value.slice(0, 120) })}
               autoComplete="off"
               placeholder={t('Имя партнёра')}
               aria-label={t('Имя партнёра')}
@@ -405,7 +410,7 @@ function QuizView() {
             <summary className="text-[12.5px] font-semibold cursor-pointer">{t('Режим уведомлений — необязательно')}</summary>
             <label htmlFor="quiz-attention" className="block text-[12px] mt-3">{t('Как получать обновления')}</label>
             <select id="quiz-attention" value={attentionMode} disabled={busy}
-              onChange={e => setAttentionMode(e.target.value as components['schemas']['WeddingAttention']['mode'])}
+              onChange={e => updateDraft({ attentionMode: e.target.value as components['schemas']['WeddingAttention']['mode'] })}
               className="block w-full min-w-0 min-h-11 mt-2 rounded-xl border border-[var(--track)] bg-[var(--card)] px-3 text-[13px]">
               <option value="essential">{t('Только важное')}</option>
               <option value="coordinator">{t('Через координатора')}</option>
@@ -432,13 +437,13 @@ function QuizView() {
           </button>
           <div className="flex flex-wrap gap-2 mt-4">
             {['Уфа', 'Сибай', 'Баймак', 'Стерлитамак', 'Москва', 'Казань'].map(n => (
-              <button key={n} onClick={() => { setCity(n, n === 'Москва' ? 'Москва' : n === 'Казань' ? 'Татарстан' : 'Башкортостан'); setAnswers(a => ({ ...a, [i]: [n] })) }}
+              <button key={n} onClick={() => pickCity(n, n === 'Москва' ? 'Москва' : n === 'Казань' ? 'Татарстан' : 'Башкортостан')}
                 className={cn('press px-3.5 py-2 rounded-full text-[11.5px] font-semibold', sel.includes(n) ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)] text-[var(--ink2)]')}
                 style={{ boxShadow: 'var(--shadow)' }}>{t(n)}</button>
             ))}
           </div>
           <label htmlFor="quiz-venue" className="block mt-5 text-[12.5px] font-semibold">{t('Название площадки (необязательно)')}</label>
-          <input id="quiz-venue" value={venue} onChange={event => setVenue(event.target.value)} maxLength={200}
+          <input id="quiz-venue" value={venue} onChange={event => updateDraft({ venue: event.target.value })} maxLength={200}
             className="w-full min-h-11 mt-2 rounded-xl border border-[var(--track)] bg-[var(--card)] px-3 text-[14px]" />
           {/* Каталог ищет по городу свадьбы: радиус и отметка «выезд» были
               обещанием, которого в выдаче нет (сервер умеет радиус, экран его
@@ -490,7 +495,7 @@ function QuizView() {
         <DatePicker
           value={date}
           now={today}
-          onPick={(iso) => { setDate(iso); setAnswers(a => ({ ...a, [DATE_STEP]: [iso] })); setDatePicker(false) }}
+          onPick={(iso) => { pickDate(iso, iso); setDatePicker(false) }}
           onClose={() => setDatePicker(false)}
         />
       )}
@@ -498,7 +503,7 @@ function QuizView() {
       {picker && (
         <CityPicker
           onClose={() => setPicker(false)}
-          onPick={(c) => { setCity(c.n, c.r); setAnswers(a => ({ ...a, [i]: [c.n] })); setPicker(false) }}
+          onPick={(c) => { pickCity(c.n, c.r); setPicker(false) }}
         />
       )}
     </div>

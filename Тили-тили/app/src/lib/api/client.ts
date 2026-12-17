@@ -1,6 +1,7 @@
 import type { paths } from './schema'
 import { AUTH_CHANGED_EVENT, externalProgramNamespace, forgetOfflineDay, forgetOfflinePrograms, forgetOfflineSeating, offlineScope, registeredProgramNamespace, sameOfflineScope } from '../offlineAccess'
 import { forgetReferenceDraft, forgetReferenceDrafts, referenceStorageKey } from '../weddingMoodboard'
+import { discardQuizDraft } from '../quizDraftStorage'
 
 /*
  * Слой запросов к API. Единственное место во фронте, которое ходит в сеть.
@@ -24,6 +25,7 @@ const BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/
 const TIMEOUT_MS = 15_000
 
 const TOKENS_KEY = 'tt_auth'
+let unstoredConsentGuard: ReturnType<typeof beginLocalSessionAction> | null = null
 
 type Tokens = { accessToken: string; refreshToken: string }
 
@@ -44,6 +46,8 @@ export function saveTokens(t: Tokens | null): void {
   const changed = !sameOfflineScope(offlineScope(previous?.accessToken ?? null), offlineScope(t?.accessToken ?? null))
     && previous?.accessToken !== t?.accessToken
   if (changed || !t) {
+    clearUnstoredConsent()
+    discardQuizDraft()
     forgetOfflineDay()
     forgetOfflineSeating()
     forgetOfflinePrograms(t ? { registeredOnly: true } : undefined)
@@ -277,7 +281,15 @@ function announceSessionExpired(): void {
  */
 export const CONSENT_OUTDATED_KEY = 'tt_consent_outdated'
 
+function clearUnstoredConsent(): void {
+  unstoredConsentGuard?.close()
+  unstoredConsentGuard = null
+}
+
 export function consentOutdated(): boolean {
+  if (unstoredConsentGuard) {
+    try { unstoredConsentGuard.assertCurrent(); return true } catch { /* Use the persisted flag for the current document. */ }
+  }
   try {
     return localStorage.getItem(CONSENT_OUTDATED_KEY) === '1'
   } catch {
@@ -287,6 +299,7 @@ export function consentOutdated(): boolean {
 }
 
 export function clearConsentOutdated(): void {
+  clearUnstoredConsent()
   try { localStorage.removeItem(CONSENT_OUTDATED_KEY) } catch { /* см. readTokens */ }
 }
 
@@ -300,10 +313,12 @@ export function onConsentOutdated(listener: ConsentListener): () => void {
 }
 
 export function reportConsentOutdated(): void {
+  discardQuizDraft()
   forgetOfflineDay()
   forgetOfflineSeating()
   forgetOfflinePrograms({ registeredOnly: true })
-  try { localStorage.setItem(CONSENT_OUTDATED_KEY, '1') } catch { /* см. readTokens */ }
+  clearUnstoredConsent()
+  try { localStorage.setItem(CONSENT_OUTDATED_KEY, '1') } catch { unstoredConsentGuard = beginLocalSessionAction() }
   for (const listener of consentListeners) {
     try { listener() } catch { /* слушатель не должен ронять запрос */ }
   }
