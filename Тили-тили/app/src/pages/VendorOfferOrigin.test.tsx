@@ -17,7 +17,7 @@ type Mode = 'package' | 'custom' | 'decline'
 type Boundary = 'actor' | 'session' | 'A-B-A' | 'unmount'
 type TargetChange = 'request' | 'offer' | 'date' | 'closed'
 type Call = { path: string; method: string; raw: string | null; body: unknown; headers: Headers }
-type RequestFixture = { id: string; status: 'open' | 'closed'; weddingDate: string; guests: number; city: string; wishes: string; createdAt: string; closeReason?: string; offer?: { id: string; requestId: string; kind: 'offer'; title: string; price: { amount: number; currency: 'RUB' }; includes: string[]; validUntil: string } }
+type RequestFixture = { id: string; status: 'open' | 'closed'; weddingDate: string; guests: number; city: string; wishes: string; createdAt: string; closeReason?: string; offer?: { id: string; requestId: string; kind: 'offer'; packageId: null; title: string; price: { amount: number; currency: 'RUB' }; includes: string[]; validUntil: string } }
 function deferred<T>() { let resolve!: (value: T) => void, reject!: (error: Error) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
 const unauthorized = () => json({ error: { code: 'unauthorized', message: 'Synthetic original access expired' } }, 401)
@@ -27,15 +27,20 @@ const profile = { id: V, name: 'Синтетическая компания', ca
   { id: P1, name: 'Первый пакет', price: { amount: 250000, currency: 'RUB' }, includes: ['8 часов'] },
   { id: P2, name: 'Второй пакет', price: { amount: 350000, currency: 'RUB' }, includes: ['10 часов'] },
 ] }
-function server(options: { holdRead?: string; holdRefresh?: boolean } = {}) {
+function server(options: { holdRead?: string; holdRefresh?: boolean; existingOffer?: boolean } = {}) {
   const original = deferred<Response>(), privateRead = deferred<Response>(), refreshRead = deferred<Response>(), calls: Call[] = []
   let records = [request(R1, originalWishes), request(R2, helperWishes)], nextChange: TargetChange | null = null
+  let nextListRead: ReturnType<typeof deferred<Response>> | null = null
+  if (options.existingOffer) records[0]!.offer = {
+    id: id(8), requestId: R1, kind: 'offer', packageId: null, title: 'Прежняя сохранённая редакция',
+    price: { amount: 250000, currency: 'RUB' }, includes: ['Прежний состав'], validUntil: '2027-06-20',
+  }
   const isWrite = (c: Call) => c.method === 'POST' && /^\/vendor\/offer-requests\/[^/]+\/offers$/.test(c.path)
   const applyChange = () => {
     if (!nextChange) return
     const first: RequestFixture = { ...records[0]!, wishes: updatedWishes }
     if (nextChange === 'request') first.id = R3
-    if (nextChange === 'offer') first.offer = { id: O, requestId: R1, kind: 'offer', title: 'Новая сохранённая редакция', price: { amount: 300000, currency: 'RUB' }, includes: ['Новый состав'], validUntil: '2027-06-20' }
+    if (nextChange === 'offer') first.offer = { id: O, requestId: R1, kind: 'offer', packageId: null, title: 'Новая сохранённая редакция', price: { amount: 300000, currency: 'RUB' }, includes: ['Новый состав'], validUntil: '2027-06-20' }
     if (nextChange === 'date') first.weddingDate = '2027-06-15'
     if (nextChange === 'closed') { first.status = 'closed'; first.closeReason = 'removed' }
     records = [first, records[1]!]; nextChange = null
@@ -50,11 +55,20 @@ function server(options: { holdRead?: string; holdRefresh?: boolean } = {}) {
       return json({ id: id(50), kind: 'offer', requestId: call.path.split('/')[3] })
     }
     if (options.holdRead === call.path && calls.filter(c => c.method === 'GET' && c.path === call.path).length === 1) return privateRead.promise
-    if (call.path === '/vendor/offer-requests') return json(call.headers.get('authorization') === `Bearer ${B.accessToken}` ? [] : records)
+    if (call.path === '/vendor/offer-requests') {
+      const proceed = nextListRead
+      nextListRead = null
+      return proceed?.promise ?? json(call.headers.get('authorization') === `Bearer ${B.accessToken}` ? [] : records)
+    }
     if (call.path === '/vendor/profile') return json(call.headers.get('authorization') === `Bearer ${B.accessToken}` ? { ...profile, id: id(40), name: 'Другая компания' } : profile)
     return json([])
   }))
-  return { calls, original, privateRead, refreshRead, changeOnHelperSuccess: (change: TargetChange) => { nextChange = change }, writes: () => calls.filter(isWrite), refreshes: () => calls.filter(c => c.path === '/auth/refresh'), requestReads: () => calls.filter(c => c.method === 'GET' && c.path === '/vendor/offer-requests') }
+  const holdNextListRead = () => {
+    const held = deferred<Response>()
+    nextListRead = held
+    return () => held.resolve(json(records))
+  }
+  return { calls, original, privateRead, refreshRead, holdNextListRead, changeOnHelperSuccess: (change: TargetChange) => { nextChange = change }, writes: () => calls.filter(isWrite), refreshes: () => calls.filter(c => c.path === '/auth/refresh'), requestReads: () => calls.filter(c => c.method === 'GET' && c.path === '/vendor/offer-requests') }
 }
 const mount = () => render(<MemoryRouter initialEntries={['/vendor-app/offer-requests']}><VendorOfferRequests /></MemoryRouter>)
 async function editor(wishes = originalWishes) {
@@ -144,16 +158,21 @@ it('a selected package change while R1 is pending invalidates its held401 origin
   await act(async () => { h.original.resolve(unauthorized()); await settle() })
   expect(h.refreshes()).toHaveLength(0); expect(h.writes()).toHaveLength(1)
 })
-it('a changed date brought by R2 cannot receive the held200 success of an old R1', async () => {
+it.each(['date', 'offer'] as const)('a changed %s brought by R2 cannot receive the held200 success of an old R1', async change => {
   const h = server(); mount(); await clickReply('package')
   let stream!: ReadableStreamDefaultController<Uint8Array>
   const response = new Response(new ReadableStream<Uint8Array>({ start(c) { stream = c } }), { headers: { 'content-type': 'application/json' } })
   await act(async () => { h.original.resolve(response); await settle() }); await waitFor(() => expect(response.bodyUsed).toBe(true))
-  h.changeOnHelperSuccess('date'); await clickReply('package', helperWishes); await screen.findByText(updatedWishes)
+  h.changeOnHelperSuccess(change); await clickReply('package', helperWishes); await screen.findByText(updatedWishes)
   const reads = h.requestReads().length
   await act(async () => { stream.enqueue(new TextEncoder().encode('{}')); stream.close(); await settle() })
   expect(h.requestReads()).toHaveLength(reads); expect(h.writes()).toHaveLength(2)
-  expect((await editor(updatedWishes)).getByText(updatedWishes)).toBeTruthy()
+  const refreshed = await editor(updatedWishes)
+  expect(refreshed.getByText(updatedWishes)).toBeTruthy()
+  if (change === 'offer') {
+    expect(refreshed.getByDisplayValue('Синтетический ответ')).toBeTruthy()
+    expect(refreshed.getByRole('button', { name: 'Перечитать — несохранённые правки заменятся' })).toBeTruthy()
+  }
 })
 it.each(['/vendor/profile', '/vendor/offer-requests'])('the real private %s GET401 cannot consume B refresh', async path => {
   const h = server({ holdRead: path }); mount()
@@ -223,4 +242,74 @@ it('vendor package keeps the uncertain key when a trailing-space message edit no
   expect(second.headers.get('authorization')).toBe(first.headers.get('authorization'))
   expect(h.refreshes()).toHaveLength(0); expect(JSON.parse(localStorage.getItem('tt_auth')!)).toEqual(A)
   expect(second.headers.get('Idempotency-Key')).toBe(first.headers.get('Idempotency-Key'))
+})
+
+it.each(['reload', 'cancel'] as const)('keeps an unsaved offer visible until the vendor chooses %s', async action => {
+  const h = server({ existingOffer: true })
+  mount()
+  const original = await editor()
+  fireEvent.click(original.getByRole('button', { name: 'Изменить ответ' }))
+  const draft = 'Описание из несохранённого черновика'
+  const textarea = original.getByLabelText<HTMLTextAreaElement>('Сообщение паре (необязательно)')
+  fireEvent.change(textarea, { target: { value: draft } })
+
+  const reads = h.requestReads().length
+  const showLatest = h.holdNextListRead()
+  h.changeOnHelperSuccess('offer')
+  await clickReply('package', helperWishes)
+  await waitFor(() => expect(h.requestReads()).toHaveLength(reads + 1))
+  textarea.focus()
+  textarea.setSelectionRange(3, 8)
+  await act(async () => showLatest())
+  const refreshed = await editor(updatedWishes)
+  expect(refreshed.getByText('Новая сохранённая редакция')).toBeTruthy()
+  expect(refreshed.getByDisplayValue(draft)).toBe(textarea)
+  expect(document.activeElement).toBe(textarea)
+  expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([3, 8])
+  expect(refreshed.getByRole('alert').textContent).toContain('Ответ уже изменён')
+  const staleSend = refreshed.getByRole('button', { name: 'Отправить предложение' })
+  expect(staleSend.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(staleSend)
+  expect(h.writes().map(call => call.path)).toEqual([`/vendor/offer-requests/${R2}/offers`])
+
+  const discard = refreshed.getByRole('button', { name: action === 'reload' ? 'Перечитать — несохранённые правки заменятся' : 'Отмена' })
+  discard.focus()
+  fireEvent.click(discard)
+  expect(document.activeElement).toBe(refreshed.getByText(updatedWishes).closest('article'))
+  if (action === 'reload') {
+    await waitFor(() => expect(h.requestReads()).toHaveLength(reads + 2))
+  } else {
+    expect(h.requestReads()).toHaveLength(reads + 1)
+  }
+  fireEvent.click(refreshed.getByRole('button', { name: 'Изменить ответ' }))
+  expect(refreshed.getByDisplayValue('Новая сохранённая редакция')).toBeTruthy()
+  expect(refreshed.queryByDisplayValue(draft)).toBeNull()
+  const message = 'Правка актуальной редакции'
+  fireEvent.change(refreshed.getByLabelText('Сообщение паре (необязательно)'), { target: { value: message } })
+  const send = refreshed.getByRole('button', { name: 'Отправить предложение' })
+  await waitFor(() => expect(send.getAttribute('aria-disabled')).toBe('false'))
+  fireEvent.click(send)
+  await waitFor(() => expect(h.writes()).toHaveLength(2))
+  expect(h.writes()[1]!.body).toEqual({ kind: 'offer', baseOfferId: O, changes: { message } })
+})
+
+it('keeps an offer draft across an unchanged list reload and clears it on session replacement', async () => {
+  const h = server({ existingOffer: true })
+  const view = mount()
+  const original = await editor()
+  fireEvent.click(original.getByRole('button', { name: 'Изменить ответ' }))
+  const draft = 'Черновик только для исходной сессии'
+  fireEvent.change(original.getByLabelText('Сообщение паре (необязательно)'), { target: { value: draft } })
+
+  const reads = h.requestReads().length
+  await clickReply('package', helperWishes)
+  await waitFor(() => expect(h.requestReads()).toHaveLength(reads + 1))
+  expect(original.getByDisplayValue(draft)).toBeTruthy()
+  expect(original.getByRole('button', { name: 'Отправить предложение' }).getAttribute('aria-disabled')).toBe('false')
+
+  await changeBoundary('A-B-A', view)
+  const freshSession = await editor()
+  fireEvent.click(freshSession.getByRole('button', { name: 'Изменить ответ' }))
+  expect(freshSession.queryByDisplayValue(draft)).toBeNull()
+  expect(freshSession.getByLabelText<HTMLTextAreaElement>('Сообщение паре (необязательно)').value).toBe('')
 })
