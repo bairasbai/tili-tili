@@ -71,18 +71,25 @@ afterEach(() => { cleanup(); saveTokens(null); vi.restoreAllMocks(); vi.unstubAl
 
 it('отправляет приватный файл под нейтральным именем и после подтверждения показывает статус', async () => {
   setI18nLang('en')
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
   const calls = serve()
   open()
   const submit = await screen.findByRole('button', { name: 'Submit verification application' })
   const file = screen.getByLabelText('Verification document') as HTMLInputElement
   expect(file.required).toBe(true)
+  const descriptionId = file.getAttribute('aria-describedby')
+  expect(descriptionId).toBeTruthy()
+  expect(document.getElementById(descriptionId!)?.textContent).toBe('PDF, JPEG, PNG or WebP up to 10 MiB')
   attach('Verification document')
   fireEvent.change(screen.getByLabelText('Business type (optional)'), { target: { value: 'self_employed' } })
   fireEvent.change(screen.getByLabelText('Legal name (optional)'), { target: { value: '  Example Studio  ' } })
   fireEvent.change(screen.getByLabelText('Tax ID (optional)'), { target: { value: '0123456789' } })
+  submit.focus()
   fireSubmit(submit)
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Submit verification application' })).toBeNull())
-  expect(await screen.findByText(/under review/)).toBeTruthy()
+  const receipt = await screen.findByText(/under review/)
+  expect(receipt.getAttribute('role')).toBe('status')
+  expect(document.activeElement).toBe(receipt)
   const writes = calls.filter(call => call.method === 'POST')
   expect(writes.map(call => call.route)).toEqual([uploads, storageUrl, uploads + '/' + uploadId + '/complete', submission])
   expect(writes[0]?.body).toEqual({ contentType: 'application/pdf', sizeBytes: 9 })
@@ -95,6 +102,62 @@ it('отправляет приватный файл под нейтральны
   expect(writes[3]?.headers.get('Idempotency-Key')).not.toBe(writes[0]?.headers.get('Idempotency-Key'))
 })
 
+it.each([
+  ['approved', 'Вы проверены'],
+  ['rejected', 'Документы не подтверждены'],
+])('показывает решение %s в той же квитанции и сохраняет его при перечитывании', async (status, title) => {
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  let decided = false
+  let holdRefresh = false
+  let releaseRead!: (value: Response) => void
+  const heldRead = new Promise<Response>(resolve => { releaseRead = resolve })
+  const beganRefresh = vi.fn()
+  const resultPayload = { status, managedUploadEnabled: status === 'rejected' }
+  serve(call => {
+    if (!decided || call.route !== root || call.method !== 'GET') return
+    if (holdRefresh) {
+      beganRefresh()
+      return heldRead
+    }
+    return json(resultPayload)
+  })
+  open()
+  const submit = await screen.findByRole('button', { name: button })
+  attach()
+  submit.focus()
+  fireSubmit(submit)
+  const receipt = await screen.findByText(/Заявка на проверке/)
+  expect(document.activeElement).toBe(receipt)
+  decided = true
+  fireEvent.focus(window)
+  const result = await screen.findByText(title)
+  expect(result).toBe(receipt)
+  expect(result.getAttribute('role')).toBe('status')
+  expect(document.activeElement).toBe(result)
+
+  holdRefresh = true
+  fireEvent.focus(window)
+  await waitFor(() => expect(beganRefresh).toHaveBeenCalledTimes(1))
+  expect(result.textContent).toBe(title)
+  expect(document.activeElement).toBe(result)
+  await act(async () => releaseRead(json(resultPayload)))
+})
+
+it('переводит фокус к ошибке неподдерживаемого файла без сетевого запроса', async () => {
+  const calls = serve()
+  open()
+  const submit = await screen.findByRole('button', { name: button })
+  attach(undefined, 'text/plain', 'fixture.txt')
+  submit.focus()
+  fireSubmit(submit)
+  const error = await screen.findByRole('alert')
+  expect(document.activeElement).toBe(error)
+  submit.focus()
+  fireSubmit(submit)
+  expect(document.activeElement).toBe(error)
+  expect(calls.filter(call => call.method === 'POST')).toHaveLength(0)
+})
+
 it('повторяет потерянный ответ grant и финальной заявки с отдельными неизменными ключами', async () => {
   let grants = 0, submits = 0
   const calls = serve(call => {
@@ -104,8 +167,11 @@ it('повторяет потерянный ответ grant и финально
   open()
   const submit = await screen.findByRole('button', { name: button })
   attach(undefined, 'image/webp', 'document.webp')
+  submit.focus()
   fireSubmit(submit)
-  fireEvent.click(await screen.findByRole('button', { name: retry }))
+  const retryButton = await screen.findByRole('button', { name: retry })
+  expect(document.activeElement).toBe(retryButton)
+  fireEvent.click(retryButton)
   await waitFor(() => expect(submits).toBe(1))
   fireEvent.click(await screen.findByRole('button', { name: retry }))
   await screen.findByText(/Заявка на проверке/)

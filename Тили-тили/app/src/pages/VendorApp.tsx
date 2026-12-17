@@ -1302,17 +1302,42 @@ function VendorVerificationView() {
   const { reload: reloadStatus } = st
   const recheck = useCallback(() => { reloadProfile(); reloadStatus() }, [reloadProfile, reloadStatus])
   const online = useLiveAccess(recheck, true)
-  const [receipt, setReceipt] = useState(false)
+  const [receipt, setReceipt] = useState<{ previous: typeof st.data } | null>(null)
+  const receiptStatus = useRef<HTMLParagraphElement>(null)
+  const focusReceipt = useRef(false)
   const [kind, setKind] = useState<'passport' | 'ip' | 'company'>('passport')
   /* Статус читаем только из ответа: пока его нет, `status` — undefined, и ни
      одна из веток ниже не срабатывает. */
-  const status = receipt && (st.refreshing || st.data?.status === 'none') ? 'pending' : st.data?.status
+  const awaitingReceipt = receipt && (st.data?.status === 'none' || (st.refreshing && receipt.previous === st.data))
+  const status = awaitingReceipt ? 'pending' : st.data?.status
   const applicantId = (status === 'none' || status === 'rejected') && st.data?.managedUploadEnabled === true
     ? q.data?.id : undefined
   const canSubmit = online && ready(q) && ready(st) && !q.refreshing && !st.refreshing
   /* Галочка и одобренная заявка — одно и то же состояние с двух сторон:
      галочку могли поставить и решением по анкете, без заявки. */
   const proven = q.data?.verified === true || status === 'approved'
+  const showVerification = !proven && ready(st)
+  const pending = showVerification && status === 'pending'
+  const rejected = showVerification && status === 'rejected'
+  let resultText = ''
+  if (proven) resultText = t('Вы проверены')
+  else if (rejected) resultText = [t('Документы не подтверждены'), fmtRequestDate(st.data?.checkedAt)].filter(Boolean).join(' ')
+  else if (pending) resultText = st.data?.status === 'pending' && st.data.submittedAt
+    ? [t('Заявка на проверке с'), fmtRequestDate(st.data.submittedAt)].join(' ') : t('Заявка на проверке')
+
+  useEffect(() => {
+    if (!receipt || !resultText || !focusReceipt.current) return
+    focusReceipt.current = false
+    if (document.activeElement === document.body && document.hasFocus()) receiptStatus.current?.focus()
+  }, [receipt, resultText])
+
+  const aboutVerification = (
+    <div className="card p-4">
+      <p className="text-[12px] text-[var(--soft)] leading-relaxed">
+        {t('Проверенные подрядчики получают больше заявок: пара видит, что за анкетой стоит живой человек с документами. Документы уходят только модератору и не публикуются никогда.')}
+      </p>
+    </div>
+  )
 
   return (
     <div className="pb-28">
@@ -1323,82 +1348,61 @@ function VendorVerificationView() {
       {/* Пока анкета не пришла, «пройти верификацию» не предлагаем: без ответа
           «не проверен» — догадка. */}
       {ready(q) && <div className="px-5 mt-3 space-y-3">
-        {proven ? (
-          <div className="card p-5 text-center">
-            <span className="text-[28px]">✓</span>
-            <p className="text-[13.5px] font-semibold mt-2">{t('Вы проверены')}</p>
-            <p className="text-[11.5px] text-[var(--soft)] mt-1.5 leading-relaxed">{t('Галочка видна парам в каталоге. Документы не публикуются никогда.')}</p>
-          </div>
+        {/* Форма и сведения о заявке появляются после чтения статуса. */}
+        {!proven && <AsyncState q={st} />}
+        {showVerification && !rejected && aboutVerification}
+        {/* Один элемент результата сохраняет фокус при решении модератора. */}
+        <div className={proven ? 'card p-5 text-center' : resultText ? 'card p-4' : 'sr-only'}>
+          {proven && <span className="text-[28px]">✓</span>}
+          <p ref={receiptStatus} role="status" tabIndex={resultText ? -1 : undefined}
+            className={cn(proven ? 'text-[13.5px] font-semibold mt-2' : 'text-[13px] font-semibold',
+              rejected && 'text-[var(--rose-ink)]')}>{resultText}</p>
+          {proven && <p className="text-[11.5px] text-[var(--soft)] mt-1.5 leading-relaxed">{t('Галочка видна парам в каталоге. Документы не публикуются никогда.')}</p>}
+          {pending && <p className="text-[11.5px] text-[var(--soft)] leading-relaxed mt-1.5">{t('Решение придёт уведомлением. Документы уходят только модератору и не публикуются никогда.')}</p>}
+          {rejected && (
+            <>
+              <p className="text-[11.5px] text-[var(--soft)] leading-relaxed mt-1.5">{t('Причина — в уведомлениях.')}</p>
+              <button onClick={() => nav('/vendor-app/notifications')} className="press w-full h-[44px] rounded-full card-s text-[12.5px] font-semibold mt-3">{t('Открыть уведомления')}</button>
+            </>
+          )}
+        </div>
+        {showVerification && rejected && aboutVerification}
+        {showVerification && !pending && (applicantId ? (
+          <>
+            {!canSubmit && <p role="status">{t(online ? 'Проверяем доступ…' : 'Нет связи с сервером')}</p>}
+            <VendorVerificationApplicant key={applicantId} vendorId={applicantId} enabled={canSubmit}
+              onSubmitted={ownsFocus => {
+                focusReceipt.current = ownsFocus
+                setReceipt({ previous: st.data })
+                reloadStatus()
+              }} recheck={recheck} />
+          </>
         ) : (
           <>
-            {/* Ни статуса, ни формы подачи, пока запрос о заявке не завершён
-                или упал. Форма — такое же утверждение, как статус: она говорит
-                «заявок от вас не было». При 500 и лежащей сети ответа нет, и
-                подавший документы читал бы приглашение подать их заново
-                (R-178, R-180). 403 и 404 оставляют прежний экран справки: их снимает
-                `noRequest` — форма загрузки требует явного положительного ответа. */}
-            <AsyncState q={st} />
-            {ready(st) && <>
-            {/* Отказ — первым: подрядчик пришёл узнать, что с документами, а
-                не читать, зачем нужна галочка. Причина живёт в уведомлении:
-                у заявки своего поля причины нет. */}
-            {status === 'rejected' && (
-              <div className="card p-4">
-                <p className="text-[13px] font-semibold text-[var(--rose-ink)]">{t('Документы не подтверждены')} {fmtRequestDate(st.data?.checkedAt)}</p>
-                <p className="text-[11.5px] text-[var(--soft)] leading-relaxed mt-1.5">{t('Причина — в уведомлениях.')}</p>
-                <button onClick={() => nav('/vendor-app/notifications')} className="press w-full h-[44px] rounded-full card-s text-[12.5px] font-semibold mt-3">{t('Открыть уведомления')}</button>
-              </div>
-            )}
             <div className="card p-4">
-              <p className="text-[12px] text-[var(--soft)] leading-relaxed">
-                {t('Проверенные подрядчики получают больше заявок: пара видит, что за анкетой стоит живой человек с документами. Документы уходят только модератору и не публикуются никогда.')}
-              </p>
-            </div>
-            {status === 'pending' ? (
-              /* Заявка уже в очереди: выбирать вид документа и читать, что
-                 понадобится, поздно — понадобилось и ушло. */
-              <div className="card p-4">
-                <p className="text-[13px] font-semibold">
-                   {st.data?.status === 'pending' && st.data.submittedAt
-                     ? [t('Заявка на проверке с'), fmtRequestDate(st.data.submittedAt)].join(' ') : t('Заявка на проверке')}
-                 </p>
-                <p className="text-[11.5px] text-[var(--soft)] leading-relaxed mt-1.5">{t('Решение придёт уведомлением. Документы уходят только модератору и не публикуются никогда.')}</p>
+              <span className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('Кто вы')}</span>
+              <div className="flex gap-2 mt-2">
+                {([['passport', t('Физлицо')], ['ip', t('ИП')], ['company', t('Компания')]] as const).map(([id, label]) => (
+                  <button key={id} onClick={() => setKind(id)} className={cn('press flex-1 h-10 rounded-full text-[12px] font-semibold', kind === id ? 'grad text-[var(--on-grad)]' : 'bg-[var(--bg)] text-[var(--soft)]')}>{label}</button>
+                ))}
               </div>
-            ) : applicantId ? (
-              <>
-                {!canSubmit && <p role="status">{t(online ? 'Проверяем доступ…' : 'Нет связи с сервером')}</p>}
-                <VendorVerificationApplicant key={applicantId} vendorId={applicantId} enabled={canSubmit}
-                  onSubmitted={() => { setReceipt(true); reloadStatus() }} recheck={recheck} />
-              </>
-            ) : (
-              <>
-                <div className="card p-4">
-                  <span className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('Кто вы')}</span>
-                  <div className="flex gap-2 mt-2">
-                    {([['passport', t('Физлицо')], ['ip', t('ИП')], ['company', t('Компания')]] as const).map(([id, label]) => (
-                      <button key={id} onClick={() => setKind(id)} className={cn('press flex-1 h-10 rounded-full text-[12px] font-semibold', kind === id ? 'grad text-[var(--on-grad)]' : 'bg-[var(--bg)] text-[var(--soft)]')}>{label}</button>
-                    ))}
-                  </div>
 
-                </div>
-                <div className="card p-4">
-                  <p className="text-[13px] font-semibold">{t('Загрузка документов пока не подключена')}</p>
-                  <p className="text-[11px] text-[var(--soft)] leading-relaxed mt-1">
-                    {kind === 'passport'
-                      ? t('Понадобится разворот паспорта. Файл уйдёт в защищённое хранилище, как только оно будет подключено.')
-                      : t('Понадобится выписка из ЕГРЮЛ или ЕГРИП. Файл уйдёт в защищённое хранилище, как только оно будет подключено.')}
-                  </p>
-                  {/* Кнопки отправки здесь нет намеренно. Без файла запрос отвечает
-                      «не прошёл проверку» — это правда про формат, но ложь про
-                      причину: документ отправить некуда, пока нет хранилища.
-                      Кнопка, у которой один исход — ошибка, хуже её отсутствия. */}
-                  <p className="text-[11px] text-[var(--soft2)] mt-3">{t('Отправка появится вместе с хранилищем — тогда же, когда заработает загрузка портфолио.')}</p>
-                </div>
-              </>
-            )}
-            </>}
+            </div>
+            <div className="card p-4">
+              <p className="text-[13px] font-semibold">{t('Загрузка документов пока не подключена')}</p>
+              <p className="text-[11px] text-[var(--soft)] leading-relaxed mt-1">
+                {kind === 'passport'
+                  ? t('Понадобится разворот паспорта. Файл уйдёт в защищённое хранилище, как только оно будет подключено.')
+                  : t('Понадобится выписка из ЕГРЮЛ или ЕГРИП. Файл уйдёт в защищённое хранилище, как только оно будет подключено.')}
+              </p>
+              {/* Кнопки отправки здесь нет намеренно. Без файла запрос отвечает
+                  «не прошёл проверку» — это правда про формат, но ложь про
+                  причину: документ отправить некуда, пока нет хранилища.
+                  Кнопка, у которой один исход — ошибка, хуже её отсутствия. */}
+              <p className="text-[11px] text-[var(--soft2)] mt-3">{t('Отправка появится вместе с хранилищем — тогда же, когда заработает загрузка портфолио.')}</p>
+            </div>
           </>
-        )}
+        ))}
       </div>}
     </div>
   )
