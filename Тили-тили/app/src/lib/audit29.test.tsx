@@ -26,6 +26,7 @@ import { render, cleanup, waitFor, fireEvent, screen, act } from '@testing-libra
 import { MemoryRouter } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import App from '@/App'
+import { saveGuestToken } from '@/lib/api/guest'
 import { projectFile } from '@/test/projectFiles'
 
 type Routes = Record<string, unknown>
@@ -517,6 +518,62 @@ describe('день X: «сейчас» и тайминг перечитываю�
 
 describe('гостевой альбом', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  it('показывает форматы до выбора, а HEIC не отправляет на загрузку', async () => {
+    localStorage.clear()
+    localStorage.setItem('tt_guest_token', 'synthetic-album')
+    const path = '/join/synthetic-album/album'
+    const calls = serve({ [path]: { uploadEnabled: true, photos: [] } })
+    await open('/invite/album', 'Фотоальбом гостей')
+    const input = await screen.findByLabelText(/Выбрать фото для альбома/)
+    const description = document.getElementById(input.getAttribute('aria-describedby') ?? '')
+    expect(description?.textContent).toMatch(/JPEG, PNG или WebP до 10 МиБ/)
+
+    fireEvent.change(input, { target: { files: [new File(['heic'], 'photo.HEIC', { type: 'image/heic' })] } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Согласен на публикацию/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить фото' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/JPEG, PNG или WebP/)
+    expect(calls.filter(call => call.path === path + '/uploads')).toHaveLength(0)
+  })
+
+  it('после перезагрузки показывает статус своих кадров от сервера и обновляет его', async () => {
+    localStorage.clear()
+    localStorage.setItem('tt_guest_token', 'synthetic-album')
+    let pending = 2
+    serve({ '/join/synthetic-album/album': () => ({ uploadEnabled: false, photos: [], unreviewedOwnPhotoCount: pending }) })
+    const first = await open('/invite/album', 'Фотоальбом гостей')
+    expect((await screen.findByText('Ваши фото пока не опубликованы')).parentElement?.textContent).toMatch(/2/)
+    first.unmount()
+
+    await open('/invite/album', 'Фотоальбом гостей')
+    expect((await screen.findByText('Ваши фото пока не опубликованы')).parentElement?.textContent).toMatch(/2/)
+    expect(screen.queryByAltText('Фотография из альбома')).toBeNull()
+    expect(screen.getByText('Одобренных кадров пока нет')).toBeTruthy()
+    pending = 0
+    fireEvent(window, new Event('focus'))
+    expect(await screen.findByText('Кадров пока нет')).toBeTruthy()
+    expect(screen.queryByText('Ваши фото пока не опубликованы')).toBeNull()
+  })
+
+  it('отбрасывает запоздавший счётчик после смены гостевого приглашения', async () => {
+    localStorage.clear()
+    localStorage.setItem('tt_guest_token', 'synthetic-album')
+    let release!: (value: unknown) => void
+    const delayed = new Promise<unknown>(resolve => { release = resolve })
+    const previousAlbum = '/join/synthetic-album/album'
+    const calls = serve({
+      [previousAlbum]: delayed,
+      '/join/other-album/album': { uploadEnabled: true, photos: [] },
+    })
+    await open('/invite/album', 'Фотоальбом гостей')
+    await waitFor(() => expect(calls.some(call => call.path === previousAlbum)).toBe(true))
+    act(() => saveGuestToken('other-album'))
+    expect(await screen.findByText('Кадров пока нет')).toBeTruthy()
+
+    await act(async () => release({ uploadEnabled: true, photos: [], unreviewedOwnPhotoCount: 3 }))
+    expect(screen.queryByText('Ваши фото пока не опубликованы')).toBeNull()
+    expect(screen.getByText('Кадров пока нет')).toBeTruthy()
+  })
 
   it.each([false, true])('скрывает старые кадры из истории и перечитывает альбом, по QR=%s', async isCard => {
     localStorage.clear()

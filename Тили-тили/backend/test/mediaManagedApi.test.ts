@@ -758,7 +758,13 @@ describe.skipIf(!DB)('managed portfolio through registered authenticated APIs', 
       const finished = await runtime.inject({ method: 'POST', url: `${guestAlbum}/uploads/${grant.uploadId}/complete` })
       expect(finished.statusCode, finished.body).toBe(200)
       expect(finished.json().state).toBe('ready')
-      expect((await list()).json().photos).toEqual([])
+      const pending = await list()
+      const pendingFromCard = await scannedAlbum()
+      const pendingAfterReload = await list()
+      const other = await guestAlbumFor(couple, weddingId)
+      expect((await runtime.inject({ url: other.path })).json()).toEqual({ uploadEnabled: true, photos: [] })
+      expect((await runtime.inject({ url: other.path + '/' + grant.uploadId + '/content' })).statusCode).toBe(404)
+
       const guestContent = `${guestAlbum}/${grant.uploadId}/content`
       expect((await runtime.inject({ method: 'GET', url: guestContent })).statusCode).toBe(404)
       const team = await runtime.inject({ method: 'GET', url: `${album}/${grant.uploadId}/content`, headers })
@@ -766,7 +772,9 @@ describe.skipIf(!DB)('managed portfolio through registered authenticated APIs', 
       expect(team.headers['content-type']).toBe('image/webp')
       const approved = await runtime.inject({ method: 'PATCH', url: `${album}/${grant.uploadId}`, headers, payload: { approved: true } })
       expect(approved.statusCode, approved.body).toBe(200)
-      expect((await list()).json().photos).toMatchObject([{ id: grant.uploadId, approved: true, managed: true }])
+      const published = (await list()).json()
+      expect(published.photos).toMatchObject([{ id: grant.uploadId, approved: true, managed: true }])
+      expect(published.unreviewedOwnPhotoCount).toBeUndefined()
       expect((await scannedAlbum()).json().photos).toMatchObject([{ id: grant.uploadId, approved: true, managed: true }])
       const image = await runtime.inject({ method: 'GET', url: guestContent })
       expect(image.statusCode, image.body).toBe(200)
@@ -798,7 +806,7 @@ describe.skipIf(!DB)('managed portfolio through registered authenticated APIs', 
       }
       const hidden = await runtime.inject({ method: 'PATCH', url: `${album}/${grant.uploadId}`, headers, payload: { approved: false } })
       expect(hidden.statusCode, hidden.body).toBe(200)
-      expect((await list()).json().photos).toEqual([])
+      expect((await list()).json()).toEqual({ uploadEnabled: true, photos: [] })
       expect((await runtime.inject({ method: 'GET', url: guestContent })).statusCode).toBe(404)
       const restored = await runtime.inject({ method: 'PATCH', url: `${album}/${grant.uploadId}`, headers, payload: { approved: true } })
       expect(restored.statusCode, restored.body).toBe(200)
@@ -822,6 +830,12 @@ describe.skipIf(!DB)('managed portfolio through registered authenticated APIs', 
       expect((await runtime.inject({ method: 'GET', url: `${album}/${grant.uploadId}/content`, headers })).statusCode).toBe(404)
       const state = await app.db!.query('select state from media_uploads where id=$1', [grant.uploadId])
       expect(state.rows[0]?.state).toBe('deleted')
+
+      // Assert the captured state after releasing owned uploads, including on the red baseline.
+      expect(pending.headers['cache-control']).toBe('no-store')
+      expect(pending.json()).toEqual({ uploadEnabled: true, photos: [], unreviewedOwnPhotoCount: 1 })
+      expect(pendingFromCard.json()).toEqual(pending.json())
+      expect(pendingAfterReload.json()).toEqual(pending.json())
     } finally {
       try { if (weddingId) await app.db!.query('delete from weddings where id=$1', [weddingId]) }
       finally { if (useLocal) await runtime.close() }

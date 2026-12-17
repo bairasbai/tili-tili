@@ -12880,6 +12880,8 @@ paths:
       summary: Список одобренных кадров по приглашению
       description: |
         Если метка карточки относится к другой свадьбе, сервер возвращает 404 `album_card_mismatch`.
+        Приглашение может получить число своих неопубликованных кадров без записанного решения пары.
+        Ответ не содержит идентификаторы или содержимое этих кадров и сведения о неопубликованных фото других гостей.
       security: []
       parameters:
         - $ref: '#/components/parameters/GuestToken'
@@ -12898,6 +12900,10 @@ paths:
                 properties:
                   photos: {type: array, items: {$ref: '#/components/schemas/AlbumPhoto'}}
                   uploadEnabled: {type: boolean}
+                  unreviewedOwnPhotoCount:
+                    type: integer
+                    minimum: 1
+                    description: Число собственных готовых неопубликованных кадров без записи о модерации. При нуле поле отсутствует.
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/Validation'}

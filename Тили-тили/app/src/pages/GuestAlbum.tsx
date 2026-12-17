@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, useLocation } from 'react-router'
 import { AlbumPhotoImage } from '@/components/AlbumPhotoImage'
@@ -43,6 +43,7 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
   const input = useRef<HTMLInputElement>(null)
+  const formatHint = useId()
   const operation = useRef<AbortController | null>(null)
   const sentUpload = useRef<string | null>(null)
   const readSequence = useRef(0)
@@ -154,6 +155,7 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
   }
 
   const photos = fresh ? album.data?.photos ?? [] : []
+  const unreviewedCount = fresh ? album.data?.unreviewedOwnPhotoCount ?? 0 : 0
   const deniedCard = card !== undefined && (revokedMessage !== null || isAlbumAccessDenied(album.failure))
   return <>
     {!online ? <p role="status" className="text-[13px]">{t('Фото доступны при подключении к интернету')}</p>
@@ -166,7 +168,8 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
       <form hidden={!canUpload} className="card p-4 space-y-3" onSubmit={event => { event.preventDefault(); void submit() }}>
         <label className="block text-[13px] font-semibold">
           {t('Выбрать фото для альбома')}
-          <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" disabled={!canUpload || !!progress} className="block mt-2 w-full text-[12px]" onChange={event => {
+          <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" aria-describedby={formatHint}
+            disabled={!canUpload || !!progress} className="block mt-2 w-full text-[12px]" onChange={event => {
             const selected = event.currentTarget.files?.[0]
             setFile(selected ? { value: selected, key: newIdempotencyKey() } : null)
             sentUpload.current = null
@@ -175,6 +178,7 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
             setDone(false)
           }} />
         </label>
+        <p id={formatHint} className="text-[13px]">{t('JPEG, PNG или WebP до 10 МиБ')}</p>
         <label className="flex items-start gap-2 text-[13px]">
           <input type="checkbox" checked={consent} disabled={!canUpload || !!progress} onChange={event => setConsent(event.target.checked)} />
           {t('Согласен на публикацию этой фотографии в альбоме свадьбы')}
@@ -183,11 +187,17 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
           {progress === 'uploading' ? t('Загружаем фотографию…') : progress === 'scanning' ? t('Проверяем фотографию…') : t('Отправить фото')}
         </button>
         {error && <p role="alert" className="text-[13px] text-[var(--rose-ink)]">{error}</p>}
-        {done && <p role="status" className="text-[13px]">{t('Фото отправлено паре на модерацию')}</p>}
+        {done && unreviewedCount === 0 && <p role="status" className="text-[13px]">{t('Фото отправлено паре на модерацию')}</p>}
       </form>
     )}
+    {unreviewedCount > 0 && (
+      <div role="status" className="card p-4 text-[13px]">
+        <p><span>{t('Ваши фото пока не опубликованы')}</span>{' · '}<strong>{unreviewedCount}</strong></p>
+        <p className="mt-1">{t('Пара проверяет фото перед публикацией.')}</p>
+      </div>
+    )}
     {fresh && !canUpload && <p className="text-[13px]">{t('Загрузка фото пока не подключена')}</p>}
-    {fresh && photos.length === 0 && <p className="text-[13px]">{t('Кадров пока нет')}</p>}
+    {fresh && photos.length === 0 && <p className="text-[13px]">{t(unreviewedCount ? 'Одобренных кадров пока нет' : 'Кадров пока нет')}</p>}
     {photos.length > 0 && <div className="grid grid-cols-3 gap-2.5">
       {photos.map(photo => <div key={photo.id} className="aspect-square overflow-hidden rounded-[16px]">
         <AlbumPhotoImage photo={photo} load={load} alt={t('Фотография из альбома')} />
