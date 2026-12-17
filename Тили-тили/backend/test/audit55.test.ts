@@ -250,13 +250,13 @@ function callArguments(text: string, openIdx: number): string[] | null {
 
 interface IdempotencyUsage { reads: boolean; required: boolean; conditionalProgramEventContext: boolean; conditionalBudgetDealLink?: true }
 
-/** `required` is the sixth argument; an optional replay callback is seventh. */
+/** `required` is the sixth argument, before optional replay authorization and materialization. */
 function withIdempotencyRequired(slice: string): Omit<IdempotencyUsage, 'reads'> {
   const mandatory = { required: true, conditionalProgramEventContext: false }
   const code = executableText(slice), call = /\bwithIdempotency\s*\(/.exec(code)
   if (!call) return mandatory
   const openIdx = call.index + call[0].lastIndexOf('('), args = callArguments(slice, openIdx)
-  if (!args || args.length < 6 || args.length > 7) return mandatory
+  if (!args || args.length < 6 || args.length > 8) return mandatory
   const required = executableText(args[5]!).trim()
   if (required === 'false') return { required: false, conditionalProgramEventContext: false }
   const reader = /\bconst\s+eventContext\s*=\s*readProgramEventContext\s*\(\s*request\s*\)(?=\s*(?:;|\r?\n|$))/
@@ -638,15 +638,15 @@ describe('audit55 — версия контракта и единственны�
   })
 
   describe('G-a: идемпотентность — 400 и правильный Idempotency-Key у операций, чей обработчик её читает', () => {
-    const commandSlice = (required: string, reader = 'const eventContext = readProgramEventContext(request)') => `
+    const authorizeReplay = `async client => { await replay(client, { values: ['x,y'] }) }`
+    const readReplay = `undefined, async (client, receipt) => readReceipt(client, { receipt, values: ['x,y'] })`
+    const commandSlice = (required: string, reader = 'const eventContext = readProgramEventContext(request)', callbacks = authorizeReplay) => `
       ${reader}
       return withIdempotency(db(), request, reply, 'slots.external', tx => tx(async client => {
         await client.query("select ','::text, ')'::text", ['a,b', { nested: [1, 2] }])
         // fake, top-level, commas
         return { status: 200, body: { text: 'eventContext !== undefined', values: [1, 2] } }
-      }), /* sixth, not last */ ${required}, async client => {
-        await replay(client, { eventContext, values: ['x,y'] })
-      })`
+      }), /* sixth, not last */ ${required}, ${callbacks})`
     const optional: IdempotencyUsage = { reads: true, required: false, conditionalProgramEventContext: false }
     const mandatory: IdempotencyUsage = { reads: true, required: true, conditionalProgramEventContext: false }
     const conditional: IdempotencyUsage = { reads: true, required: false, conditionalProgramEventContext: true }
@@ -657,8 +657,13 @@ describe('audit55 — версия контракта и единственны�
 
     it.each([
       ['false', optional], ['true', mandatory], ['eventContext !== undefined', conditional],
-    ] as const)('sixth required argument %s remains distinct from nested commas and the replay callback', (expression, expected) => {
+    ] as const)('recognizes the sixth argument %s with either replay signature', (expression, expected) => {
       expect(idempotencyUsage(commandSlice(expression))).toEqual(expected)
+      expect(idempotencyUsage(commandSlice(expression, undefined, readReplay))).toEqual(expected)
+    })
+
+    it('keeps an unexpected ninth argument fail-closed', () => {
+      expect(idempotencyUsage(commandSlice('false', undefined, readReplay + ', extra'))).toEqual(mandatory)
     })
 
     it.each([
