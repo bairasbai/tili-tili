@@ -709,6 +709,8 @@ export const EN: Record<string, string> = {
   'До 30': 'Up to 30',
   'До 500 тыс ₽': 'Up to 500k ₽',
   'Добавить в календарь (.ics)': 'Add to calendar (.ics)',
+  'После переноса скачайте и откройте свежий файл. Проверьте дату в календаре. Если он предлагает добавить новую запись, удалите старую перед добавлением.': 'After rescheduling, download and open the latest file. Check the date in your calendar. If it offers to add a new event, remove the old one before adding it.',
+  'Файл календаря временно недоступен. Откройте приглашение позже.': 'The calendar file is temporarily unavailable. Open the invitation again later.',
   'Добавить в тайминг': 'Add to timeline',
   'Музыкальный бриф для DJ и ведущего': 'Music brief for your DJ and host',
   'Обязательно включить': 'Must-play tracks',

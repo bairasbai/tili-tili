@@ -5451,6 +5451,8 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            /** @description Постоянный UID записи календаря основной свадьбы. Общий для её приглашений и сохраняется при переносе даты. */
+                            calendarUid?: string;
                             /** @description Благодарности, размещённые для текущей редакции этого приглашения. */
                             thanks?: components["schemas"]["GuestThanksMessage"][];
                             /** @description Для этого приглашения доступны настройки Telegram. */

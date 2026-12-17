@@ -4059,6 +4059,10 @@ paths:
                   - wedding
                   - events
                 properties:
+                  calendarUid:
+                    type: string
+                    pattern: '^[A-Za-z0-9_-]{43}@tili-tili\.ru$'
+                    description: Постоянный UID записи календаря основной свадьбы. Общий для её приглашений и сохраняется при переносе даты.
                   thanks:
                     type: array
                     description: Благодарности, размещённые для текущей редакции этого приглашения.

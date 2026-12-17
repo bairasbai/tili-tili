@@ -383,6 +383,52 @@ describe.skipIf(!live)('ревью старого кода: чаты, гости
     expect(retry.json().guestToken).not.toBe(guest.token)
   })
 
+  it('выдаёт один календарный идентификатор свадьбы при переносе и перевыпуске приглашения', async () => {
+    const date = isoDay(45)
+    const newDate = isoDay(52)
+    const wedding = await newWedding({ date })
+    const otherWedding = await newWedding({ date })
+    const a = await newGuest(wedding, 'Семья А')
+    const b = await newGuest(wedding, 'Семья Б')
+    const other = await newGuest(otherWedding, 'Семья другой свадьбы')
+    const read = (token: string) => app.inject({ method: 'GET', url: '/rsvp/' + token })
+    const first = await read(a.token)
+    const sameWedding = await read(b.token)
+    const differentWedding = await read(other.token)
+    expect([first.statusCode, sameWedding.statusCode, differentWedding.statusCode]).toEqual([200, 200, 200])
+    expect(first.json().calendarUid).toMatch(/^[A-Za-z0-9_-]{43}@tili-tili\.ru$/)
+    expect(sameWedding.json().calendarUid).toBe(first.json().calendarUid)
+    expect(differentWedding.json().calendarUid).not.toBe(first.json().calendarUid)
+    expect(first.body).not.toContain(wedding.weddingId)
+    expect(first.body).not.toContain(a.token)
+    expect(first.json().wedding.date).toBe(date)
+
+    const moved = await app.inject({
+      method: 'POST', url: '/weddings/' + wedding.weddingId + '/reschedule',
+      headers: { ...auth(wedding.token), ...key() }, payload: { date: newDate },
+    })
+    expect(moved.statusCode, moved.body).toBe(200)
+    const afterMove = await read(a.token)
+    expect(afterMove.statusCode, afterMove.body).toBe(200)
+    expect(afterMove.json().wedding.date).toBe(newDate)
+    expect(afterMove.json().calendarUid).toBe(first.json().calendarUid)
+
+    const reissued = await app.inject({
+      method: 'POST', url: '/weddings/' + wedding.weddingId + '/guests/' + a.guestId + '/invite-link',
+      headers: auth(wedding.token),
+    })
+    expect(reissued.statusCode, reissued.body).toBe(200)
+    const code = (reissued.json().url as string).split('/').pop()
+    const redeemed = await app.inject({ method: 'GET', url: '/invite/' + code })
+    expect(redeemed.statusCode, redeemed.body).toBe(200)
+    const renewed = await read(redeemed.json().guestToken)
+    expect(renewed.statusCode, renewed.body).toBe(200)
+    expect(renewed.json().calendarUid).toBe(first.json().calendarUid)
+    const revoked = await read(a.token)
+    expect(revoked.statusCode).toBe(401)
+    expect(revoked.body).not.toContain(first.json().calendarUid)
+  })
+
   const restoreGuestInvite = (shareCode: string, guestToken: string) =>
     app.inject({ method: 'POST', url: '/invite/restore', payload: { shareCode, guestToken } })
 
