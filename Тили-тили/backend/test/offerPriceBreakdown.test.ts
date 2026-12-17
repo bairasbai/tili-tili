@@ -77,7 +77,7 @@ describe.skipIf(!DB)('FR013: составляющие цены предложе�
       { kind: 'teardown', status: 'not_required', amount: null },
       { kind: 'printing', status: 'separate', amount: money(0) },
     ]
-    const updated = await call(vendor, 'POST', offerPath, { ...offerBody, message: 'Принятый комментарий FR-048', priceComponents: lineItems }, randomUUID())
+    const updated = await call(vendor, 'POST', offerPath, { ...offerBody, baseOfferId: legacy.json<Schema['Offer']>().id, message: 'Принятый комментарий FR-048', priceComponents: lineItems }, randomUUID())
     expect(updated.statusCode, updated.body).toBe(201)
     const saved = updated.json<Extract<Schema['Offer'], { kind: 'offer' }>>()
     const breakdown = saved.priceBreakdown!

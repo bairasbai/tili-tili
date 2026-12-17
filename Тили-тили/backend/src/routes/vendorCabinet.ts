@@ -296,8 +296,11 @@ export async function vendorCabinetRoutes(app: FastifyInstance): Promise<void> {
           if (!vendor || !vendor.published_at || vendor.blocked_at || vendor.deleted_at) {
             throw conflict('vendor_unavailable', 'Анкета недоступна')
           }
-          if (body.baseOfferId !== undefined && (active?.id ?? null) !== (body.baseOfferId?.toLowerCase() ?? null)) {
-            throw conflict('offer_superseded', 'Предложение уже обновлено. Откройте новую версию и повторите правку.')
+          if ((active?.id ?? null) !== (body.baseOfferId?.toLowerCase() ?? null)) {
+            const message = body.baseOfferId === undefined
+              ? 'Обновите приложение, затем откройте действующий ответ и повторите правку.'
+              : 'Предложение уже обновлено. Откройте новую версию и повторите правку.'
+            throw conflict('offer_superseded', message)
           }
 
           const { rows: usageRows } = await client.query<{ n: number; retry_after: number | null }>(

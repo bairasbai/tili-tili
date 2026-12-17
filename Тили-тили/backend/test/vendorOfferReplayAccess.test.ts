@@ -297,9 +297,13 @@ describe('vendor offer saved replies recheck current authority after actual Post
       expect((await app.db!.query('select id from offers where request_id=$1 and accepted_at is not null', [w.requestId])).rowCount).toBe(1)
     }
     if (change === 'quota_full') {
+      let baseOfferId = original.json().id as string
       for (let revision = 1; revision < 5; revision++) {
-        const revised = await invoke(w, randomUUID(), w.vendorOwner, { payload: { ...body, message: `${body.message} revision ${revision}` } })
+        const revised = await invoke(w, randomUUID(), w.vendorOwner, {
+          payload: { ...body, baseOfferId, message: `${body.message} revision ${revision}` },
+        })
         expect(revised.statusCode, revised.body).toBe(201)
+        baseOfferId = revised.json().id as string
       }
       expect((await app.db!.query('select id from offers where request_id=$1', [w.requestId])).rowCount).toBe(5)
     }
