@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError, newIdempotencyKey } from '@/lib/api/client'
 import { explainError } from '@/lib/api/useApi'
 import { applicantVerificationContentType, completeApplicantVerification, submitApplicantVerification, uploadApplicantVerification,
@@ -27,11 +27,17 @@ const steps = {
 export function VendorVerificationApplicant({ vendorId, enabled, onSubmitted, recheck }: {
   vendorId: string
   enabled: boolean
-  onSubmitted: () => void
+  onSubmitted: (ownsFocus: boolean) => void
   recheck: () => void
 }) {
   const capture = useLegacyActionScope('verification-applicant:' + vendorId)
+  const fileRequirementsId = useId()
+  const formPanel = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+  const progressStatus = useRef<HTMLParagraphElement>(null)
+  const errorStatus = useRef<HTMLParagraphElement>(null)
+  const retryButton = useRef<HTMLButtonElement>(null)
+  const ownsFocus = useRef(false)
   const active = useRef(false)
   const intent = useRef<Attempt | null>(null)
   const operation = useRef<AbortController | null>(null)
@@ -44,6 +50,28 @@ export function VendorVerificationApplicant({ vendorId, enabled, onSubmitted, re
     if (!enabled) operation.current?.abort()
   }, [enabled])
   useLayoutEffect(() => () => { operation.current?.abort(); intent.current = null }, [])
+  useLayoutEffect(() => {
+    const releaseFocus = (event: Event) => {
+      if (!(event.target instanceof Node) || !formPanel.current?.contains(event.target)) ownsFocus.current = false
+    }
+    const releaseOnWindowBlur = () => { ownsFocus.current = false }
+    document.addEventListener('focusin', releaseFocus)
+    document.addEventListener('pointerdown', releaseFocus)
+    window.addEventListener('blur', releaseOnWindowBlur)
+    return () => {
+      document.removeEventListener('focusin', releaseFocus)
+      document.removeEventListener('pointerdown', releaseFocus)
+      window.removeEventListener('blur', releaseOnWindowBlur)
+    }
+  }, [])
+  useLayoutEffect(() => {
+    if (!enabled || !ownsFocus.current || !document.hasFocus()) return
+    const focused = document.activeElement
+    if (focused !== document.body && !formPanel.current?.contains(focused)) return
+    const feedback = step ? progressStatus.current : errorStatus.current
+    const target = !step && retry ? retryButton.current : feedback
+    target?.focus()
+  }, [enabled, error, retry, step])
 
   async function perform(attempt: Attempt) {
     if (!active.current || !navigator.onLine || operation.current) return
@@ -55,6 +83,7 @@ export function VendorVerificationApplicant({ vendorId, enabled, onSubmitted, re
     }
     if (!session.isCurrent()) return
     operation.current = controller
+    ownsFocus.current = formPanel.current?.contains(document.activeElement) === true
     setError('')
     setRetry(false)
     try {
@@ -83,7 +112,7 @@ export function VendorVerificationApplicant({ vendorId, enabled, onSubmitted, re
       assertCurrent()
       if (receipt.status !== 'pending') throw new Error('Verification submission receipt unavailable')
       intent.current = null
-      onSubmitted()
+      onSubmitted(ownsFocus.current && document.hasFocus())
     } catch (cause) {
       if (!session.isCurrent()) return
       if (controller.signal.aborted || !active.current || !navigator.onLine) {
@@ -107,13 +136,19 @@ export function VendorVerificationApplicant({ vendorId, enabled, onSubmitted, re
     }
   }
 
+  function showValidationError(message: string) {
+    if (message === error && ownsFocus.current && document.hasFocus()) errorStatus.current?.focus()
+    setError(message)
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!active.current || !navigator.onLine || operation.current || intent.current) return
+    ownsFocus.current = formPanel.current?.contains(document.activeElement) === true
     const payload = new FormData(event.currentTarget)
     const file = fileInput.current?.files?.[0]
     const kind = payload.get('kind')
-    if (!(file instanceof File) || file.size === 0) { setError(t('Выберите документ для верификации')); return }
+    if (!(file instanceof File) || file.size === 0) { showValidationError(t('Выберите документ для верификации')); return }
     if (kind !== 'passport' && kind !== 'ip' && kind !== 'company') return
     const fields: ApplicantVerificationFields = { kind }
     const inn = String(payload.get('inn') ?? '').trim()
@@ -128,12 +163,12 @@ export function VendorVerificationApplicant({ vendorId, enabled, onSubmitted, re
       intent.current = attempt
       void perform(attempt)
     } catch (cause) {
-      setError(explainError(cause))
+      showValidationError(explainError(cause))
     }
   }
 
   return (
-    <div className="card p-4 space-y-3" hidden={!enabled}>
+    <div ref={formPanel} className="card p-4 space-y-3" hidden={!enabled}>
       <h2 className="font-semibold">{t('Заявка на проверку документов')}</h2>
       <form onSubmit={submit} autoComplete="off">
         <fieldset className="space-y-3" disabled={!enabled || step !== null || retry}>
@@ -145,9 +180,10 @@ export function VendorVerificationApplicant({ vendorId, enabled, onSubmitted, re
             </select>
           </label>
           <label className="block">{t('Документ для верификации')}
-            <input ref={fileInput} className={input} type="file" required accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp" />
+            <input ref={fileInput} className={input} type="file" required aria-describedby={fileRequirementsId}
+              accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp" />
           </label>
-          <p className="text-sm text-[var(--soft)]">{t('PDF, JPEG, PNG или WebP до 10 МиБ')}</p>
+          <p id={fileRequirementsId} className="text-sm text-[var(--soft)]">{t('PDF, JPEG, PNG или WebP до 10 МиБ')}</p>
           <label className="block">{t('Форма деятельности (необязательно)')}
             <select name="entity" className={input} defaultValue="">
               <option value="">{t('Не указана')}</option>
@@ -165,10 +201,10 @@ export function VendorVerificationApplicant({ vendorId, enabled, onSubmitted, re
           <button type="submit" className={action}>{t('Отправить заявку на верификацию')}</button>
         </fieldset>
       </form>
-      {retry && <button type="button" className={action} disabled={!enabled || step !== null}
+      {retry && <button ref={retryButton} type="button" className={action} disabled={!enabled || step !== null}
         onClick={() => { if (intent.current) void perform(intent.current) }}>{t('Повторить отправку заявки')}</button>}
-      <p role="status" className="empty:sr-only">{step && t(steps[step])}</p>
-      {error && <p role="alert" className="text-[var(--rose-ink)]">{error}</p>}
+      <p ref={progressStatus} role="status" tabIndex={-1} className="empty:sr-only">{step && t(steps[step])}</p>
+      {error && <p ref={errorStatus} role="alert" tabIndex={-1} className="text-[var(--rose-ink)]">{error}</p>}
     </div>
   )
 }
