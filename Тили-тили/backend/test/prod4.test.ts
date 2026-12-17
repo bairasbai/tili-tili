@@ -545,8 +545,9 @@ describe.skipIf(!live)('прод: сквозной сценарий подряд
     const publish = app.realtime.publish
     let delivered = 0
     app.realtime.publish = async event => {
-      const payload = event.payload as { message: { id: string } }
-      expect((await app.db!.query('select id from messages where id=$1 and chat_id=$2', [payload.message.id, event.chatId])).rowCount).toBe(1)
+      const payload = event.payload as { messageId: string }
+      expect(payload).toEqual({ messageId: expect.any(String) })
+      expect((await app.db!.query('select id from messages where id=$1 and chat_id=$2', [payload.messageId, event.chatId])).rowCount).toBe(1)
       delivered++
       await publish.call(app.realtime, event)
     }

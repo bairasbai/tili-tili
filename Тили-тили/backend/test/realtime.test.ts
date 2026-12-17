@@ -232,7 +232,15 @@ describe.skipIf(!live)('живой канал против поднятого с
 
     const event = await listener.waitFor('message')
     expect(Date.now() - started).toBeLessThan(1000)
-    expect((event.message as { text: string }).text).toBe('Здравствуйте!')
+    const messageId = sent.json().id as string
+    expect(event).toMatchObject({ type: 'message', chatId, messageId })
+    expect(event).not.toHaveProperty('message')
+    expect(event).not.toHaveProperty('text')
+    const messages = await app.inject({
+      method: 'GET', url: `/chats/${chatId}/messages?ids=${messageId}`, headers: { authorization: `Bearer ${vendorToken}` },
+    })
+    expect(messages.statusCode).toBe(200)
+    expect(messages.json().items).toMatchObject([{ id: messageId, text: 'Здравствуйте!' }])
     listener.socket.close()
   })
 

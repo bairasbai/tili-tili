@@ -1060,7 +1060,8 @@ export const CONTRACT_SCHEMAS = {
               },
               "expectedRevision": {
                   "type": "integer",
-                  "minimum": 0
+                  "minimum": 0,
+                  "maximum": 2147483647
               },
               "editKey": {
                   "type": "string",

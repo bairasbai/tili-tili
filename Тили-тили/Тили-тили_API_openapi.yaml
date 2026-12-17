@@ -5363,7 +5363,7 @@ paths:
         '409':
           description: >-
             `chat_closed` — чат своего подрядчика закрыт: сделка отменена, писать некому (переписка остаётся паре для
-            чтения)
+            чтения). `chat_lead_busy` — связанную заявку обновляют, отправку можно повторить.
           content:
             application/json:
               schema:
@@ -5395,8 +5395,11 @@ paths:
       summary: Изменить отправленное сообщение
       description: >
         Автор с действующим доступом пишет новую редакцию в чате подрядчика, внешнего исполнителя или Дня X.
+        При занятой заявке (`chat_lead_busy`) или проверке сообщения модератором (`message_moderation_busy`) правку можно повторить.
+        Закрытый чат внешнего подрядчика возвращает 409 `chat_closed`.
         Окно правки — 24 часа с отправки. Повтор той же операции возвращает актуальную реплику.
-        Другая редакция, истёкшее окно или повтор ключа с другим запросом возвращают 409.
+        Код 409 возвращается при конфликте редакций (`message_revision_changed`), истёкшем окне (`message_edit_window_closed`),
+        неизменившемся тексте (`message_unchanged`) или использовании ключа для другого запроса (`idempotency_key_reused`).
       security:
         - bearerAuth: []
       parameters:
@@ -5445,7 +5448,8 @@ paths:
       description: |
         Апгрейд соединения до WebSocket. Сообщения и «печатает…» приходят
         событиями `{ type, chatId, actorId, … }`; отправка по-прежнему
-        обычным POST — канал только доставляет.
+        обычным POST. В редактируемых чатах событие `message` содержит `messageId` для новой реплики
+        или `editedMessageId` для правки. Актуальный текст загружается обычным GET с проверкой доступа.
 
         Токен доступа идёт СТРОКОЙ ЗАПРОСА, а не заголовком: браузерный
         WebSocket заголовки ставить не умеет. Поэтому он маскируется в логах
@@ -8423,7 +8427,8 @@ paths:
       description: >
         Внешний подрядчик может изменить свою реплику по той же действующей ссылке, по которой отправил её.
         Окно правки — 24 часа с отправки. Повтор той же операции возвращает актуальную реплику.
-        Другая редакция, истёкшее окно или повтор ключа с другим запросом возвращают 409.
+        Код 409 возвращается при конфликте редакций (`message_revision_changed`), истёкшем окне (`message_edit_window_closed`),
+        неизменившемся тексте (`message_unchanged`) или использовании ключа для другого запроса (`idempotency_key_reused`).
       security: []
       parameters:
         - name: token
@@ -9388,14 +9393,11 @@ paths:
       description: >
         Гость может изменить собственную реплику в действующем приглашении и открытом чате. Длина до 2000 символов.
         Окно правки — 24 часа с отправки. Повтор той же операции возвращает актуальную реплику.
-        Другая редакция, истёкшее окно или повтор ключа с другим запросом возвращают 409.
+        Код 409 возвращается при конфликте редакций (`message_revision_changed`), истёкшем окне (`message_edit_window_closed`),
+        неизменившемся тексте (`message_unchanged`) или использовании ключа для другого запроса (`idempotency_key_reused`).
       security: []
       parameters:
-        - name: guestToken
-          in: path
-          required: true
-          schema:
-            type: string
+        - $ref: '#/components/parameters/GuestToken'
         - name: messageId
           in: path
           required: true
@@ -9406,7 +9408,13 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ChatMessageEdit'
+              allOf:
+                - $ref: '#/components/schemas/ChatMessageEdit'
+                - type: object
+                  properties:
+                    text:
+                      type: string
+                      maxLength: 2000
       responses:
         '200':
           description: Актуальная реплика после правки
@@ -9421,7 +9429,7 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
         '410':
-          description: Ссылка отозвана или истекла
+          description: '`gone` — ссылка отозвана или истекла'
           content:
             application/json:
               schema:
@@ -9429,7 +9437,11 @@ paths:
         '422':
           $ref: '#/components/responses/Validation'
         '423':
-          $ref: '#/components/responses/Locked'
+          description: '`chat_closed_for_guests` — гостевой чат закрыт'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /join/{guestToken}/team:
     get:
       tags:
@@ -18963,8 +18975,8 @@ components:
 
         Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
         архиве. Пути дня X — `GET /join/{guestToken}/day`,
-        `GET /join/{guestToken}/day-chat/messages` и
-        `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+        `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+        `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
         ссылка отозвана, попросите пару прислать новую. Остальные гостевые
         операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
         `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -18992,8 +19004,8 @@ components:
 
         Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
         архиве. Пути дня X — `GET /join/{guestToken}/day`,
-        `GET /join/{guestToken}/day-chat/messages` и
-        `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+        `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+        `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
         ссылка отозвана, попросите пару прислать новую. Остальные гостевые
         операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
         `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -23018,6 +23030,7 @@ components:
         expectedRevision:
           type: integer
           minimum: 0
+          maximum: 2147483647
         editKey:
           type: string
           format: uuid

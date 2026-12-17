@@ -846,14 +846,16 @@ describe('audit55 — версия контракта и единственны�
       ['GET', '/join/{guestToken}/day'],
       ['GET', '/join/{guestToken}/day-chat/messages'],
       ['POST', '/join/{guestToken}/day-chat/messages'],
+      ['PATCH', '/join/{guestToken}/day-chat/messages/{messageId}'],
     ]
     const guestOps = ops.filter((op) => Boolean(findParam(doc, op, 'guestToken')))
 
-    it('найдены прежние гостевые операции и два маршрута меню банкета', () => {
-      expect(guestOps).toHaveLength(23 + 5 + 2 + 4 + 2)
+    it('найдены гостевые операции, меню банкета и правка сообщения Дня X', () => {
+      expect(guestOps).toHaveLength(23 + 5 + 2 + 4 + 2 + 1)
       expect(guestOps.map(op => opKey(op.method, op.openapiPath))).toEqual(expect.arrayContaining([
         'GET /rsvp/{guestToken}/events/{eventId}/banquet-menu',
         'PUT /rsvp/{guestToken}/events/{eventId}/banquet-menu/choice',
+        'PATCH /join/{guestToken}/day-chat/messages/{messageId}',
       ]))
     })
 
@@ -876,7 +878,7 @@ describe('audit55 — версия контракта и единственны�
       expect(violations).toEqual([])
     })
 
-    it('GuestToken и GuestTokenQuery несут формулировку PQ-3 (410, 401, три пути дня X)', () => {
+    it('GuestToken и GuestTokenQuery несут формулировку PQ-3 (410, 401 и пути Дня X)', () => {
       const params = doc as { components: { parameters: Record<string, { description: string }> } }
       for (const name of ['GuestToken', 'GuestTokenQuery']) {
         const text = params.components.parameters[name]!.description

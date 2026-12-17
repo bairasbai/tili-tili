@@ -386,7 +386,7 @@ describe.skipIf(!live)('этап 7: чаты, уведомления, день X
       await app.inject({ method: 'GET', url: '/notifications', headers: auth(vendor.token) })
     ).json() as { kind: string; body: string; read: boolean; id: string }[]
     expect(forVendor).toHaveLength(1)
-    expect(forVendor[0]).toMatchObject({ kind: 'chat', body: 'Добрый день!', read: false })
+    expect(forVendor[0]).toMatchObject({ kind: 'chat', body: 'Откройте переписку', read: false, link: `/chats/${chatId}` })
 
     const forAuthor = (
       await app.inject({ method: 'GET', url: '/notifications', headers: auth(w.token) })

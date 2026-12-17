@@ -40,7 +40,8 @@ const config = {
   jwtAccessSecret: SECRET, jwtRefreshSecret: 'audit22-synthetic-refresh-'.repeat(3), policyVersion: POLICY,
 }
 type Actor = { id: string; sid: string; token: string }
-type WireEvent = { type: string; chatId?: string; message?: { id: string; text: string }; code?: string; status?: number }
+type WireEvent = { type: string; chatId?: string; messageId?: string; message?: { id: string; text: string }; code?: string; status?: number }
+const wireMessageId = (event: WireEvent) => event.messageId ?? event.message?.id
 const auth = (actor: Actor) => ({ authorization: `Bearer ${actor.token}` })
 const documentBody = { templateCode: 'universal', fields: {
   customerFullName: 'Synthetic customer', performerFullName: 'Synthetic performer', passport: 'PRIVATE-AUDIT22',
@@ -214,8 +215,8 @@ describe.skipIf(!DB)('audit22: real HTTP/PG and WebSocket privacy boundaries', (
     const events: WireEvent[] = []
     socket.addEventListener('message', event => events.push(JSON.parse(String(event.data)) as WireEvent))
     const event = async (type: string, id?: string) => {
-      await vi.waitFor(() => expect(events.some(item => item.type === type && (!id || item.message?.id === id))).toBe(true), { timeout: 3000 })
-      return events.find(item => item.type === type && (!id || item.message?.id === id))!
+      await vi.waitFor(() => expect(events.some(item => item.type === type && (!id || wireMessageId(item) === id))).toBe(true), { timeout: 3000 })
+      return events.find(item => item.type === type && (!id || wireMessageId(item) === id))!
     }
     return { socket, events, event, ready: () => event('ready') }
   }
@@ -254,8 +255,8 @@ describe.skipIf(!DB)('audit22: real HTTP/PG and WebSocket privacy boundaries', (
         // Observe either the forbidden payload (baseline) or the closed socket
         // (correct behavior), so RED names the privacy outcome explicitly.
         await vi.waitFor(() => expect(receiver.socket.readyState === WebSocket.CLOSED ||
-          receiver.events.some(event => event.message?.id === after.id)).toBe(true), { timeout: 1500 })
-        expect(receiver.events.filter(event => event.message?.id === after.id)).toEqual([])
+          receiver.events.some(event => wireMessageId(event) === after.id)).toBe(true), { timeout: 1500 })
+        expect(receiver.events.filter(event => wireMessageId(event) === after.id)).toEqual([])
         expect(receiver.socket.readyState).toBe(WebSocket.CLOSED)
       },
     )
@@ -296,8 +297,8 @@ describe.skipIf(!DB)('audit22: real HTTP/PG and WebSocket privacy boundaries', (
       const message = await pending
       await control.event('message', message.id)
       await vi.waitFor(() => expect(receiver.socket.readyState === WebSocket.CLOSED ||
-        receiver.events.some(event => event.message?.id === message.id)).toBe(true), { timeout: 1500 })
-      expect(receiver.events.filter(event => event.message?.id === message.id)).toEqual([])
+        receiver.events.some(event => wireMessageId(event) === message.id)).toBe(true), { timeout: 1500 })
+      expect(receiver.events.filter(event => wireMessageId(event) === message.id)).toEqual([])
       expect(receiver.socket.readyState).toBe(WebSocket.CLOSED)
     } finally {
       release()
@@ -402,8 +403,8 @@ describe.skipIf(!DB)('audit22: real HTTP/PG and WebSocket privacy boundaries', (
       const message = await pending
       await control.event('message', message.id)
       await vi.waitFor(() => expect(receiver.socket.readyState === WebSocket.CLOSED ||
-        receiver.events.some(event => event.message?.id === message.id)).toBe(true), { timeout: 1500 })
-      const forbidden = receiver.events.filter(event => event.message?.id === message.id)
+        receiver.events.some(event => wireMessageId(event) === message.id)).toBe(true), { timeout: 1500 })
+      const forbidden = receiver.events.filter(event => wireMessageId(event) === message.id)
       verification.pause = null
       const denied = await app.inject({ method: 'GET', url: `/chats/${f.chatId}/messages`, headers: auth(f.viewer) })
       expect(denied.statusCode, denied.body).toBe(404)
@@ -411,7 +412,7 @@ describe.skipIf(!DB)('audit22: real HTTP/PG and WebSocket privacy boundaries', (
         verifiedPaused, originalDeleted, grantDeleted, readerPid, writerPid, grantCompletedBeforePinRelease,
         grantBlockedByReader, grantGraphs, grantCompletedAfterRelease: grantCompleted,
         canonicalHttpStatus: denied.statusCode, wireError: receiver.events.find(event => event.type === 'error'),
-        forbiddenMessageIds: forbidden.map(event => event.message?.id) })}\n`)
+        forbiddenMessageIds: forbidden.map(event => wireMessageId(event)) })}\n`)
       expect(forbidden).toEqual([])
       expect(receiver.socket.readyState).toBe(WebSocket.CLOSED)
       expect(receiver.events.find(event => event.type === 'error')).toMatchObject({ status: 404, code: 'not_found' })
@@ -517,10 +518,10 @@ describe.skipIf(!DB)('audit22: real HTTP/PG and WebSocket privacy boundaries', (
       await control.event('message', message.id)
       if (completedBeforeRelease) {
         await vi.waitFor(() => expect(receiver.socket.readyState === WebSocket.CLOSED ||
-          receiver.events.some(event => event.message?.id === message.id)).toBe(true), { timeout: 1500 })
-        const forbidden = receiver.events.filter(event => event.message?.id === message.id)
+          receiver.events.some(event => wireMessageId(event) === message.id)).toBe(true), { timeout: 1500 })
+        const forbidden = receiver.events.filter(event => wireMessageId(event) === message.id)
         process.stdout.write(`AUDIT22_NATIVE_NEGATIVE ${JSON.stringify({ kind, finalAcl, paused, readerPid, writerPid,
-          completedBeforeRelease, blockedByReader, graphs, forbiddenMessageIds: forbidden.map(event => event.message?.id) })}\n`)
+          completedBeforeRelease, blockedByReader, graphs, forbiddenMessageIds: forbidden.map(event => wireMessageId(event)) })}\n`)
         expect(forbidden).toEqual([])
         expect(receiver.socket.readyState).toBe(WebSocket.CLOSED)
       } else {
@@ -534,11 +535,11 @@ describe.skipIf(!DB)('audit22: real HTTP/PG and WebSocket privacy boundaries', (
         const after = await send(author, chatId, 'Private payload after native mutation commit')
         await control.event('message', after.id)
         await vi.waitFor(() => expect(receiver.socket.readyState === WebSocket.CLOSED ||
-          receiver.events.some(event => event.message?.id === after.id)).toBe(true), { timeout: 1500 })
-        const forbidden = receiver.events.filter(event => event.message?.id === after.id)
+          receiver.events.some(event => wireMessageId(event) === after.id)).toBe(true), { timeout: 1500 })
+        const forbidden = receiver.events.filter(event => wireMessageId(event) === after.id)
         process.stdout.write(`AUDIT22_NATIVE_NEGATIVE ${JSON.stringify({ kind, finalAcl, paused, readerPid, writerPid,
           completedBeforeRelease, blockedByReader, graphs, completedAfterRelease: completed,
-          serializedMessageId: message.id, forbiddenMessageIds: forbidden.map(event => event.message?.id) })}\n`)
+          serializedMessageId: message.id, forbiddenMessageIds: forbidden.map(event => wireMessageId(event)) })}\n`)
         expect(forbidden).toEqual([])
         expect(receiver.socket.readyState).toBe(WebSocket.CLOSED)
       }
@@ -558,7 +559,7 @@ describe.skipIf(!DB)('audit22: real HTTP/PG and WebSocket privacy boundaries', (
     await receiver.event('typing')
     const first = await send(f.pair, f.chatId, 'first'), second = await send(f.pair, f.chatId, 'second')
     await receiver.event('message', second.id)
-    expect(receiver.events.filter(event => event.type === 'message').map(event => event.message?.id)).toEqual([first.id, second.id])
+    expect(receiver.events.filter(event => event.type === 'message').map(event => wireMessageId(event))).toEqual([first.id, second.id])
     expect(author.events.filter(event => event.type === 'typing')).toEqual([])
   })
 
@@ -571,7 +572,7 @@ describe.skipIf(!DB)('audit22: real HTTP/PG and WebSocket privacy boundaries', (
     expect(receiver.events.find(event => event.type === 'error')?.code).toBe('token_expired')
     expect(app.realtime.size(f.chatId)).toBe(0)
     const message = await send(f.pair, f.chatId, 'After token expiry')
-    expect(receiver.events.some(event => event.message?.id === message.id)).toBe(false)
+    expect(receiver.events.some(event => wireMessageId(event) === message.id)).toBe(false)
   })
 
   async function dealFixture(additionalDate?: string | null) {

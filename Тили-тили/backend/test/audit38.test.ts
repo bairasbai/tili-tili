@@ -434,6 +434,12 @@ describe.skipIf(!live)('фича 009, BE-009: день X глазами гост
     expect(fromCouple.statusCode, fromCouple.body.slice(0, 300)).toBe(201)
     expect((fromCouple.json() as Message).guestName, 'у реплики участника guestName должен быть null').toBeNull()
 
+    async function readCoordinatorInbox() {
+      const response = await app.inject({ method: 'GET', url: '/notifications', headers: auth(maria.token) })
+      expect(response.statusCode).toBe(200)
+      return response.json() as { id: string; kind: string; body: string; link: string | null }[]
+    }
+    const earlierIds = new Set((await readCoordinatorInbox()).map(notification => notification.id))
     const sent = await guestSays(guest.token, 'Автобус от ЗАГСа задерживается на 10 минут')
     expect(sent.statusCode, sent.body.slice(0, 300)).toBe(201)
     const mine = sent.json() as Message
@@ -467,12 +473,8 @@ describe.skipIf(!live)('фича 009, BE-009: день X глазами гост
     expect(seen).toMatchObject({ senderId: null, system: false, guestName: 'Ольга' })
 
     // Команде — уведомление тем же путём, что от участника.
-    const inbox = (
-      await app.inject({ method: 'GET', url: '/notifications', headers: auth(maria.token) })
-    ).json() as { kind: string; body: string; link: string | null }[]
-    expect(inbox.find((n) => n.kind === 'chat' && n.body === 'Автобус от ЗАГСа задерживается на 10 минут')).toMatchObject({
-      link: `/chats/${dayChat.id}`,
-    })
+    const incoming = (await readCoordinatorInbox()).filter(notification => !earlierIds.has(notification.id) && notification.kind === 'chat')
+    expect(incoming).toMatchObject([{ body: 'Откройте переписку', link: `/chats/${dayChat.id}` }])
 
     // Схема тела — по контракту: до 2000 знаков.
     const tooLong = await guestSays(guest.token, 'а'.repeat(2001))

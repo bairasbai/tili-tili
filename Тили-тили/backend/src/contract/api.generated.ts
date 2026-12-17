@@ -5424,8 +5424,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -5520,8 +5520,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -5628,8 +5628,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -5693,8 +5693,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -5771,8 +5771,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -5861,8 +5861,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -5964,8 +5964,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -7176,7 +7176,7 @@ export interface paths {
                     };
                 };
                 403: components["responses"]["Forbidden"];
-                /** @description `chat_closed` — чат своего подрядчика закрыт: сделка отменена, писать некому (переписка остаётся паре для чтения) */
+                /** @description `chat_closed` — чат своего подрядчика закрыт: сделка отменена, писать некому (переписка остаётся паре для чтения). `chat_lead_busy` — связанную заявку обновляют, отправку можно повторить. */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -7233,7 +7233,7 @@ export interface paths {
         head?: never;
         /**
          * Изменить отправленное сообщение
-         * @description Автор с действующим доступом пишет новую редакцию в чате подрядчика, внешнего исполнителя или Дня X. Окно правки — 24 часа с отправки. Повтор той же операции возвращает актуальную реплику. Другая редакция, истёкшее окно или повтор ключа с другим запросом возвращают 409.
+         * @description Автор с действующим доступом пишет новую редакцию в чате подрядчика, внешнего исполнителя или Дня X. При занятой заявке (`chat_lead_busy`) или проверке сообщения модератором (`message_moderation_busy`) правку можно повторить. Закрытый чат внешнего подрядчика возвращает 409 `chat_closed`. Окно правки — 24 часа с отправки. Повтор той же операции возвращает актуальную реплику. Код 409 возвращается при конфликте редакций (`message_revision_changed`), истёкшем окне (`message_edit_window_closed`), неизменившемся тексте (`message_unchanged`) или использовании ключа для другого запроса (`idempotency_key_reused`).
          */
         patch: {
             parameters: {
@@ -7282,7 +7282,8 @@ export interface paths {
          * Живой канал чата (WebSocket)
          * @description Апгрейд соединения до WebSocket. Сообщения и «печатает…» приходят
          *     событиями `{ type, chatId, actorId, … }`; отправка по-прежнему
-         *     обычным POST — канал только доставляет.
+         *     обычным POST. В редактируемых чатах событие `message` содержит `messageId` для новой реплики
+         *     или `editedMessageId` для правки. Актуальный текст загружается обычным GET с проверкой доступа.
          *
          *     Токен доступа идёт СТРОКОЙ ЗАПРОСА, а не заголовком: браузерный
          *     WebSocket заголовки ставить не умеет. Поэтому он маскируется в логах
@@ -9883,8 +9884,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -9974,8 +9975,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -10035,8 +10036,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -10109,8 +10110,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -10198,8 +10199,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -10804,7 +10805,7 @@ export interface paths {
         head?: never;
         /**
          * Изменить отправленное сообщение
-         * @description Внешний подрядчик может изменить свою реплику по той же действующей ссылке, по которой отправил её. Окно правки — 24 часа с отправки. Повтор той же операции возвращает актуальную реплику. Другая редакция, истёкшее окно или повтор ключа с другим запросом возвращают 409.
+         * @description Внешний подрядчик может изменить свою реплику по той же действующей ссылке, по которой отправил её. Окно правки — 24 часа с отправки. Повтор той же операции возвращает актуальную реплику. Код 409 возвращается при конфликте редакций (`message_revision_changed`), истёкшем окне (`message_edit_window_closed`), неизменившемся тексте (`message_unchanged`) или использовании ключа для другого запроса (`idempotency_key_reused`).
          */
         patch: {
             parameters: {
@@ -11416,8 +11417,8 @@ export interface paths {
                  *
                  *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                  *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                 *     `GET /join/{guestToken}/day-chat/messages` и
-                 *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                 *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                 *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                  *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                  *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                  *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -11450,8 +11451,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -11500,8 +11501,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -11560,8 +11561,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -11649,8 +11650,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -11786,8 +11787,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -11853,8 +11854,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -12031,8 +12032,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -12105,8 +12106,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -12208,8 +12209,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -12339,8 +12340,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -12406,8 +12407,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -12475,21 +12476,47 @@ export interface paths {
         head?: never;
         /**
          * Изменить отправленное сообщение
-         * @description Гость может изменить собственную реплику в действующем приглашении и открытом чате. Длина до 2000 символов. Окно правки — 24 часа с отправки. Повтор той же операции возвращает актуальную реплику. Другая редакция, истёкшее окно или повтор ключа с другим запросом возвращают 409.
+         * @description Гость может изменить собственную реплику в действующем приглашении и открытом чате. Длина до 2000 символов. Окно правки — 24 часа с отправки. Повтор той же операции возвращает актуальную реплику. Код 409 возвращается при конфликте редакций (`message_revision_changed`), истёкшем окне (`message_edit_window_closed`), неизменившемся тексте (`message_unchanged`) или использовании ключа для другого запроса (`idempotency_key_reused`).
          */
         patch: {
             parameters: {
                 query?: never;
                 header?: never;
                 path: {
-                    guestToken: string;
+                    /**
+                     * @description Персональный токен гостя из его ссылки-приглашения. Решение владельца
+                     *     2026-09-02: гость опознаётся ОДНИМ токеном во всех гостевых путях.
+                     *     Общий код свадьбы не годится — по нему нельзя ни подставить имя в
+                     *     приглашение (план §8.6), ни дать гостю снять СВОЙ резерв подарка.
+                     *     Анонимность подарков при этом сохраняется: система знает гостя, а API
+                     *     пары этот токен не отдаёт никогда (§9).
+                     *
+                     *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
+                     *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
+                     *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
+                     *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
+                     *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
+                     *     `POST /rsvp/{guestToken}/events/{eventId}/requests` (T012),
+                     *     `GET /gifts/{guestToken}`, `POST` и `DELETE /gifts/{guestToken}/{giftId}/reserve`,
+                     *     `POST /gifts/{guestToken}/{giftId}/fund`, `POST /gifts/{guestToken}/funds/{fundId}`,
+                     *     `GET` и `POST /join/{guestToken}/shuttle`, `GET` и `POST /join/{guestToken}/hotels`,
+                     *     `GET` и `POST /join/{guestToken}/menu-vote`, `GET /join/{guestToken}/team`,
+                     *     `GET` и `POST /weddings/{weddingId}/album?guestToken=…`,
+                     *     `POST /weddings/{weddingId}/guest-reviews?guestToken=…`. По коду ответа
+                     *     не видно, существовал ли токен. Токен чужой свадьбы в `?guestToken=` — 404.
+                     */
+                    guestToken: components["parameters"]["GuestToken"];
                     messageId: string;
                 };
                 cookie?: never;
             };
             requestBody: {
                 content: {
-                    "application/json": components["schemas"]["ChatMessageEdit"];
+                    "application/json": components["schemas"]["ChatMessageEdit"] & {
+                        text?: string;
+                    };
                 };
             };
             responses: {
@@ -12505,7 +12532,7 @@ export interface paths {
                 400: components["responses"]["BadRequest"];
                 404: components["responses"]["NotFound"];
                 409: components["responses"]["Conflict"];
-                /** @description Ссылка отозвана или истекла */
+                /** @description `gone` — ссылка отозвана или истекла */
                 410: {
                     headers: {
                         [name: string]: unknown;
@@ -12515,7 +12542,15 @@ export interface paths {
                     };
                 };
                 422: components["responses"]["Validation"];
-                423: components["responses"]["Locked"];
+                /** @description `chat_closed_for_guests` — гостевой чат закрыт */
+                423: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         trace?: never;
@@ -12554,8 +12589,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -12646,8 +12681,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -12705,8 +12740,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -13002,8 +13037,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -13068,8 +13103,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -13184,8 +13219,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -17907,8 +17942,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -17988,8 +18023,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -18082,8 +18117,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -18150,8 +18185,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -18239,8 +18274,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -18397,8 +18432,8 @@ export interface paths {
                      *
                      *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
                      *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-                     *     `GET /join/{guestToken}/day-chat/messages` и
-                     *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+                     *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+                     *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
                      *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
                      *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
                      *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -29811,8 +29846,8 @@ export interface components {
          *
          *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
          *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-         *     `GET /join/{guestToken}/day-chat/messages` и
-         *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+         *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+         *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
          *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
          *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
          *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
@@ -29836,8 +29871,8 @@ export interface components {
          *
          *     Мёртвая ссылка гостя — токен неизвестен, свадьба отменена или в
          *     архиве. Пути дня X — `GET /join/{guestToken}/day`,
-         *     `GET /join/{guestToken}/day-chat/messages` и
-         *     `POST /join/{guestToken}/day-chat/messages` — отвечают 410 `gone`:
+         *     `GET /join/{guestToken}/day-chat/messages`, `POST /join/{guestToken}/day-chat/messages` и
+         *     `PATCH /join/{guestToken}/day-chat/messages/{messageId}` — отвечают 410 `gone`:
          *     ссылка отозвана, попросите пару прислать новую. Остальные гостевые
          *     операции отвечают 401 `unauthorized`: `GET` и `POST /rsvp/{guestToken}`,
          *     `GET /rsvp/{guestToken}/events`, `PUT /rsvp/{guestToken}/events/{eventId}/answers`,
