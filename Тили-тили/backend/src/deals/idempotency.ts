@@ -138,6 +138,8 @@ export async function releaseKey(db: Queryable, userId: string, route: string, c
 export interface IdempotentResult<T> {
   status: number
   body: T
+  /** Поля квитанции, которые можно сохранить для повтора. */
+  receiptBody?: unknown
 }
 
 /**
@@ -175,9 +177,10 @@ export async function withIdempotency<T>(
    * по контракту, не должен получать 400 за то, чего мы не обещали.
    */
   required = true,
-  /** Access only, under current locks: returning saved data must not execute
-   * the original operation or bypass a revocation during a lock wait. */
+  /** Access only, under current locks. Saved data must not bypass a revocation. */
   authorizeReplay?: (client: Queryable) => Promise<void>,
+  /** Build fields that need a fresh read. If given alone, this also checks access. */
+  readReplay?: (client: Queryable, replay: Replay) => Promise<Replay>,
 ): Promise<unknown> {
   const userId = request.caller!.userId
   const eventContext = readProgramEventContext(request)
@@ -192,15 +195,20 @@ export async function withIdempotency<T>(
   }
   const replayed = await replayOrClaim(db, userId, route, clientKey, request.url, request.body, eventContext)
   if (replayed) {
-    if (authorizeReplay) await db.tx(authorizeReplay)
+    const result = authorizeReplay || readReplay
+      ? await db.tx(async client => {
+        await authorizeReplay?.(client)
+        return readReplay ? readReplay(client, replayed) : replayed
+      })
+      : replayed
     reply.header('idempotent-replay', 'true')
-    return reply.code(replayed.status).send(replayed.body)
+    return reply.code(result.status).send(result.body)
   }
 
   let claimFinalized = false
   const finalizeClaim = async (target: Queryable, result: IdempotentResult<unknown>): Promise<void> => {
     if (result.status < 400) {
-      await saveResult(target, userId, route, clientKey, result.status, result.body)
+      await saveResult(target, userId, route, clientKey, result.status, result.receiptBody ?? result.body)
     } else {
       await releaseKey(target, userId, route, clientKey)
     }

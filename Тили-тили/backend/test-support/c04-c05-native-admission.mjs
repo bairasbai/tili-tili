@@ -282,7 +282,7 @@ export function reviewedMigrationPins(count){
   if(count===162)return offerResourceAgreementHistory
   const resourceReplacementHistory = [...offerResourceAgreementHistory,{name:'1765890000000_resource_vendor_replacement',sha256:'52D0336CECF39EB710A23F3A5F7909BACC3B7C9FC6F956C168C234A7371DE2E5'}]
   if(count===163)return resourceReplacementHistory
-  return [...resourceReplacementHistory,{name:'1765900000000_chat_message_revisions',sha256:'FEFBBDFBDC4097FC9163F741F0E19E5020C0A41980F6D68AF7DAF00C2C7637C6'}]
+  return [...resourceReplacementHistory,{name:'1765900000000_chat_message_revisions',sha256:'D7105B0D5A559F26425C688E616E4D3D720D9E4A0DEA9C545AF088CF8BB93DD3'}]
 }
 export function assertJournal(actual,expected){const pins=reviewedMigrationPins(expected.length);assert.equal(new Set(expected).size,pins.length);assert.deepEqual(expected,pins.map(f=>f.name));assert.deepEqual(actual,expected)}
 export function inside(root,name){assert.equal(typeof name,'string');assert(!isAbsolute(name));const path=resolve(root,name),rel=relative(realpathSync(root),realpathSync(path));assert(rel&&!rel.startsWith('..')&&!isAbsolute(rel));return path}

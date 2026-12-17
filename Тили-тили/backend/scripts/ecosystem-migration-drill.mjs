@@ -1509,7 +1509,7 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765870000000_album_photo_moderation_receipt.cjs","kind":"migration","sha256":"d5f7804feb53806c4b56e2f5b78b28bf494e3ab7d28229163098e0e2fd42d104"},
   {"name":"1765880000000_offer_resource_agreement.cjs","kind":"migration","sha256":"948193820b63865f644d225f431fc6a5eaa2ac8fb5e4c15b1e483b99149a2322"},
   {"name":"1765890000000_resource_vendor_replacement.cjs","kind":"migration","sha256":"52d0336cecf39eb710a23f3a5f7909bacc3b7c9fc6f956c168c234a7371de2e5"},
-  {"name":"1765900000000_chat_message_revisions.cjs","kind":"migration","sha256":"fefbbdfbdc4097fc9163f741f0e19e5020c0a41980f6d68af7daf00c2c7637c6"},
+  {"name":"1765900000000_chat_message_revisions.cjs","kind":"migration","sha256":"d7105b0d5a559f26425c688e616e4d3d720d9e4a0dea9c545af088cf8bb93dd3"},
   {
     "name": "data/categories.json",
     "kind": "data",

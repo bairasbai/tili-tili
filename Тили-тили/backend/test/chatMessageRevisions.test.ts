@@ -104,11 +104,29 @@ describe.skipIf(!databaseUrl)('message edits and complaint-only history', () => 
       )
       expect(retained.rows).toEqual([{ text: original, edit_version: 0 }])
     })
+    const { rows: [leadForDecline] } = await app.db!.query<{ id: string }>(
+      'select id from leads where vendor_id=$1 and wedding_id=$2', [profile.json().id, weddingId],
+    )
+    const decline = () => app.inject({ method: 'POST', url: '/vendor/leads/' + leadForDecline.id,
+      headers: { ...vendor.headers, 'idempotency-key': declineKey }, payload: { action: 'decline' } })
+    const declineKey = randomUUID()
+    const declineReceipt = await decline()
+    expect(declineReceipt.statusCode).toBe(200)
+    expect(declineReceipt.json()).toMatchObject({ id: leadForDecline.id, status: 'declined', message: original })
+    const { rows: [savedDecline] } = await app.db!.query<{ body: object }>(
+      "select body from idempotency_keys where user_id=$1 and route='vendor.lead-decline'", [vendor.id],
+    )
+    expect(savedDecline.body).not.toHaveProperty('message')
+
     const [first, second] = await Promise.all([patch(payload), patch(payload)])
     expect(first.statusCode, first.body).toBe(200)
     expect(second.json()).toEqual(first.json())
     expect(first.json()).toMatchObject({ id, text: 'new text', revision: 1, editedAt: expect.any(String) })
     expect((await lead()).rows).toEqual([{ message: 'new text', initial_chat_message_id: id }])
+    const declineReplay = await decline()
+    expect(declineReplay.statusCode).toBe(200)
+    expect(declineReplay.headers['idempotent-replay']).toBe('true')
+    expect(declineReplay.json()).toEqual({ ...declineReceipt.json(), message: 'new text' })
     const stale = await patch({ ...payload, text: 'different tab', editKey: randomUUID() })
     expect(stale.statusCode, stale.body).toBe(409)
     expect(stale.json().error.code).toBe('message_revision_changed')

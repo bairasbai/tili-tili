@@ -27,6 +27,10 @@ exports.up = (pgm) => {
 
     ALTER TABLE leads ADD COLUMN initial_chat_message_id uuid REFERENCES messages(id) ON DELETE SET NULL;
     CREATE INDEX leads_initial_chat_message_idx ON leads (initial_chat_message_id) WHERE initial_chat_message_id IS NOT NULL;
+
+    -- Keep decline receipts and the lead; remove only duplicated previews before enabling message edits.
+    UPDATE idempotency_keys SET body = body - 'message'
+      WHERE route = 'vendor.lead-decline' AND jsonb_typeof(body) = 'object' AND body ? 'message';
   `)
 }
 

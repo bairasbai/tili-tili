@@ -104,7 +104,7 @@ async function prepareDeliveryDatabase(): Promise<string> {
   assert.equal(sourcePins.find(pin => pin.file === join(migrationsDir, '1765870000000_album_photo_moderation_receipt.cjs'))!.sha256, 'D5F7804FEB53806C4B56E2F5B78B28BF494E3AB7D28229163098E0E2FD42D104')
   assert.equal(sourcePins.find(pin => pin.file === join(migrationsDir, '1765880000000_offer_resource_agreement.cjs'))!.sha256, '948193820B63865F644D225F431FC6A5EAA2AC8FB5E4C15B1E483B99149A2322')
   assert.equal(sourcePins.find(pin => pin.file === join(migrationsDir, '1765890000000_resource_vendor_replacement.cjs'))!.sha256, '52D0336CECF39EB710A23F3A5F7909BACC3B7C9FC6F956C168C234A7371DE2E5')
-  assert.equal(sourcePins.find(pin => pin.file === join(migrationsDir, '1765900000000_chat_message_revisions.cjs'))!.sha256, 'FEFBBDFBDC4097FC9163F741F0E19E5020C0A41980F6D68AF7DAF00C2C7637C6')
+  assert.equal(sourcePins.find(pin => pin.file === join(migrationsDir, '1765900000000_chat_message_revisions.cjs'))!.sha256, 'D7105B0D5A559F26425C688E616E4D3D720D9E4A0DEA9C545AF088CF8BB93DD3')
   assert.equal(sourcePins.find(p => p.file === join(migrationsDir, '1763920000000_legacy_calendar_bounds.cjs'))!.sha256, '29A7F1A69E69FE36013707DB036418159B8D69973BD626017BB5A6926CBC9A6C')
   for(const [name,pin] of [['1764800000000_invitation_designs','751F70916DA4E31284CD6D456D4DDF1BC2D0743C95613054F13CC78829E5327B'],['1764810000000_tilly_task_actions','25E3AD028D498E1C3C76C256A44B4FFFAE05F51421FC66875146F66FE6161383']]) assert.equal(sourcePins.find(p=>p.file===join(migrationsDir,name+'.cjs'))!.sha256,pin)
   assert.equal(sourcePins.find(p => p.file === join(migrationsDir, '1763930000000_legacy_calendar_adoption.cjs'))!.sha256, 'C957ECB47E8BCBD711FCCD9FA9698E161EFE01D7A9982245EE5676555AC89099')
