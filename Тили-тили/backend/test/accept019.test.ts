@@ -449,9 +449,9 @@ describe.skipIf(!DB)('019 / US3: accept an offer into a booking', () => {
       declined: 'offer_declined', closed: 'request_closed', unavailable: 'vendor_unavailable' }
     if (kind === 'expired') await app.db!.query("update offers set valid_until = '2000-01-01' where id = $1", [f.offerId])
     if (kind === 'stale') await app.db!.query('update weddings set date = $2 where id = $1', [f.wedding.weddingId, `${TEST_YEAR}-07-14`])
-    if (kind === 'superseded') expect((await answer(f)).statusCode).toBe(201)
+    if (kind === 'superseded') expect((await answer(f, { ...offerBody, baseOfferId: f.offerId })).statusCode).toBe(201)
     if (kind === 'declined') {
-      const decline = await answer(f, { kind: 'decline', message: 'Не смогу' })
+      const decline = await answer(f, { kind: 'decline', baseOfferId: f.offerId, message: 'Не смогу' })
       expect(decline.statusCode, decline.body).toBe(201)
       f = { ...f, offerId: decline.json().id as string }
     }
@@ -521,7 +521,7 @@ describe.skipIf(!DB)('019 / US3: accept an offer into a booking', () => {
 
   it.each([false, true])('concurrent reply and acceptance never mix versions or deadlock (reply first=%s)', async replyFirst => {
     const f = await ready()
-    const changed = { ...offerBody, title: 'Другие условия', price: { amount: 999, currency: 'RUB' } }
+    const changed = { ...offerBody, baseOfferId: f.offerId, title: 'Другие условия', price: { amount: 999, currency: 'RUB' } }
     // Both genuine HTTP transactions must have located the OLD graph and reached
     // the real native prefix while the SAME full-scope holder is still open.
     // The queue order is observed, not inferred from Promise.all or a sleep.
@@ -727,7 +727,7 @@ describe.skipIf(!DB)('019 / US3: accept an offer into a booking', () => {
   it('privacy scan detects live UUID, text and JSON values before erasure', async () => {
     const f = await ready()
     const secret = `PRIVACY-CONTROL-${randomUUID()}`
-    const offered = await answer(f, { ...offerBody, title: secret, includes: [secret], message: secret })
+    const offered = await answer(f, { ...offerBody, baseOfferId: f.offerId, title: secret, includes: [secret], message: secret })
     expect(offered.statusCode, offered.body).toBe(201)
     expect(await findPersonalValueEverywhere(f.vendor.id)).toContain('users.id')
     expect(await findPersonalValueEverywhere(f.vendor.phone)).toContain('users.phone')
@@ -743,7 +743,9 @@ describe.skipIf(!DB)('019 / US3: accept an offer into a booking', () => {
     const pending = await ready()
     stage('T039-two-ready-fixtures', preparing)
     const secret = `ERASE-${pending.vendor.id}`
-    const revised = await answer(pending, { ...offerBody, title: secret, includes: [secret], message: secret })
+    const revised = await answer(pending, {
+      ...offerBody, baseOfferId: pending.offerId, title: secret, includes: [secret], message: secret,
+    })
     expect(revised.statusCode, revised.body).toBe(201)
 
     await hardErase(pending.vendor, [pending.vendor.id, pending.vendor.phone, `Accept ${pending.vendor.id}`, secret])

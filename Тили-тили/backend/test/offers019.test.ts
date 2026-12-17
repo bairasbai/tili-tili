@@ -1081,6 +1081,48 @@ describe.skipIf(!live)('019 / US2: запросы и предложения', ()
     expect(await offerRows(decliningRequest)).toEqual(declined)
   }, 60_000)
 
+  it.each(['offer', 'decline'] as const)('старый формат %s сохраняет первый ответ и его повтор, свежая правка без версии отклоняется', async (kind) => {
+    const wedding = await newWedding()
+    const vendor = await newVendor()
+    const added = await addCandidate(wedding, vendor)
+    expect(added.statusCode, added.body).toBe(200)
+    const { slotId, id: entryId } = added.json()
+    const requested = await requestOffers(wedding, slotId, [entryId])
+    expect(requested.statusCode, requested.body).toBe(201)
+    const requestId = await requestIdFor(slotId, vendor.vendorId)
+    const noticesBefore = (await notifications(wedding.id)).length
+
+    const original = kind === 'offer' ? customOffer(1) : { kind, message: 'Прежний отказ' }
+    const originalKey = randomUUID()
+    const first = await answer(vendor, requestId, original, originalKey)
+    expect(first.statusCode, first.body).toBe(201)
+    const firstBody = createdOfferOf(first, requestId, kind)
+    const firstHistory = await offerRows(requestId)
+
+    const legacyUpdate = await answer(vendor, requestId, customOffer(2))
+    expect(legacyUpdate.statusCode, legacyUpdate.body).toBe(409)
+    expect(legacyUpdate.json().error).toMatchObject({
+      code: 'offer_superseded',
+      message: expect.stringContaining('Обновите приложение'),
+    })
+    expect(await offerRows(requestId)).toEqual(firstHistory)
+    expect(await notifications(wedding.id)).toHaveLength(noticesBefore + 1)
+
+    const current = await answer(vendor, requestId, { ...customOffer(3), baseOfferId: firstBody.id })
+    expect(current.statusCode, current.body).toBe(201)
+    const currentBody = createdOfferOf(current, requestId, 'offer')
+    const currentHistory = await offerRows(requestId)
+    expect(currentHistory).toHaveLength(2)
+    expect(currentHistory.filter(row => row.superseded_at === null).map(row => row.id)).toEqual([currentBody.id])
+
+    const replay = await answer(vendor, requestId, original, originalKey)
+    expect(replay.statusCode, replay.body).toBe(201)
+    expect(replay.headers['idempotent-replay']).toBe('true')
+    expect(replay.json()).toEqual(firstBody)
+    expect(await offerRows(requestId)).toEqual(currentHistory)
+    expect(await notifications(wedding.id)).toHaveLength(noticesBefore + 2)
+  }, 60_000)
+
   it('частичная правка сохраняет снимок второго пакета после изменения и удаления из анкеты', async () => {
     const wedding = await newWedding()
     const vendor = await newVendor()
@@ -1218,7 +1260,7 @@ describe.skipIf(!live)('019 / US2: запросы и предложения', ()
     }, async c => {
       const deleted = await c.query('delete from vendor_packages where id=$1 and vendor_id=$2', [vendor.packageId, vendor.vendorId])
       expect(deleted.rowCount).toBe(1)
-    }, [{ label: 'new offer reply', start: () => answer(vendor, requestId, customOffer(2)) }], observeOfferCalendarPrefix)
+    }, [{ label: 'new offer reply', start: () => answer(vendor, requestId, { ...customOffer(2), baseOfferId: firstId }) }], observeOfferCalendarPrefix)
     const response = observed.replies[0]!
     expect(response.statusCode, response.body).toBe(201)
     const secondId = createdOfferOf(response, requestId, 'offer').id
@@ -1303,23 +1345,25 @@ describe.skipIf(!live)('019 / US2: запросы и предложения', ()
       customOffer(3),
       { kind: 'decline', message: 'Отказ 4' },
     ]
+    let baseOfferId: string | null = null
     for (const version of firstFour) {
-      const response = await answer(vendor, requestId, version)
+      const response = await answer(vendor, requestId, { ...version, baseOfferId })
       expect(response.statusCode, response.body).toBe(201)
-      createdOfferOf(response, requestId, version.kind as OfferResponse['kind'])
+      baseOfferId = createdOfferOf(response, requestId, version.kind as OfferResponse['kind']).id
     }
     expect(await offerRows(requestId)).toHaveLength(4)
     expect(await notifications(wedding.id)).toHaveLength(before + 4)
 
     const fifthKey = randomUUID()
-    const fifth = await answer(vendor, requestId, customOffer(5), fifthKey)
+    const fifthPayload = { ...customOffer(5), baseOfferId }
+    const fifth = await answer(vendor, requestId, fifthPayload, fifthKey)
     expect(fifth.statusCode, fifth.body).toBe(201)
     const fifthBody = createdOfferOf(fifth, requestId, 'offer')
     const historyAtLimit = await offerRows(requestId)
     expect(historyAtLimit).toHaveLength(5)
     expect(await notifications(wedding.id)).toHaveLength(before + 5)
 
-    const replay = await answer(vendor, requestId, customOffer(5), fifthKey)
+    const replay = await answer(vendor, requestId, fifthPayload, fifthKey)
     expect(replay.statusCode, replay.body).toBe(201)
     const replayBody = createdOfferOf(replay, requestId, 'offer')
     expect(replay.headers['idempotent-replay']).toBe('true')
@@ -1327,7 +1371,7 @@ describe.skipIf(!live)('019 / US2: запросы и предложения', ()
     expect(await offerRows(requestId)).toEqual(historyAtLimit)
     expect(await notifications(wedding.id)).toHaveLength(before + 5)
 
-    const sixth = await answer(vendor, requestId, customOffer(6), randomUUID())
+    const sixth = await answer(vendor, requestId, { ...customOffer(6), baseOfferId: fifthBody.id })
     expect(sixth.statusCode, sixth.body).toBe(429)
     expect((sixth.json() as { error: { code: string } }).error.code).toBe('offer_revisions_limit')
     expect(Number(sixth.headers['retry-after'])).toBeGreaterThan(0)
@@ -1460,7 +1504,7 @@ describe.skipIf(!live)('019 / US2: запросы и предложения', ()
     return observed
   }
 
-  it('два ответа после четырёх: под замком запроса ровно 201+429, 5 строк и одна новость', async () => {
+  it('две правки четвёртой версии дают 201 и 409; при актуальной версии шестая запись получает 429', async () => {
     const wedding = await newWedding()
     const vendor = await newVendor()
     const added = await addCandidate(wedding, vendor)
@@ -1472,10 +1516,11 @@ describe.skipIf(!live)('019 / US2: запросы и предложения', ()
     expect(successResultsOf(requested)).toHaveLength(1)
     const requestId = await requestIdFor(slotId, vendor.vendorId)
 
+    let baseOfferId: string | null = null
     for (let version = 1; version <= 4; version++) {
-      const response = await answer(vendor, requestId, customOffer(version))
+      const response = await answer(vendor, requestId, { ...customOffer(version), baseOfferId })
       expect(response.statusCode, response.body).toBe(201)
-      createdOfferOf(response, requestId, 'offer')
+      baseOfferId = createdOfferOf(response, requestId, 'offer').id
     }
     expect(await offerRows(requestId)).toHaveLength(4)
     const before = (await notifications(wedding.id)).length
@@ -1500,7 +1545,7 @@ describe.skipIf(!live)('019 / US2: запросы и предложения', ()
         })
         // inject returns a lazy thenable: start both requests before probing locks.
         const startAnswer = (version: number) => {
-          const response = Promise.resolve(answer(vendor, requestId, customOffer(version)))
+          const response = Promise.resolve(answer(vendor, requestId, { ...customOffer(version), baseOfferId }))
           pending.push(response); pendingOutcomes.push(reflect(response))
         }
         startAnswer(5); startAnswer(6)
@@ -1517,14 +1562,16 @@ describe.skipIf(!live)('019 / US2: запросы и предложения', ()
     if (failures.length === 1) throw failures[0]
     if (failures.length > 1) throw new AggregateError(failures, 'Reply race failed after draining every started task', probeError ? { cause: probeError.reason } : undefined)
     const raced = settled.map((result) => (result as PromiseFulfilledResult<OfferHttpResponse>).value)
-    expect(raced.map((response) => response.statusCode).sort()).toEqual([201, 429])
-    expect(raced.some((response) => response.statusCode >= 500)).toBe(false)
-    const rejected = raced.find((response) => response.statusCode === 429)!
-    expect((rejected.json() as { error: { code: string } }).error.code).toBe('offer_revisions_limit')
-    expect(Number(rejected.headers['retry-after'])).toBeGreaterThan(0)
-    expect(Number(rejected.headers['retry-after'])).toBeLessThanOrEqual(86_400)
+    expect(raced.map((response) => response.statusCode).sort()).toEqual([201, 409])
+    const rejected = raced.find((response) => response.statusCode === 409)!
+    expect(rejected.json().error.code).toBe('offer_superseded')
     const created = raced.find((response) => response.statusCode === 201)!
-    createdOfferOf(created, requestId, 'offer')
+    const winner = createdOfferOf(created, requestId, 'offer')
+    const sixth = await answer(vendor, requestId, { ...customOffer(7), baseOfferId: winner.id })
+    expect(sixth.statusCode, sixth.body).toBe(429)
+    expect(sixth.json().error.code).toBe('offer_revisions_limit')
+    expect(Number(sixth.headers['retry-after'])).toBeGreaterThan(0)
+    expect(Number(sixth.headers['retry-after'])).toBeLessThanOrEqual(86_400)
 
     const rows = await offerRows(requestId)
     expect(rows).toHaveLength(5)
@@ -1860,6 +1907,7 @@ describe.skipIf(!live)('019 / US2: запросы и предложения', ()
 
     const offered = await answer(author, requestId, {
       kind: 'offer',
+      baseOfferId: declinedBody.id,
       title: offerTitleCanary,
       price: { amount: offerPriceCanary, currency: 'RUB' },
       includes: [offerIncludesCanary],
