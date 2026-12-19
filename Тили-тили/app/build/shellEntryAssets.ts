@@ -1,9 +1,9 @@
-import type { OutputBundle, OutputChunk } from 'rollup'
+import type { Rollup } from 'vite'
 
 export const SHELL_ENTRY_MARKER = '/* SHELL_ENTRY_ASSETS */'
 export const COMPILED_SHELL_MARKER = '/* SHELL_ENTRY_ASSETS: parser-inserted v1 */'
 type EntryAsset = { kind: 'style' | 'preload' | 'module'; file: string; crossOrigin: string | null }
-type ViteChunk = OutputChunk & { viteMetadata?: { importedCss?: Set<string> } }
+type ViteChunk = Rollup.OutputChunk & { viteMetadata?: { importedCss?: Set<string> } }
 
 function requireShell(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error('Shell entry assets: ' + message)
@@ -24,7 +24,7 @@ function attributes(text: string): Record<string, string> {
 }
 
 /** Run after Vite's HTML asset injection, against the actual current bundle. */
-export function shellEntryAssets(html: string, bundle: OutputBundle): string {
+export function shellEntryAssets(html: string, bundle: Rollup.OutputBundle): string {
   requireShell(html.split(SHELL_ENTRY_MARKER).length === 2, 'missing or duplicate injection marker')
   const first = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/i.exec(html)
   requireShell(first && !first[1].trim() && first[2].includes(SHELL_ENTRY_MARKER), 'marker must be in the first classic inline script')
