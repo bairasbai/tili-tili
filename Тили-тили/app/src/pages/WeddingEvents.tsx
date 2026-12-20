@@ -16,6 +16,7 @@ import { useProgramOnline } from '@/lib/offlineProgramHooks'
 import { useStore } from '@/lib/store'
 import { useLegacyActionScope } from '@/lib/useLegacyActionScope'
 import { formatWeddingDate } from '@/lib/weddingDate'
+import { eventTimeZones } from '@/lib/eventTimeZones'
 
 const kinds: Record<WeddingEvent['kind'], string> = {
   registration: key('Регистрация брака'), nikah: key('Никах'), ceremony: key('Церемония'),
@@ -135,7 +136,7 @@ function EventDialog({ weddingId, opened, enabled, stale, canReopen, onReopen, o
   const alive = useRef(false)
   const submitting = useRef(false)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
-  const zones = [...new Set(['UTC', ...(fields.timeZone ? [fields.timeZone] : []), ...Intl.supportedValuesOf('timeZone')])].sort()
+  const zones = eventTimeZones(original?.timeZone ?? '', fields.timeZone)
   const arrivalFields = { entrance: fields.entrance.trim() || null, parking: fields.parking.trim() || null,
     accessibleRoute: fields.accessibleRoute.trim() || null }
   const arrival = arrivalFields.entrance || arrivalFields.parking || arrivalFields.accessibleRoute ? arrivalFields : null
