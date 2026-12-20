@@ -336,6 +336,42 @@ describe('D6-06: восстановление адреса в main.tsx', () => {
     expect(sessionStorage.getItem('tt_redirect')).toBeNull()
   })
 
+  it('монтирует приложение, если History отклоняет переход к восстановлению', async () => {
+    history.replaceState(null, '', '/#recovery')
+    const replaceState = history.replaceState.bind(history)
+    const replace = vi.spyOn(history, 'replaceState').mockImplementation((state, title, target) => {
+      if (target === '/auth/recovery') throw new DOMException('History unavailable', 'SecurityError')
+      replaceState(state, title, target)
+    })
+
+    try {
+      await act(async () => { await import('@/main') })
+      expect(replace).toHaveBeenCalledWith(null, '', '/auth/recovery')
+      expect(document.getElementById('root')?.firstElementChild).not.toBeNull()
+      expect(location.pathname + location.hash).toBe('/#recovery')
+    } finally {
+      replace.mockRestore()
+    }
+  })
+
+  it('монтирует приложение по текущему адресу без доступа к History.replaceState', async () => {
+    const current = '/?tab=calendar#today'
+    history.replaceState(null, '', current)
+    sessionStorage.setItem('tt_redirect', '/search')
+    const replace = vi.spyOn(history, 'replaceState').mockImplementation(() => {
+      throw new DOMException('History unavailable', 'SecurityError')
+    })
+
+    try {
+      await act(async () => { await import('@/main') })
+      expect(document.getElementById('root')?.firstElementChild).not.toBeNull()
+      expect(location.pathname + location.search + location.hash).toBe(current)
+      expect(sessionStorage.getItem('tt_redirect')).toBeNull()
+    } finally {
+      replace.mockRestore()
+    }
+  })
+
   it.each(['адресной строки', 'сохранённого пути'])(
     'не открывает восстановление для гостевой ссылки из %s', async source => {
       const path = '/i/shared/'

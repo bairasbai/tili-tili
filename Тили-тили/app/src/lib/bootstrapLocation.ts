@@ -13,7 +13,9 @@ function takeRedirect(getStorage: () => Pick<Storage, 'getItem' | 'removeItem'>)
 }
 
 function internalRedirect(value: string | null, origin: string): URL | null {
-  if (!value?.startsWith('/') || value.startsWith('//') || /[\\\s]/.test(value)) return null
+  if (!value?.startsWith('/') || value.startsWith('//')) return null
+  const pathname = value.split(/[?#]/, 1)[0] ?? ''
+  if (/[\\\s]/.test(pathname)) return null
   // WHATWG URL strips ASCII control characters. Don't allow a stored path to
   // acquire a different interpretation when History parses it again.
   if ([...value].some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127)) return null
@@ -21,6 +23,15 @@ function internalRedirect(value: string | null, origin: string): URL | null {
     const url = new URL(value, origin)
     return url.origin === origin && !url.pathname.startsWith('//') ? url : null
   } catch { return null }
+}
+
+export function canReplaceHistoryState(history: Pick<History, 'state' | 'replaceState'>): boolean {
+  try {
+    history.replaceState(history.state, '')
+    return true
+  } catch {
+    return false
+  }
 }
 
 // Neither storage nor History availability should decide whether React mounts.

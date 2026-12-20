@@ -31,6 +31,15 @@ describe('restoreBootstrapLocation', () => {
     expect(replace).not.toHaveBeenCalled()
   })
 
+  it('preserves backslashes in the query and fragment', () => {
+    const target = '/wedding/schedule?folder=photos\\summer#week\\one'
+    const store = storage(target)
+    const replace = vi.fn()
+    restoreBootstrapLocation('/wedding/', location, () => store, replace)
+    expect(store.removeItem).toHaveBeenCalledExactlyOnceWith('tt_redirect')
+    expect(replace).toHaveBeenCalledExactlyOnceWith(target)
+  })
+
   it('preserves the shared invitation precedence over recovery', () => {
     const store = storage('/wedding/i/shared#invitation')
     const replace = vi.fn()
