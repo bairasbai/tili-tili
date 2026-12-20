@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { NormalizedOutputOptions, OutputBundle, OutputChunk, PluginContext } from 'rollup'
-import type { IndexHtmlTransformContext, Plugin } from 'vite'
+import type { IndexHtmlTransformContext, Plugin, Rollup } from 'vite'
 import viteConfig from '../../vite.config'
 import { CRITICAL_PAGES } from '../../build/criticalAssets'
 import { projectFile } from '@/test/projectFiles'
@@ -26,12 +25,12 @@ function compiledHtml() {
     .replace('</head>', tags + '\n</head>')
 }
 
-function bundle(): OutputBundle {
+function bundle(): Rollup.OutputBundle {
   const chunk = (name: string, imports: string[] = [], isEntry = false, modules: string[] = []) => ({
     type: 'chunk', fileName: name, isEntry, imports,
     modules: Object.fromEntries(modules.map(id => [id, {}])),
     viteMetadata: { importedCss: new Set(isEntry ? [css] : []) },
-  }) as unknown as OutputChunk
+  }) as unknown as Rollup.OutputChunk
   return Object.fromEntries([
     [entry, chunk(entry, [shared], true)], [shared, chunk(shared)],
     [css, { type: 'asset', fileName: css, source: 'body{}' }],
@@ -53,7 +52,7 @@ async function transform(html = compiledHtml(), output = bundle()) {
   const hook = plugin?.transformIndexHtml
   if (!hook) return html
   const handler = typeof hook === 'function' ? hook : hook.handler
-  const result = await handler.call({} as PluginContext, html, {
+  const result = await handler.call({} as Rollup.PluginContext, html, {
     path: '/index.html', filename: 'index.html', bundle: output,
   } as IndexHtmlTransformContext)
   expect(typeof result).toBe('string')
@@ -188,21 +187,21 @@ describe('compiled asset and injection guards', () => {
   it('refuses resources absent from the actual bundle and a non-entry entry', async () => {
     const missing = bundle(); delete missing[css]
     await expect(transform(compiledHtml(), missing)).rejects.toThrow()
-    const wrong = bundle(); (wrong[entry] as OutputChunk).isEntry = false
+    const wrong = bundle(); (wrong[entry] as Rollup.OutputChunk).isEntry = false
     await expect(transform(compiledHtml(), wrong)).rejects.toThrow()
   })
 
   it('refuses missing static dependencies or missing Vite CSS metadata', async () => {
-    const missing = bundle(); (missing[entry] as OutputChunk).imports.push('assets/missing.js')
+    const missing = bundle(); (missing[entry] as Rollup.OutputChunk).imports.push('assets/missing.js')
     await expect(transform(compiledHtml(), missing)).rejects.toThrow(/static import/)
     const metadata = bundle()
-    delete (metadata[entry] as OutputChunk & { viteMetadata?: unknown }).viteMetadata
+    delete (metadata[entry] as Rollup.OutputChunk & { viteMetadata?: unknown }).viteMetadata
     await expect(transform(compiledHtml(), metadata)).rejects.toThrow(/CSS metadata/)
   })
 
   it('refuses a stylesheet set that differs from the actual static entry graph', async () => {
     const output = bundle()
-    const dependency = output[shared] as OutputChunk & { viteMetadata: { importedCss: Set<string> } }
+    const dependency = output[shared] as Rollup.OutputChunk & { viteMetadata: { importedCss: Set<string> } }
     dependency.viteMetadata.importedCss.add('assets/other.css')
     await expect(transform(compiledHtml(), output)).rejects.toThrow(/stylesheet set/)
   })
@@ -220,7 +219,7 @@ it('publishes the client policy revision in the built HTML head', () => {
   const hook = plugin?.transformIndexHtml
   expect(plugin?.apply).toBe('build')
   if (typeof hook !== 'function') throw new Error('Legal text version HTML hook missing')
-  const tags = hook.call({} as PluginContext, compiledHtml(), {
+  const tags = hook.call({} as Rollup.PluginContext, compiledHtml(), {
     path: '/index.html', filename: 'index.html', bundle: bundle(),
   } as IndexHtmlTransformContext)
   expect(tags).toEqual([{
@@ -232,12 +231,12 @@ it('publishes the client policy revision in the built HTML head', () => {
 
 function emittedWorker(html: string) {
   const output = bundle()
-  output['index.html'] = { type: 'asset', fileName: 'index.html', source: html } as OutputBundle[string]
+  output['index.html'] = { type: 'asset', fileName: 'index.html', source: html } as Rollup.OutputBundle[string]
   const plugin = configuredPlugins().find(p => p.name === 'critical-offline-assets')!
   const hook = plugin.generateBundle!
   const handler = typeof hook === 'function' ? hook : hook.handler
   const emitted: { source?: string | Uint8Array }[] = []
-  handler.call({ emitFile: (file: { source?: string | Uint8Array }) => { emitted.push(file); return 'sw' } } as unknown as PluginContext, {} as NormalizedOutputOptions, output, false)
+  handler.call({ emitFile: (file: { source?: string | Uint8Array }) => { emitted.push(file); return 'sw' } } as unknown as Rollup.PluginContext, {} as Rollup.NormalizedOutputOptions, output, false)
   expect(emitted).toHaveLength(1)
   return String(emitted[0].source)
 }
