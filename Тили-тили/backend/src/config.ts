@@ -248,7 +248,7 @@ const TILLY_PROVIDERS: readonly TillyProvider[] = ['openrouter', 'ollama', 'open
  * Неполная настройка — `ConfigError`: провайдер без ключа молча превращал бы
  * Тиля в «временно без ИИ» на каждый вопрос, и это заметили бы через неделю.
  */
-function parseTilly(source: NodeJS.ProcessEnv): TillyConfig {
+function parseTilly(source: NodeJS.ProcessEnv, env: Env): TillyConfig {
   const rawProvider = envText(source.TILLY_PROVIDER)
   if (rawProvider !== null && !(TILLY_PROVIDERS as readonly string[]).includes(rawProvider)) {
     throw new ConfigError(`TILLY_PROVIDER — один из: ${TILLY_PROVIDERS.join(', ')} или пусто (Тиль без ИИ). Получено: ${JSON.stringify(rawProvider)}`)
@@ -273,6 +273,17 @@ function parseTilly(source: NodeJS.ProcessEnv): TillyConfig {
   }
   if (provider && (!config.baseUrl || config.models.length === 0)) {
     throw new ConfigError(`TILLY_PROVIDER=${provider} требует TILLY_BASE_URL и TILLY_MODEL`)
+  }
+  if (provider && config.baseUrl) {
+    const invalid = () => new ConfigError('TILLY_BASE_URL должен быть абсолютным HTTP(S)-адресом без учётных данных, запроса и фрагмента')
+    let url: URL
+    try { url = new URL(config.baseUrl) } catch { throw invalid() }
+    if (!/^https?:\/\/[^/\\]/i.test(config.baseUrl) || !['http:', 'https:'].includes(url.protocol)
+      || url.username || url.password || /[?#\\]/.test(config.baseUrl)) throw invalid()
+    const localOllama = provider === 'ollama' && !config.apiKey && ['127.0.0.1', '[::1]'].includes(url.hostname)
+    if (env === 'production' && url.protocol !== 'https:' && !localOllama) {
+      throw new ConfigError('TILLY_BASE_URL требует HTTPS в production, кроме локального Ollama без API-ключа')
+    }
   }
   return config
 }
@@ -433,7 +444,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     smsAeroEmail: envText(source.SMSAERO_EMAIL),
     smsAeroKey: envText(source.SMSAERO_KEY),
     smsAeroSign: envText(source.SMSAERO_SIGN),
-    tilly: parseTilly(source),
+    tilly: parseTilly(source, env),
   }
 
   if (production) {
