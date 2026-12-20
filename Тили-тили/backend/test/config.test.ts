@@ -157,3 +157,32 @@ describe('конфигурация: production требует всё', () => {
     expect(() => loadConfig(env(short))).toThrow(/32/)
   })
 })
+
+describe('безопасный базовый адрес Тиля', () => {
+  const remote = { TILLY_PROVIDER: 'openai', TILLY_MODEL: 'fixture-model' }
+
+  it.each(['not-a-url', 'https://example.invalid/v1?test=1', 'https://example.invalid/v1#demo',
+    'https://dummy:unused@example.invalid/v1', 'ftp://example.invalid/v1'])('отклоняет непригодный адрес %s', url => {
+    expect(() => loadConfig(env({ ...remote, TILLY_BASE_URL: url }))).toThrow(/^TILLY_BASE_URL должен/)
+  })
+
+  it('требует HTTPS для удалённого production-провайдера, не печатает адрес или ключ', () => {
+    const url = 'http://model.example.invalid/v1'
+    const key = 'inert-fixture-key'
+    expect(() => loadConfig(env({ ...PROD, ...remote, TILLY_BASE_URL: url, TILLY_API_KEY: key })))
+      .toThrow(/^TILLY_BASE_URL требует HTTPS в production, кроме локального Ollama без API-ключа$/)
+    expect(loadConfig(env({ ...PROD, ...remote, TILLY_BASE_URL: 'https://model.example.invalid/v1' })).tilly.baseUrl)
+      .toBe('https://model.example.invalid/v1')
+    expect(loadConfig(env({ ...remote, TILLY_BASE_URL: url })).tilly.baseUrl).toBe(url)
+  })
+
+  it('оставляет production Ollama на loopback без ключа и блокирует HTTP с ключом', () => {
+    expect(loadConfig(env({ ...PROD, TILLY_PROVIDER: 'ollama' })).tilly.baseUrl).toBe('http://127.0.0.1:11434/v1')
+    expect(() => loadConfig(env({ ...PROD, TILLY_PROVIDER: 'ollama', TILLY_API_KEY: 'inert-fixture-key' })))
+      .toThrow(/требует HTTPS/)
+  })
+
+  it('не включает отключённого провайдера из-за оставшегося адреса', () => {
+    expect(loadConfig(env({ ...PROD, TILLY_BASE_URL: 'unused' })).tilly.provider).toBeNull()
+  })
+})
