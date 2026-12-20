@@ -566,20 +566,103 @@ describe.skipIf(!live)('фича 003: отмена свадьбы и уборк�
     return partner
   }
 
+  it('COUPLE-03 уведомляет только второго партнёра, один раз на запрос', async () => {
+    const w = await newWedding()
+    const partner = await addPartner(w)
+    const helper = await newUser()
+    await app.db!.query('insert into wedding_members (wedding_id, user_id, role) values ($1, $2, $3)',
+      [w.weddingId, helper.id, 'helper'])
+    const endpoint = `/weddings/${w.weddingId}/cancel`
+    const start = () => app.inject({ method: 'POST', url: endpoint, headers: auth(w.token) })
+    const responses = await Promise.all([start(), start()])
+    for (const response of responses) {
+      expect(response.statusCode, response.body).toBe(200)
+      expect(response.json().state).toBe('confirmation_required')
+    }
+    const current = await app.inject({ method: 'GET', url: `/weddings/${w.weddingId}`, headers: auth(partner.token) })
+    const requestedAt = current.json().cancelRequestedAt as string
+    expect(current.statusCode, current.body).toBe(200)
+    expect(requestedAt).toBeTruthy()
+    const link = `/wedding/${w.weddingId}/cancellation?requestedAt=${encodeURIComponent(requestedAt)}`
+    const { rows } = await app.db!.query<{ user_id: string; link: string; expires_at: Date }>(
+      'select user_id, link, expires_at from notifications where user_id = any($1::uuid[]) and link like $2',
+      [[w.id, partner.id, helper.id], `/wedding/${w.weddingId}/cancellation?requestedAt=%`],
+    )
+    expect(rows).toEqual([{ user_id: partner.id, link, expires_at: new Date(Date.parse(requestedAt) + 72 * 60 * 60 * 1000) }])
+    const inbox = await app.inject({ method: 'GET', url: '/notifications', headers: auth(partner.token) })
+    expect(inbox.statusCode, inbox.body).toBe(200)
+    expect(inbox.json()).toEqual(expect.arrayContaining([expect.objectContaining({ link, read: false })]))
+    const forbidden = await app.inject({
+      method: 'POST', url: `${endpoint}?requestedAt=${encodeURIComponent(requestedAt)}`, headers: auth(helper.token),
+    })
+    expect(forbidden.statusCode).toBe(403)
+  })
+
+  it('COUPLE-03 отвергает истёкший запрос без создания нового и принимает только актуальный запрос', async () => {
+    const w = await newWedding()
+    const partner = await addPartner(w)
+    const endpoint = `/weddings/${w.weddingId}/cancel`
+    const old = new Date(Date.now() - 73 * 60 * 60 * 1000).toISOString()
+    await app.db!.query('update weddings set cancel_requested_by=$2, cancel_requested_at=$3 where id=$1',
+      [w.weddingId, w.id, old])
+    const confirm = (requestedAt: string, token = partner.token) => app.inject({
+      method: 'POST', url: `${endpoint}?requestedAt=${encodeURIComponent(requestedAt)}`, headers: auth(token),
+    })
+    const expired = await confirm(old)
+    expect(expired.statusCode, expired.body).toBe(409)
+    expect(expired.json().error.code).toBe('cancellation_request_changed')
+    const { rows } = await app.db!.query<{ cancel_requested_at: Date; cancelled_at: Date | null }>(
+      'select cancel_requested_at, cancelled_at from weddings where id=$1', [w.weddingId],
+    )
+    expect(rows[0]).toEqual({ cancel_requested_at: new Date(old), cancelled_at: null })
+
+    const renewed = await app.inject({ method: 'POST', url: endpoint, headers: auth(w.token) })
+    expect(renewed.json().state).toBe('confirmation_required')
+    expect((await confirm(old)).statusCode).toBe(409)
+    const initiation = await app.inject({
+      method: 'POST', url: `${endpoint}?requestOnly=true`, headers: auth(partner.token),
+    })
+    expect(initiation.statusCode, initiation.body).toBe(409)
+    const current = await app.inject({ method: 'GET', url: `/weddings/${w.weddingId}`, headers: auth(partner.token) })
+    const requestedAt = current.json().cancelRequestedAt as string
+    const ambiguous = await app.inject({
+      method: 'POST',
+      url: `${endpoint}?requestOnly=true&requestedAt=${encodeURIComponent(requestedAt)}`,
+      headers: auth(partner.token),
+    })
+    expect(ambiguous.statusCode).toBe(422)
+    expect((await confirm(requestedAt, w.token)).statusCode).toBe(409)
+    const confirmed = await confirm(requestedAt)
+    expect(confirmed.statusCode, confirmed.body).toBe(200)
+    expect(confirmed.json().state).toBe('cancelled')
+  })
+
   it('после ухода партнёра отмена проходит с первого нажатия', async () => {
     const w = await newWedding()
     const partner = await addPartner(w)
+    const endpoint = `/weddings/${w.weddingId}/cancel`
+    const requested = await app.inject({ method: 'POST', url: endpoint, headers: auth(partner.token) })
+    expect(requested.json().state).toBe('confirmation_required')
+    const before = await app.inject({ method: 'GET', url: `/weddings/${w.weddingId}`, headers: auth(w.token) })
+    const requestedAt = before.json().cancelRequestedAt as string
+    expect(requestedAt).toBeTruthy()
 
     // Партнёр удалил аккаунт: строка в `wedding_members` остаётся, человека
     // нет. Подтверждать отмену стало некому.
     await app.db!.query('update users set deleted_at = now() where id = $1', [partner.id])
+    const after = await app.inject({ method: 'GET', url: `/weddings/${w.weddingId}`, headers: auth(w.token) })
+    expect(after.json()).toMatchObject({ cancelRequestedBy: null, cancelRequestedAt: null })
+    const oldConfirmation = await app.inject({
+      method: 'POST', url: `${endpoint}?requestedAt=${encodeURIComponent(requestedAt)}`, headers: auth(w.token),
+    })
+    expect(oldConfirmation.statusCode, oldConfirmation.body).toBe(409)
 
     /* Участники считались без `users.deleted_at is null`, поэтому оставшийся
      * видел `confirmation_required` на КАЖДОЕ нажатие: свадьбу нельзя было
      * ни отменить, ни оставить — она висела вечно. */
     const res = await app.inject({
       method: 'POST',
-      url: `/weddings/${w.weddingId}/cancel`,
+      url: `${endpoint}?requestOnly=true`,
       headers: auth(w.token),
     })
     expect(res.statusCode, res.body.slice(0, 200)).toBe(200)

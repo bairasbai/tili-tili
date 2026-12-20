@@ -25,6 +25,8 @@ import { MemoryRouter } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import App from '@/App'
 import { StoreProvider, useStore } from './store'
+import { notificationRoute } from './api/notifications'
+import { LEGAL_TEXT_VERSION } from './legal'
 
 type Routes = Record<string, unknown>
 type Call = { method: string; path: string; url: string; body: unknown }
@@ -63,6 +65,7 @@ function serve(routes: Routes): Call[] {
     const reply = typeof stored === 'function' ? (stored as (c: Call) => unknown)(calls[calls.length - 1]!) : stored
     if (reply === DOWN) return Promise.reject(new TypeError('Failed to fetch'))
     if (reply === PENDING) return new Promise<Response>(() => {})
+    if (reply instanceof Promise) return reply
     if (isStatus(reply)) return Promise.resolve(json(reply.body, reply.__status))
     return Promise.resolve(json(reply))
   }))
@@ -134,6 +137,132 @@ const settingsRoutes = (w: Record<string, unknown>): Routes => ({
   '/notifications': [],
 })
 
+describe('переход из уведомления о запросе отмены', () => {
+  const target = '00000000-0000-4000-8000-000000000001'
+  const endpoint = `/weddings/${target}/cancel`
+  const confirm = 'Подтвердить отмену — брони снимутся, даты уйдут подрядчикам'
+  const unavailable = 'Запрос об отмене свадьбы недоступен или больше не действует.'
+  const requestedAt = new Date().toISOString()
+  const route = (timestamp = requestedAt) => `/wedding/${target}/cancellation?requestedAt=${encodeURIComponent(timestamp)}`
+  const targetWedding = (over: Record<string, unknown> = {}) => wedding({
+    id: target, cancelRequestedBy: 'u2', cancelRequestedAt: requestedAt, ...over,
+  })
+
+  beforeEach(couple)
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  it('открывает конкретную свадьбу из уведомления и отправляет одно точное подтверждение', async () => {
+    const calls = serve({
+      ...settingsRoutes(wedding()),
+      '/notifications': [{ id: 'notice', kind: 'system', title: 'Партнёр запросил отмену свадьбы',
+        body: 'Откройте запрос, чтобы решить, подтверждать ли отмену.', link: route(), createdAt: requestedAt }],
+      '/notifications/notice/read': {},
+      '/vendor/profile': PENDING,
+      [`/weddings/${target}`]: targetWedding({ title: 'Лена и Павел' }),
+      [endpoint]: { state: 'cancelled', cancelledDeals: 2 },
+    })
+    await open('/notifications', 'Партнёр запросил отмену свадьбы')
+    fireEvent.click(screen.getByRole('button', { name: /Партнёр запросил отмену свадьбы/ }))
+    const action = await screen.findByRole('button', { name: confirm })
+    expect(screen.getByRole('heading', { name: 'Лена и Павел' })).toBeTruthy()
+    expect(calls.filter(c => c.method === 'POST').map(c => c.path)).toEqual(['/notifications/notice/read'])
+    expect(calls.some(c => c.method === 'GET' && c.path === `/weddings/${target}`)).toBe(true)
+
+    fireEvent.click(action)
+    fireEvent.click(action)
+    expect(await screen.findByText('Свадьба отменена')).toBeTruthy()
+    expect(calls.filter(c => c.method === 'POST' && c.path === endpoint).map(c => c.url))
+      .toEqual([`${endpoint}?requestedAt=${encodeURIComponent(requestedAt)}`])
+    expect(rememberedWedding()).toBe('w1')
+  })
+
+  it.each([
+    ['истёкший запрос', targetWedding({ cancelRequestedAt: null, cancelRequestedBy: null })],
+    ['заменённый запрос', targetWedding({ cancelRequestedAt: new Date(Date.parse(requestedAt) + 1).toISOString() })],
+    ['свой запрос', targetWedding({ cancelRequestedBy: 'u1' })],
+    ['помощник', targetWedding({ members: [member('u1', 'helper'), member('u2', 'couple')] })],
+    ['чужая свадьба', withStatus(404, 'not_found', 'Свадьба не найдена')],
+  ])('нет подтверждения: %s', async (_case, response) => {
+    const calls = serve({ ...settingsRoutes(wedding()), [`/weddings/${target}`]: response })
+    await open(route(), unavailable)
+    expect(screen.queryByRole('button', { name: confirm })).toBeNull()
+    expect(calls.filter(c => c.method === 'POST')).toEqual([])
+  })
+
+  it('после конфликта на подтверждении скрывает действие и сохраняет выбор', async () => {
+    localStorage.setItem('tt_wedding_id', JSON.stringify(target))
+    const scope = targetWedding()
+    const calls = serve({
+      ...settingsRoutes(wedding()),
+      '/weddings': [{ ...scope, role: 'couple' }],
+      [`/weddings/${target}`]: scope,
+      [endpoint]: withStatus(409, 'cancellation_request_changed', 'Запрос изменился'),
+    })
+    await open(route(), confirm)
+    fireEvent.click(screen.getByRole('button', { name: confirm }))
+    expect(await screen.findByText(unavailable)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: confirm })).toBeNull()
+    expect(calls.filter(c => c.method === 'POST').map(c => c.path)).toEqual([endpoint])
+    expect(rememberedWedding()).toBe(target)
+  })
+
+  it('запоздалое подтверждение не сбрасывает свадьбу, выбранную в другой вкладке', async () => {
+    localStorage.setItem('tt_wedding_id', JSON.stringify(target))
+    const other = '00000000-0000-4000-8000-000000000002'
+    let send: (response: Response) => void = () => {}
+    const pending = new Promise<Response>(resolve => { send = resolve })
+    const scope = targetWedding()
+    const calls = serve({
+      ...settingsRoutes(wedding()),
+      '/weddings': [{ ...scope, role: 'couple' }, { ...wedding({ id: other }), role: 'couple' }],
+      [`/weddings/${target}`]: scope,
+      [endpoint]: pending,
+    })
+    await open(route(), confirm)
+    fireEvent.click(screen.getByRole('button', { name: confirm }))
+    await waitFor(() => expect(calls.some(call => call.method === 'POST' && call.path === endpoint)).toBe(true))
+    localStorage.setItem('tt_wedding_id', JSON.stringify(other))
+    send(Response.json({ state: 'cancelled', cancelledDeals: 0 }))
+    expect(await screen.findByText('Свадьба отменена')).toBeTruthy()
+    expect(rememberedWedding()).toBe(other)
+  })
+
+  it('после входа возвращается к тому же запросу без автоматического подтверждения', async () => {
+    localStorage.removeItem('tt_auth')
+    const calls = serve({
+      ...settingsRoutes(wedding()),
+      '/legal/policy': { policyVersion: LEGAL_TEXT_VERSION },
+      '/auth/otp': { resendAfter: 60 },
+      '/auth/otp/verify': { accessToken: 'a', refreshToken: 'r', user: { id: 'u1' } },
+      '/users/me/consent': {},
+      [`/weddings/${target}`]: targetWedding(),
+    })
+    await open(route(), 'Войдите, чтобы увидеть свою свадьбу')
+    expect(calls.some(c => c.path === `/weddings/${target}`)).toBe(false)
+    fireEvent.click(screen.getByRole('link', { name: 'Войти' }))
+    const consent = await screen.findByRole('checkbox', { name: /обработку персональных данных/ })
+    await waitFor(() => expect(consent.hasAttribute('disabled')).toBe(false))
+    fireEvent.change(screen.getByPlaceholderText('917 123-45-67'), { target: { value: '9171234567' } })
+    fireEvent.click(consent)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Мне есть 18 лет' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Получить код' }))
+    await screen.findByText('Код из SMS')
+    screen.getAllByRole('textbox').forEach((input, index) => {
+      fireEvent.change(input, { target: { value: String(index + 1) } })
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Войти' }))
+
+    expect(await screen.findByRole('button', { name: confirm })).toBeTruthy()
+    expect(calls.some(c => c.method === 'POST' && c.path === endpoint)).toBe(false)
+  })
+
+  it('отклоняет посторонний адрес, лишние параметры и некалендарную дату', () => {
+    expect(notificationRoute(`https://example.invalid${route()}`)).toBeNull()
+    expect(notificationRoute(`${route()}&requestedAt=other`)).toBeNull()
+    expect(notificationRoute(route('2026-02-30T10:00:00.000Z'))).toBeNull()
+  })
+})
+
 /* ── US1. Кнопка отмены: кому она есть и во что обходится ──────────────── */
 
 describe('отмена свадьбы: кнопка только у пары', () => {
@@ -170,7 +299,7 @@ describe('отмена свадьбы: кнопка только у пары', (
     expect(notice?.textContent).toContain('Срок хранения архива — 173 дн.')
 
     fireEvent.click(confirm)
-    await waitFor(() => expect(calls.some(c => c.method === 'POST' && c.path === '/weddings/w1/cancel')).toBe(true))
+    await waitFor(() => expect(calls.some(c => c.method === 'POST' && c.url === '/weddings/w1/cancel?requestOnly=true')).toBe(true))
   })
 })
 
@@ -214,7 +343,7 @@ describe('отмена исполнена: устройство забывает
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
   it('ответ cancelled — «Свадьба отменена», tt_wedding_id пуст, кнопка ведёт в квиз', async () => {
-    serve({
+    const calls = serve({
       ...settingsRoutes(wedding({ cancelRequestedBy: 'u2', cancelRequestedAt: '2026-09-07T10:00:00.000Z' })),
       '/weddings/w1/cancel': { state: 'cancelled', cancelledDeals: 2 },
     })
@@ -223,6 +352,8 @@ describe('отмена исполнена: устройство забывает
     fireEvent.click(screen.getByText('Подтвердить отмену — брони снимутся, даты уйдут подрядчикам'))
 
     expect(await screen.findByText('Свадьба отменена')).toBeTruthy()
+    expect(calls.filter(c => c.method === 'POST' && c.path === '/weddings/w1/cancel').map(c => c.url))
+      .toEqual(['/weddings/w1/cancel?requestedAt=2026-09-07T10%3A00%3A00.000Z'])
     /* Иначе каждый экран до следующего запуска получит «не найдено». */
     await waitFor(() => expect(rememberedWedding()).toBeNull())
     /* И кэш даты — вместе с идентификатором: живая проверка показала главную
@@ -231,6 +362,30 @@ describe('отмена исполнена: устройство забывает
 
     fireEvent.click(screen.getByText('Начать новую свадьбу'))
     expect(await screen.findByText('Когда ваша свадьба?')).toBeTruthy()
+  })
+
+  it('настройки перечитывают заменённый запрос и не взводят подтверждение повторно', async () => {
+    const first = '2026-09-07T10:00:00.000Z'
+    const next = '2026-09-07T11:00:00.000Z'
+    let current = first
+    const calls = serve({
+      ...settingsRoutes(wedding()),
+      '/weddings/w1': () => wedding({ cancelRequestedBy: 'u2', cancelRequestedAt: current }),
+      '/weddings/w1/cancel': () => {
+        current = next
+        return withStatus(409, 'cancellation_request_changed', 'Запрос изменился')
+      },
+    })
+    await open('/settings', 'Отменить свадьбу')
+    fireEvent.click(screen.getByText('Отменить свадьбу'))
+    fireEvent.click(screen.getByText('Подтвердить отмену — брони снимутся, даты уйдут подрядчикам'))
+
+    expect(await screen.findByText('Запрос об отмене свадьбы изменился. Проверьте его состояние.')).toBeTruthy()
+    expect(screen.queryByText('Подтвердить отмену — брони снимутся, даты уйдут подрядчикам')).toBeNull()
+    expect(calls.filter(c => c.method === 'GET' && c.path === '/weddings/w1').length).toBeGreaterThan(1)
+    expect(calls.filter(c => c.method === 'POST' && c.path === '/weddings/w1/cancel').map(c => c.url))
+      .toEqual([`/weddings/w1/cancel?requestedAt=${encodeURIComponent(first)}`])
+    expect(rememberedWedding()).toBe('w1')
   })
 
   it('сервер отказал — его словами, а не «Сервер недоступен»', async () => {

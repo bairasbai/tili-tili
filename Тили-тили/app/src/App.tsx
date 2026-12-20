@@ -53,6 +53,7 @@ const VendorList = lazy(() => load.search().then(m => ({ default: m.VendorList }
 const VendorDetail = lazy(() => load.search().then(m => ({ default: m.VendorDetail })))
 
 const WeddingTeam = lazy(() => load.wedding().then(m => ({ default: m.WeddingTeam })))
+const WeddingCancellation = lazy(() => import('@/pages/WeddingCancellation'))
 const SlotDetail = lazy(() => load.wedding().then(m => ({ default: m.SlotDetail })))
 const PaymentSchedule = lazy(() => import('./pages/PaymentSchedule'))
 const WeddingWeek = lazy(() => import('./pages/WeddingWeek'))
@@ -284,6 +285,7 @@ function Shell() {
           <Route path="/tools/alcohol" element={<AlcoholCalc />} />
           <Route path="/tools/speech" element={<Speech />} />
           <Route path="/wedding" element={<WeddingTeam />} />
+          <Route path="/wedding/:weddingId/cancellation" element={<WeddingCancellation />} />
           <Route path="/wedding/slot/:id" element={<SlotDetail />} />
           <Route path="/wedding/budget" element={<Budget />} />
           <Route path="/wedding/item-sets" element={<WeddingItemSets />} />

@@ -13567,6 +13567,11 @@ paths:
         Требует подтверждения ОБОИХ партнёров: первый вызов создаёт запрос,
         второй — исполняет (План §19.1).
 
+        Другой партнёр получает уведомление со ссылкой на этот запрос.
+        Запрос действителен 72 часа. Подтверждение со временем запроса
+        проверяет именно показанный запрос. `requestOnly` не подтверждает
+        чужой запрос в свадьбе, где есть два живых партнёра.
+
         Брони отменяются той же дверью, что и отмена сделки —
         `cancelDeal()` (F1, F-RL-2-02/SA-06): даты, маршруты, ссылки своего
         подрядчика, лиды. Отменяются сделки в состояниях `booked` и
@@ -13583,6 +13588,17 @@ paths:
         - bearerAuth: []
       parameters:
         - $ref: '#/components/parameters/WeddingId'
+        - in: query
+          name: requestedAt
+          description: Время запроса из карточки свадьбы или уведомления
+          schema:
+            type: string
+            format: date-time
+        - in: query
+          name: requestOnly
+          description: Только начало процедуры при двух живых партнёрах. Не передаётся вместе с requestedAt.
+          schema:
+            type: boolean
       responses:
         '200':
           description: Запрос создан либо отмена исполнена — см. поле state
@@ -13594,6 +13610,14 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: '`cancellation_request_changed` — показанный запрос истёк, изменился или недоступен для подтверждения'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Validation'
   /catalog/concierge:
     post:
       tags:
@@ -20104,6 +20128,17 @@ components:
           description: |
             Часовой пояс места свадьбы. Гость считает «свадьба уже прошла»
             (окно отзыва) по нему, а не по поясу своего телефона (D3-18).
+    WeddingCancelQuery:
+      type: object
+      additionalProperties: false
+      not:
+        required: [requestedAt, requestOnly]
+      properties:
+        requestedAt:
+          type: string
+          format: date-time
+        requestOnly:
+          type: boolean
     CancelResult:
       type: object
       description: |

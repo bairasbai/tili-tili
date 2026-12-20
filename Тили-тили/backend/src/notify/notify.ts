@@ -25,6 +25,8 @@ export interface NewNotification {
   respectQuietHours?: boolean
   /** Explicit inbox-only information; never wakes the recipient. */
   push?: boolean
+  /** The notice remains readable in the inbox after its push eligibility ends. */
+  expiresAt?: Date
   task?: { id: string; version: string; event: 'assignment' | 'reminder'; expiresAt: Date }
 }
 
@@ -147,7 +149,7 @@ export async function placeCapturedNotification(client: Queryable, captured: Cap
        * `date_trunc('day')` по таймзоне сессии базы, то есть по UTC, и на
        * Камчатке лимит разрешал шесть push за местный день вместо трёх. */
       placed = false
-      for (let day = 0; day < PUSH_SPILL_DAYS; day++) {
+      for (let day = 0; day < PUSH_SPILL_DAYS && (!item.expiresAt || after < item.expiresAt); day++) {
         const bounds = localDayBounds(after, tz)
         const { rows: planned } = await client.query<{ n: string }>(
           `select count(*)::text as n from notifications
@@ -181,7 +183,7 @@ export async function placeCapturedNotification(client: Queryable, captured: Cap
          task_id,task_version,task_event,expires_at,push_disposition,delivery_time_zone)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
       [id, item.userId, item.kind, item.title, item.body, item.link ?? null, after, placed ? null : now,
-        item.task?.id ?? null, item.task?.version ?? null, item.task?.event ?? null, item.task?.expiresAt ?? null,
+        item.task?.id ?? null, item.task?.version ?? null, item.task?.event ?? null, item.task?.expiresAt ?? item.expiresAt ?? null,
         placed ? 'planned' : 'inbox_only',tz],
     )
     return id

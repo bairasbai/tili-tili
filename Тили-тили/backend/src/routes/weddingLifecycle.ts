@@ -1,7 +1,7 @@
 import { runEnrolledFanout, finishEnrolledFanoutAfterReceipt } from '../notify/enrolled.js'
 import { closeWeddingOfferRequests } from '../offers/close.js'
 import type { FastifyInstance } from 'fastify'
-import { AppError, notFound } from '../errors.js'
+import { AppError, conflict, notFound } from '../errors.js'
 import { lockBookingActor } from '../deals/book.js'
 import { withIdempotency } from '../deals/idempotency.js'
 import { cancelDeal } from '../deals/cancel.js'
@@ -108,9 +108,12 @@ export async function weddingLifecycleRoutes(app: FastifyInstance): Promise<void
   )
 
   /* ── отмена свадьбы ───────────────────────────────────────────────── */
-  app.post('/weddings/:weddingId/cancel', async (request) => {
+  app.post<{ Querystring: Contract['WeddingCancelQuery'] }>('/weddings/:weddingId/cancel', {
+    schema: { querystring: ref('WeddingCancelQuery') },
+  }, async (request) => {
     const weddingId = request.member!.weddingId
     const userId = request.caller!.userId
+    const { requestedAt, requestOnly } = request.query
 
     return db().tx(async (client) => runEnrolledFanout(client, { owner: 'weddings.cancel', weddingId: weddingId, actorId: request.caller!.userId, request, afterReceipt: false }, async (emissions) => {
       const { rows } = await client.query<{
@@ -120,6 +123,7 @@ export async function weddingLifecycleRoutes(app: FastifyInstance): Promise<void
         archived_at: Date | null
         tz: string | null
         couples: string
+        requester_live: boolean
       }>(
         /* `for update of w` — на строку свадьбы, а не на всю выборку: двое
          * партнёров, нажавших «Отменить» одновременно, оба читали её в
@@ -133,10 +137,14 @@ export async function weddingLifecycleRoutes(app: FastifyInstance): Promise<void
          * оставшийся не мог отменить свадьбу вовсе — каждое нажатие давало
          * `confirmation_required`, а подтвердить было некому. */
         `select w.cancel_requested_by, w.cancel_requested_at, w.cancelled_at, w.archived_at, w.tz,
-                (select count(*)::text from wedding_members m
-                   join users u on u.id = m.user_id and u.deleted_at is null
-                  where m.wedding_id = w.id and m.role = 'couple') as couples
-           from weddings w where w.id = $1 for update of w`,
+                pair.couples, pair.requester_live
+           from weddings w
+           cross join lateral (
+             select count(*)::text as couples, coalesce(bool_or(m.user_id = w.cancel_requested_by), false) as requester_live
+               from wedding_members m join users u on u.id = m.user_id and u.deleted_at is null
+              where m.wedding_id = w.id and m.role = 'couple'
+           ) pair
+          where w.id = $1 for update of w`,
         [weddingId],
       )
       const w = rows[0]
@@ -161,17 +169,28 @@ export async function weddingLifecycleRoutes(app: FastifyInstance): Promise<void
        * Срок тот же, что у мягкой брони: 72 часа — столько живёт решение,
        * которое двое принимают не одновременно, но в рамках одного разговора.
        */
-      const pending = cancelRequestPending(w.cancel_requested_by, w.cancel_requested_at)
-
+      const pending = w.requester_live && cancelRequestPending(w.cancel_requested_by, w.cancel_requested_at)
       const couples = Number(w.couples)
+      const partnerRequested = couples > 1 && pending && w.cancel_requested_by !== userId
+      if ((requestedAt !== undefined && (!partnerRequested || w.cancel_requested_at?.getTime() !== Date.parse(requestedAt)))
+        || (requestOnly && partnerRequested)) {
+        throw conflict('cancellation_request_changed', 'Запрос на отмену изменился. Проверьте его в настройках свадьбы.')
+      }
       // Отмена требует подтверждения ОБОИХ партнёров: свадьба — общее решение,
       // и один в ссоре не должен стирать полгода работы двоих.
       if (couples > 1 && !pending) {
-        // Протухший запрос перезаписывается новым: отсчёт идёт заново.
-        await client.query('update weddings set cancel_requested_by = $2, cancel_requested_at = now() where id = $1', [
-          weddingId,
-          userId,
-        ])
+        const { rows: [created] } = await client.query<{ cancel_requested_at: Date }>(
+          'update weddings set cancel_requested_by = $2, cancel_requested_at = clock_timestamp() where id = $1 returning cancel_requested_at',
+          [weddingId, userId],
+        )
+        const startedAt = created!.cancel_requested_at
+        await emissions.emitWedding(client, weddingId, userId, {
+          kind: 'system',
+          title: 'Партнёр запросил отмену свадьбы',
+          body: 'Откройте запрос, чтобы решить, подтверждать ли отмену.',
+          link: `/wedding/${weddingId}/cancellation?requestedAt=${encodeURIComponent(startedAt.toISOString())}`,
+          expiresAt: new Date(startedAt.getTime() + CANCEL_CONFIRM_HOURS * 3_600_000),
+        }, startedAt, false, ['couple'])
         return { state: 'confirmation_required' as const, requestedBy: userId }
       }
       if (couples > 1 && w.cancel_requested_by === userId) {

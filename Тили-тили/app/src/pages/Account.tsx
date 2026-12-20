@@ -20,7 +20,7 @@ import { useProgramOnline } from '@/lib/offlineProgramHooks'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { LEGAL_TEXT_VERSION } from '@/lib/legal'
 import { endSession, getMe, getPushSubscriptions, getSessions, patchMe, signOutEverywhere, signOutHere, forgetLocally, withdrawConsent, JOIN_CODE_KEY, SESSION_EXPIRED_STATE } from '@/lib/api/auth'
-import { cateringNoticeWedding, getNotificationChannels, getNotifications, isExplicitDealNotice, markAllNotificationsRead, markNotificationRead, notificationRoute, unscopedCateringNoticePath, type NotificationPush } from '@/lib/api/notifications'
+import { cateringNoticeWedding, getNotificationChannels, getNotifications, isExplicitDealNotice, markAllNotificationsRead, markNotificationRead, notificationRoute, unscopedCateringNoticePath, weddingCancellationNotice, type NotificationPush } from '@/lib/api/notifications'
 import { getVendorProfile } from '@/lib/api/vendor'
 import { cancelWedding, listMyWeddings, pickMyWedding } from '@/lib/api/wedding'
 import { getWedding } from '@/lib/api/weddingData'
@@ -206,6 +206,11 @@ export function Auth() {
       adoptWeddings(list)
       const mine = pickMyWedding(list)
       if (mine) finishOnboarding()
+      const weddingCancellationPath = (loc.state as { weddingCancellationPath?: unknown } | null)?.weddingCancellationPath
+      if (typeof weddingCancellationPath === 'string' && weddingCancellationNotice(weddingCancellationPath)) {
+        nav(weddingCancellationPath, { replace: true })
+        return
+      }
       const vendorProfileId = (loc.state as { vendorProfileId?: unknown } | null)?.vendorProfileId
       if (typeof vendorProfileId === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(vendorProfileId)) {
         nav(`/vendor/${vendorProfileId}`, { replace: true })
@@ -519,8 +524,8 @@ function SessionNotifications() {
         setMarkErr(explainError(e))
       })
     }
-    // Карточка конкретной сделки и меню проверяют доступ на своём экране.
-    if (to && (ready(vendorProbe) || isExplicitDealNotice(to) || cateringNoticeWedding(to) || to === unscopedCateringNoticePath)) nav(to)
+    // Сделка, меню и запрос отмены проверяют доступ на своём экране.
+    if (to && (ready(vendorProbe) || isExplicitDealNotice(to) || cateringNoticeWedding(to) || to === unscopedCateringNoticePath || weddingCancellationNotice(to))) nav(to)
   }
 
   /* «Прочитать все» — один запрос `POST /notifications/read-all` (план
@@ -1047,47 +1052,62 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
   /* В кабинете свадьбу не читаем вовсе: блока отмены там нет, и запрос о
      чужой для этого экрана роли был бы холостым. */
   const wedding = useApi(() => (weddingId && !vendor ? getWedding(weddingId, options) : Promise.resolve(null)), [weddingId, vendor])
-  const iAmCouple = !vendor && !!prof?.id && wedding.data?.members?.some(m => m.user?.id === prof.id && m.role === 'couple')
+  const iAmCouple = !vendor && !wedding.refreshing && !!prof?.id && wedding.data?.id === weddingId
+    && wedding.data?.members?.some(m => m.user?.id === prof.id && m.role === 'couple')
   const archiveRetentionDays = wedding.data?.archiveRetentionDays
   const requestedBy = wedding.data?.cancelRequestedBy ?? null
   /* Свой же запрос предупреждением не считается: человек и так помнит, что
      нажимал. Предупреждение — только про партнёра. */
   const partnerAsked = !!requestedBy && !!prof?.id && requestedBy !== prof.id
-  const [confirmCancel, setConfirmCancel] = useState(false)
+  const requestedAt = partnerAsked ? wedding.data?.cancelRequestedAt ?? null : null
+  const [cancelSnapshot, setCancelSnapshot] = useState<{ weddingId: string; requestedAt: string | null } | null>(null)
+  const confirmCancel = cancelSnapshot?.weddingId === weddingId && cancelSnapshot?.requestedAt === requestedAt
+  const cancelBusyLock = useRef(false)
   const [cancelBusy, setCancelBusy] = useState(false)
   const [cancelErr, setCancelErr] = useState<string | null>(null)
   /* Чем кончился запрос: ждём второго партнёра или свадьбы больше нет. */
   const [cancelDone, setCancelDone] = useState<'waiting' | 'cancelled' | null>(null)
 
   const cancelOurWedding = async () => {
-    if (!weddingId || cancelBusy || !isOriginCurrent()) return
+    if (!weddingId || !iAmCouple || !confirmCancel || (partnerAsked && !requestedAt) || cancelBusyLock.current || !isOriginCurrent()) return
+    cancelBusyLock.current = true
     setCancelBusy(true)
     setCancelErr(null)
     try {
-      const res = await cancelWedding(weddingId)
+      const res = await cancelWedding(weddingId, requestedAt
+        ? { requestedAt, assertCurrent: assertOrigin }
+        : { requestOnly: true, assertCurrent: assertOrigin })
       assertOrigin()
       if (res?.state === 'cancelled') {
         /* Свадьбы больше нет — телефон забывает её сразу. Иначе каждый экран
            до следующего запуска получает «не найдено» по идентификатору,
            которого на сервере уже нет (FR-004). */
-        setWeddingId(null)
+        setWeddingId(null, weddingId)
         setCancelDone('cancelled')
       } else {
         /* `confirmation_required`: свадьба на месте, ждём второго. */
         setCancelDone('waiting')
-        setConfirmCancel(false)
+        setCancelSnapshot(null)
+        wedding.reload()
       }
     } catch (e) {
       if (!isOriginCurrent()) return
       /* Отказ сервера — его словами: 403 «не пара» и лежащий сервер читаются
          по-разному, а свадьба в обоих случаях остаётся. */
-      setCancelErr(explainError(e))
+      if (e instanceof ApiError && e.code === 'cancellation_request_changed') {
+        setCancelErr(t('Запрос об отмене свадьбы изменился. Проверьте его состояние.'))
+        setCancelDone(null)
+        wedding.reload()
+      } else {
+        setCancelErr(explainError(e))
+      }
       /* И шаг подтверждения начинается заново. Взведённая кнопка рядом с
          сообщением об отказе — необратимое действие, оставленное под пальцем:
          человек читает ошибку, жмёт туда же «ещё раз» — и при удачном ответе
          свадьбы нет, а второго предупреждения он не видел. */
-      setConfirmCancel(false)
+      setCancelSnapshot(null)
     } finally {
+      cancelBusyLock.current = false
       if (isOriginCurrent()) setCancelBusy(false)
     }
   }
@@ -1255,7 +1275,7 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
           </div>
         ) : iAmCouple ? (
           <div className="card px-4 py-4">
-            {partnerAsked && (
+            {requestedAt && (
               <p className="text-[11.5px] text-[var(--rose-ink)] leading-relaxed mb-3">
                 {t('Партнёр уже запросил отмену — ваше нажатие исполнит её: брони снимутся, даты уйдут подрядчикам')}
               </p>
@@ -1273,7 +1293,9 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
                 </button>
               </>
             ) : (
-              <button disabled={cancelBusy} onClick={() => setConfirmCancel(true)} className="press w-full py-2 text-[12px] font-semibold text-[var(--soft2)] disabled:opacity-50">
+              <button disabled={cancelBusy || !weddingId || (partnerAsked && !requestedAt)}
+                onClick={() => { if (weddingId) setCancelSnapshot({ weddingId, requestedAt }) }}
+                className="press w-full py-2 text-[12px] font-semibold text-[var(--soft2)] disabled:opacity-50">
                 {t('Отменить свадьбу')}
               </button>
             )}

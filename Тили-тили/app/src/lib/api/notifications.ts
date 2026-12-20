@@ -39,6 +39,16 @@ export function cateringNoticeWedding(link: string): string | undefined {
 const dealIdSegment = '[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}'
 const deliveryNoticePattern = new RegExp(`^/deal/(${dealIdSegment})\\?delivery=1$`)
 const vendorDealNoticePattern = new RegExp(`^/vendor-app/deals/${dealIdSegment}$`)
+const weddingCancellationPattern = /^\/wedding\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\/cancellation\?requestedAt=(\d{4}-\d{2}-\d{2}T\d{2}%3A\d{2}%3A\d{2}\.\d{3}Z)$/
+
+export function weddingCancellationNotice(link: string) {
+  const match = weddingCancellationPattern.exec(link)
+  if (!match || match[0] !== link) return null
+  const weddingId = match[1]!
+  const requestedAt = decodeURIComponent(match[2]!)
+  const date = new Date(requestedAt)
+  return Number.isFinite(date.getTime()) && date.toISOString() === requestedAt ? { weddingId, requestedAt } : null
+}
 
 export function deliveryNoticeDealId(link: string): string | undefined {
   return deliveryNoticePattern.exec(link)?.[1]
@@ -66,6 +76,7 @@ export function notificationRoute(link?: string | null, opts: { vendor?: boolean
   // The target wedding is resolved by the task API's membership check, not by active UI mode.
   if (task) return link
   if (deliveryNoticeDealId(link)) return link
+  if (weddingCancellationNotice(link)) return link
   if (cateringNoticeWedding(link)) return link
   if (link === '/catering') return unscopedCateringNoticePath
   if (/^\/us\/chats\/[\w-]+$/.test(link)) return link

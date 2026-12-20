@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 414. */
+ * Схем: 415. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -17975,6 +17975,25 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "WeddingCancelQuery": {
+          "type": "object",
+          "additionalProperties": false,
+          "not": {
+              "required": [
+                  "requestedAt",
+                  "requestOnly"
+              ]
+          },
+          "properties": {
+              "requestedAt": {
+                  "type": "string",
+                  "format": "date-time"
+              },
+              "requestOnly": {
+                  "type": "boolean"
+              }
+          }
+      },
       "WeddingCompletion": {
           "type": "object",
           "required": [
@@ -20205,6 +20224,7 @@ export type ContractSchemaName =
   | "VerificationUploadWrite"
   | "Wedding"
   | "WeddingAttention"
+  | "WeddingCancelQuery"
   | "WeddingCompletion"
   | "WeddingEvent"
   | "WeddingEventKind"

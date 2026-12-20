@@ -136,8 +136,18 @@ export const leaveOwnMembership = (weddingId: string, options?: { assertCurrent?
  * (`cancelled`). Клиент не решает, какой из двух случаев наступил, — он
  * показывает то, что ответил сервер.
  */
-export const cancelWedding = async (weddingId: string) => {
-  const result = await api.post(url('/weddings/{weddingId}/cancel', { weddingId }), {})
+type WeddingCancellationOptions = { assertCurrent?: () => void } & (
+  { requestedAt: string; requestOnly?: never } | { requestedAt?: never; requestOnly?: true }
+)
+
+export const cancelWedding = async (weddingId: string, options?: WeddingCancellationOptions) => {
+  const path = url('/weddings/{weddingId}/cancel', { weddingId })
+  const query = new URLSearchParams()
+  if (options?.requestedAt !== undefined) query.set('requestedAt', options.requestedAt)
+  if (options?.requestOnly) query.set('requestOnly', 'true')
+  const target = query.size ? `${path}?${query}` as typeof path : path
+  const result = await api.post(target, {}, { assertCurrent: options?.assertCurrent })
+  options?.assertCurrent?.()
   if (result.state === 'cancelled') {
     forgetOfflineDay(weddingId)
     forgetOfflineSeating(weddingId)

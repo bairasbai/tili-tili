@@ -2928,6 +2928,11 @@ Object.assign(EN, {
    запроса, а не своим подтверждением. */
 Object.assign(EN, {
   'Отменить свадьбу': 'Cancel the wedding',
+  'Запрос об отмене свадьбы': 'Wedding cancellation request',
+  'Партнёр запросил отмену свадьбы': 'Your partner requested to cancel the wedding',
+  'Откройте запрос, чтобы решить, подтверждать ли отмену.': 'Open the request to decide whether to confirm the cancellation.',
+  'Запрос об отмене свадьбы недоступен или больше не действует.': 'The wedding cancellation request is unavailable or no longer active.',
+  'Запрос об отмене свадьбы изменился. Проверьте его состояние.': 'The wedding cancellation request has changed. Check its status.',
   'Подтвердить отмену — брони снимутся, даты уйдут подрядчикам': 'Confirm the cancellation — bookings will be dropped and the dates released to the vendors',
   'Партнёр уже запросил отмену — ваше нажатие исполнит её: брони снимутся, даты уйдут подрядчикам': 'Your partner has already asked to cancel — your tap carries it out: bookings will be dropped and the dates released to the vendors',
   'Ждём подтверждения партнёра — запрос действует 72 часа': 'Waiting for your partner to confirm — the request is valid for 72 hours',
