@@ -48,7 +48,7 @@ export default function Onboarding() {
         <div className="flex justify-center mb-3">
           {scenes.map((_, k) => (
             <button key={k} onClick={() => setI(k)} aria-label={`${t('Слайд')} ${k + 1}`}
-              className="w-6 h-11 grid place-items-center press">
+              aria-current={k === i ? 'step' : undefined} className="size-11 grid place-items-center press">
               <span className={cn('h-1.5 rounded-full transition-all duration-500', k === i ? 'w-6 bg-[var(--rose)]' : 'w-1.5 bg-[var(--line)]')} />
             </button>
           ))}

@@ -66,10 +66,18 @@ function downloadICS(uid: string, title: string, date: string, location: string)
     foldContentLine(`LOCATION:${escapeCalendarText(location)}`),
     'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n')
   const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }))
+  const href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }))
+  a.href = href
   a.download = 'svadba.ics'
-  a.click()
-  URL.revokeObjectURL(a.href)
+  a.hidden = true
+  document.body.appendChild(a)
+  try {
+    a.click()
+  } finally {
+    a.remove()
+    // Safari may start reading the calendar file after the click handler ends.
+    window.setTimeout(() => URL.revokeObjectURL(href), 1000)
+  }
 }
 
 /*
@@ -665,7 +673,7 @@ function InviteView({
         {/* Место */}
         {!w.invitationDesign && !day.data && place && (
           <div className="px-6 mt-12 relative z-10">
-            <a href={`https://yandex.ru/maps/?text=${encodeURIComponent(place)}`} target="_blank" rel="noreferrer" className="rv press rounded-[24px] p-5 flex items-center gap-4" style={{ background: T.card, boxShadow: shadow }}>
+            <a href={`https://yandex.ru/maps/?text=${encodeURIComponent(place)}`} target="_blank" rel="noopener noreferrer" className="rv press rounded-[24px] p-5 flex items-center gap-4" style={{ background: T.card, boxShadow: shadow }}>
               <MapPin size={20} style={{ color: T.accent }} />
               <div className="flex-1 text-left">
                 <b className="text-[13px]">{venue ?? w.city?.name}</b>
@@ -1843,6 +1851,7 @@ function GuestDay({ q, address, now, T, shadow }: { q: AsyncData<Awaited<ReturnT
 
   const palette = day.dressCode ? dressPalettes.find(x => x.id === day.dressCode) : undefined
   const closesAt = day.chat.closesAt ? Date.parse(day.chat.closesAt) : NaN
+  const coordinatorPhone = day.coordinator?.phone?.replace(/[^+\d]/g, '')
   return (
     <div className="px-6 mt-12 relative z-10 rv rv-scale">
       <div className="rounded-[28px] p-6 relative overflow-hidden" style={{ background: T.card, boxShadow: shadow }}>
@@ -1895,8 +1904,8 @@ function GuestDay({ q, address, now, T, shadow }: { q: AsyncData<Awaited<ReturnT
         {day.coordinator && (
           <div className="mt-4 flex items-center gap-3">
             <p className="text-[12.5px] flex-1 min-w-0">{t('Координатор:')} <b>{day.coordinator.name}</b></p>
-            {day.coordinator.phone && (
-              <a href={`tel:${day.coordinator.phone}`} className="press shrink-0 px-4 h-[36px] rounded-full text-[11.5px] font-semibold flex items-center gap-1.5" style={{ background: T.accentGrad, color: '#FFF7F0' }}>
+            {coordinatorPhone && /^\+?\d+$/.test(coordinatorPhone) && (
+              <a href={`tel:${coordinatorPhone}`} className="press shrink-0 px-4 h-[36px] rounded-full text-[11.5px] font-semibold flex items-center gap-1.5" style={{ background: T.accentGrad, color: '#FFF7F0' }}>
                 <Phone size={12} />{t('Позвонить')}
               </a>
             )}
@@ -1913,7 +1922,7 @@ function GuestDay({ q, address, now, T, shadow }: { q: AsyncData<Awaited<ReturnT
         {address && (
           <div className="mt-4 flex items-center gap-3">
             <p className="text-[12.5px] flex-1 min-w-0 flex items-center gap-1.5"><MapPin size={12} style={{ color: T.accent }} />{address}</p>
-            <a href={`https://yandex.ru/maps/?text=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer" className="press shrink-0 text-[11.5px] font-semibold underline" style={{ color: T.accent }}>{t('Построить маршрут')}</a>
+            <a href={`https://yandex.ru/maps/?text=${encodeURIComponent(address)}`} target="_blank" rel="noopener noreferrer" className="press shrink-0 text-[11.5px] font-semibold underline" style={{ color: T.accent }}>{t('Построить маршрут')}</a>
           </div>
         )}
 

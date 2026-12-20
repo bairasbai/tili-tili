@@ -142,7 +142,7 @@ const DAY = {
   ],
   table: { name: 'У окна' },
   bus: { id: 'b1', name: 'Автобус №1', from: 'Центр', time: '14:30', seats: 20, taken: 3, carrier: 'Автобусы Уфы' },
-  coordinator: { name: 'Мария', phone: '+79170000001' },
+  coordinator: { name: 'Мария', phone: '+7 (917) 000-00-01' },
   chat: { open: true, opensAt: '2027-06-13T04:00:00.000Z', closesAt: '2027-06-15T18:59:59.000Z' },
 }
 const guestRoutes = (over: Routes = {}): Routes => ({
@@ -210,6 +210,9 @@ describe('T1: раздел «День свадьбы» на /invite — с ка�
     const route = screen.getByText('Построить маршрут').closest('a')
     expect(route, 'нет ссылки «Построить маршрут»').not.toBeNull()
     expect(route!.getAttribute('href')).toBe(`https://yandex.ru/maps/?text=${encodeURIComponent('Усадьба «Липки», Уфа')}`)
+    for (const link of r.container.querySelectorAll<HTMLAnchorElement>('a[href^="https://yandex.ru/maps/"]')) {
+      expect(link.rel.split(' ')).toEqual(expect.arrayContaining(['noopener', 'noreferrer']))
+    }
     expect(screen.getByText('Открыть чат дня').closest('button')).not.toBeNull()
   })
 

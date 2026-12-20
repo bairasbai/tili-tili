@@ -394,6 +394,20 @@ describe('additional-event move rendered lifecycle through real client', () => {
     expect(JSON.parse(h.writes()[0]!.body!)).toEqual(target)
     expect(h.calls.filter(c => c.method === 'POST' && c.path.endsWith('/apply'))).toHaveLength(0)
   })
+
+  it('opens a move with its saved time zone on older browsers', async () => {
+    vi.stubGlobal('Intl', Object.create(Intl, { supportedValuesOf: { value: undefined } }))
+    const h = mountPage('propose')
+    await readyPage(h, 'propose')
+    const zone = screen.getByLabelText('Часовой пояс') as HTMLSelectElement
+    expect(zone.value).toBe(before.timeZone)
+    expect([...zone.options].map(option => option.value)).toContain('UTC')
+    fireEvent.change(zone, { target: { value: 'UTC' } })
+    expect([...zone.options].map(option => option.value)).toContain(before.timeZone)
+    fireEvent.change(zone, { target: { value: before.timeZone } })
+    expect(disabled(button('propose'))).toBe(true)
+    expect(h.writes()).toHaveLength(0)
+  })
   it('all first-date agreements still wait for the separate explicit couple apply', async () => {
     const h = mountPage('apply', true); await readyPage(h, 'apply')
     expect((await screen.findAllByText(/Дата не задана/)).length).toBeGreaterThan(0)
