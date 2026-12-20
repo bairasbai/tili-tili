@@ -155,6 +155,9 @@
 @tailwind utilities;
 
 :root {
+  --input: var(--soft);
+  --destructive: var(--rose-ink);
+  --destructive-foreground: var(--card);
   color-scheme: light;
   --bg: #FBF6F1;
   --card: #FFFFFF;
@@ -203,6 +206,9 @@
 
 /* ─── Тёмная тема ─── */
 [data-theme="dark"] {
+  --input: var(--soft);
+  --destructive: var(--rose-ink);
+  --destructive-foreground: var(--on-grad);
   --bg: #1E1A16;
   --card: #2A241F;
   --ink: #F0E9E1;
