@@ -3,7 +3,7 @@ import { AsyncState } from '@/components/AsyncState'
 import type { AsyncData } from '@/lib/api/useApi'
 import { t } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
-import { monthGrid, monthTitle } from '@/lib/weddingDate'
+import { formatWeddingDate, monthGrid, monthTitle } from '@/lib/weddingDate'
 import { vendorDayDescription, type VendorCalendar, type VendorDayStatus } from '@/lib/vendorDayAvailability'
 
 type Props = {
@@ -44,14 +44,19 @@ export function VendorAvailabilityCalendar({ query, month, date, noDateText, onl
               const day = index + 1
               const iso = `${month}-${String(day).padStart(2, '0')}`
               const selected = iso === date
-              const busy = busyDates.includes(iso)
-              const held = !busy && holdDates.includes(iso)
-              const confirmed = selected && mode === 'legacy_day' && status === 'confirmed'
+              const dayStatus = busyDates.includes(iso) ? 'busy' : holdDates.includes(iso) ? 'hold'
+                : selected && mode === 'legacy_day' && status === 'confirmed' ? 'confirmed' : null
+              const calendarDate = formatWeddingDate(iso)
               return <div key={day} className={cn(
                 'aspect-square rounded-xl flex items-center justify-center text-[11.5px] font-medium',
-                busy ? 'bg-[var(--rose-soft)] text-[var(--rose-ink)] line-through' : held ? 'bg-[var(--honey)] text-[var(--honey-ink)]'
-                  : confirmed ? 'bg-[var(--sage-soft)] text-[var(--sage-ink)] font-bold' : selected ? 'ring-2 ring-[var(--rose)] font-bold' : 'text-[var(--ink)]',
-              )}>{day}</div>
+                dayStatus === 'busy' ? 'bg-[var(--rose-soft)] text-[var(--rose-ink)] line-through'
+                  : dayStatus === 'hold' ? 'bg-[var(--honey)] text-[var(--honey-ink)]'
+                  : dayStatus === 'confirmed' ? 'bg-[var(--sage-soft)] text-[var(--sage-ink)] font-bold'
+                  : selected ? 'ring-2 ring-[var(--rose)] font-bold' : 'text-[var(--ink)]',
+              )}>
+                <span aria-hidden="true">{day}</span>
+                <span className="sr-only">{dayStatus ? `${calendarDate}, ${vendorDayDescription(dayStatus)}` : calendarDate}</span>
+              </div>
             })}
           </div>
         ) : <AsyncState q={query} />)}

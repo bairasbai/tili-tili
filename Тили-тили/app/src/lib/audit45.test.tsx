@@ -16,6 +16,8 @@ import { render, cleanup, waitFor, fireEvent, screen, within } from '@testing-li
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import App from '@/App'
+import { VendorAvailabilityCalendar } from '@/components/VendorAvailabilityCalendar'
+import { formatWeddingDate } from '@/lib/weddingDate'
 import Invite from '@/pages/Invite'
 
 vi.mock('@/lib/api/chats', async (orig) => ({
@@ -198,6 +200,22 @@ describe('ревью 015: анкета подрядчика (FB1, FB2) и экр
     const r = await open('/vendor/v1', 'Забронировать')
     await waitFor(() => expect(text(r)).toContain('На эту дату идут переговоры'), { timeout: 4000 })
     expect(text(r)).not.toContain('Свободен на вашу дату')
+  })
+
+  it('VEND-11: календарь озвучивает дату и её статус, обычную дату озвучивает без статуса', () => {
+    const query = {
+      data: { busyDates: ['2027-06-12'], holdDates: ['2027-06-12', '2027-06-13'] },
+      loading: false, refreshing: false, error: null, forbidden: false, reload: vi.fn(),
+    }
+    render(<VendorAvailabilityCalendar query={query} month="2027-06" date="2027-06-14" noDateText="" online ready
+      mode="legacy_day" status="confirmed" urgent={false} refreshPolicy={query.reload} />)
+
+    expect(screen.getByText(`${formatWeddingDate('2027-06-12')}, На эту дату в календаре есть занятость`)).toBeTruthy()
+    expect(screen.getByText(`${formatWeddingDate('2027-06-13')}, На эту дату идут переговоры`)).toBeTruthy()
+    expect(screen.getByText(`${formatWeddingDate('2027-06-14')}, Подрядчик подтвердил доступность на эту дату`)).toBeTruthy()
+    const ordinaryDay = screen.getByText(formatWeddingDate('2027-06-15'))
+    expect(ordinaryDay.parentElement?.textContent).toBe(`15${formatWeddingDate('2027-06-15')}`)
+    expect(ordinaryDay.previousElementSibling?.getAttribute('aria-hidden')).toBe('true')
   })
 
   it('FB6: экран гостей без свадьбы — «заведите её», а не «0 гостей»', async () => {

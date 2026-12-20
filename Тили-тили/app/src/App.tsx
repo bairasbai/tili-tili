@@ -398,7 +398,12 @@ export default function App() {
     if (sharedInvite) return
     const followLink = () => {
       const kind = captureRecoveryLink(window.location.hash)
-      if (kind) void navigate(recoveryLinkPath(kind), { replace: true })
+      if (!kind) return
+      try {
+        void navigate(recoveryLinkPath(kind), { replace: true })
+      } catch (error) {
+        if (!(error instanceof DOMException) || error.name !== 'SecurityError') throw error
+      }
     }
     if (hash) followLink()
     window.addEventListener('hashchange', followLink)

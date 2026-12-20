@@ -17,7 +17,7 @@
  * монтировании сам читает `tt_lang` и перебивает модульный язык обратно.
  */
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
-import { render, cleanup, waitFor, screen } from '@testing-library/react'
+import { render, cleanup, fireEvent, waitFor, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { StoreProvider } from '@/lib/store'
 import { setI18nLang } from '@/lib/i18n'
@@ -81,6 +81,15 @@ describe('R-257: английский интерфейс без русских �
     vi.unstubAllGlobals()
     localStorage.clear()
     setI18nLang('ru')
+  })
+
+  it('Onboarding: текущий слайд отмечен при переходах', () => {
+    openEn(<Onboarding />, '/', '/')
+    const first = screen.getByRole('button', { name: 'Slide 1' })
+    const third = screen.getByRole('button', { name: 'Slide 3' })
+    expect(screen.getAllByRole('button', { current: 'step' })).toEqual([first])
+    fireEvent.click(third)
+    expect(screen.getAllByRole('button', { current: 'step' })).toEqual([third])
   })
 
   it('Onboarding: сцены переведены', () => {
