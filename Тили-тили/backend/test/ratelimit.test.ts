@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { randomInt, randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { buildApp } from '../src/app.js'
@@ -242,6 +242,35 @@ describe.skipIf(!live)('окно по умолчанию — 10 секунд: в
   })
 
   const windowOf = () => Math.floor(Date.now() / 1000 / WINDOW)
+
+  it('an ordinary request creates a counter with TTL in the same Redis operation', async () => {
+    const ip = `198.18.${randomInt(0, 255)}.${randomInt(1, 254)}`
+    const redis = app.redis!
+    const expire = vi.spyOn(redis, 'expire')
+    const current = Date.now()
+    // The counter key is deterministic; only the application clock is fixed.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(current)
+    const key = `rl:ip:${ip}:${Math.floor(current / 1000 / WINDOW)}`
+    const hit = () => app.inject({ method: 'GET', url: '/geo/cities?q=Ка', remoteAddress: ip })
+    try {
+      expect((await hit()).statusCode).not.toBe(429)
+      expect(await redis.get(key)).toBe('1')
+      const firstTtl = await redis.pttl(key)
+      expect(firstTtl).toBeGreaterThan(0)
+      expect(firstTtl).toBeLessThanOrEqual((WINDOW + 1) * 1000)
+      expect((await hit()).statusCode).not.toBe(429)
+      expect(await redis.get(key)).toBe('2')
+      const secondTtl = await redis.pttl(key)
+      expect(secondTtl).toBeGreaterThan(0)
+      expect(secondTtl).toBeLessThanOrEqual(firstTtl)
+      expect(expire).not.toHaveBeenCalled()
+    } finally {
+      clock.mockRestore()
+      expire.mockRestore()
+      await redis.del(key)
+    }
+  })
+
 
   it('пачка из 30 за доли секунды проходит целиком, 31-я — 429 с Retry-After не дальше конца окна', async () => {
     let held = false
