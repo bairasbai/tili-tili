@@ -69,6 +69,8 @@ jobs:
         working-directory: Тили-тили/app
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           # Node 22 LTS, не 25: на нечётной ветке npm падает с
@@ -117,6 +119,8 @@ jobs:
       TEST_REDIS_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
