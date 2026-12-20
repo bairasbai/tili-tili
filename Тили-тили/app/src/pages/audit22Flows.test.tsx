@@ -328,7 +328,7 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
 
     fireEvent.click(check)
     const heading = await screen.findByRole('heading', { name: 'Вы в команде!' })
-    expect(document.activeElement).toBe(heading)
+    await waitFor(() => expect(document.activeElement).toBe(heading))
     expect(screen.getByText('Ваша роль · Координатор')).toBeTruthy()
     expect(screen.queryByText(/Private inviter/)).toBeNull()
     expect(store.setWeddingId).toHaveBeenCalledExactlyOnceWith(OTHER_W)
