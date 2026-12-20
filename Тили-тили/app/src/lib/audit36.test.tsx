@@ -304,9 +304,10 @@ describe('T2: чат дня глазами гостя — лента, имена
     expect(screen.getByText('Команда')).toBeTruthy()
     expect(s).toContain('⚠ Тайминг сдвинут')
     expect(s).not.toContain('Участник вышел')
-    /* Своя реплика — по имени из GET /rsvp/{t}: у гостя нет идентификатора. */
-    await waitFor(() => expect(screen.getByText('Еду').parentElement!.className).toContain('justify-end'), { timeout: 4000 })
-    expect(screen.getByText('Автобус задерживается').parentElement!.className).toContain('justify-start')
+    const ownRow = screen.getByText('Еду').closest('div.flex')
+    const otherRow = screen.getByText('Автобус задерживается').closest('div.flex')
+    expect(ownRow?.classList.contains('justify-end')).toBe(true)
+    expect(otherRow?.classList.contains('justify-start')).toBe(true)
   })
 
   it('«Отправить» → POST {text}; реплика из ответа появляется в ленте, поле очищено', async () => {

@@ -49,7 +49,7 @@ export default function GuestDayChat() {
   return (
     <div className="h-dvh flex flex-col">
       <div className="glass-tab border-t-0 border-b px-4 pt-6 pb-3 flex items-center gap-3 z-10">
-        <button onClick={() => goBack(n => nav(n), (to, o) => nav(to, o), '/invite')} className="press w-9 h-9 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
+        <button onClick={() => goBack(n => nav(n), (to, o) => nav(to, o), '/invite')} className="press w-11 h-11 shrink-0 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
           <ChevronLeft size={17} />
         </button>
         <div className="flex-1 min-w-0">
@@ -300,15 +300,15 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
         {messages.map(item => {
           const id = item.id
           if (!id) return null
-          if (item.system === true) return <p key={id} className="text-center text-[11px] text-[var(--soft)] leading-relaxed px-6 py-2">⚠ {item.text}</p>
+          if (item.system === true) return <p key={id} className="text-center text-[11px] text-[var(--soft)] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] px-6 py-2">⚠ {item.text}</p>
           const mine = item.mine === true
           return (
             <div key={id} className={cn('flex fade-up', mine ? 'justify-end' : 'justify-start')}>
-              <div className={cn('max-w-[78%] px-4 py-3 text-[13px] leading-relaxed',
+              <div className={cn('min-w-0 max-w-[78%] px-4 py-3 text-[13px] leading-relaxed',
                 mine ? 'grad text-[var(--on-grad)] rounded-br-[6px]' : 'card rounded-bl-[6px] text-[var(--ink)]')}
                 style={{ borderRadius: 18 }}>
-                {!mine && <span className="block text-[9.5px] text-[var(--soft)] mb-1">{item.guestName ?? t('Команда')}</span>}
-                {item.text}
+                {!mine && <span className="block text-[9.5px] text-[var(--soft)] mb-1 [overflow-wrap:anywhere]">{item.guestName ?? t('Команда')}</span>}
+                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.text}</p>
                 <span className={cn('block text-[9px] mt-1 text-right', mine ? 'text-white/70' : 'text-[var(--soft)]')}>
                   {item.sentAt ? new Date(item.sentAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) : ''}
                   {item.editedAt && <> · <ChatMessageEditedMark editedAt={item.editedAt} /></>}
