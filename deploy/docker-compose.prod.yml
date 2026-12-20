@@ -17,8 +17,16 @@
 # задаётся отдельно через окружение Compose.
 # TLS снимает балансировщик Timeweb или certbot на хосте перед портом 80.
 
+# Ограничиваем локальный журнал контейнеров; рабочие данные в volumes не меняются.
+x-bounded-logging: &bounded_logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   web:
+    logging: *bounded_logging
     build:
       context: ../Тили-тили/app
       dockerfile: ../../deploy/Dockerfile.web
@@ -42,6 +50,7 @@ services:
     restart: unless-stopped
 
   api:
+    logging: *bounded_logging
     build:
       context: ../Тили-тили/backend
     env_file: &backend_env
@@ -73,6 +82,7 @@ services:
     restart: unless-stopped
 
   redis:
+    logging: *bounded_logging
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
     volumes:
@@ -85,6 +95,7 @@ services:
     restart: unless-stopped
 
   db:
+    logging: *bounded_logging
     profiles: ["localdb"]
     image: postgres:16-alpine
     environment:
@@ -103,6 +114,7 @@ services:
     restart: unless-stopped
 
   migrate:
+    logging: *bounded_logging
     profiles: ["migration"]
     build:
       context: ../Тили-тили/backend
