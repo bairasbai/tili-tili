@@ -4,6 +4,7 @@ import { TopBar } from '@/components/chrome'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { EventMoveContext } from '@/components/EventMoveReview'
 import { eventMoveStatus } from '@/lib/eventMoveStatus'
+import { eventTimeZones } from '@/lib/eventTimeZones'
 import { applyEventMove, cancelEventMove, getEventMoveProposals, proposeEventMove, type EventMoveProposal, type EventMoveTarget } from '@/lib/api/eventMoves'
 import { ApiError, newIdempotencyKey } from '@/lib/api/client'
 import { listMyWeddings } from '@/lib/api/wedding'
@@ -84,7 +85,7 @@ function MoveProposalForm({ weddingId, eventId, initial, version, enabled, onCha
     <fieldset disabled={busy || !enabled} className="space-y-3 text-sm">
       <label className="block">{t('Новая дата')}<input required type="date" min="2000-01-01" max="2100-12-31" value={target.date} onChange={e => update({ ...target, date: e.target.value })} className={field} /></label>
       <label className="block">{t('Часовой пояс')}<select required value={target.timeZone} onChange={e => update({ ...target, timeZone: e.target.value })} className={field}>
-        <option value="">{t('Часовой пояс не задан')}</option>{[...new Set(['UTC', ...(target.timeZone ? [target.timeZone] : []), ...Intl.supportedValuesOf('timeZone')])].sort().map(zone => <option key={zone}>{zone}</option>)}
+        <option value="">{t('Часовой пояс не задан')}</option>{eventTimeZones(initial.timeZone, target.timeZone).map(zone => <option key={zone}>{zone}</option>)}
       </select></label>
       <label className="block">{t('Место мероприятия')}<input maxLength={300} value={target.location ?? ''} onChange={e => update({ ...target, location: e.target.value || null })} className={field} /></label>
       <button type="submit" disabled={!target.date || !target.timeZone || JSON.stringify(target) === JSON.stringify(initial)} className="press rounded-xl grad p-3 text-[var(--on-grad)] disabled:opacity-50">{t('Предложить перенос')}</button>

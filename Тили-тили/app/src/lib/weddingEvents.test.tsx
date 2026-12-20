@@ -51,6 +51,20 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); setI18nLang('ru') })
 
 describe('event management through the versioned API', () => {
+  it('keeps the saved zone selectable without Intl.supportedValuesOf', async () => {
+    vi.stubGlobal('Intl', Object.create(Intl, { supportedValuesOf: { value: undefined } }))
+    const saved = { ...extra, timeZone: 'Pacific/Kiritimati' }
+    const state = fixture({ events: [main, saved] }); open(); await loaded(); editExtra()
+    const field = screen.getByLabelText('Часовой пояс') as HTMLSelectElement
+    expect(field.value).toBe(saved.timeZone)
+    expect([...field.options].map(option => option.value)).toContain('UTC')
+    change('Часовой пояс', 'UTC')
+    expect([...field.options].map(option => option.value)).toContain(saved.timeZone)
+    fireEvent.click(button('Сохранить'))
+    await screen.findByText('Мероприятие сохранено')
+    expect(writes(state)[0]?.body).toEqual({ timeZone: 'UTC' })
+  })
+
   it('returns focus to the event editor opener after closing', async () => {
     fixture(); open(); await loaded()
     const edit = button('Изменить мероприятие: Second')

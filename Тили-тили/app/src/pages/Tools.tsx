@@ -1124,7 +1124,7 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
             </div>
           </div>
         ))}
-        {!tables.length && ready(tablesQ) && <p className="col-span-2 text-[12px] text-[var(--soft)] text-center py-4">{t('Столов пока нет — добавьте первый')}</p>}
+        {!tables.length && ready(tablesQ) && <p className="col-span-full text-[12px] text-[var(--soft)] text-center py-4">{t('Столов пока нет — добавьте первый')}</p>}
       </div>
       )}
       <div className="px-5 mt-4 space-y-3">
