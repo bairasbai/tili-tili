@@ -17,7 +17,11 @@ describe('DES-02 global theme CSS', () => {
       .process('@tailwind utilities;', { from: undefined })
     const selectors: string[] = []
     let invalidBorder = ''
+    let transitionProperties: string[] = []
     result.root.walkRules(rule => {
+      if (rule.selector === '.transition') {
+        rule.walkDecls('transition-property', declaration => { transitionProperties = declaration.value.split(/\s*,\s*/) })
+      }
       if (rule.selector.includes(String.raw`.dark\:border-input`)) {
         selectors.push(rule.selector)
       }
@@ -30,5 +34,8 @@ describe('DES-02 global theme CSS', () => {
     expect(invalidBorder).toContain('color-mix(in srgb, var(--destructive)')
     expect(result.css).toContain('var(--input) calc(0.3 * 100%)')
     expect(result.css).toContain('color: var(--destructive-foreground)')
+    expect(button).not.toContain('transition-all')
+    expect(transitionProperties).toEqual(expect.arrayContaining(['background-color', 'opacity', 'box-shadow', 'transform']))
+    expect(transitionProperties.some(property => property === 'all' || property.startsWith('outline'))).toBe(false)
   })
 })
