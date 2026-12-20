@@ -11,7 +11,8 @@ export default defineConfig([
      игнорирует (`app/.gitignore`), а eslint про `.gitignore` не знает и линтит
      чужой старый код как свой — в CI этого не видно (чистый чекаут),
      а локально `eslint .` даёт чужие ошибки (ревью 016). */
-  globalIgnores(['dist', '.claude']),
+  // Схему проверяет регенерация OpenAPI в CI, а не линт сгенерированного кода.
+  globalIgnores(['dist', '.claude', 'src/lib/api/schema.ts']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [
