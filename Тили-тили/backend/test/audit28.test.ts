@@ -951,7 +951,11 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
     const used = await invite(partner, weddingId, 'helper')
     const alreadyJoined = await app.inject({ method: 'POST', url: `/invites/${used}/accept`, headers: auth(existingMember.token) })
     expect(alreadyJoined.statusCode).toBe(200)
-    const pending = [await invite(partner, weddingId, 'couple'), await invite(partner, weddingId, 'coordinator')]
+    // Историческая ссылка, выданная при заполненной паре до введения лимита.
+    const legacyCode = randomUUID().toUpperCase()
+    await app.db!.query(`insert into invites(code,wedding_id,role,created_by,expires_at)
+      values($1,$2,'couple',$3,now()+interval '7 days')`, [legacyCode, weddingId, partner.userId])
+    const pending = [legacyCode, await invite(partner, weddingId, 'coordinator')]
     const active = await invite(owner, weddingId, 'helper')
     expect((await listInvites(owner.token, weddingId)).filter(link => !link.used).map(link => link.code).sort())
       .toEqual([...pending, active].sort())
@@ -1125,6 +1129,61 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
     expect(await memberRole(weddingId, couple.userId)).toBe('couple')
     // Код не погашен: ссылка ещё годится тому, кому её выдали.
     expect((await app.inject({ method: 'GET', url: `/invites/${down}` })).statusCode).toBe(200)
+  })
+
+  it('COUPLE-02: восстанавливаемое членство занимает место, отклонённая ссылка остаётся доступной', async () => {
+    const owner = await newUser()
+    const weddingId = await newWedding(owner.token)
+    const link = await invite(owner, weddingId, 'couple')
+    const partner = await join(owner, weddingId, 'couple')
+    const helper = await join(owner, weddingId, 'helper')
+    expect((await app.inject({ method: 'DELETE', url: '/users/me', headers: auth(partner.token) })).statusCode).toBe(204)
+
+    const accept = (token: string) => app.inject({ method: 'POST', url: `/invites/${link}/accept`, headers: auth(token) })
+    const promote = (userId: string) => app.inject({ method: 'PATCH', url: `/weddings/${weddingId}/members/${userId}`,
+      headers: auth(owner.token), payload: { role: 'couple' } })
+    const issue = await app.inject({ method: 'POST', url: `/weddings/${weddingId}/invites`,
+      headers: auth(owner.token), payload: { role: 'couple' } })
+    for (const refused of [issue, await accept(helper.token), await promote(helper.userId)]) {
+      expect(refused.statusCode, refused.body).toBe(409)
+      expect(refused.json().error.code).toBe('couple_limit_reached')
+    }
+    const repeat = await accept(owner.token)
+    expect(repeat.statusCode, repeat.body).toBe(409)
+    expect(repeat.json().error.code).toBe('already_member')
+    expect((await promote(owner.userId)).statusCode).toBe(200)
+    expect(await memberRole(weddingId, helper.userId)).toBe('helper')
+    expect(await memberRole(weddingId, partner.userId)).toBe('couple')
+    expect((await app.inject({ method: 'GET', url: `/invites/${link}` })).statusCode).toBe(200)
+
+    const removed = await app.inject({ method: 'DELETE', url: `/weddings/${weddingId}/members/${partner.userId}`,
+      headers: auth(owner.token) })
+    expect(removed.statusCode, removed.body).toBe(204)
+    const joined = await accept(helper.token)
+    expect(joined.statusCode, joined.body).toBe(200)
+    const receipt = await app.inject({ method: 'GET', url: `/invites/${link}/acceptance`, headers: auth(helper.token) })
+    expect(receipt.statusCode, receipt.body).toBe(200)
+    expect(receipt.json()).toEqual({ weddingId, role: 'couple' })
+  })
+
+  it('COUPLE-02: принятие ссылки и повышение соперничают за одно место', async () => {
+    const owner = await newUser()
+    const weddingId = await newWedding(owner.token)
+    const invited = await join(owner, weddingId, 'helper')
+    const promoted = await join(owner, weddingId, 'coordinator')
+    const link = await invite(owner, weddingId, 'couple')
+    const [acceptance, promotion] = await Promise.all([
+      app.inject({ method: 'POST', url: `/invites/${link}/accept`, headers: auth(invited.token) }),
+      app.inject({ method: 'PATCH', url: `/weddings/${weddingId}/members/${promoted.userId}`,
+        headers: auth(owner.token), payload: { role: 'couple' } }),
+    ])
+    expect([acceptance.statusCode, promotion.statusCode].sort(), [acceptance.body, promotion.body].join('\n')).toEqual([200, 409])
+    const accepted = acceptance.statusCode === 200
+    expect((accepted ? promotion : acceptance).json().error.code).toBe('couple_limit_reached')
+    expect(await memberRole(weddingId, owner.userId)).toBe('couple')
+    expect(await memberRole(weddingId, invited.userId)).toBe(accepted ? 'couple' : 'helper')
+    expect(await memberRole(weddingId, promoted.userId)).toBe(accepted ? 'coordinator' : 'couple')
+    expect((await app.inject({ method: 'GET', url: `/invites/${link}` })).statusCode).toBe(accepted ? 410 : 200)
   })
 
   it('D1-26: приглашение отменённой свадьбы — 410 и на просмотр, и на приём', async () => {

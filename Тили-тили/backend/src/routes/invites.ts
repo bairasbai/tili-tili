@@ -4,10 +4,12 @@ import { assertSeatingToken, lockGuestReadAccess, lockSeatingAccess, requireRole
 import { inviteCode, normalizeCode, referralCode } from '../wedding/codes.js'
 import { lockOrderPrincipal } from '../orders/context.js'
 import { prepareLegacyCalendarScope } from '../resources/legacy-calendar-scope.js'
+import { assertCanAddCoupleMember } from '../wedding/team-capacity.js'
 import { revokePendingTeamInvites } from '../wedding/team-invites.js'
 
 const INVITE_TTL_DAYS = 7
 const inactiveInvite = () => gone('Ссылка недействительна: истекла, отозвана или уже использована')
+const alreadyMember = () => conflict('already_member', 'Вы уже в команде этой свадьбы')
 const LIVE_ISSUER = `exists (
   select 1 from wedding_members issuer join users account on account.id = issuer.user_id
     where issuer.wedding_id = i.wedding_id and issuer.user_id = i.created_by
@@ -58,6 +60,7 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
       // 500 у живого человека. Три попытки закрывают вопрос.
       const issued = await db().tx(async client => {
         await lockSeatingAccess(client, request)
+        if (role === 'couple') await assertCanAddCoupleMember(client, weddingId)
         for (let attempt = 0; attempt < 3; attempt++) {
           const code = inviteCode(role)
           const { rows } = await client.query<{ expires_at: Date }>(
@@ -239,6 +242,15 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
       if (!invite) throw inactiveInvite()
       if (invite.wedding_id !== located.wedding_id) throw conflict('calendar_scope_changed', 'Состав приглашения изменился — откройте ссылку заново')
 
+      if (invite.role === 'couple') {
+        await assertSeatingToken(request)
+        const current = await client.query(
+          "select 1 from wedding_members where wedding_id=$1 and user_id=$2 and role='couple'", [invite.wedding_id, userId],
+        )
+        if (current.rowCount) throw alreadyMember()
+        await assertCanAddCoupleMember(client, invite.wedding_id)
+      }
+
       /* Уже в команде — роль меняется на роль приглашения, если она другая и
        * человек не «пара»: ПАРА-ссылка помощнику — единственный в приложении
        * способ повысить его. До 2026-09-11 здесь стояло `do nothing`: код
@@ -254,7 +266,7 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
         [invite.wedding_id, userId, invite.role],
       )
       const membership = upserted.rows[0]
-      if (!membership) throw conflict('already_member', 'Вы уже в команде этой свадьбы')
+      if (!membership) throw alreadyMember()
       if (membership.role === 'couple') {
         // A returning member cannot regain links they issued before they lost authority.
         await revokePendingTeamInvites(client, userId, invite.wedding_id)
