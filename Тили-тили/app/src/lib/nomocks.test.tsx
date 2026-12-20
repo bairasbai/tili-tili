@@ -21,6 +21,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import App from '@/App'
 import { projectFile } from '@/test/projectFiles'
 
+const CANCELLATION_WEDDING = '88888888-8888-4888-8888-888888888888'
+const CANCELLATION_ROUTE = `/wedding/${CANCELLATION_WEDDING}/cancellation?requestedAt=${encodeURIComponent(new Date().toISOString())}`
+
 /* ВСЕ маршруты приложения (App.tsx), кроме `/inspiration`: истории там —
    редакционный контент, и контракт прямо говорит, что они живут во фронте
    (сервер хранит только отметки «нравится»). Список сверяется с App.tsx
@@ -36,6 +39,7 @@ const ROUTES = [
   '/support/complaints/c1/appeal', '/support/moderation', '/legal/offer', '/legal/privacy',
   '/search', '/search/photo', '/vendor/v1',
   '/wedding', '/wedding/slot/s1', '/wedding/budget', '/wedding/purchases', '/wedding/item-sets', '/wedding/payments', '/wedding/checklist',
+  CANCELLATION_ROUTE,
   '/wedding/pre-party',
   '/wedding/decisions',
   '/wedding/task-delegations',
@@ -100,6 +104,7 @@ const FORBIDDEN_WHEN_DOWN: Record<string, string[]> = {
   '/wedding/pre-party': ['Сохранить личный план', 'Этот план виден только в вашем аккаунте.'],
   '/wedding/payments': ['Итоги по активным сделкам', 'Нет этапов по выбранному фильтру', 'Отметок оплат пока нет', '0 ₽'],
   '/wedding/checklist': ['Всё сделано', '0 из 0', 'Чек-лист пуст'],
+  [CANCELLATION_ROUTE]: ['Подтвердить отмену', 'Свадьба отменена'],
   '/wedding/decisions': ['Согласований пока нет', 'Отправить на согласование'],
   '/wedding/task-delegations': ['Поручений пока нет', 'Создать ссылку для помощника'],
   '/delegated-tasks': ['Поручений пока нет', 'Принять поручение'],
@@ -174,7 +179,7 @@ describe('список маршрутов проверки полный', () => 
     expect(paths.length).toBeGreaterThan(40)
     const missing = paths.filter(p => {
       const re = new RegExp(`^${p.replace(/:[^/]+/g, '[^/]+')}$`)
-      return !ROUTES.some(r => re.test(r))
+      return !ROUTES.some(r => re.test(r.split('?')[0]!))
     })
     expect(missing).toEqual([])
   })
@@ -209,6 +214,9 @@ describe('сервер выключен: ни один экран не пока�
       if (r === '/invite/album') {
         expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/join/synthetic-album-offline/album'), expect.anything())
         expect(text).toContain('Сервер недоступен')
+      }
+      if (r === CANCELLATION_ROUTE) {
+        expect(fetch).toHaveBeenCalledWith(expect.stringContaining(`/weddings/${CANCELLATION_WEDDING}`), expect.anything())
       }
       const found = MOCK_TRACES.filter(m => text.includes(m))
       expect(found, `${r}: на экране без сервера остались следы моков`).toEqual([])
