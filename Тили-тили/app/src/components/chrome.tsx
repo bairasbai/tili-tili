@@ -339,7 +339,7 @@ export function OfflineBanner() {
   }, [])
   if (online && server !== 'down') return null
   return (
-    <div role="status" data-testid="connection-status" className="relative mx-auto w-full max-w-[430px] z-50 px-5 pt-2">
+    <div role="status" data-testid="connection-status" className="relative w-full z-50 px-5 pt-2">
       <div className="rounded-2xl bg-[var(--ink)] text-[var(--bg)] text-[11.5px] font-semibold px-4 py-2.5 text-center" style={{ boxShadow: 'var(--shadow-lift)' }}>
         {/* A saved DayX snapshot is read-only, not an offline write queue. */}
         {online
