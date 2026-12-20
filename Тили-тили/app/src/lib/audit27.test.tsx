@@ -617,6 +617,21 @@ describe('D1-14: пара может сменить роль участника 
   beforeEach(() => { signedIn(); localStorage.setItem('tt_wedding_id', JSON.stringify('w1')) })
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+  it('COUPLE-01: у владельца свадьбы нет действий смены роли и удаления', async () => {
+    const { calls } = await openTeam(teamRoutes('couple', {
+      '/weddings/w1/members': [
+        teamMember('u1', 'Аня', 'couple'),
+        teamMember('u2', 'Мама', 'helper'),
+        { ...teamMember('u3', 'Боря', 'couple'), isOwner: true },
+      ],
+    }))
+    const owner = screen.getByText('Боря').closest('[data-member]')
+    expect(owner?.textContent).toContain('Владелец свадьбы')
+    expect(owner?.querySelectorAll('button')).toHaveLength(0)
+    await waitFor(() => expect(screen.getByText('Мама').closest('[data-member]')?.querySelectorAll('button')).toHaveLength(2))
+    expect(calls.some(c => c.method === 'PATCH' || c.method === 'DELETE')).toBe(false)
+  })
+
   it('«Сменить роль» → PATCH /weddings/w1/members/u2 с новой ролью', async () => {
     const { calls } = await openTeam(teamRoutes('couple', { '/weddings/w1/members/u2': { ok: true } }))
     fireEvent.click(memberAction('Мама', 'Сменить роль'))

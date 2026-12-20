@@ -18,6 +18,7 @@ import { prepareLegacyCalendarScope } from '../resources/legacy-calendar-scope.j
 import { cancelRequestPending } from './weddingLifecycle.js'
 import { weddingCode } from '../wedding/codes.js'
 import { revokePendingTeamInvites } from '../wedding/team-invites.js'
+import { lockTeamMember, protectWeddingOwner, recordTeamMemberChange } from '../wedding/team-member-changes.js'
 import { ref } from '../contract/schemas.generated.js'
 import {
   TASK_TEMPLATE,
@@ -69,6 +70,7 @@ interface MemberRow {
   name: string | null
   role: Role
   joined_at: Date
+  is_owner: boolean
 }
 
 /**
@@ -151,8 +153,8 @@ export function toWedding(w: WeddingRow, members: MemberRow[], role: Role) {
 }
 
 /** Условие «участник жив»: мягко удалённый аккаунт в команде не считается и не показывается (R-224). */
-const LIVE_MEMBERS_SQL = `select m.user_id, u.name, m.role, m.joined_at
-         from wedding_members m join users u on u.id = m.user_id
+const LIVE_MEMBERS_SQL = `select m.user_id, u.name, m.role, m.joined_at, coalesce(w.owner_id = m.user_id, false) as is_owner
+         from wedding_members m join users u on u.id = m.user_id join weddings w on w.id = m.wedding_id
         where m.wedding_id = $1 and u.deleted_at is null order by m.joined_at`
 
 /** Есть ли в свадьбе $1 другой ЖИВОЙ участник с ролью «пара», кроме $2 — подзапрос для exists(). */
@@ -557,6 +559,7 @@ export async function weddingRoutes(app: FastifyInstance): Promise<void> {
       user: { id: m.user_id, name: m.name ?? '' },
       role: m.role,
       joinedAt: m.joined_at.toISOString(),
+      isOwner: m.is_owner,
     }))
   })
 
@@ -594,7 +597,8 @@ export async function weddingRoutes(app: FastifyInstance): Promise<void> {
     async (request) => {
       requireRole(request, 'couple')
       const weddingId = request.member!.weddingId
-      const { userId } = request.params as { userId: string }
+      const actorId = request.caller!.userId.toLowerCase()
+      const userId = (request.params as { userId: string }).userId.toLowerCase()
       const { role } = request.body as { role: Role }
 
       /* Понижение пары — одним запросом с условием «есть другой ЖИВОЙ couple»,
@@ -606,19 +610,20 @@ export async function weddingRoutes(app: FastifyInstance): Promise<void> {
       const changed = await db().tx(async (client) => {
         const calendar = await lockCalendarMemberMutation(client, weddingId, userId,
           { ...request.caller!, policyVersion: app.appConfig.policyVersion })
-        await client.query('select id from weddings where id = $1 for update', [weddingId])
-        await setTimelineActor(client, request.caller!.userId)
-        const { rows: [before] } = await client.query<{ role: Role }>(
-          'select role from wedding_members where wedding_id = $1 and user_id = $2', [weddingId, userId],
-        )
+        const before = await lockTeamMember(client, weddingId, userId)
+        if (role !== 'couple' && before?.role !== role) protectWeddingOwner(before, actorId, userId)
+        await setTimelineActor(client, actorId)
         const result = await client.query(
           `update wedding_members m set role = $3
             where m.wedding_id = $1 and m.user_id = $2
               and ($3 = 'couple' or m.role <> 'couple' or exists (${OTHER_LIVE_COUPLE_SQL}))`,
           [weddingId, userId, role],
         )
-        if (result.rowCount && before?.role !== role && (before?.role === 'couple' || role === 'couple')) {
-          await revokePendingTeamInvites(client, userId, weddingId)
+        if (result.rowCount && before?.role && before.role !== role) {
+          if (before.role === 'couple' || role === 'couple') await revokePendingTeamInvites(client, userId, weddingId)
+          await recordTeamMemberChange(client, {
+            weddingId, weddingTitle: before.title, actorId, userId, previousRole: before.role, nextRole: role,
+          })
         }
         await calendar.assertCurrent(); await assertSeatingToken(request)
         return result
@@ -634,7 +639,8 @@ export async function weddingRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       requireRole(request, 'couple')
       const weddingId = request.member!.weddingId
-      const { userId } = request.params as { userId: string }
+      const actorId = request.caller!.userId.toLowerCase()
+      const userId = (request.params as { userId: string }).userId.toLowerCase()
 
       // Проверка «остался ли ещё кто-то с ролью couple» и само удаление — одно
       // действие. Раздельно двое участников с этой ролью, удаляющие друг друга
@@ -644,15 +650,21 @@ export async function weddingRoutes(app: FastifyInstance): Promise<void> {
       const res = await db().tx(async (client) => {
         const calendar = await lockCalendarMemberMutation(client, weddingId, userId,
           { ...request.caller!, policyVersion: app.appConfig.policyVersion })
-        await client.query('select id from weddings where id = $1 for update', [weddingId])
-        await setTimelineActor(client, request.caller!.userId)
+        const before = await lockTeamMember(client, weddingId, userId)
+        protectWeddingOwner(before, actorId, userId)
+        await setTimelineActor(client, actorId)
         const result = await client.query(
           `delete from wedding_members m
             where m.wedding_id = $1 and m.user_id = $2
               and (m.role <> 'couple' or exists (${OTHER_LIVE_COUPLE_SQL}))`,
           [weddingId, userId],
         )
-        if (result.rowCount) await revokePendingTeamInvites(client, userId, weddingId)
+        if (result.rowCount && before?.role) {
+          await revokePendingTeamInvites(client, userId, weddingId)
+          await recordTeamMemberChange(client, {
+            weddingId, weddingTitle: before.title, actorId, userId, previousRole: before.role, nextRole: null,
+          })
+        }
         await calendar.assertCurrent(); await assertSeatingToken(request)
         return result
       })

@@ -3141,6 +3141,8 @@ Object.assign(EN, {
   'Подтвердить отзыв согласия': 'Confirm withdrawing consent',
   'Отозвать согласие на обработку данных': 'Withdraw consent to data processing',
   'Сменить роль': 'Change role',
+  'Владелец свадьбы': 'Wedding owner',
+  'Доступ владельца свадьбы может изменить только он сам': 'Only the wedding owner can change their own access',
   'Роль': 'Role',
   'Убрать из команды': 'Remove from the team',
   'Убрать из команды? Доступ к свадьбе пропадёт сразу.': 'Remove from the team? Access to the wedding ends immediately.',

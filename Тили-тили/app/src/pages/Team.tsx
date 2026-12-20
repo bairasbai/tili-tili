@@ -46,7 +46,7 @@ const ROLES = [
  */
 const SERVER_ROLE = { partner: 'couple', helper: 'helper', coordinator: 'coordinator', vendor: 'vendor' } as const
 
-type Member = { user?: { id?: string; name?: string | null }; role?: string }
+type Member = { user?: { id?: string; name?: string | null }; role?: string; isOwner?: boolean }
 type Invite = { code?: string; url?: string; role?: string; label?: string | null; expiresAt?: string; used?: boolean }
 
 const ROLE_NAME: Record<string, string> = {
@@ -125,7 +125,7 @@ function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore
   const [memberBusy, setMemberBusy] = useState(false)
 
   const explain = useCallback((e: unknown) => e instanceof ApiError
-    ? (e.isDown ? t('Сервер недоступен. Попробуйте позже') : e.message)
+    ? (e.isDown ? t('Сервер недоступен. Попробуйте позже') : t(e.message))
     : t('Что-то пошло не так'), [])
 
   const load = useCallback(async () => {
@@ -260,14 +260,17 @@ function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore
           {members.map((m, k) => {
             const uid = m.user?.id ?? ''
             /* Действия над участником — только паре и не над собой (D1-14). */
-            const actions = iAmCouple && !!uid && !!myId && uid !== myId
+            const actions = iAmCouple && !!uid && !!myId && uid !== myId && !m.isOwner
             return (
               <div key={uid || k} data-member={uid || undefined} className={cn('py-3.5', k !== members.length - 1 && 'border-b border-[var(--track)]')}>
                 <div className="flex items-center gap-3">
                   <Tile icon={ROLE_ICON[m.role ?? 'helper'] ?? '🤝'} tile={ROLE_TILE[m.role ?? 'helper'] ?? 'bg-[var(--sage-soft)]'} size={42} />
                   <div className="flex-1 min-w-0">
                     <b className={cn('break-words', largeText ? 'text-[17px]' : 'text-[13px]')}>{m.user?.name || t('Без имени')}</b>
-                    <p className={cn('text-[var(--soft)]', largeText ? 'text-sm' : 'text-[10px]')}>{t(ROLE_NAME[m.role ?? ''] ?? m.role)}</p>
+                    <p className={cn('text-[var(--soft)]', largeText ? 'text-sm' : 'text-[10px]')}>
+                      {t(ROLE_NAME[m.role ?? ''] ?? m.role)}
+                      {m.isOwner && <> · {t('Владелец свадьбы')}</>}
+                    </p>
                   </div>
                   {m.role === 'couple' && <Crown size={14} className="text-[var(--gold-soft)]" />}
                   {actions && (
