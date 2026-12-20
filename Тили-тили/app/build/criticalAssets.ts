@@ -1,10 +1,10 @@
-import type { OutputBundle, OutputChunk } from 'rollup'
+import type { Rollup } from 'vite'
 
 export const CRITICAL_PAGES = ['Smart.tsx', 'Tools.tsx', 'VendorPrograms.tsx', 'GuestVendor.tsx', 'Invite.tsx'] as const
 
 /** Follow actual static imports; lazy critical pages need their shared chunks too. */
-export function criticalAssets(bundle: OutputBundle): string[] {
-  const chunks = Object.values(bundle).filter((v): v is OutputChunk => v.type === 'chunk')
+export function criticalAssets(bundle: Rollup.OutputBundle): string[] {
+  const chunks = Object.values(bundle).filter((v): v is Rollup.OutputChunk => v.type === 'chunk')
   if (!chunks.some(c => c.isEntry)) throw new Error('Critical offline entry missing from build')
   const roots = chunks.filter(c => c.isEntry || Object.keys(c.modules).some(id =>
     CRITICAL_PAGES.some(page => id.replaceAll('\\', '/').endsWith('/pages/' + page))))

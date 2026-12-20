@@ -1,12 +1,12 @@
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
-import type { OutputBundle, OutputChunk } from 'rollup'
+import type { Rollup } from 'vite'
 import { criticalAssets } from '../../build/criticalAssets'
 import { projectFile } from '@/test/projectFiles'
 
-function fixture(): OutputBundle {
-  const chunk = (fileName: string, modules: string[] = [], imports: string[] = [], isEntry = false): OutputChunk =>
-    ({ type: 'chunk', fileName, modules: Object.fromEntries(modules.map(m => [m, {}])), imports, isEntry }) as OutputChunk
+function fixture(): Rollup.OutputBundle {
+  const chunk = (fileName: string, modules: string[] = [], imports: string[] = [], isEntry = false): Rollup.OutputChunk =>
+    ({ type: 'chunk', fileName, modules: Object.fromEntries(modules.map(m => [m, {}])), imports, isEntry }) as Rollup.OutputChunk
   return Object.fromEntries([
     ['assets/main-hash.js', chunk('assets/main-hash.js', [], ['assets/shared-hash.js'], true)],
     ['assets/shared-hash.js', chunk('assets/shared-hash.js')],
@@ -41,7 +41,7 @@ describe('actual-build critical static assets', () => {
     const broken = fixture(); delete broken['assets/shared-hash.js']; expect(() => criticalAssets(broken)).toThrow('import missing')
     const unsafe = fixture(); const shared = unsafe['assets/shared-hash.js']
     unsafe['api/private.js'] = { ...shared, fileName: 'api/private.js' }
-    const main = unsafe['assets/main-hash.js'] as OutputChunk; main.imports = ['api/private.js']
+    const main = unsafe['assets/main-hash.js'] as Rollup.OutputChunk; main.imports = ['api/private.js']
     expect(() => criticalAssets(unsafe)).toThrow('Unsafe critical')
   })
 })
