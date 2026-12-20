@@ -84,8 +84,10 @@ describe('приложение переживает размещение в по
     expect(sw).toContain('text/html')
   })
 
-  it('роутер получает basename от корня приложения', () => {
-    expect(main).toMatch(/BrowserRouter basename=\{appRoot\(\)\}/)
+  it('оба роутера получают basename от корня приложения', () => {
+    expect(main).toMatch(/^const basename = appRoot\(\)[ \t]*;?\r?$/m)
+    expect(main).toMatch(/<BrowserRouter\b[^>]*\sbasename=\{basename\}/)
+    expect(main).toMatch(/<MemoryRouter\b[^>]*\sbasename=\{basename\}/)
     expect(main).toMatch(/register\(appRoot\(\) \+ 'sw\.js'\)/)
   })
 })
