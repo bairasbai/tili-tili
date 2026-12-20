@@ -545,13 +545,23 @@ describe('RF-06: приглашение гостя после ответа ос�
       '/join/tok1/hotels': [],
     })
     const create = vi.fn<(blob: Blob) => string>(() => 'blob:wedding-calendar')
-    vi.stubGlobal('URL', class extends URL { static createObjectURL = create; static revokeObjectURL = vi.fn() })
+    const revoke = vi.fn()
+    vi.stubGlobal('URL', class extends URL { static createObjectURL = create; static revokeObjectURL = revoke })
     const filenames: string[] = []
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
       filenames.push(this.download)
     })
     renderAt('/invite', <Route path="/invite" element={<Invite />} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Добавить в календарь (.ics)' }))
+    const download = await screen.findByRole('button', { name: 'Добавить в календарь (.ics)' })
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(download)
+      expect(revoke).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1000)
+      expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:wedding-calendar')
+    } finally {
+      vi.useRealTimers()
+    }
 
     expect(filenames).toEqual(['svadba.ics'])
     const blob = create.mock.calls[0][0]
