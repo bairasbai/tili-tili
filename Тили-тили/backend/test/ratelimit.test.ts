@@ -258,11 +258,22 @@ describe.skipIf(!live)('окно по умолчанию — 10 секунд: в
       const firstTtl = await redis.pttl(key)
       expect(firstTtl).toBeGreaterThan(0)
       expect(firstTtl).toBeLessThanOrEqual((WINDOW + 1) * 1000)
+
+      const shortenedTtl = WINDOW * 500
+      expect(await redis.pexpire(key, shortenedTtl)).toBe(1)
       expect((await hit()).statusCode).not.toBe(429)
       expect(await redis.get(key)).toBe('2')
       const secondTtl = await redis.pttl(key)
       expect(secondTtl).toBeGreaterThan(0)
-      expect(secondTtl).toBeLessThanOrEqual(firstTtl)
+      expect(secondTtl).toBeLessThanOrEqual(shortenedTtl)
+
+      expect(await redis.persist(key)).toBe(1)
+      expect(await redis.pttl(key)).toBe(-1)
+      expect((await hit()).statusCode).not.toBe(429)
+      expect(await redis.get(key)).toBe('3')
+      const repairedTtl = await redis.pttl(key)
+      expect(repairedTtl).toBeGreaterThan(0)
+      expect(repairedTtl).toBeLessThanOrEqual((WINDOW + 1) * 1000)
       expect(expire).not.toHaveBeenCalled()
     } finally {
       clock.mockRestore()
