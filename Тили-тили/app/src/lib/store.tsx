@@ -65,7 +65,7 @@ interface Store {
    * а на них висит большая часть действий приложения.
    */
   weddingId: string | null
-  setWeddingId: (id: string | null) => void
+  setWeddingId: (id: string | null, ifSelected?: string) => void
   /**
    * Чем кончилась сверка списка свадеб при запуске.
    *
@@ -615,7 +615,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Store>(() => ({
     onboarded,
     weddingId,
-    setWeddingId: id => { selectedWedding.current = id; setWeddingIdState(id) },
+    setWeddingId: (id, ifSelected) => {
+      if (ifSelected !== undefined && selectedWedding.current !== ifSelected) return
+      selectedWedding.current = id
+      setWeddingIdState(id, ifSelected)
+    },
     weddingsState,
     adoptWeddings,
     forgetSession,

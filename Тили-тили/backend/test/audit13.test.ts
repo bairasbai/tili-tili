@@ -439,23 +439,26 @@ describe('состояние запроса на отмену в карточк�
     cancel_requested_by: 'partner-a',
     cancel_requested_at: new Date(),
   }
+  const partners = ['partner-a', 'partner-b'].map(user_id => ({
+    user_id, name: null, role: 'couple' as const, joined_at: new Date(),
+  }))
 
   it('пара видит живой запрос — без этого второй партнёр подтверждает вслепую', () => {
-    const out = toWedding(base, [], 'couple') as Record<string, unknown>
+    const out = toWedding(base, partners, 'couple') as Record<string, unknown>
     expect(out.cancelRequestedBy).toBe('partner-a')
     expect(out.cancelRequestedAt).not.toBeNull()
   })
 
   it('протухший запрос отдаётся пустым: он и не действует', () => {
     const stale = { ...base, cancel_requested_at: new Date(Date.now() - 24 * 3_600_000 * 180) }
-    const out = toWedding(stale, [], 'couple') as Record<string, unknown>
+    const out = toWedding(stale, partners, 'couple') as Record<string, unknown>
     expect(out.cancelRequestedBy).toBeNull()
     expect(out.cancelRequestedAt).toBeNull()
   })
 
   it('помощнику и координатору полей нет вовсе', () => {
     for (const role of ['helper', 'coordinator'] as const) {
-      const out = toWedding(base, [], role)
+      const out = toWedding(base, partners, role)
       expect(out).not.toHaveProperty('cancelRequestedBy')
       expect(out).not.toHaveProperty('cancelRequestedAt')
     }

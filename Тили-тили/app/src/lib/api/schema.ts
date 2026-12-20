@@ -18941,6 +18941,11 @@ export interface paths {
          * @description Требует подтверждения ОБОИХ партнёров: первый вызов создаёт запрос,
          *     второй — исполняет (План §19.1).
          *
+         *     Другой партнёр получает уведомление со ссылкой на этот запрос.
+         *     Запрос действителен 72 часа. Подтверждение со временем запроса
+         *     проверяет именно показанный запрос. `requestOnly` не подтверждает
+         *     чужой запрос в свадьбе, где есть два живых партнёра.
+         *
          *     Брони отменяются той же дверью, что и отмена сделки —
          *     `cancelDeal()` (F1, F-RL-2-02/SA-06): даты, маршруты, ссылки своего
          *     подрядчика, лиды. Отменяются сделки в состояниях `booked` и
@@ -18956,7 +18961,12 @@ export interface paths {
          */
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Время запроса из карточки свадьбы или уведомления */
+                    requestedAt?: string;
+                    /** @description Только начало процедуры при двух живых партнёрах. Не передаётся вместе с requestedAt. */
+                    requestOnly?: boolean;
+                };
                 header?: never;
                 path: {
                     weddingId: components["parameters"]["WeddingId"];
@@ -18976,6 +18986,16 @@ export interface paths {
                 };
                 403: components["responses"]["Forbidden"];
                 404: components["responses"]["NotFound"];
+                /** @description `cancellation_request_changed` — показанный запрос истёк, изменился или недоступен для подтверждения */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                422: components["responses"]["Validation"];
             };
         };
         delete?: never;
@@ -24683,6 +24703,11 @@ export interface components {
              * @example Europe/Moscow
              */
             tz?: string;
+        };
+        WeddingCancelQuery: {
+            /** Format: date-time */
+            requestedAt?: string;
+            requestOnly?: boolean;
         };
         /**
          * @description Чем кончился вызов отмены. Отмена свадьбы — решение обоих партнёров,

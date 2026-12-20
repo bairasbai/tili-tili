@@ -22,7 +22,7 @@ export function safeSet(key: string, value: string): void {
 }
 
 /** useState с автосохранением в localStorage (мок до появления бэкенда). */
-export function usePersist<T>(key: string, initial: T): [T, (v: T | ((p: T) => T)) => void, () => void] {
+export function usePersist<T>(key: string, initial: T): [T, (v: T | ((p: T) => T), ifStored?: T) => void, () => void] {
   const revision = useRef(0)
   const [value, setValue] = useState<T>(() => {
     try {
@@ -32,13 +32,14 @@ export function usePersist<T>(key: string, initial: T): [T, (v: T | ((p: T) => T
   })
   /* Сеттер стабилен между рендерами: иначе useMemo/useCallback, которые от него
      зависят, пересобирались бы на каждый рендер и мемоизация теряла бы смысл. */
-  const set = useCallback((v: T | ((p: T) => T)) => {
+  const set = useCallback((v: T | ((p: T) => T), ifStored?: T) => {
     const captured = revision.current
     setValue(prev => {
       if (captured !== revision.current) return prev
       const next = typeof v === 'function' ? (v as (p: T) => T)(prev) : v
       if (captured !== revision.current) return prev
-      safeSet(key, JSON.stringify(next))
+      // The local view still changes when another tab has replaced the stored selection.
+      if (ifStored === undefined || safeGet(key) === JSON.stringify(ifStored)) safeSet(key, JSON.stringify(next))
       return next
     })
   }, [key])

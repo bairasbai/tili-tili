@@ -110,6 +110,10 @@ const money = (amount: string | null, currency: string) => {
  */
 export function toWedding(w: WeddingRow, members: MemberRow[], role: Role) {
   const seesMoney = role === 'couple'
+  const couples = members.filter(member => member.role === 'couple')
+  const activeCancellation = couples.length > 1
+    && couples.some(member => member.user_id === w.cancel_requested_by)
+    && cancelRequestPending(w.cancel_requested_by, w.cancel_requested_at)
   return {
     id: w.id,
     title: w.title,
@@ -130,7 +134,7 @@ export function toWedding(w: WeddingRow, members: MemberRow[], role: Role) {
      * предупреждение фронту нечем, и второй партнёр подтверждал вслепую
      * (ERR-0101). Протухший запрос отдаётся пустым: он и не действует. */
     ...(seesMoney
-      ? cancelRequestPending(w.cancel_requested_by, w.cancel_requested_at)
+      ? activeCancellation
         ? {
             cancelRequestedBy: w.cancel_requested_by,
             cancelRequestedAt: w.cancel_requested_at?.toISOString() ?? null,
