@@ -4,7 +4,7 @@ import { BrowserRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DelegatedTasks, WeddingTaskDelegations } from './TaskDelegations'
 import { StaffDuties } from './VendorStaff'
-import { getDelegatedTasks, getWeddingTaskDelegations, issueTaskDelegation } from '@/lib/api/taskDelegations'
+import { getDelegatedTasks, getWeddingTaskDelegations, issueTaskDelegation, leaveDelegatedWedding } from '@/lib/api/taskDelegations'
 import * as clipboard from '@/lib/utils'
 import { getOwnStaffDuties } from '@/lib/api/vendorStaff'
 
@@ -17,6 +17,7 @@ vi.mock('@/lib/api/taskDelegations', async importOriginal => ({
   getDelegatedTasks: vi.fn(async () => []),
   getWeddingTaskDelegations: vi.fn(),
   issueTaskDelegation: vi.fn(),
+  leaveDelegatedWedding: vi.fn(),
 }))
 vi.mock('@/lib/api/vendorStaff', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/api/vendorStaff')>(),
@@ -38,6 +39,7 @@ afterEach(() => {
   vi.mocked(getOwnStaffDuties).mockReset()
   vi.mocked(getWeddingTaskDelegations).mockReset()
   vi.mocked(issueTaskDelegation).mockReset()
+  vi.mocked(leaveDelegatedWedding).mockReset()
   localStorage.removeItem('tt_wedding_id')
   window.history.replaceState(null, '', '/')
 })
@@ -56,6 +58,43 @@ it('hides delegated tasks while the returning tab checks current assignments', a
   expect(screen.queryByRole('button', { name: 'Отметить выполненной' })).toBeNull()
   await act(async () => finish([]))
   expect(await screen.findByText('Поручений пока нет')).toBeTruthy()
+})
+
+it('restores focus to the same wedding on cancel and keeps focus while leaving', async () => {
+  const first = { id: 'first', weddingId: 'wedding-first', weddingTitle: 'Первая свадьба',
+    title: 'Первое поручение', due: null, revision: '1', done: false, blocked: false }
+  const second = { ...first, id: 'second', weddingId: 'wedding-second', weddingTitle: 'Вторая свадьба', title: 'Второе поручение' }
+  vi.mocked(getDelegatedTasks).mockResolvedValueOnce([first, second]).mockResolvedValueOnce([first])
+  let finish!: () => void
+  vi.mocked(leaveDelegatedWedding).mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve }))
+  window.history.replaceState(null, '', '/delegated-tasks')
+  render(<BrowserRouter><DelegatedTasks /></BrowserRouter>)
+
+  const trigger = (await screen.findAllByRole('button', { name: 'Выйти из поручений свадьбы' }))[1]!
+  trigger.focus()
+  fireEvent.click(trigger)
+  const cancel = screen.getByRole('button', { name: 'Отмена' })
+  expect(document.activeElement).toBe(cancel)
+  fireEvent.click(cancel)
+  const restored = screen.getAllByRole('button', { name: 'Выйти из поручений свадьбы' })[1]!
+  expect(document.activeElement).toBe(restored)
+  expect(leaveDelegatedWedding).not.toHaveBeenCalled()
+
+  fireEvent.click(restored)
+  const confirm = screen.getByRole('button', { name: 'Подтвердить выход из поручений' })
+  confirm.focus()
+  fireEvent.click(confirm)
+  expect(confirm.getAttribute('aria-disabled')).toBe('true')
+  expect(document.activeElement).toBe(confirm)
+  fireEvent.click(confirm)
+  fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+  expect(leaveDelegatedWedding).toHaveBeenCalledTimes(1)
+  expect(leaveDelegatedWedding).toHaveBeenCalledWith(second.id, expect.anything())
+
+  await act(async () => finish())
+  expect(await screen.findByText(first.title)).toBeTruthy()
+  expect(screen.queryByText(second.title)).toBeNull()
+  expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Мои поручения' }))
 })
 
 it('checks revoked staff assignments when connectivity returns before showing any old card', async () => {
