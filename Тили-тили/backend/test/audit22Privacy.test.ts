@@ -598,6 +598,33 @@ describe.skipIf(!DB)('audit22: real HTTP/PG and WebSocket privacy boundaries', (
   const contract = (dealId: string, caller: Actor, key = randomUUID()) => app.inject({ method: 'POST', url: `/deals/${dealId}/contract`,
     headers: { ...auth(caller), 'idempotency-key': key }, payload: documentBody })
 
+  it('contract names are required before the first version is saved', async () => {
+    const f = await dealFixture()
+    const submit = (fields: Record<string, unknown>) => app.inject({
+      method: 'POST',
+      url: `/deals/${f.dealId}/contract`,
+      headers: { ...auth(f.pair), 'idempotency-key': randomUUID() },
+      payload: { ...documentBody, fields },
+    })
+
+    for (const fields of [
+      { ...documentBody.fields, customerFullName: ' \t ' },
+      { ...documentBody.fields, performerFullName: ' \n ' },
+      { ...documentBody.fields, customerFullName: 42 },
+      { ...documentBody.fields, performerFullName: undefined },
+    ]) {
+      const rejected = await submit(fields)
+      expect(rejected.statusCode).toBe(422)
+      expect(rejected.json().error.code).toBe('fields_missing')
+    }
+
+    const customerFullName = '  Алина Иванова  '
+    const performerFullName = '  Пётр Петров  '
+    const created = await submit({ ...documentBody.fields, customerFullName, performerFullName })
+    expect(created.statusCode).toBe(201)
+    expect(created.json()).toMatchObject({ version: 1, fields: { customerFullName, performerFullName } })
+  })
+
   it('BE02 safeguards: an outsider gets opaque 404 without waiting for the foreign wedding lock', async () => {
     const f = await dealFixture(), outsider = await actor()
     let release!: () => void, locked!: () => void

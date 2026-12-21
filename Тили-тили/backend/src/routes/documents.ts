@@ -188,7 +188,10 @@ export async function documentRoutes(app: FastifyInstance): Promise<void> {
           }
 
           const template = TEMPLATES[body.templateCode]!
-          const missing = template.requires.filter((f) => !body.fields?.[f])
+          const missing = template.requires.filter((f) => {
+            const value = body.fields?.[f]
+            return typeof value !== 'string' || value.trim().length === 0
+          })
           if (missing.length > 0) {
             throw new AppError(422, 'fields_missing', `Не заполнены поля договора: ${missing.join(', ')}`)
           }
