@@ -458,7 +458,7 @@ function GuestGiftPick({ token, generation }: { token: string | null; generation
                   <p className="text-[13.5px] font-semibold truncate">{g.name}</p>
                   <p className="text-[11px] text-[var(--sage-deep)] font-medium">{t('Вы зарезервировали этот подарок')}</p>
                 </div>
-                <button disabled={busyId === g.id} onClick={() => doRelease(g.id ?? '')} className="press text-[10.5px] font-bold px-3 py-1.5 rounded-full bg-[var(--track)] text-[var(--track-ink)] disabled:opacity-50">{t('Снять резерв')}</button>
+                <button disabled={busyId === g.id} onClick={() => doRelease(g.id ?? '')} className="press min-h-[44px] shrink-0 text-[10.5px] font-bold px-3 py-1.5 rounded-full bg-[var(--track)] text-[var(--track-ink)] disabled:opacity-50">{t('Снять резерв')}</button>
               </div>
             ))}
           </div>
@@ -482,8 +482,8 @@ function GuestGiftPick({ token, generation }: { token: string | null; generation
                     нет, кнопка лишь ставила отметку «заказ оформлен». Гость
                     резервирует подарок и покупает его сам. */}
                 {!g.group && (confirmId === g.id
-                  ? <button disabled={busyId === g.id} onClick={() => doReserve(g.id ?? '')} className="press text-[11px] font-bold px-3.5 py-2 rounded-full grad text-[var(--on-grad)] disabled:opacity-50">{busyId === g.id ? t('Резервируем…') : t('Подтвердить')}</button>
-                  : <button onClick={() => setConfirmId(g.id ?? null)} className="press text-[11px] font-bold px-3.5 py-2 rounded-full card-s">{t('Подарю')}</button>)}
+                  ? <button disabled={busyId === g.id} onClick={() => doReserve(g.id ?? '')} className="press min-h-[44px] shrink-0 text-[11px] font-bold px-3.5 py-2 rounded-full grad text-[var(--on-grad)] disabled:opacity-50">{busyId === g.id ? t('Резервируем…') : t('Подтвердить')}</button>
+                  : <button onClick={() => setConfirmId(g.id ?? null)} className="press min-h-[44px] shrink-0 text-[11px] font-bold px-3.5 py-2 rounded-full card-s">{t('Подарю')}</button>)}
               </div>
               {g.group && (
                 <div className="mt-3">
