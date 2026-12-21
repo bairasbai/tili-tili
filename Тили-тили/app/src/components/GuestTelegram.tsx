@@ -8,7 +8,7 @@ import { guestDayGeneration, guestDayIsCurrent, subscribeGuestDayChanges } from 
 import { t } from '@/lib/i18n'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 
-const action = 'press min-h-10 rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold disabled:opacity-50'
+const action = 'press inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold disabled:opacity-50'
 const denied = (error: unknown) => error instanceof ApiError && [401, 403, 404, 410].includes(error.status)
 
 export function GuestTelegram({ token, blocked }: { token: string; blocked: boolean }) {
