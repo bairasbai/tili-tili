@@ -645,6 +645,24 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     expect(screen.queryByText(/касается гостей: 45/)).toBeNull()
   })
 
+  it('отменяет черновик блюда без записи и возвращает фокус к открытию формы', async () => {
+    const calls = serve(base({ [MENU]: POLL, '/weddings/w1/guests': [] }))
+    renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
+    await screen.findByText('Мясо')
+    openForm()
+    typeOption('Рыба')
+    const cancel = screen.getByRole('button', { name: 'Отмена' })
+    cancel.focus()
+    fireEvent.click(cancel)
+
+    const trigger = screen.getByRole('button', { name: 'Добавить вариант блюда' })
+    expect(document.activeElement).toBe(trigger)
+    expect(screen.queryByPlaceholderText('Название блюда')).toBeNull()
+    expect(puts(calls, MENU)).toHaveLength(0)
+    fireEvent.click(trigger)
+    expect(screen.getByPlaceholderText('Название блюда')).toHaveProperty('value', '')
+  })
+
   it('добавили «Рыба» → пока свежий опрос в пути, «Добавить» закрыта; после ответа «Суп» уходит вместе с «Мясо» и «Рыба»', async () => {
     let polls = 0
     const fresh = gate()

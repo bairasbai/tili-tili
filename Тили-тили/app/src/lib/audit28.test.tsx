@@ -1069,7 +1069,7 @@ describe('D3-06 рассылки говорят правду: команда у�
   })
 })
 
-describe('D3-22 удаление маршрута с бронями — с подтверждением словами', () => {
+describe('D3-22 удаление маршрута требует подтверждения', () => {
   beforeEach(couple)
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
@@ -1082,10 +1082,12 @@ describe('D3-22 удаление маршрута с бронями — с по�
     await waitFor(() => expect(calls.some(c => c.method === 'DELETE' && c.path === '/weddings/w1/logistics/buses/b1')).toBe(true))
   })
 
-  it('taken 0 — удаляется сразу', async () => {
+  it('пустой маршрут удаляется только после подтверждения', async () => {
     const calls = serve(base({ '/weddings/w1/logistics/buses': [{ ...BUS, taken: 0 }], '/weddings/w1/logistics/hotels': [], '/weddings/w1/logistics/buses/b1': {} }))
     await open('/wedding/logistics', 'Автобус №1')
     fireEvent.click(screen.getByLabelText('Удалить'))
+    expect(calls.some(c => c.method === 'DELETE')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить маршрут?' }))
     await waitFor(() => expect(calls.some(c => c.method === 'DELETE' && c.path === '/weddings/w1/logistics/buses/b1')).toBe(true))
   })
 })

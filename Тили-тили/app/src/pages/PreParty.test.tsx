@@ -30,6 +30,28 @@ it('splits to the kopeck, including a one-kopeck total and a large valid budget'
   expect(shares.reduce((sum, share) => sum + BigInt(share.amount) * BigInt(share.people), 0n)).toBe(BigInt(total))
 })
 
+it('associates both field errors with their inputs and removes the association after correction', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(initial)))
+  open()
+  const budget = await screen.findByLabelText('Общий бюджет, ₽')
+  const participants = screen.getByLabelText('Число участников')
+  const fields = [
+    { field: budget, invalid: '10 рублей', valid: '10', message: 'Введите сумму в рублях и копейках.' },
+    { field: participants, invalid: '0', valid: '1', message: 'Введите целое положительное число участников.' },
+  ]
+  for (const { field, invalid, valid, message } of fields) {
+    fireEvent.change(field, { target: { value: invalid } })
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+    const errorId = field.getAttribute('aria-describedby')
+    expect(errorId).toBeTruthy()
+    expect(document.getElementById(errorId!)?.textContent).toBe(message)
+    fireEvent.change(field, { target: { value: valid } })
+    expect(field.getAttribute('aria-invalid')).toBe('false')
+    expect(field.hasAttribute('aria-describedby')).toBe(false)
+    expect(screen.queryByText(message)).toBeNull()
+  }
+})
+
 it('keeps a stale private draft until the user loads the latest revision', async () => {
   const writes: PrePartyWrite[] = []
   let failedRead = false

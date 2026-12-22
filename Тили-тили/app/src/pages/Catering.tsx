@@ -130,6 +130,11 @@ function CateringPoll({ weddingId, session, requireCurrentSelection, verifiedAct
     }
   }
 
+  const closeOptionForm = () => {
+    setOptName('')
+    setAdding(false)
+  }
+
   const addOption = () => void write(async (id, action) => {
     const name = optName.trim()
     if (!name || !editablePoll?.revision || q.refreshing) return
@@ -144,7 +149,7 @@ function CateringPoll({ weddingId, session, requireCurrentSelection, verifiedAct
     setReceipt(saved?.revision && saved.options?.length && saved.options.every(option => option.id && option.name)
       ? { saved, shown: poll }
       : null)
-    setOptName(''); setAdding(false)
+    closeOptionForm()
   })
 
   /*
@@ -203,10 +208,11 @@ function CateringPoll({ weddingId, session, requireCurrentSelection, verifiedAct
           ))}
         </div>
         {adding ? (
-          <div className="mt-4 flex gap-2">
-            <input ref={addFocus.fieldRef} value={optName} onChange={e => setOptName(e.target.value)} placeholder={t('Название блюда')} className="flex-1 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
+          <div className="mt-4 flex flex-wrap gap-2">
+            <input ref={addFocus.fieldRef} value={optName} onChange={e => setOptName(e.target.value)} placeholder={t('Название блюда')} className="h-11 min-w-0 flex-1 basis-full px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none sm:basis-0" />
             {/* Для записи нужна версия опроса из последнего принятого ответа. */}
             <button disabled={busy || q.refreshing || !editablePoll?.revision} onClick={addOption} className="press h-11 px-5 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold disabled:opacity-50">{t('Добавить')}</button>
+            <button type="button" disabled={busy} onClick={closeOptionForm} className="press h-11 px-4 rounded-full bg-[var(--bg)] text-[12px] font-semibold disabled:opacity-50">{t('Отмена')}</button>
           </div>
         ) : (
           <button ref={addFocus.triggerRef} onClick={() => setAdding(true)} className="press mt-4 w-full card-s py-3 text-[12px] font-semibold flex items-center justify-center gap-2"><Plus size={14} />{t('Добавить вариант блюда')}</button>

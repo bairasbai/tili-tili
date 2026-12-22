@@ -357,6 +357,77 @@ describe('T1: логистика — подпись перевозчика, вы
     expect(screen.getByLabelText('Название маршрута'), 'форма закрылась, правка потеряна').toBeTruthy()
   })
 
+  it('не отправляет неверное число мест и даёт исправить его в той же форме', async () => {
+    const calls = serve(logistics({
+      '/weddings/w1/events': [],
+      [BUS1]: (call: Call) => ({ ...BUS, ...(call.body as object) }),
+    }))
+    const r = openLogistics()
+    await waitFor(() => expect(text(r)).toContain('Автобус №1'), { timeout: 4000 })
+    fireEvent.click(screen.getByText('Изменить'))
+    const seats = await screen.findByLabelText('Мест')
+
+    for (const value of ['', '0', '12abc', '501']) {
+      fireEvent.change(seats, { target: { value } })
+      fireEvent.click(screen.getByText('Сохранить'))
+      expect(alerts()).toContain('Укажите число мест в автобусе')
+      expect(screen.getByLabelText('Мест')).toBe(seats)
+      expect(patches(calls, BUS1)).toHaveLength(0)
+    }
+
+    fireEvent.change(seats, { target: { value: '500' } })
+    fireEvent.click(screen.getByText('Сохранить'))
+    await waitFor(() => expect(patches(calls, BUS1).map(call => call.body)).toEqual([{ seats: 500 }]))
+  })
+
+  it('просит подтвердить удаление пустого маршрута и пустого отельного блока', async () => {
+    const hotels = '/weddings/w1/logistics/hotels'
+    const hotel = hotels + '/h1'
+    const pendingHotelDelete = gate()
+    let busRemoved = false
+    let hotelRemoved = false
+    const calls = serve(logistics({
+      [BUSES]: () => busRemoved ? [] : [{ ...BUS, taken: 0 }],
+      [BUS1]: () => { busRemoved = true; return { ok: true } },
+      [hotels]: () => hotelRemoved ? [] : [{ id: 'h1', name: 'Отель Липки', rooms: 10, booked: 0 }],
+      [hotel]: () => pendingHotelDelete.reply,
+    }))
+    openLogistics()
+    await screen.findByText('Отель Липки')
+    const deletions = () => calls.filter(call => call.method === 'DELETE').map(call => call.path)
+
+    const busDelete = screen.getAllByRole('button', { name: /^Удалить$/ })[0]!
+    busDelete.focus()
+    fireEvent.click(busDelete)
+    expect(deletions()).toEqual([])
+    expect(screen.getByRole('button', { name: 'Удалить маршрут?' })).toBeTruthy()
+    const cancel = screen.getByRole('button', { name: 'Отмена' })
+    expect(document.activeElement).toBe(cancel)
+    fireEvent.click(cancel)
+    expect(deletions()).toEqual([])
+    expect(screen.queryByRole('button', { name: 'Удалить маршрут?' })).toBeNull()
+    expect(document.activeElement).toBe(screen.getAllByRole('button', { name: /^Удалить$/ })[0])
+
+    fireEvent.click(screen.getAllByRole('button', { name: /^Удалить$/ })[0]!)
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить маршрут?' }))
+    await waitFor(() => expect(deletions()).toEqual([BUS1]))
+    await waitFor(() => expect(screen.queryByText('Автобус №1')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: /^Удалить$/ }))
+    expect(deletions()).toEqual([BUS1])
+    const confirmHotel = screen.getByRole('button', { name: 'Удалить блок?' })
+    confirmHotel.focus()
+    fireEvent.click(confirmHotel)
+    await waitFor(() => expect(deletions()).toEqual([BUS1, hotel]))
+    expect(confirmHotel.getAttribute('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(confirmHotel)
+    fireEvent.click(confirmHotel)
+    expect(deletions()).toEqual([BUS1, hotel])
+    hotelRemoved = true
+    await act(async () => pendingHotelDelete.release({ ok: true }))
+    await waitFor(() => expect(screen.queryByText('Отель Липки')).toBeNull())
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Отельный блок' }))
+  })
+
   it('422 not_transport — тоже словами сервера', async () => {
     serve(logistics({ [BUS1]: withStatus(422, 'not_transport', 'Перевозчик заводится в слоте «Транспорт» — свяжите маршрут с транспортной сделкой') }))
     const r = openLogistics()

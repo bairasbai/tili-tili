@@ -212,7 +212,9 @@ describe('пустые состояния логистики (R-04)', () => {
     await waitFor(() => expect(screen.getByText('Хилтон')).toBeTruthy())
     expect(screen.queryByText('Отельных блоков пока нет')).toBeNull()
 
-    for (const b of screen.getAllByLabelText('Удалить')) fireEvent.click(b)
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить' }))
+    expect(logisticsState.hotels).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить блок?' }))
     // Удаление уходит на сервер, а список перечитывается его ответом.
     await waitFor(() => expect(logisticsState.hotels).toHaveLength(0))
     await waitFor(() => expect(screen.getByText('Отельных блоков пока нет')).toBeTruthy())

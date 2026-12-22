@@ -53,6 +53,13 @@ const draftOf = (b: BusRoute): BusDraft => ({
 const routeChanged = (before: BusDraft, fresh: BusDraft) =>
   (Object.keys(before) as (keyof BusDraft)[]).some(field => before[field] !== fresh[field])
 
+function parseBusSeats(value: string): number | null {
+  const input = value.trim()
+  if (!/^\d+$/.test(input)) return null
+  const seats = Number(input)
+  return seats >= 1 && seats <= 500 ? seats : null
+}
+
 const tripChanges = (draft: BusDraft, before = EMPTY_BUS): ShuttleTripFields => ({
   ...(draft.eventId !== before.eventId ? { eventId: draft.eventId || null } : {}),
   ...(draft.direction !== before.direction ? { direction: draft.direction } : {}),
@@ -184,6 +191,7 @@ function ScopedLogistics({ scope }: { scope: string }) {
   const hotelFocus = useInlineFormFocus(hotelForm)
   const createBusEditor = useRef<HTMLDivElement>(null)
   const editBusEditor = useRef<HTMLDivElement>(null)
+  const hotelSection = useRef<HTMLDivElement>(null)
   const [lodgingOpen, setLodgingOpen] = useState(false)
   const [draft, setDraft] = useState<BusDraft>(() => ({ ...EMPTY_BUS, dealId: preDeal ?? '' }))
   const [hn, setHn] = useState(''); const [hr, setHr] = useState(''); const [hp, setHp] = useState('')
@@ -194,10 +202,14 @@ function ScopedLogistics({ scope }: { scope: string }) {
   const [copied, setCopied] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  /* Удаление маршрута или блока с бронями гостей — необратимое: каскад уносит
-     их записи, а сообщить им нечем. Первое нажатие только предупреждает
-     (ревью D3-22); пустая строка удаляется сразу. */
+  // Первое нажатие только спрашивает согласие. При бронях указываем, кто потеряет место.
   const [confirmDel, setConfirmDel] = useState<string | null>(null)
+  const [deleteTriggerId, setDeleteTriggerId] = useState<string | null>(null)
+  const deleteFocus = useInlineFormFocus<HTMLButtonElement>(confirmDel !== null, confirmDel)
+  const openDelete = (id: string | null) => {
+    setDeleteTriggerId(id)
+    setConfirmDel(id)
+  }
 
   const showTripForm = busForm || editId !== null
   const eventsQ = useApi(() => weddingId && showTripForm ? getWeddingEvents(weddingId) : Promise.resolve([]), [weddingId, showTripForm])
@@ -242,8 +254,8 @@ function ScopedLogistics({ scope }: { scope: string }) {
      и гости записывались в автобус, которого таких размеров нет (ревью 015). */
   const addBusRoute = () => {
     if (!draft.name.trim()) return
-    const seats = parseInt(draft.seats, 10)
-    if (!(seats >= 1)) { setErr(t('Укажите число мест в автобусе')); return }
+    const seats = parseBusSeats(draft.seats)
+    if (seats === null) { setErr(t('Укажите число мест в автобусе')); return }
     writeTrip(async action => {
       await addBus(weddingId!, draft.name.trim(), draft.from.trim(), draft.time.trim(), seats, draft.dealId || null, tripChanges(draft), action)
       action.assertCurrent()
@@ -305,7 +317,8 @@ function ScopedLogistics({ scope }: { scope: string }) {
     if (!name || !b.id || !editBase || editConflict(b)) return
     const from = editDraft.from.trim()
     const time = editDraft.time
-    const seats = parseInt(editDraft.seats, 10) || (b.seats ?? 1)
+    const seats = editDraft.seats === editBase.seats ? undefined : parseBusSeats(editDraft.seats)
+    if (seats === null) { setEditErr(t('Укажите число мест в автобусе')); return }
     setEditErr(null)
     writeTrip(async action => {
       try {
@@ -315,7 +328,7 @@ function ScopedLogistics({ scope }: { scope: string }) {
           ...(name !== editBase.name.trim() ? { name } : {}),
           ...(from !== editBase.from.trim() ? { from: from || null } : {}),
           ...(time !== editBase.time ? { time: time || null } : {}),
-          ...(seats !== (b.seats ?? 1) ? { seats } : {}),
+          ...(seats !== undefined && seats !== b.seats ? { seats } : {}),
           ...(editDraft.dealId !== editBase.dealId ? { dealId: editDraft.dealId || null } : {}),
           ...tripChanges(editDraft, editBase),
         }, action)
@@ -347,7 +360,11 @@ function ScopedLogistics({ scope }: { scope: string }) {
     setHn(''); setHr(''); setHp(''); setHd(''); setHc(''); setHotelForm(false)
     })
   }
-  const removeHotel = (hotelId: string) => void write(async () => { await deleteHotel(weddingId!, hotelId); setConfirmDel(null) })
+  const removeHotel = (hotelId: string, confirm: HTMLButtonElement) => void write(async () => {
+    await deleteHotel(weddingId!, hotelId)
+    if (confirm.ownerDocument.activeElement === confirm) hotelSection.current?.focus()
+    setConfirmDel(null)
+  })
 
   /*
    * Точки сбора: сервер уведомляет команду в приложении и записывает факт
@@ -430,11 +447,14 @@ function ScopedLogistics({ scope }: { scope: string }) {
                 <button ref={editTriggerId === b.id ? editBusFocus.triggerRef : undefined} disabled={busy} onClick={() => openEdit(b)} className="press text-[10.5px] font-semibold px-2.5 h-8 rounded-full bg-[var(--bg)] text-[var(--ink2)] disabled:opacity-50">{t('Изменить')}</button>
               )}
               {confirmDel === b.id ? (
-                <button disabled={busy} onClick={() => removeBus(b.id ?? '')} className="press text-[10.5px] font-bold px-3 py-1.5 rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight disabled:opacity-50">
-                  {`${t('Удалить маршрут?')} ${b.taken ?? 0} ${plural(b.taken ?? 0, t('гость потеряет место'), t('гостя потеряют место'), t('гостей потеряют место'))}`}
-                </button>
+                <div className="flex flex-wrap justify-end gap-1">
+                  <button ref={deleteFocus.fieldRef} type="button" disabled={busy} onClick={() => setConfirmDel(null)} className="press min-h-11 rounded-full bg-[var(--bg)] px-3 text-xs">{t('Отмена')}</button>
+                  <button type="button" aria-disabled={busy} onClick={() => removeBus(b.id ?? '')} className="press min-h-11 text-[10.5px] font-bold px-3 py-1.5 rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight aria-disabled:opacity-50">
+                    {t('Удалить маршрут?')}{b.taken ? ` ${b.taken} ${plural(b.taken, t('гость потеряет место'), t('гостя потеряют место'), t('гостей потеряют место'))}` : ''}
+                  </button>
+                </div>
               ) : (
-                <button disabled={busy} onClick={() => ((b.taken ?? 0) > 0 ? setConfirmDel(b.id ?? '') : removeBus(b.id ?? ''))} className="press w-8 h-8 rounded-full bg-[var(--bg)] flex items-center justify-center text-[var(--soft)] disabled:opacity-50" aria-label={t('Удалить')}><Trash2 size={13} /></button>
+                <button ref={deleteTriggerId === b.id ? deleteFocus.triggerRef : undefined} type="button" disabled={busy || !b.id} onClick={() => openDelete(b.id ?? null)} className="press w-8 h-8 rounded-full bg-[var(--bg)] flex items-center justify-center text-[var(--soft)] disabled:opacity-50" aria-label={t('Удалить')}><Trash2 size={13} /></button>
               )}
             </div>
             <div className="mt-3"><Bar pct={pct(b.taken, b.seats)} /></div>
@@ -491,7 +511,7 @@ function ScopedLogistics({ scope }: { scope: string }) {
 
       {/* ОТЕЛЬНЫЙ БЛОК */}
       <SectionHead title={t('Отельный блок')} sub={t('для иногородних гостей')} />
-      <div className="px-5 mt-2 space-y-2.5 stagger">
+      <div ref={hotelSection} role="region" aria-label={t('Отельный блок')} tabIndex={-1} className="px-5 mt-2 space-y-2.5 stagger">
         {/* Отели — свой запрос: отказ на нём раньше не показывался вовсе. */}
         <AsyncState q={hotelsQ} />
         <div className="card-s px-4 py-3 text-[11px] text-[var(--soft)] leading-relaxed">
@@ -515,11 +535,14 @@ function ScopedLogistics({ scope }: { scope: string }) {
                 </p>
               </div>
               {confirmDel === h.id ? (
-                <button disabled={busy} onClick={() => removeHotel(h.id ?? '')} className="press text-[10.5px] font-bold px-3 py-1.5 rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight disabled:opacity-50">
-                  {`${t('Удалить блок?')} ${h.booked ?? 0} ${plural(h.booked ?? 0, t('гость потеряет номер'), t('гостя потеряют номер'), t('гостей потеряют номер'))}`}
-                </button>
+                <div className="flex flex-wrap justify-end gap-1">
+                  <button ref={deleteFocus.fieldRef} type="button" disabled={busy} onClick={() => setConfirmDel(null)} className="press min-h-11 rounded-full bg-[var(--bg)] px-3 text-xs">{t('Отмена')}</button>
+                  <button type="button" aria-disabled={busy} onClick={event => removeHotel(h.id ?? '', event.currentTarget)} className="press min-h-11 text-[10.5px] font-bold px-3 py-1.5 rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight aria-disabled:opacity-50">
+                    {t('Удалить блок?')}{h.booked ? ` ${h.booked} ${plural(h.booked, t('гость потеряет номер'), t('гостя потеряют номер'), t('гостей потеряют номер'))}` : ''}
+                  </button>
+                </div>
               ) : (
-                <button disabled={busy} onClick={() => ((h.booked ?? 0) > 0 ? setConfirmDel(h.id ?? '') : removeHotel(h.id ?? ''))} className="press w-8 h-8 rounded-full bg-[var(--bg)] flex items-center justify-center text-[var(--soft)] disabled:opacity-50" aria-label={t('Удалить')}><Trash2 size={13} /></button>
+                <button ref={deleteTriggerId === h.id ? deleteFocus.triggerRef : undefined} type="button" disabled={busy || !h.id} onClick={() => openDelete(h.id ?? null)} className="press w-8 h-8 rounded-full bg-[var(--bg)] flex items-center justify-center text-[var(--soft)] disabled:opacity-50" aria-label={t('Удалить')}><Trash2 size={13} /></button>
               )}
             </div>
             <div className="mt-3 flex items-center gap-3">
