@@ -300,7 +300,8 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
     expect(screen.queryByRole('button', { name: 'Открыть приложение' })).toBeNull()
     expect(screen.getByRole('status').textContent).toBe('Секунду…')
     await act(async () => { finish(json({ weddingId: OTHER_W, role: 'helper' })) })
-    expect(document.activeElement).toBe(await screen.findByRole('heading', { name: 'Вы в команде!' }))
+    const heading = await screen.findByRole('heading', { name: 'Вы в команде!' })
+    await waitFor(() => expect(document.activeElement).toBe(heading))
     expect(store.setWeddingId).toHaveBeenCalledExactlyOnceWith(OTHER_W)
   })
   it.each(['lost body', 'invalid receipt', 'HTTP timeout', 'server failure'])('recovers team acceptance after %s without sending a second POST', async failure => {
@@ -320,7 +321,7 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
     accept.focus()
     fireEvent.click(accept)
     const check = await screen.findByRole('button', { name: 'Проверить принятие' })
-    expect(document.activeElement).toBe(check)
+    await waitFor(() => expect(document.activeElement).toBe(check))
     expect(screen.queryByText(/Private preview/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Принять приглашение' })).toBeNull()
     expect(store.setWeddingId).not.toHaveBeenCalled()
@@ -328,7 +329,7 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
 
     fireEvent.click(check)
     const heading = await screen.findByRole('heading', { name: 'Вы в команде!' })
-    expect(document.activeElement).toBe(heading)
+    await waitFor(() => expect(document.activeElement).toBe(heading))
     expect(screen.getByText('Ваша роль · Координатор')).toBeTruthy()
     expect(screen.queryByText(/Private inviter/)).toBeNull()
     expect(store.setWeddingId).toHaveBeenCalledExactlyOnceWith(OTHER_W)
@@ -349,7 +350,7 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
     fireEvent.click(check)
     await screen.findByText('Принятие приглашения пока не подтверждено. Проверьте результат.')
     expect(check.disabled).toBe(false)
-    expect(document.activeElement).toBe(check)
+    await waitFor(() => expect(document.activeElement).toBe(check))
     expect(screen.queryByRole('button', { name: 'Принять приглашение' })).toBeNull()
     expect(store.setWeddingId).not.toHaveBeenCalled()
 
