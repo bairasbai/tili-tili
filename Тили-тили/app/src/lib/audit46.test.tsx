@@ -141,6 +141,27 @@ describe('хвосты планов: жалобы (§18.2)', () => {
     expect(calls.some(call => call.path.endsWith('/safe-deal/dispute'))).toBe(false)
   })
 
+  it('обычный ответ на отзыв: доступные имена и размер поля/кнопки, открытие без отправки', async () => {
+    localStorage.removeItem('tt_wedding_id')
+    localStorage.removeItem('tt_wedding_date')
+    const calls = serve(base({
+      '/weddings': [],
+      '/vendor/profile': { ...VENDOR, published: true, verified: false, gallery: [], about: '', phone: null },
+      '/vendor/reviews': [{ id: 'r1', authorName: 'Марк', rating: 4, text: 'Синтетический отзыв', source: 'couple', createdAt: '2026-09-01T10:00:00.000Z', reply: null }],
+    }))
+    await open('/vendor-app/reviews', 'Синтетический отзыв')
+    const writesBefore = calls.filter(c => c.method !== 'GET').length
+    fireEvent.click(await screen.findByRole('button', { name: 'Ответить →' }))
+    const field = await screen.findByRole('textbox', { name: 'Ответить…' })
+    const send = screen.getByRole('button', { name: 'Отправить' }) as HTMLButtonElement
+    expect(send.type).toBe('button')
+    expect(field.classList.contains('h-11')).toBe(true)
+    expect(send.classList.contains('min-h-11')).toBe(true)
+    expect(send.classList.contains('min-w-11')).toBe(true)
+    expect(send.classList.contains('shrink-0')).toBe(true)
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(writesBefore)
+  })
+
   it('Ж3: кабинет — «Пожаловаться на отзыв» → POST /complaints {review}', async () => {
     localStorage.removeItem('tt_wedding_id')
     localStorage.removeItem('tt_wedding_date')

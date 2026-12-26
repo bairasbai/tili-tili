@@ -543,8 +543,8 @@ export function VendorReviews() {
                 </div>
               ) : answering === r.id ? (
                 <div className="mt-2.5 flex gap-2">
-                  <input autoFocus value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && save(r.id ?? '')} placeholder={t('Ответить…')} className="flex-1 h-10 px-4 rounded-full bg-[var(--bg)] text-[12px] outline-none" />
-                  <button disabled={busy} onClick={() => save(r.id ?? '')} className="press w-10 h-10 rounded-full grad text-[var(--on-grad)] flex items-center justify-center disabled:opacity-50"><Send size={13} /></button>
+                  <input autoFocus aria-label={t('Ответить…')} value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && save(r.id ?? '')} placeholder={t('Ответить…')} className="flex-1 min-w-0 h-11 px-4 rounded-full bg-[var(--bg)] text-[12px] outline-none" />
+                  <button type="button" aria-label={t('Отправить')} disabled={busy} onClick={() => save(r.id ?? '')} className="press min-w-11 min-h-11 shrink-0 rounded-full grad text-[var(--on-grad)] flex items-center justify-center disabled:opacity-50"><Send size={13} aria-hidden="true" /></button>
                 </div>
               ) : (
                 <button onClick={() => { setAnswering(r.id ?? null); setText('') }} className="press mt-2.5 text-[11px] font-bold text-[var(--sage-deep)]">{t('Ответить →')}</button>
