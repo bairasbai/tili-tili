@@ -17,6 +17,7 @@ import { lockOrderPrincipal, type OrderActor } from '../orders/context.js'
 import { prepareLegacyCalendarScope } from '../resources/legacy-calendar-scope.js'
 import { cancelRequestPending } from './weddingLifecycle.js'
 import { weddingCode } from '../wedding/codes.js'
+import { assertCanAddCoupleMember } from '../wedding/team-capacity.js'
 import { revokePendingTeamInvites } from '../wedding/team-invites.js'
 import { ref } from '../contract/schemas.generated.js'
 import {
@@ -611,6 +612,10 @@ export async function weddingRoutes(app: FastifyInstance): Promise<void> {
         const { rows: [before] } = await client.query<{ role: Role }>(
           'select role from wedding_members where wedding_id = $1 and user_id = $2', [weddingId, userId],
         )
+        if (role === 'couple' && before && before.role !== 'couple') {
+          await assertSeatingToken(request)
+          await assertCanAddCoupleMember(client, weddingId)
+        }
         const result = await client.query(
           `update wedding_members m set role = $3
             where m.wedding_id = $1 and m.user_id = $2

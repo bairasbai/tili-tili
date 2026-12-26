@@ -2103,7 +2103,8 @@ export interface paths {
         head?: never;
         /**
          * Сменить роль участника (только couple)
-         * @description Последнюю пару из свадьбы убрать нельзя (`last_couple`, 409) — у свадьбы должен остаться хотя бы один couple.
+         * @description У свадьбы должен остаться хотя бы один действующий участник с ролью couple (`last_couple`, 409).
+         *     Повышение до couple возможно, если таких записей меньше двух, включая записи участников с мягко удалённым аккаунтом (`couple_limit_reached`, 409).
          */
         patch: {
             parameters: {
@@ -2131,7 +2132,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description `last_couple` — последнюю пару из свадьбы убрать нельзя */
+                /** @description `last_couple` — последнюю пару убрать нельзя. `couple_limit_reached` — оба места для роли couple заняты. */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -2178,6 +2179,7 @@ export interface paths {
         /**
          * Создать одноразовую ссылку-приглашение (7 дней)
          * @description Фронт рисует QR по `url`. Код — человекочитаемый (ПАРА-XXXX, ДРУГ-XXXX, ПОДР-XXXX).
+         *     Ссылку для роли couple можно выдать, пока таких участников меньше двух, включая записи участников с мягко удалённым аккаунтом.
          */
         post: {
             parameters: {
@@ -2206,6 +2208,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["InviteLink"];
+                    };
+                };
+                /** @description `couple_limit_reached` — оба места для роли couple заняты. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
                     };
                 };
             };
@@ -2301,7 +2312,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Принять приглашение (после регистрации/входа) */
+        /**
+         * Принять приглашение (после регистрации/входа)
+         * @description Ссылка для роли couple даёт эту роль, если таких участников меньше двух, включая записи участников с мягко удалённым аккаунтом.
+         *     Отказ из-за лимита оставляет ссылку неиспользованной.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -2328,7 +2343,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description `already_member` — уже в этой свадьбе */
+                /** @description `already_member` — уже в этой свадьбе. `couple_limit_reached` — оба места для роли couple заняты. */
                 409: {
                     headers: {
                         [name: string]: unknown;

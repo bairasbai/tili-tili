@@ -447,9 +447,9 @@ describe.skipIf(!live)('020: family invitations and separate people', () => {
     }
     await createBudgetItem(changedWedding, 'Статья изменившейся свадьбы')
     await createBudgetItem(archivedWedding, 'Статья сохранённой свадьбы')
-    const invitation = await app.inject({ method: 'POST', url: `/weddings/${affectedId}/invites`,
-      headers: auth(member.token), payload: { role: 'couple', label: 'Приглашение автора' } })
-    expect(invitation.statusCode, invitation.body).toBe(201)
+    // Для экспорта нужна историческая ссылка автора при уже заполненной паре.
+    await db.query(`insert into invites(code,wedding_id,role,label,created_by,expires_at)
+      values($1,$2,'couple','Приглашение автора',$3,now()+interval '7 days')`, [randomUUID().toUpperCase(), affectedId, member.id])
     await db.query('update weddings set archived_at=now() where id=$1', [keptId])
 
     const read = db.query.bind(db)

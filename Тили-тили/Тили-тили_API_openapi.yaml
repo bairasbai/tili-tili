@@ -1394,7 +1394,9 @@ paths:
       tags:
         - weddings
       summary: Сменить роль участника (только couple)
-      description: Последнюю пару из свадьбы убрать нельзя (`last_couple`, 409) — у свадьбы должен остаться хотя бы один couple.
+      description: |
+        У свадьбы должен остаться хотя бы один действующий участник с ролью couple (`last_couple`, 409).
+        Повышение до couple возможно, если таких записей меньше двух, включая записи участников с мягко удалённым аккаунтом (`couple_limit_reached`, 409).
       security:
         - bearerAuth: []
       parameters:
@@ -1422,7 +1424,7 @@ paths:
         '200':
           description: OK
         '409':
-          description: '`last_couple` — последнюю пару из свадьбы убрать нельзя'
+          description: '`last_couple` — последнюю пару убрать нельзя. `couple_limit_reached` — оба места для роли couple заняты.'
           content:
             application/json:
               schema:
@@ -1455,7 +1457,9 @@ paths:
       tags:
         - invites
       summary: Создать одноразовую ссылку-приглашение (7 дней)
-      description: Фронт рисует QR по `url`. Код — человекочитаемый (ПАРА-XXXX, ДРУГ-XXXX, ПОДР-XXXX).
+      description: |
+        Фронт рисует QR по `url`. Код — человекочитаемый (ПАРА-XXXX, ДРУГ-XXXX, ПОДР-XXXX).
+        Ссылку для роли couple можно выдать, пока таких участников меньше двух, включая записи участников с мягко удалённым аккаунтом.
       security:
         - bearerAuth: []
       parameters:
@@ -1486,6 +1490,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/InviteLink'
+        '409':
+          description: '`couple_limit_reached` — оба места для роли couple заняты.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     get:
       tags:
         - invites
@@ -1567,6 +1577,9 @@ paths:
       tags:
         - invites
       summary: Принять приглашение (после регистрации/входа)
+      description: |
+        Ссылка для роли couple даёт эту роль, если таких участников меньше двух, включая записи участников с мягко удалённым аккаунтом.
+        Отказ из-за лимита оставляет ссылку неиспользованной.
       security:
         - bearerAuth: []
       parameters:
@@ -1591,7 +1604,7 @@ paths:
                         format: uuid
                         description: Свадьба принятого приглашения
         '409':
-          description: '`already_member` — уже в этой свадьбе'
+          description: '`already_member` — уже в этой свадьбе. `couple_limit_reached` — оба места для роли couple заняты.'
           content:
             application/json:
               schema:
