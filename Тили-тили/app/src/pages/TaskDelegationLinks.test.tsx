@@ -141,6 +141,19 @@ async function openCoordinator() {
   return screen.getByRole('button', { name: 'Скопировать ссылку' })
 }
 
+function mockClipboard(writeText: Clipboard['writeText'], fallback: typeof document.execCommand) {
+  const nativeDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  const fallbackDescriptor = Object.getOwnPropertyDescriptor(document, 'execCommand')
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  Object.defineProperty(document, 'execCommand', { configurable: true, value: fallback })
+  return () => {
+    if (nativeDescriptor) Object.defineProperty(navigator, 'clipboard', nativeDescriptor)
+    else Reflect.deleteProperty(navigator, 'clipboard')
+    if (fallbackDescriptor) Object.defineProperty(document, 'execCommand', fallbackDescriptor)
+    else Reflect.deleteProperty(document, 'execCommand')
+  }
+}
+
 it('показывает результат копирования ссылки только после ответа и разрешает повтор после ошибки', async () => {
   let finish!: (ok: boolean) => void
   const copyAction = vi.spyOn(clipboard, 'copyText')
@@ -159,6 +172,37 @@ it('показывает результат копирования ссылки 
   fireEvent.click(copy)
   expect(await screen.findByText('Скопировано')).toBeTruthy()
   expect(copyAction).toHaveBeenCalledTimes(2)
+})
+
+it('возвращает фокус после отказа запасного копирования и сохраняет новый фокус при повторе', async () => {
+  const writeText = vi.fn().mockRejectedValue(new Error('Clipboard permission denied'))
+  const fallback = vi.fn().mockReturnValueOnce(false)
+  const restoreClipboard = mockClipboard(writeText, fallback)
+  try {
+    vi.mocked(getWeddingTaskDelegations).mockResolvedValueOnce(empty).mockResolvedValueOnce(active)
+    const copy = await openCoordinator()
+    const link = screen.getByLabelText<HTMLInputElement>('Ссылка для помощника')
+
+    copy.focus()
+    fireEvent.click(copy)
+    const status = screen.getByRole('status')
+    await waitFor(() => expect(status.textContent).toBe('Копирование недоступно. Выделите текст и скопируйте вручную.'))
+    expect(document.activeElement).toBe(copy)
+    expect(copy.getAttribute('aria-disabled')).toBe('false')
+
+    fallback.mockImplementationOnce(() => {
+      link.focus()
+      return true
+    })
+    fireEvent.click(copy)
+    await waitFor(() => expect(status.textContent).toBe('Скопировано'))
+    expect(writeText.mock.calls).toEqual([[link.value], [link.value]])
+    expect(fallback.mock.calls).toEqual([['copy'], ['copy']])
+    expect(document.activeElement).toBe(link)
+    expect(document.querySelector('textarea')).toBeNull()
+  } finally {
+    restoreClipboard()
+  }
 })
 
 it('не показывает результат старого копирования после повторного чтения поручения', async () => {
@@ -204,11 +248,8 @@ it('не копирует ссылку поручения из старого к
 it('не допускает запасное копирование после отзыва ссылки во время попытки записи', async () => {
   let failNative!: (reason: Error) => void
   const writeText = vi.fn(() => new Promise<void>((_, reject) => { failNative = reject }))
-  const nativeDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
-  const fallbackDescriptor = Object.getOwnPropertyDescriptor(document, 'execCommand')
   const fallback = vi.fn(() => true)
-  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
-  Object.defineProperty(document, 'execCommand', { configurable: true, value: fallback })
+  const restoreClipboard = mockClipboard(writeText, fallback)
   try {
     vi.mocked(getWeddingTaskDelegations).mockResolvedValueOnce(empty).mockResolvedValueOnce(active).mockResolvedValueOnce(empty)
     const copy = await openCoordinator()
@@ -219,10 +260,7 @@ it('не допускает запасное копирование после �
     await act(async () => failNative(new Error('Clipboard permission denied')))
     expect(fallback).not.toHaveBeenCalled()
   } finally {
-    if (nativeDescriptor) Object.defineProperty(navigator, 'clipboard', nativeDescriptor)
-    else Reflect.deleteProperty(navigator, 'clipboard')
-    if (fallbackDescriptor) Object.defineProperty(document, 'execCommand', fallbackDescriptor)
-    else Reflect.deleteProperty(document, 'execCommand')
+    restoreClipboard()
   }
 })
 

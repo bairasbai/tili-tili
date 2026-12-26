@@ -20,6 +20,7 @@ export async function copyText(text: string, isCurrent: () => boolean = () => tr
   return isCurrent() && legacyCopy(text)
 }
 function legacyCopy(text: string) {
+  const previousFocus = document.activeElement
   const ta = document.createElement('textarea')
   ta.value = text
   ta.style.cssText = 'position:fixed;opacity:0;top:0;left:0'
@@ -30,7 +31,12 @@ function legacyCopy(text: string) {
   } catch {
     return false
   } finally {
+    const wasFocused = document.activeElement === ta
     ta.remove()
+    if (wasFocused && document.activeElement === document.body && previousFocus?.isConnected &&
+        (previousFocus instanceof HTMLElement || previousFocus instanceof SVGElement)) {
+      previousFocus.focus({ preventScroll: true })
+    }
   }
 }
 

@@ -73,7 +73,7 @@ function serve(routes: Routes): Call[] {
       })
     }
     if (isStatus(reply)) return Promise.resolve(json(reply.body, reply.__status, reply.headers))
-    return Promise.resolve(json(reply))
+    return Promise.resolve(reply).then(value => json(value))
   }))
   return calls
 }
@@ -983,12 +983,23 @@ describe('D4-08: «печатает» — только про собеседни
   beforeEach(() => { signedIn(); localStorage.setItem('tt_wedding_id', JSON.stringify('w1')); socketEvents.length = 0 })
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-  it('не показывает индикатор до получения собственного идентификатора', async () => {
-    const { container } = await openChat(chatRoutes('team', { '/users/me': PENDING }))
+  it('тот же обработчик различает автора после получения собственного идентификатора', async () => {
+    let finishIdentity!: (user: { id: string; name: string }) => void
+    const identity = new Promise<{ id: string; name: string }>(resolve => { finishIdentity = resolve })
+    const { container } = await openChat(chatRoutes('team', { '/users/me': identity }))
     await waitFor(() => expect(screen.getByText('реплика 1')).toBeTruthy())
     await waitFor(() => expect(socketEvents.length).toBeGreaterThan(0))
-    await act(async () => { socketEvents.forEach(h => h({ type: 'typing', chatId: 'ch1', actorId: 'u2' })) })
+    const connected = socketEvents.slice()
+    const onEvent = connected.at(-1)!
+    await act(async () => onEvent({ type: 'typing', chatId: 'ch1', actorId: 'u2' }))
     expect(container.querySelector('.animate-bounce')).toBeNull()
+
+    await act(async () => finishIdentity({ id: 'u1', name: 'Аня' }))
+    expect(socketEvents).toEqual(connected)
+    await act(async () => onEvent({ type: 'typing', chatId: 'ch1', actorId: 'u1' }))
+    expect(container.querySelector('.animate-bounce')).toBeNull()
+    await act(async () => onEvent({ type: 'typing', chatId: 'ch1', actorId: 'u2' }))
+    expect(container.querySelector('.animate-bounce')).toBeTruthy()
   })
 
   it('своё событие typing индикатор не показывает, чужое — показывает', async () => {

@@ -281,6 +281,33 @@ describe('T1: гость видит свою бронь отеля и перен
   const H2 = { id: 'h2', name: 'Гостиница «Агидель»', rooms: 5, booked: 0 }
   const openInvite = () => render(<MemoryRouter initialEntries={['/invite']}><Routes><Route path="/invite" element={<Invite />} /></Routes></MemoryRouter>)
 
+  it('сохраняет контраст вторичного текста на выбранном отеле и маршруте', async () => {
+    const calls = serve({
+      ...guestRoutes([{ ...H1, promo: 'Код первого отеля' }, { ...H2, promo: 'Код второго отеля' }]),
+      '/join/tok1/shuttle': {
+        myBusId: 'bus1',
+        routes: [
+          { id: 'bus1', name: 'Первый автобус', stops: ['Первая остановка'], seats: 12, taken: 1 },
+          { id: 'bus2', name: 'Второй автобус', stops: ['Вторая остановка'], seats: 12, taken: 0 },
+        ],
+      },
+    })
+    openInvite()
+    const currentHotel = await screen.findByText('Код первого отеля')
+    const nextHotel = screen.getByText('Код второго отеля')
+    const currentStop = await screen.findByText('Первая остановка')
+    const otherStop = screen.getByText('Вторая остановка')
+
+    expect(currentHotel.classList.contains('opacity-80')).toBe(false)
+    expect(currentStop.classList.contains('opacity-80')).toBe(false)
+    expect(otherStop.classList.contains('opacity-80')).toBe(true)
+    expect(nextHotel.classList.contains('opacity-80')).toBe(true)
+
+    fireEvent.click(screen.getByText('Гостиница «Агидель»'))
+    expect(nextHotel.classList.contains('opacity-80')).toBe(false)
+    expect(posts(calls, HOTELS)).toHaveLength(0)
+  })
+
   it('свой блок подписан «Вы здесь»; тап по другому — «Перенести бронь?», POST только после второго тапа', async () => {
     const calls = serve(guestRoutes([H1, H2]))
     const r = openInvite()

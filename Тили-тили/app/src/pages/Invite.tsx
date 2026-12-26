@@ -1531,6 +1531,7 @@ function GuestShuttle({
       request.status === 'pending' && request.guestId === member?.guestId && request.fromBusId === source?.id)
     const seatKey = member?.guestId + '/' + route.id
     const cannotSelect = unavailable || mine || pending || (closed ? !canRequest : full)
+    const detailText = cn('block text-[10.5px]', !mine && 'opacity-80')
     return <div key={route.id} className="space-y-1">
       <button
         disabled={actionsBlocked}
@@ -1546,14 +1547,14 @@ function GuestShuttle({
       >
         <div className="flex-1 min-w-0">
           <b className="text-[12.5px] block truncate">{route.carrier ? `${route.name} · ${route.carrier}` : route.name}</b>
-          {route.direction && <span className="block text-[10.5px] opacity-80">
+          {route.direction && <span className={detailText}>
             {route.eventName ?? t('Основное мероприятие')} · {route.direction === 'return' ? t('Обратно') : t('Туда')}
           </span>}
-          <span className="block text-[10.5px] opacity-80">
+          <span className={detailText}>
             {[[route.from, route.destination].filter(Boolean).join(' → '), route.departureDate ? shortWeddingDate(route.departureDate) : '', route.time].filter(Boolean).join(' · ')}
           </span>
-          {!!route.stops?.length && <span className="block text-[10.5px] opacity-80 break-words">{route.stops.join(' → ')}</span>}
-          {route.publicContact && <span className="block text-[10.5px] opacity-80 break-words">{t('Контакт для пассажиров')} · {route.publicContact}</span>}
+          {!!route.stops?.length && <span className={cn(detailText, 'break-words')}>{route.stops.join(' → ')}</span>}
+          {route.publicContact && <span className={cn(detailText, 'break-words')}>{t('Контакт для пассажиров')} · {route.publicContact}</span>}
         </div>
         <span className="text-[10px] font-bold shrink-0">
           {mine
@@ -1709,7 +1710,7 @@ function GuestHotels({ token, actionsBlocked, canRequest, T, shadow }: {
               <>
                 <div className="flex-1 min-w-0">
                   <b className="text-[12.5px] block truncate">{h.name}</b>
-                  <span className="text-[10.5px] opacity-80">
+                  <span className={cn('text-[10.5px]', !h.mine && moveTo !== h.id && 'opacity-80')}>
                     {[h.price?.amount != null ? fmt(h.price.amount, getI18nLang()) : '', h.promo].filter(Boolean).join(' · ')}
                   </span>
                 </div>
