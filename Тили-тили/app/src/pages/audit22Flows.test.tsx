@@ -176,7 +176,7 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
       expect(input.value).toBe(value)
       expect(screen.getByLabelText(name)).toBe(input)
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Отмена', exact: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
     expect(screen.queryByLabelText('Название отеля')).toBeNull()
     expect(writes('/hotels')).toHaveLength(0)
   })

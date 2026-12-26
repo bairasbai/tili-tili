@@ -154,7 +154,7 @@ describe('T1: логистика — подпись перевозчика, вы
     const calls = serve(logistics())
     openLogistics()
     await screen.findByText('Автобус №1')
-    fireEvent.click(screen.getByRole('button', { name: action, exact: true }))
+    fireEvent.click(screen.getByRole('button', { name: action }))
     const fields = [
       ['Название маршрута', 'Тестовый маршрут'], ['Точка сбора', 'Центр'],
       ['Время отправления', '14:35'], ['Мест', '18'],
@@ -168,7 +168,7 @@ describe('T1: логистика — подпись перевозчика, вы
     }
     const carrier = screen.getByLabelText<HTMLSelectElement>('Перевозчик')
     expect(carrier.labels?.[0]?.querySelector('span')?.textContent).toBe('Перевозчик')
-    fireEvent.click(screen.getByRole('button', { name: 'Отмена', exact: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
     expect(screen.queryByLabelText('Название маршрута')).toBeNull()
     expect(posts(calls, BUSES)).toHaveLength(0)
     expect(patches(calls, BUS1)).toHaveLength(0)
@@ -194,8 +194,6 @@ describe('T1: логистика — подпись перевозчика, вы
     const view = openLogistics()
     await waitFor(() => expect(screen.getByRole('button', { name: /TEST-A/ })).toBeTruthy())
     vi.useFakeTimers()
-    const schedule = vi.spyOn(globalThis, 'setTimeout')
-    const clear = vi.spyOn(globalThis, 'clearTimeout')
     try {
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: /TEST-A/ })) })
       expect(screen.getByRole('button', { name: 'Скопировано' })).toBeTruthy()
@@ -211,22 +209,15 @@ describe('T1: логистика — подпись перевозчика, вы
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: /TEST-A/ })) })
       expect(screen.queryByRole('button', { name: 'Скопировано' })).toBeNull()
 
-      const scheduledBefore = schedule.mock.calls.length
+      const scheduledBefore = vi.getTimerCount()
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: /TEST-A/ })) })
       expect(screen.getByRole('button', { name: 'Скопировано' })).toBeTruthy()
-      const markerTimers = schedule.mock.calls.map((args, index) => ({ args, index }))
-        .filter(({ args, index }) => index >= scheduledBefore && args[1] === 1600)
-      expect(markerTimers).toHaveLength(1)
-      const markerTimer = schedule.mock.results[markerTimers[0]!.index]!
-      expect(markerTimer.type).toBe('return')
-      const clearedBefore = clear.mock.calls.length
+      expect(vi.getTimerCount()).toBe(scheduledBefore + 1)
       view.unmount()
-      expect(clear.mock.calls.slice(clearedBefore)).toContainEqual([markerTimer.value])
+      expect(vi.getTimerCount()).toBe(scheduledBefore)
       expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
     } finally {
       try { view.unmount() } finally {
-        clear.mockRestore()
-        schedule.mockRestore()
         vi.useRealTimers()
       }
     }

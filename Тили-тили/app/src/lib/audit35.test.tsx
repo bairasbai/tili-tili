@@ -157,7 +157,7 @@ describe('T1: «Добавить списком» — предпросмотр, 
     const labels = ['Все', 'Придут', 'Ждём', 'Не придут'] as const
     const expectFilter = (active: typeof labels[number], names: string[]) => {
       for (const label of labels) {
-        const filter = screen.getByRole('button', { name: label })
+        const filter = screen.getByRole('button', { name: label, pressed: label === active })
         expect(filter.getAttribute('aria-pressed')).toBe(label === active ? 'true' : 'false')
       }
       for (const g of guests) {
@@ -165,13 +165,13 @@ describe('T1: «Добавить списком» — предпросмотр, 
       }
     }
     expectFilter('Все', guests.map(g => g.name))
-    fireEvent.click(screen.getByRole('button', { name: 'Придут' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Придут', pressed: false }))
     expectFilter('Придут', ['Гость Явка'])
-    fireEvent.click(screen.getByRole('button', { name: 'Ждём' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ждём', pressed: false }))
     expectFilter('Ждём', ['Гость Ожидание'])
-    fireEvent.click(screen.getByRole('button', { name: 'Не придут' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Не придут', pressed: false }))
     expectFilter('Не придут', ['Гость Отказ'])
-    fireEvent.click(screen.getByRole('button', { name: 'Все' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Все', pressed: false }))
     expectFilter('Все', guests.map(g => g.name))
     expect(calls.filter(c => c.path.startsWith('/weddings/w1/guests') && c.method !== 'GET')).toHaveLength(0)
   })
@@ -620,14 +620,14 @@ describe('T3: тап по задаче раскрывает срок и пери
       fireEvent.click(row('Pick the wedding date'))
       fireEvent.click(screen.getByRole('button', { name: 'Rename' }))
       expect((screen.getByLabelText('Task title') as HTMLInputElement).value).toBe('Pick the wedding date')
-      fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }))
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
       await waitFor(() => expect(screen.queryByLabelText('Task title')).toBeNull())
       expect(patches(calls, T1)).toHaveLength(0)
 
       fireEvent.click(row(title))
       fireEvent.click(screen.getByRole('button', { name: 'Rename' }))
       expect((screen.getByLabelText('Task title') as HTMLInputElement).value).toBe(title)
-      fireEvent.click(screen.getByRole('button', { name: 'Cancel', exact: true }))
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
       expect(patches(calls, T2)).toHaveLength(0)
       expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
     } finally {

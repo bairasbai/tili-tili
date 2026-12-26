@@ -65,7 +65,7 @@ it('keeps the ambiguous local-time offset choices readable and clears a draft ch
     event: { name: 'Церемония', date: '2026-11-01', timeZone: 'America/New_York' },
     scopeKey: 'a'.repeat(64), revision: null, plannedArrivalAt: null, arrival: null, readiness: null,
   }
-  const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({ performers: [performer], openTasks: [] }))
+  const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ performers: [performer], openTasks: [] }))
   vi.stubGlobal('fetch', fetchMock)
   render(<DayXCoordination weddingId="wedding" />)
   const time = await screen.findByLabelText(/Время приезда по месту мероприятия/)

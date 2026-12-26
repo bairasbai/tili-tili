@@ -203,7 +203,8 @@ function CandidateControl({ weddingId, slotId, exactSlotId, vendorId, vendorName
       {replace && <ShortlistReplaceDialog
         entries={replace}
         incomingName={vendorName}
-        busy={busy || !canAdd}
+        busy={busy}
+        canReplace={canAdd}
         error={replaceErr}
         onClose={() => { if (!busy) { setReplace(null); setReplaceErr(null) } }}
         onReplace={entry => void replaceEntry(entry)}

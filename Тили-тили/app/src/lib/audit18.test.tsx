@@ -142,7 +142,7 @@ describe('пара: телефон гостя вводится и уходит �
     expect(family.classList.contains('min-h-11')).toBe(true)
     expect(family.parentElement?.classList.contains('flex-wrap')).toBe(true)
     fireEvent.change(family, { target: { value: 'Черновик семьи' } })
-    for (const button of [screen.getByRole('button', { name: 'Добавить', exact: true }), screen.getByRole('button', { name: 'Отмена' })]) {
+    for (const button of [screen.getByRole('button', { name: 'Добавить' }), screen.getByRole('button', { name: 'Отмена' })]) {
       expect(button.classList.contains('min-h-11')).toBe(true)
       expect(button.classList.contains('min-w-11')).toBe(true)
     }

@@ -228,10 +228,11 @@ export function VendorCard({ v, categoryTitle, categoryIcon, tile, candidateActi
 }
 
 /** Выбор конкретной отметки для замены — никогда не удаляем кандидата неявно. */
-export function ShortlistReplaceDialog({ entries, incomingName, busy, error, onClose, onReplace }: {
+export function ShortlistReplaceDialog({ entries, incomingName, busy, canReplace = true, error, onClose, onReplace }: {
   entries: ShortlistEntry[]
   incomingName: string
   busy: boolean
+  canReplace?: boolean
   error: string | null
   onClose: () => void
   onReplace: (entry: ShortlistEntry) => void
@@ -278,7 +279,7 @@ export function ShortlistReplaceDialog({ entries, incomingName, busy, error, onC
         {error && <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] mt-3 leading-relaxed">{error}</p>}
         <div className="space-y-2 mt-4">
           {entries.map(entry => (
-            <button key={entry.id} type="button" disabled={busy} onClick={() => onReplace(entry)} className="press w-full min-h-11 card-s px-4 py-3 flex items-center justify-between gap-3 text-left disabled:opacity-50">
+            <button key={entry.id} type="button" disabled={busy || !canReplace} onClick={() => onReplace(entry)} className="press w-full min-h-11 card-s px-4 py-3 flex items-center justify-between gap-3 text-left disabled:opacity-50">
               <span className="min-w-0"><b className="block text-[12.5px] truncate">{entry.position}. {entry.vendor?.name ?? t('Анкета недоступна')}</b><span className="text-[10px] text-[var(--soft)]">{t('Заменить этого кандидата')}</span></span>
               <span className="text-[11px] font-semibold text-[var(--rose-deep)] shrink-0">{busy ? t('Заменяем…') : t('Заменить')}</span>
             </button>

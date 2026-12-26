@@ -154,7 +154,7 @@ function ArrivalsReader({ weddingId, active }: { weddingId: string; active: bool
               {item.transport && <p>{item.transport}</p>}
               {item.greeter && <p>{t('Встречает')} · {item.greeter}</p>}
             </div>
-            <ArrivalRemoveControl disabled={busy || !!attempt} label={label} when={when}
+            <ArrivalRemoveControl key={busy || attempt ? 'locked' : 'ready'} disabled={busy || !!attempt} label={label} when={when}
               onConfirm={() => void remove(item.id)} />
           </li>
         })}
@@ -171,13 +171,12 @@ function ArrivalRemoveControl({ disabled, label, when, onConfirm }: {
   const cancel = useRef<HTMLButtonElement>(null)
   const restoreFocus = useRef(false)
   useEffect(() => {
-    if (disabled && confirming) { setConfirming(false); return }
     if (confirming) cancel.current?.focus()
     else if (restoreFocus.current) {
       restoreFocus.current = false
       opener.current?.focus()
     }
-  }, [confirming, disabled])
+  }, [confirming])
 
   const context = `${label} · ${when}`
   if (confirming && !disabled) return <div role="group" aria-label={`${t('Удалить?')} · ${context}`} className="flex flex-wrap items-center gap-2">
