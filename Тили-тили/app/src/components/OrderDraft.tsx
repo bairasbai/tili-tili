@@ -374,7 +374,7 @@ function BriefForm({ order, catalog, disabled, send, focusFallback }: {
   const fields = sub?.fields ?? catalog.category.fields
   const values = useFields(fields, order.brief?.values ?? {}, null), [error, setError] = useState<string | null>(null), id = useId()
   const changed = subtype.edited || Object.values(values.edited).some(Boolean)
-  return <form aria-label={t('Пожелания')} className="min-w-0 space-y-3 py-2" onSubmit={event => {
+  return <form aria-label={t('Пожелания по услуге')} className="min-w-0 space-y-3 py-2" onSubmit={event => {
     event.preventDefault(); if (disabled || !changed) return
     try {
       const body = { expectedVersion: order.version, brief: { ...(subtype.value ? { subtypeId: subtype.value } : {}), values: values.collect() } }
