@@ -857,12 +857,7 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
        * RSVP, hotel and gift identity belong to the invitation, not to the
        * person who happened to be position 1. */
       await client.query('select id from guest_parties where id = $1 for update', [guest.party_id])
-      const { rows: members } = await client.query<{
-        id: string
-        party_position: number
-        name: string
-        phone: string | null
-      }>(
+      const { rows: members } = await client.query<{ id: string; party_position: number; name: string; phone: string | null }>(
         'select id, party_position, name, phone from guests where party_id = $1 order by party_position for update',
         [guest.party_id],
       )
@@ -873,8 +868,18 @@ export async function guestRoutes(app: FastifyInstance): Promise<void> {
         return
       }
 
+      const remaining = members.filter(member => member.party_position !== guest.party_position)
+      // Move both sides of the legacy room FK in one statement. Personal
+      // placements still belong to the departing guest and cascade on delete.
+      await client.query(
+        `with moved as (
+           update hotel_bookings set guest_id=$3 where party_id=$1 and guest_id=$2 returning hotel_id
+         )
+         update lodging_rooms r set legacy_guest_id=$3 from moved
+         where r.hotel_id=moved.hotel_id and r.legacy_guest_id=$2 and r.wedding_id=$4`,
+        [guest.party_id, guestId, remaining[0]!.id, request.member!.weddingId],
+      )
       await client.query('delete from guests where id = $1', [guestId])
-      const remaining = members.filter((member) => member.id !== guestId)
 
       /* Compact positions one-by-one from the first gap. The unique
        * (party_id, party_position) index makes a bulk renumber unsafe, while
