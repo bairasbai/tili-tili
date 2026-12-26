@@ -56,7 +56,7 @@ export async function normalizeInvitationPhoto(value: unknown): Promise<string> 
 }
 
 /** Closed draft vocabulary: an empty photo field stores no raster bytes. */
-export async function parseInvitationDesign(value: unknown): Promise<InvitationDesign> {
+export async function parseInvitationDesign(value: unknown, previous = EMPTY_DESIGN): Promise<InvitationDesign> {
   const root = fields(value, ['schemaVersion', 'content'])
   if (root.schemaVersion !== 1 || !Array.isArray(root.content) || root.content.length > 16
     || Buffer.byteLength(JSON.stringify(value), 'utf8') > 768 * 1024) throw invalid()
@@ -73,10 +73,15 @@ export async function parseInvitationDesign(value: unknown): Promise<InvitationD
       case 'Text':
         fields(p, ['id', 'heading', 'body'])
         content.push({ type: 'Text', props: { id, heading: text(p.heading, 120), body: text(p.body, 4000) } }); break
-      case 'Photo':
+      case 'Photo': {
         fields(p, ['id', 'image', 'caption'])
         if (++photos > 3) throw invalid()
-        content.push({ type: 'Photo', props: { id, image: p.image === '' ? '' : await normalizeInvitationPhoto(p.image), caption: text(p.caption, 240) } }); break
+        const image = text(p.image, 180_000)
+        const caption = text(p.caption, 240)
+        const unchanged = previous.content.some(item => item.type === 'Photo' && item.props.id === id && item.props.image === image)
+        const storedImage = image === '' || unchanged ? image : await normalizeInvitationPhoto(image)
+        content.push({ type: 'Photo', props: { id, image: storedImage, caption } }); break
+      }
       case 'Program': {
         fields(p, ['id', 'items'])
         if (!Array.isArray(p.items) || p.items.length > 24) throw invalid()

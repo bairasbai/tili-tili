@@ -36,10 +36,14 @@ export async function invitationDesignRoutes(app: FastifyInstance): Promise<void
   })
   app.put(path, { schema: { body: ref('InvitationDesign') } }, async (request, reply) => {
     const version = expected(request)
-    const draft = await parseInvitationDesign(request.body)
+    const weddingId = request.member!.weddingId
+    // Use only photos already stored for this wedding and version. Decode new images before locking the wedding.
+    const previous = version === '0' ? undefined : (await db().query<{ draft: InvitationDesign }>(
+      'select draft from invitation_designs where wedding_id=$1 and version::text=$2', [weddingId, version],
+    )).rows[0]?.draft
+    const draft = await parseInvitationDesign(request.body, previous)
     const result = await db().tx(async client => {
       await lockSeatingAccess(client, request)
-      const weddingId = request.member!.weddingId
       await client.query('insert into invitation_designs(wedding_id) values($1) on conflict do nothing', [weddingId])
       const before = await client.query<DesignRow>('select draft,published,version::text,published_at from invitation_designs where wedding_id=$1 for update', [weddingId])
       await assertSeatingToken(request)

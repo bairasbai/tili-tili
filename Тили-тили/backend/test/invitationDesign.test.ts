@@ -126,17 +126,23 @@ describe.skipIf(!DB)('draft publication and versions on live PostgreSQL',()=>{
     const w = await setup()
     const headers = { authorization: w.authorization }
     const first = { type: 'Photo', props: { id: 'a', image: photoUri(await png()), caption: 'Photo A' } }
-    const second = { type: 'Photo', props: { id: 'b', image: photoUri(await png(5, 5)), caption: 'Photo B' } }
+    const side = 32
+    const pixels = Buffer.from(Array.from({ length: side * side * 3 }, (_, i) => (i * 73 + Math.floor(i / 11) * 31 + (i % 9) * 13) % 256))
+    const detailedPng = await sharp(pixels, { raw: { width: side, height: side, channels: 3 } }).png().toBuffer()
+    const second = { type: 'Photo', props: { id: 'b', image: photoUri(detailedPng), caption: 'Photo B' } }
     const original = { schemaVersion: 1, content: [first, second] }
     const seeded = await app.inject({ method: 'PUT', url: w.path, headers: { ...headers, 'if-match': '"invitation-0"' }, payload: original })
     expect(seeded.statusCode, seeded.body).toBe(200)
     const published = await app.inject({ method: 'POST', url: w.path + '/publish', headers: { ...headers, 'if-match': seeded.headers.etag! }, payload: {} })
     expect(published.statusCode, published.body).toBe(200)
-    const cleared = { schemaVersion: 1, content: [{ ...first, props: { ...first.props, image: '' } }, second] }
-    const saved = await app.inject({ method: 'PUT', url: w.path, headers: { ...headers, 'if-match': published.headers.etag! }, payload: cleared })
+    const before = await app.inject({ method: 'GET', url: w.path, headers })
+    expect(before.statusCode, before.body).toBe(200)
+    const [, storedSecond] = before.json().draft.content
+    const cleared = { schemaVersion: 1, content: [{ ...first, props: { ...first.props, image: '' } }, storedSecond] }
+    const saved = await app.inject({ method: 'PUT', url: w.path, headers: { ...headers, 'if-match': before.headers.etag! }, payload: cleared })
     expect(saved.statusCode, saved.body).toBe(200)
     const reopened = await app.inject({ method: 'GET', url: w.path, headers })
-    expect(reopened.json().draft.content).toEqual([cleared.content[0], seeded.json().draft.content[1]])
+    expect(reopened.json().draft).toEqual(cleared)
     const rejected = await app.inject({ method: 'POST', url: w.path + '/publish', headers: { ...headers, 'if-match': saved.headers.etag! }, payload: {} })
     expect(rejected.statusCode, rejected.body).toBe(422)
     const current = await app.inject({ method: 'GET', url: w.path, headers })
