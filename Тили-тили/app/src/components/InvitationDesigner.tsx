@@ -3,7 +3,7 @@ import { t } from '@/lib/i18n'
 import { useApi } from '@/lib/api/useApi'
 import { getInvitationDesign, saveInvitationDesign, publishInvitationDesign } from '@/lib/api/invitationDesign'
 import { ApiError } from '@/lib/api/client'
-import { parseInvitationDesign, type InvitationDesign } from '@/lib/invitationDesign'
+import type { InvitationDesign } from '@/lib/invitationDesign'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { InvitationBlocks } from './InvitationBlocks'
@@ -47,7 +47,7 @@ function DesignerSession({ weddingId, legacyText, canEdit, sessionKey }: { weddi
     try {
       if (publish && dirty) throw new Error('Save draft first')
       const assertCurrent = () => { access.assertCurrent(); if (!isCurrent()) throw new Error('Invitation action owner changed') }
-      const result = publish ? await publishInvitationDesign(weddingId, current.etag, assertCurrent) : await saveInvitationDesign(weddingId, parseInvitationDesign(shown), current.etag, assertCurrent)
+      const result = publish ? await publishInvitationDesign(weddingId, current.etag, assertCurrent) : await saveInvitationDesign(weddingId, shown, current.etag, assertCurrent)
       if (!isCurrent()) return
       setSnapshot(result)
       if (editRevision.current === revision) { setDraft(null); setEditorRevision(value => value + 1) }

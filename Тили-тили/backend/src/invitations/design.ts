@@ -55,7 +55,7 @@ export async function normalizeInvitationPhoto(value: unknown): Promise<string> 
   } catch { throw invalid() }
 }
 
-/** Closed block vocabulary: Puck data is never treated as HTML, CSS, URLs or nested code. */
+/** Closed draft vocabulary: an empty photo field stores no raster bytes. */
 export async function parseInvitationDesign(value: unknown): Promise<InvitationDesign> {
   const root = fields(value, ['schemaVersion', 'content'])
   if (root.schemaVersion !== 1 || !Array.isArray(root.content) || root.content.length > 16
@@ -76,7 +76,7 @@ export async function parseInvitationDesign(value: unknown): Promise<InvitationD
       case 'Photo':
         fields(p, ['id', 'image', 'caption'])
         if (++photos > 3) throw invalid()
-        content.push({ type: 'Photo', props: { id, image: await normalizeInvitationPhoto(p.image), caption: text(p.caption, 240) } }); break
+        content.push({ type: 'Photo', props: { id, image: p.image === '' ? '' : await normalizeInvitationPhoto(p.image), caption: text(p.caption, 240) } }); break
       case 'Program': {
         fields(p, ['id', 'items'])
         if (!Array.isArray(p.items) || p.items.length > 24) throw invalid()

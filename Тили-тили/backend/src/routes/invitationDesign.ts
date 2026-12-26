@@ -58,7 +58,11 @@ export async function invitationDesignRoutes(app: FastifyInstance): Promise<void
       const before = await client.query<DesignRow>('select draft,published,version::text,published_at from invitation_designs where wedding_id=$1 for update', [weddingId])
       await assertSeatingToken(request)
       if (!before.rows[0] || before.rows[0].version !== version) throw conflict('invitation_conflict', 'Приглашение уже изменено — обновите страницу')
-      if (!before.rows[0].draft.content.length) throw new AppError(422, 'validation_failed', 'Добавьте хотя бы один блок')
+      const blocks = before.rows[0].draft.content
+      if (!blocks.length) throw new AppError(422, 'validation_failed', 'Добавьте хотя бы один блок')
+      if (blocks.some(block => block.type === 'Photo' && block.props.image === '')) {
+        throw new AppError(422, 'validation_failed', 'Добавьте фото или уберите пустой блок перед публикацией')
+      }
       const rows = await client.query<DesignRow>(`update invitation_designs set published=draft,published_at=now(),version=version+1,updated_at=now(),updated_by=$2
         where wedding_id=$1 returning draft,published,version::text,published_at`, [weddingId, request.caller!.userId])
       return project(rows.rows[0])

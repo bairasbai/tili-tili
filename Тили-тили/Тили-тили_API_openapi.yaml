@@ -19366,7 +19366,7 @@ components:
           required: [id, image, caption]
           properties:
             id: {type: string, pattern: '^[A-Za-z0-9_-]{1,80}$'}
-            image: {type: string, maxLength: 180000, description: 'Inline PNG/JPEG/WebP до 128 КиБ; сервер полностью декодирует, проверяет размеры/кадры и сохраняет WebP без метаданных. Внешние URL и SVG запрещены.'}
+            image: {type: string, maxLength: 180000, description: 'Пустая строка допустима в черновике и означает блок без фотографии. Для публикации нужен inline PNG/JPEG/WebP до 128 КиБ. Сервер полностью декодирует изображение, проверяет размеры и число кадров и сохраняет WebP без метаданных. Внешние URL и SVG запрещены.'}
             caption: {type: string, maxLength: 240}
     InvitationProgramBlock:
       type: object
