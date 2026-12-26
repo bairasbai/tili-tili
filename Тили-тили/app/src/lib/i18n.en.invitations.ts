@@ -16,6 +16,7 @@ export const EN_INVITATIONS: Record<string, string> = {
   'Твой черновик сохранён на экране. Обновление покажет серверную версию; заново перенеси нужные изменения.': 'Your draft is still on this screen. Reloading will show the server version; copy any changes you want to keep first.',
   'Заменить черновик на экране серверной версией?': 'Replace the draft on this screen with the server version?',
   'Выбрать фото': 'Choose photo',
+  'Убрать фото из приглашения': 'Remove photo from invitation',
   'Готовим фото…': 'Preparing photo…',
   'Фото не подходит. Выбери PNG, JPEG или WebP поменьше.': 'This photo could not be used. Choose a smaller PNG, JPEG or WebP image.',
   'Подпись к фото': 'Photo caption',
