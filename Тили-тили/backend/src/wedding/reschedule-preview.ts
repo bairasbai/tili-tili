@@ -31,6 +31,24 @@ export const rescheduleVendorBusySql = `exists (
   select 1 from vendor_external_calendar_periods p where p.vendor_id=d.vendor_id and p.days @> $2::date
 )`
 
+/** $1 = wedding, $2 = target date. Move wall time in the venue zone, then
+ * add elapsed seconds, so even a block crossing a DST boundary keeps its length. */
+export function rescheduledTimelineSql(targetZone: 'w.tz' | '$5::text') {
+  return `
+    select t.id,t.name,t.starts_at,t.ends_at,m.next_start,
+      m.next_start + make_interval(secs => case when w.date is null then t.duration_minutes*60
+        else extract(epoch from t.ends_at-t.starts_at) end) as next_end
+    from wedding w cross join timeline_events t
+    join wedding_events e on e.id=t.program_event_id and e.wedding_id=t.wedding_id and e.is_main
+    cross join lateral (
+      select (case when w.date is null then ($2::date+t.template_day_offset)+t.template_start
+        else (t.starts_at at time zone w.tz)+make_interval(days=>($2::date-w.date))
+        end) at time zone ${targetZone} as next_start
+    ) m
+    where t.wedding_id=$1 and w.date is distinct from $2::date and not t.fixed
+      and (w.date is not null or (t.starts_at is null and t.template_start is not null))`
+}
+
 /** One statement gives the preview a consistent snapshot without taking the calendar write prefix. */
 async function readSnapshot(db: Queryable, { weddingId, date }: ReschedulePreviewOrigin) {
   const { rows: [snapshot] } = await db.query<Snapshot>(`
@@ -44,16 +62,7 @@ async function readSnapshot(db: Queryable, { weddingId, date }: ReschedulePrevie
         and not (w.date is null and t.source='system' and t.kind='checklist'
           and t.sort=$4 and t.period=$5 and t.excluded_reason is null)
     ), timeline as (
-      select t.id,t.name,t.starts_at,t.ends_at,
-        case when w.date is not null then t.starts_at+make_interval(days=>($2::date-w.date))
-          else (($2::date+t.template_day_offset)+t.template_start) at time zone w.tz end as next_start,
-        case when w.date is not null then t.ends_at+make_interval(days=>($2::date-w.date))
-          else ((($2::date+t.template_day_offset)+t.template_start) at time zone w.tz)
-            + make_interval(secs=>t.duration_minutes*60) end as next_end
-      from wedding w cross join timeline_events t
-      join wedding_events e on e.id=t.program_event_id and e.wedding_id=t.wedding_id and e.is_main
-      where t.wedding_id=$1 and w.changed and not t.fixed
-        and (w.date is not null or (t.starts_at is null and t.template_start is not null))
+      ${rescheduledTimelineSql('w.tz')}
     ), bookings as (
       select d.id,coalesce(v.name,d.external_name,s.label) as name,e.id as event_id,
         (s.program_event_id is null or coalesce(e.is_main,false)) as moves,

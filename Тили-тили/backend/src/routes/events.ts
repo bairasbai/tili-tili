@@ -181,7 +181,9 @@ export async function eventRoutes(app: FastifyInstance): Promise<void> {
       if (dayChange) await observeMainDayChange(client, dayChange)
       if (before.is_main) {
         if (patch.date === null && before.date !== null) throw validationFailed({ date: 'назначенную основную дату нельзя снять; используйте перенос' })
-        if (patch.date !== undefined && patch.date !== null) await rescheduleWedding(client, weddingId, patch.date, request.caller!.userId, emissions, dayChange ?? undefined)
+        if (patch.date !== undefined && patch.date !== null) {
+          await rescheduleWedding(client, weddingId, patch.date, request.caller!.userId, emissions, { dayChange, timeZone: patch.timeZone })
+        }
         if (patch.timeZone !== undefined) {
           await client.query('update weddings set tz=$2 where id=$1 and tz is distinct from $2', [weddingId, patch.timeZone])
         }

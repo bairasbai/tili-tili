@@ -502,12 +502,12 @@ export async function weddingRoutes(app: FastifyInstance): Promise<void> {
         const dayChange = body.date !== undefined || body.tz !== undefined || cityTz !== null
           ? await prepareMainDayChange(client, weddingId) : null
         const effectiveDate = body.date !== undefined ? body.date as string : dayChange?.date
-        const effectiveTz = body.tz ?? cityTz ?? dayChange?.timeZone
+        const effectiveTz = (body.tz as string | undefined) ?? cityTz ?? dayChange?.timeZone
         if (dayChange && (effectiveDate !== dayChange.date || effectiveTz !== dayChange.timeZone)) {
           await observeMainDayChange(client, dayChange)
         }
         if (body.date !== undefined) {
-          await rescheduleWedding(client, weddingId, body.date as string, request.caller!.userId, emissions, dayChange ?? undefined)
+          await rescheduleWedding(client, weddingId, body.date as string, request.caller!.userId, emissions, { dayChange, timeZone: effectiveTz })
         }
         if (app.appConfig.servicePlanAccessEnforced && body.budgetTotal !== undefined) {
           const current = await client.query<{ budget_total: string | null }>(

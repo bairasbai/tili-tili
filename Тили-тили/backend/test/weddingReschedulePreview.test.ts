@@ -73,6 +73,50 @@ describe.skipIf(!DB)('FR009: предпросмотр переноса даты'
   }
   const savedDate = async (actor: Actor, path: string) => (await get<Schema['Wedding']>(actor, path)).date
 
+  it.each(['wedding', 'event'])('первая дата и новый пояс одним PATCH (%s) сохраняют местные часы шаблона', async route => {
+    const { id, owner, path } = await wedding()
+    const date = day(15), tz = 'Europe/Moscow'
+    const events = await call(owner, 'GET', path + '/events')
+    expect(events.statusCode, events.body).toBe(200)
+    const main = events.json<{ id: string }[]>()[0]!
+    const response = route === 'wedding'
+      ? await call(owner, 'PATCH', path, { date, tz })
+      : await app.inject({ method: 'PATCH', url: path + '/events/' + main.id, payload: { date, timeZone: tz },
+        headers: { authorization: `Bearer ${owner.token}`, 'if-match': events.headers.etag as string } })
+    expect(response.statusCode, response.body).toBe(200)
+    const { rows } = await app.db!.query(`select (starts_at at time zone w.tz) =
+      ((w.date + template_day_offset) + template_start) as matches, w.tz
+      from timeline_events t join weddings w on w.id=t.wedding_id
+      where t.wedding_id=$1 and template_start is not null`, [id])
+    expect(rows.length).toBeGreaterThan(0)
+    for (const row of rows) expect(row).toEqual({ matches: true, tz })
+  })
+
+  it('из зимы в лето сохраняет местное начало, длительность и фиксированный блок', async () => {
+    const { id, owner, path } = await wedding()
+    const initial = await call(owner, 'PATCH', path, { tz: 'Europe/Berlin' })
+    expect(initial.statusCode, initial.body).toBe(200)
+    const winter = await call(owner, 'PATCH', path, { date: `${year}-01-15` })
+    expect(winter.statusCode, winter.body).toBe(200)
+    const read = async () => (await app.db!.query<{ id: string; starts_at: Date; ends_at: Date }>(
+      'select id, starts_at, ends_at from timeline_events where wedding_id=$1 order by sort,id', [id])).rows
+    const [first, fixed] = await read()
+    await app.db!.query('update timeline_events set fixed=true where id=$1', [fixed!.id])
+    const target = day(15)
+    const proposed = await preview(owner, path, target)
+    expect(proposed.timeline.some(block => block.id === fixed!.id)).toBe(false)
+    const block = proposed.timeline.find(row => row.id === first!.id)!
+    const start = new Date(target + 'T06:00:00Z') // 08:00 в Берлине летом
+    const end = new Date(start.getTime() + first!.ends_at.getTime() - first!.starts_at.getTime())
+    expect(new Date(block.afterStart!)).toEqual(start)
+    expect(new Date(block.afterEnd!)).toEqual(end)
+    const moved = await move(owner, path, target, proposed.previewToken)
+    expect(moved.statusCode, moved.body).toBe(200)
+    const saved = await read()
+    expect(saved[0]).toEqual({ id: first!.id, starts_at: start, ends_at: end })
+    expect(saved[1]).toEqual(fixed)
+  })
+
   it('предлагает первую дату и сохраняет сроки, прежнюю внешнюю отметку и отдельное мероприятие после повторного входа', async () => {
     const { id, path, owner } = await wedding()
     const extra = randomUUID(), fixed = randomUUID()
