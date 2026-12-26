@@ -510,6 +510,8 @@ describe('RF-06: приглашение гостя после ответа ос�
     const movedDuringRead = await download()
 
     expect(create).toHaveBeenCalledTimes(4)
+    // Keep the four delayed URL revocations inside this test's URL stub.
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledTimes(4), { timeout: 2500 })
     const uidLine = (text: string) => text.replaceAll('\r\n ', '').match(/^UID:[^\r\n]+/m)?.[0]
     expect(uidLine(again)).toBe(uidLine(first))
     expect(uidLine(moved)).toBe(uidLine(first))
