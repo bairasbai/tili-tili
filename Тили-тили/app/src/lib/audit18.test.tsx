@@ -110,6 +110,24 @@ describe('пара: телефон гостя вводится и уходит �
   })
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+  it('подписи гостя, номера и второго человека остаются доступными при черновом вводе', async () => {
+    const calls = serve(COUPLE_OK)
+    await open('/wedding/guests', 'Гость Первый')
+    fireEvent.click(screen.getByLabelText('Добавить гостя'))
+    const name = screen.getByRole('textbox', { name: 'Имя гостя или семьи' }) as HTMLInputElement
+    const phone = screen.getByRole('textbox', { name: /Телефон — для SMS-напоминания/ }) as HTMLInputElement
+    const family = screen.getByRole('textbox', { name: 'Второй человек семьи' }) as HTMLInputElement
+    fireEvent.change(name, { target: { value: 'Тестовый гость' } })
+    fireEvent.change(family, { target: { value: 'Тестовый второй гость' } })
+    expect(screen.getByRole('textbox', { name: 'Имя гостя или семьи' })).toBe(name)
+    expect(screen.getByRole('textbox', { name: 'Второй человек семьи' })).toBe(family)
+    expect(name.labels?.[0]?.textContent).toContain('Имя гостя или семьи')
+    expect(phone.labels?.[0]?.textContent).toContain('+7')
+    expect(family.labels?.[0]?.textContent).toContain('Второй человек семьи')
+    for (const field of [name, phone, family]) expect(field.classList.contains('outline-none')).toBe(false)
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
+  })
+
   it('«Добавить» шлёт телефон в E.164, «+ телефон для напоминания» — PATCH', async () => {
     const calls = serve(COUPLE_OK)
     await open('/wedding/guests', 'Гость Первый')

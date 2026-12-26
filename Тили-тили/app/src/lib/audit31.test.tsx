@@ -338,6 +338,26 @@ describe('R3-02: тайминг — крестики и «Добавить» з�
     fireEvent.click(screen.getByText('Добавить в тайминг'))
   }
 
+  it('постоянные подписи быстрого добавления блока не исчезают после чернового ввода', async () => {
+    const calls = serve(base({ [TIMELINE]: [A, B] }))
+    const r = renderAt('/wedding/timeline', <Route path="/wedding/timeline" element={<Timeline />} />)
+    await waitFor(() => expect(text(r)).toContain('Церемония'))
+    fireEvent.click(screen.getByText('Править'))
+    const name = screen.getByLabelText('Название нового блока') as HTMLInputElement
+    const start = screen.getByLabelText('Начало') as HTMLInputElement
+    const end = screen.getByLabelText('Конец') as HTMLInputElement
+    fireEvent.change(name, { target: { value: 'Тестовый блок' } })
+    fireEvent.change(start, { target: { value: '10:00' } })
+    fireEvent.change(end, { target: { value: '10:30' } })
+    for (const [field, label, value] of [[name, 'Название нового блока', 'Тестовый блок'], [start, 'Начало', '10:00'], [end, 'Конец', '10:30']] as const) {
+      expect(screen.getByLabelText(label)).toBe(field)
+      expect(field.labels?.[0]?.textContent).toContain(label)
+      expect(field.classList.contains('outline-none')).toBe(false)
+      expect(field.value).toBe(value)
+    }
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
+  })
+
   it('× у A → PUT [B] → пока свежий список в пути, × у B и «Добавить» закрыты, второго PUT нет; после ответа — открыты', async () => {
     let timelines = 0
     const fresh = gate()
@@ -388,6 +408,51 @@ describe('R3-02: тайминг — крестики и «Добавить» з�
     addEvent('Танец', '20:00')
     await waitFor(() => expect(puts(calls, TIMELINE).length).toBe(2))
     expect(names(puts(calls, TIMELINE)[1]!), 'PUT из пустого экрана стёр бы весь тайминг').toEqual(['Сборы', 'Церемония', 'Торт', 'Танец'])
+  })
+})
+
+describe('DES-B2-01: время нового блока', () => {
+  beforeEach(couple)
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  const submit = async (from: string, till: string) => {
+    const calls = serve(base({ [TIMELINE]: (c: Call) => c.method === 'PUT' ? c.body : [A] }))
+    renderAt('/wedding/timeline', <Route path="/wedding/timeline" element={<Timeline />} />)
+    fireEvent.click(screen.getByText('Править'))
+    fireEvent.change(screen.getByPlaceholderText('Событие (например, «Первый танец»)'), { target: { value: 'Новый блок' } })
+    fireEvent.change(screen.getByLabelText('Начало'), { target: { value: from } })
+    const end = screen.getByLabelText<HTMLInputElement>('Конец')
+    fireEvent.change(end, { target: { value: till } })
+    expect(end.value).toBe(till)
+    await waitFor(() => expect(disabled('Добавить в тайминг')).toBe(false))
+    fireEvent.click(screen.getByText('Добавить в тайминг'))
+    return { calls, end }
+  }
+
+  it.each([
+    ['', '09:30', 'Укажите дату и время начала блока'],
+    ['09:00', '09:30:05', 'Время окончания блока недействительно'],
+    ['23:30', '00:30', 'Окончание блока не может быть раньше начала'],
+  ])('не отправляет неподходящее время %s → %s', async (from, till, message) => {
+    const { calls, end } = await submit(from, till)
+    expect(await screen.findByText(message)).toBeTruthy()
+    expect(puts(calls, TIMELINE)).toHaveLength(0)
+    expect(end.value).toBe(till)
+  })
+
+  const validTimes: [from: string, till: string, startsAt: string, endsAt: string | null][] = [
+    ['', '', '', null],
+    ['09:00', '', '2027-06-14T04:00:00.000Z', null],
+    ['09:00', '09:00', '2027-06-14T04:00:00.000Z', '2027-06-14T04:00:00.000Z'],
+    ['09:00', '09:30', '2027-06-14T04:00:00.000Z', '2027-06-14T04:30:00.000Z'],
+  ]
+  it.each(validTimes)('сохраняет допустимое время %s → %s в поясе свадьбы', async (from, till, startsAt, endsAt) => {
+    const { calls } = await submit(from, till)
+    await waitFor(() => expect(puts(calls, TIMELINE)).toHaveLength(1))
+    expect(puts(calls, TIMELINE)[0]!.body).toEqual([
+      expect.objectContaining({ id: 'a' }),
+      { name: 'Новый блок', startsAt, ...(endsAt ? { endsAt } : {}), forGuests: true },
+    ])
   })
 })
 

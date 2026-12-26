@@ -43,16 +43,26 @@ function tablesIntersect(a: FloorNode, b: FloorNode): boolean {
   return Math.hypot(Math.max(0, dx - innerX), Math.max(0, dy - innerY)) < radius
 }
 
-export function findFloorOverlap(nodes: readonly FloorNode[]): readonly [FloorNode, FloorNode] | null {
+function* floorOverlapPairs(nodes: readonly FloorNode[]): Generator<readonly [FloorNode, FloorNode], void, undefined> {
   const ordered = [...nodes].sort((a, b) => a.x - b.x)
   for (const [index, a] of ordered.entries()) {
     for (let next = index + 1; next < ordered.length; next++) {
       const b = ordered[next]!
       if (b.x - a.x >= floorShapeSize.long.width) break
-      if (tablesIntersect(a, b)) return [a, b]
+      if (tablesIntersect(a, b)) yield [a, b]
     }
   }
+}
+
+export function findFloorOverlap(nodes: readonly FloorNode[]): readonly [FloorNode, FloorNode] | null {
+  for (const pair of floorOverlapPairs(nodes)) return pair
   return null
+}
+
+export function floorOverlapIds(nodes: readonly FloorNode[]): ReadonlySet<string> {
+  const ids = new Set<string>()
+  for (const [a, b] of floorOverlapPairs(nodes)) { ids.add(a.id); ids.add(b.id) }
+  return ids
 }
 
 export function parseFloorPositions(raw: string | null): Map<string, FloorPlacement> {

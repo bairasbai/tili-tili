@@ -144,6 +144,37 @@ describe('T1: «Добавить списком» — предпросмотр, 
     fireEvent.change(screen.getByLabelText('Загрузить список из файла'), { target: { files: [file] } })
   }
 
+  it('сообщает активный фильтр гостей и переключает только видимый список', async () => {
+    const guests = [
+      { ...MARK, id: 'g-yes', name: 'Гость Явка', status: 'yes' },
+      { ...MARK, id: 'g-pending', name: 'Гость Ожидание', status: 'pending' },
+      { ...MARK, id: 'g-no', name: 'Гость Отказ', status: 'no' },
+    ]
+    const calls = serve(base({ '/weddings/w1/guests': guests }))
+    openGuests()
+    await screen.findByText('Гость Явка')
+    const labels = ['Все', 'Придут', 'Ждём', 'Не придут'] as const
+    const expectFilter = (active: typeof labels[number], names: string[]) => {
+      for (const label of labels) {
+        const filter = screen.getByRole('button', { name: label })
+        expect(filter.getAttribute('aria-pressed')).toBe(label === active ? 'true' : 'false')
+      }
+      for (const g of guests) {
+        expect(!!screen.queryByText(g.name)).toBe(names.includes(g.name))
+      }
+    }
+    expectFilter('Все', guests.map(g => g.name))
+    fireEvent.click(screen.getByRole('button', { name: 'Придут' }))
+    expectFilter('Придут', ['Гость Явка'])
+    fireEvent.click(screen.getByRole('button', { name: 'Ждём' }))
+    expectFilter('Ждём', ['Гость Ожидание'])
+    fireEvent.click(screen.getByRole('button', { name: 'Не придут' }))
+    expectFilter('Не придут', ['Гость Отказ'])
+    fireEvent.click(screen.getByRole('button', { name: 'Все' }))
+    expectFilter('Все', guests.map(g => g.name))
+    expect(calls.filter(c => c.path.startsWith('/weddings/w1/guests') && c.method !== 'GET')).toHaveLength(0)
+  })
+
   it('открывает CSV в предпросмотре и сохраняет группу только после подтверждения', async () => {
     const attendee = { ...created('Анна, Петрова')[0], group: 'Друзья; семья' }
     let imported = false

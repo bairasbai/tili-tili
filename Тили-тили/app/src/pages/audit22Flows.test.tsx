@@ -127,6 +127,28 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
     expect(title.value).toBe('Салют')
     expect(amount.value).toBe('1500,50')
   })
+  it('постоянные подписи бюджетных черновиков различимы после ввода', async () => {
+    mount(<Budget />)
+    await screen.findByText('Фотограф')
+    const total = await screen.findByLabelText('Общий бюджет, ₽') as HTMLInputElement
+    expect(total.parentElement && within(total.parentElement).getByRole('button', { name: 'Задать бюджет' })).toBeTruthy()
+    fireEvent.change(total, { target: { value: '120 000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить расход' }))
+    const title = screen.getByLabelText('Название статьи расхода') as HTMLInputElement
+    const amount = screen.getByLabelText('Сумма статьи, ₽') as HTMLInputElement
+    const category = screen.getByLabelText('Категория бюджета') as HTMLSelectElement
+    fireEvent.change(title, { target: { value: 'Тестовая статья' } })
+    fireEvent.change(amount, { target: { value: '1000' } })
+    for (const [field, label] of [[total, 'Общий бюджет, ₽'], [title, 'Название статьи расхода'], [amount, 'Сумма статьи, ₽'], [category, 'Категория бюджета']] as const) {
+      expect(screen.getByLabelText(label)).toBe(field)
+      expect(field.labels?.[0]?.textContent).toBe(label)
+      expect(field.classList.contains('outline-none')).toBe(false)
+    }
+    expect(total.value).toBe('120 000')
+    expect(title.value).toBe('Тестовая статья')
+    expect(amount.value).toBe('1000')
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
+  })
   it('FE07 valid grouped whole-ruble budget still sends its exact minor-unit amount', async () => {
     mount(<Budget />)
     await screen.findByText('Фотограф')
@@ -532,8 +554,11 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
     const edit = screen.getByRole('button', { name: 'Изменить блок: ' + survivor.name })
     expect(edit.getAttribute('aria-disabled')).toBe('false')
     fireEvent.click(edit)
-    expect(document.activeElement).toBe(screen.getByLabelText('Название блока'))
-    fireEvent.change(screen.getByLabelText('Название блока'), { target: { value: 'Начало церемонии' } })
+    const quickAdd = screen.getByLabelText('Название нового блока')
+    const detailedName = screen.getByLabelText('Название блока')
+    expect(quickAdd).not.toBe(detailedName)
+    expect(document.activeElement).toBe(detailedName)
+    fireEvent.change(detailedName, { target: { value: 'Начало церемонии' } })
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить блок' }))
     await screen.findByText('Начало церемонии')
     expect(writes(timelinePath)).toHaveLength(2)
@@ -669,6 +694,35 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
     expect(calls.filter(call => call.path === shuttle && call.method === 'GET')).toHaveLength(2)
   })
 
+  it('releases each local guest download URL after a delay and uses the light-fill text token', async () => {
+    localStorage.setItem('tt_wedding_id', JSON.stringify(W))
+    people = [
+      { id: 'g1', name: 'Альфа', status: 'yes', partySize: 1 },
+      { id: 'g2', name: 'Бета', status: 'no', partySize: 1 },
+      { id: 'g3', name: 'Гамма', status: 'pending', partySize: 1 },
+    ]
+    mount(<Guests />)
+    await screen.findByText('Альфа')
+    for (const initial of ['А', 'Б', 'Г']) {
+      const badge = screen.getByText(initial, { selector: 'div' })
+      expect(badge.classList.contains('text-[var(--on-grad)]')).toBe(true)
+      expect(badge.classList.contains('text-white')).toBe(false)
+    }
+    vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:synthetic-first').mockReturnValueOnce('blob:synthetic-second')
+    vi.mocked(URL.revokeObjectURL).mockClear()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Список CSV' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Список CSV' }))
+      expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+      act(() => { vi.advanceTimersByTime(999) })
+      expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+      act(() => { vi.advanceTimersByTime(1) })
+      expect(vi.mocked(URL.revokeObjectURL).mock.calls).toEqual([['blob:synthetic-first'], ['blob:synthetic-second']])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
   it('FE12 guest CSV quotes semicolons, quotes and newlines as one cell and one record', async () => {
     localStorage.setItem('tt_wedding_id', JSON.stringify(W))
     people = [{ id: 'g1', name: 'Анна; "Аня"\nИванова', status: 'yes', partySize: 1,
@@ -679,5 +733,6 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
     const text = await new Promise<string>((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.onerror = reject; r.readAsText(blobs[0]!) })
     expect(text).toContain('"Анна; ""Аня""\nИванова";Придёт;нет')
     expect(text).not.toContain('Личн')
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:synthetic-a22'), { timeout: 2000 })
   })
 })

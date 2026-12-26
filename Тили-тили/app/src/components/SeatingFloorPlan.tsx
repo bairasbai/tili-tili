@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { key, t } from '@/lib/i18n'
-import { FLOOR_STEP, FLOOR_WIDTH, floorHeight, floorNodes, floorTableSize, floorShapes, parseFloorPositions, snapFloor, type FloorNode, type FloorPlacement, type FloorTable } from '@/lib/seatingFloor'
+import { FLOOR_STEP, FLOOR_WIDTH, floorHeight, floorNodes, floorOverlapIds, floorTableSize, floorShapes, parseFloorPositions, snapFloor, type FloorNode, type FloorPlacement, type FloorTable } from '@/lib/seatingFloor'
 import { useRegisteredProgramNamespace } from '@/lib/offlineProgramHooks'
 import { SeatingFloorPrint } from './SeatingFloorPrint'
 
@@ -38,6 +38,8 @@ function FloorEditor({ storageKey, tables, weddingId, generation, reload }: Seat
   const height = floorHeight(tables.length)
   const nodes = floorNodes(tables, state.positions)
   const active = nodes.find(node => node.id === activeId) ?? nodes[0]
+  const overlapIds = expanded ? floorOverlapIds(nodes.map(node => preview?.id === node.id ? { ...node, ...preview.position } : node)) : new Set<string>()
+  const overlapHelp = `${help}-overlap`
 
   useLayoutEffect(() => {
     const button = revealAfterMove.current
@@ -102,9 +104,10 @@ function FloorEditor({ storageKey, tables, weddingId, generation, reload }: Seat
           {nodes.map(node => {
             const current = preview?.id === node.id ? preview.position : node
             const style = floorTableSize(current)
-            return <button key={node.id} id={`${help}-table-${node.id}`} type="button" aria-pressed={active.id === node.id} aria-describedby={help}
+            const overlaps = overlapIds.has(node.id)
+            return <button key={node.id} id={`${help}-table-${node.id}`} type="button" aria-pressed={active.id === node.id} aria-describedby={overlaps ? `${help} ${overlapHelp}` : help} data-overlap={overlaps ? 'true' : undefined}
               aria-label={`${node.name} · ${node.seated}/${node.capacity}`}
-              className="absolute flex touch-none cursor-grab flex-col items-center justify-center gap-0.5 border-2 border-[var(--line)] bg-[var(--card)] p-1 text-xs aria-pressed:border-[var(--rose-deep)] focus-visible:outline-2 focus-visible:outline-offset-2"
+              className={`absolute flex touch-none cursor-grab flex-col items-center justify-center gap-0.5 border-2 border-[var(--line)] bg-[var(--card)] p-1 text-xs aria-pressed:border-[var(--rose-deep)] focus-visible:outline-2 focus-visible:outline-offset-2 ${overlaps ? 'ring-2 ring-[var(--rose-deep)]' : ''}`}
               style={{ left: current.x - style.width / 2, top: current.y - style.height / 2, width: style.width, height: style.height, borderRadius: style.radius, zIndex: active.id === node.id ? 1 : 0 }}
               onClick={() => setActiveId(node.id)} onPointerDown={e => beginDrag(e, node)} onPointerMove={dragTo}
               onPointerUp={e => endDrag(e, true)} onPointerCancel={e => endDrag(e, false)} onLostPointerCapture={e => endDrag(e, false)}
@@ -117,12 +120,14 @@ function FloorEditor({ storageKey, tables, weddingId, generation, reload }: Seat
                 setActiveId(node.id)
                 save(node.id, { shape: node.shape, rotation: node.rotation, ...snapFloor(node.x + FLOOR_STEP * move[0], node.y + FLOOR_STEP * move[1], height) })
               }}>
+              {overlaps && <span aria-hidden="true" className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full border border-current bg-[var(--card)] font-bold text-[var(--ink)]">!</span>}
               <span className="max-w-full truncate font-semibold" title={node.name}>{node.name}</span>
               <span className="tabular-nums">{node.seated}/{node.capacity}</span>
             </button>
           })}
         </div>
       </div>
+      {overlapIds.size > 0 && <p id={overlapHelp} className="pt-2 text-xs font-semibold text-[var(--ink)]">{t('Разведите перекрытые столы для печати')}</p>}
       <SeatingFloorPrint weddingId={weddingId} generation={generation} nodes={nodes} reload={reload}
         layoutUnchanged={() => !drag.current && positionsRef.current === state.positions} />
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3">

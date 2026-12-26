@@ -656,7 +656,7 @@ export function ContractWizard() {
       {step === 0 ? (
         <div className="px-5 mt-3 space-y-2.5 stagger">
           {contractTemplates.map((c, k) => (
-            <button key={c.id} onClick={() => setTpl(k)} className={cn('press w-full card-s p-4 flex items-center gap-3 text-left fade-up', tpl === k && 'ring-2 ring-[var(--rose)]')}>
+            <button key={c.id} type="button" aria-pressed={tpl === k} onClick={() => setTpl(k)} className={cn('press w-full card-s p-4 flex items-center gap-3 text-left fade-up', tpl === k && 'ring-2 ring-[var(--rose)]')}>
               <Tile icon={c.icon} tile={c.tile} size={42} />
               <div className="flex-1"><b className="text-[13px]">{t(c.name)}</b><p className="text-[10.5px] text-[var(--soft)]">{t(c.desc)}</p></div>
               <span className={cn('w-5 h-5 rounded-full border-2', tpl === k ? 'bg-[var(--rose)] border-[var(--rose)]' : 'border-[var(--line)]')} />
@@ -668,24 +668,24 @@ export function ContractWizard() {
           <div className="card p-5 space-y-3.5">
             {/* Аванс из списка убран: его размер брался константой 30 000 ₽ и
                 не был связан ни с какой сделкой. */}
-            <div>
+            <label className="block">
               <span className="text-[10px] tracking-[.14em] uppercase text-[var(--rose-deep)] font-semibold">{t('Заказчик *')}</span>
-              <input value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder={t('ФИО заказчика — как в паспорте')} className="w-full mt-1 bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] outline-none placeholder:text-[var(--soft2)]" />
-            </div>
-            <div>
+              <input value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder={t('ФИО заказчика — как в паспорте')} className="w-full mt-1 bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] placeholder:text-[var(--soft2)]" />
+            </label>
+            <label className="block">
               <span className="text-[10px] tracking-[.14em] uppercase text-[var(--rose-deep)] font-semibold">{t('Исполнитель *')}</span>
-              <input value={performerName} onChange={e => setPerformerDraft(e.target.value)} placeholder={t('ФИО или название исполнителя')} className="w-full mt-1 bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] outline-none placeholder:text-[var(--soft2)]" />
-            </div>
+              <input value={performerName} onChange={e => setPerformerDraft(e.target.value)} placeholder={t('ФИО или название исполнителя')} className="w-full mt-1 bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] placeholder:text-[var(--soft2)]" />
+            </label>
             {[[t('Дата оказания услуги'), facts.date], [t('Сумма'), facts.amount]].map(([l, v]) => (
               <div key={l}>
                 <span className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{l}</span>
                 <p className="text-[13.5px] font-medium mt-0.5">{v}</p>
               </div>
             ))}
-            <div>
+            <label className="block">
               <span className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('Паспортные данные заказчика')}</span>
-              <input value={passport} onChange={e => setPassport(e.target.value)} placeholder={t('Заполните перед подписанием')} className="w-full mt-1 bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] outline-none placeholder:text-[var(--soft2)]" />
-            </div>
+              <input value={passport} onChange={e => setPassport(e.target.value)} placeholder={t('Заполните перед подписанием')} className="w-full mt-1 bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] placeholder:text-[var(--soft2)]" />
+            </label>
           </div>
           <p className="text-[10px] text-[var(--soft2)] mt-3 text-center">{t('Шаблон — информационный, не заменяет консультацию юриста')}</p>
           {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)] mt-3 text-center leading-relaxed">{err}</p>}
@@ -981,6 +981,17 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
   const [capDraft, setCapDraft] = useState('')
   const [editErr, setEditErr] = useState<string | null>(null)
   const [confirmDel, setConfirmDel] = useState<string | null>(null)
+  const deleteFocus = useRef<{ tableId: string; target: 'cancel' | 'trigger' } | null>(null)
+  useLayoutEffect(() => {
+    const pending = deleteFocus.current
+    deleteFocus.current = null
+    if (!pending) return
+    const expected = pending.target === 'cancel' ? confirmDel === pending.tableId : confirmDel === null
+    if (!expected) return
+    const id = pending.target === 'cancel' ? `seating-cancel-delete-${pending.tableId}` : `seating-delete-${pending.tableId}`
+    const button = document.getElementById(id)
+    if (button instanceof HTMLButtonElement && button.isConnected && !button.disabled) button.focus()
+  }, [confirmDel])
   const openEdit = (tb: { id: string; name: string; capacity: number }) => {
     setEditOpenerId(tb.id)
     setEditId(tb.id); setNameDraft(tb.name); setCapDraft(String(tb.capacity)); setEditErr(null); setConfirmDel(null)
@@ -1076,10 +1087,9 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
       {ready(guestsQ) && (
       <div className="px-5 mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 stagger">
         {tables.map(tb => (
-          <div key={tb.id} onClick={() => seat(tb.id)} className={cn('card p-4 min-w-0 text-left fade-up transition-all', fits(tb) && 'ring-2 ring-[var(--sage)] cursor-pointer')}>
+          <div key={tb.id} className={cn('card p-4 min-w-0 text-left fade-up transition-all', fits(tb) && 'ring-2 ring-[var(--sage)]')}>
             {editId === tb.id ? (
-              /* Клики в форме не сажают выбранного гостя за этот стол. */
-              <div className="space-y-1.5" onClick={e => e.stopPropagation()}>
+              <div className="space-y-1.5">
                 <input ref={editFocus.fieldRef} value={nameDraft} onChange={e => setNameDraft(e.target.value.slice(0, 60))} onKeyDown={e => e.key === 'Enter' && saveTable(tb.id)} aria-label={t('Название стола')} className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg)] text-[12px] font-semibold outline-none" />
                 <div className="flex items-center gap-1.5">
                   <Armchair size={10} className="text-[var(--soft)]" />
@@ -1097,19 +1107,23 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
                   className="font-serif-d text-[16px] font-bold break-words focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
                   {selectedGuest ? (
                     <button id={`seating-choose-${tb.id}`} type="button" aria-disabled={busy}
-                      className="press block max-w-full text-left break-words aria-disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]"
+                      className="press block min-h-11 w-full cursor-pointer text-left break-words aria-disabled:cursor-default aria-disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]"
                       aria-label={`${t('Посадить за стол')} ${tb.name}`}
-                      onClick={e => { e.stopPropagation(); seat(tb.id, e.currentTarget) }}>{tb.name}</button>
+                      onClick={e => seat(tb.id, e.currentTarget)}>{tb.name}</button>
                   ) : tb.name}
                 </h2>
-                <div className="flex items-center gap-1.5 min-h-9">
+                <div className={cn("flex items-center gap-1.5 min-h-9", confirmDel === tb.id && "flex-wrap")}>
                 <span className="text-[9px] text-[var(--soft)] flex items-center gap-1 shrink-0"><Armchair size={10} /> {tb.seated}/{tb.capacity}</span>
                 <span className="flex-1" />
                 <button ref={editOpenerId === tb.id ? editFocus.triggerRef : undefined} onClick={e => { e.stopPropagation(); openEdit(tb) }} className="press h-9 w-9 flex items-center justify-center text-[var(--soft)] shrink-0" aria-label={t('Переименовать стол')} title={t('Переименовать стол')}><Pencil size={15} /></button>
                 {confirmDel === tb.id ? (
-                  <button disabled={busy} onClick={e => { e.stopPropagation(); removeTable(tb.id) }} className="press text-[9px] font-bold px-2 py-0.5 rounded-full bg-[var(--rose-deep)] text-[var(--card)] shrink-0 disabled:opacity-50">{t('Удалить?')}</button>
+                  <>
+                    <button disabled={busy} onClick={e => { e.stopPropagation(); removeTable(tb.id) }} className="press text-[9px] font-bold px-2 py-0.5 rounded-full bg-[var(--rose-deep)] text-[var(--card)] shrink-0 disabled:opacity-50">{t('Удалить?')}</button>
+                    <button id={`seating-cancel-delete-${tb.id}`} type="button" disabled={busy} onClick={e => { e.stopPropagation(); if (busy) return; deleteFocus.current = { tableId: tb.id, target: 'trigger' }; setConfirmDel(null) }}
+                      className="press min-h-11 min-w-11 px-2 text-[12px] font-semibold text-[var(--soft)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">{t('Отмена')}</button>
+                  </>
                 ) : (
-                  <button onClick={e => { e.stopPropagation(); setConfirmDel(tb.id) }} className="press h-9 w-9 flex items-center justify-center text-[var(--soft)] shrink-0" aria-label={t('Удалить стол')} title={t('Удалить стол')}><Trash2 size={15} /></button>
+                  <button id={`seating-delete-${tb.id}`} type="button" aria-disabled={busy} onClick={e => { e.stopPropagation(); if (busy) return; deleteFocus.current = { tableId: tb.id, target: 'cancel' }; setConfirmDel(tb.id) }} className="press h-9 w-9 flex items-center justify-center text-[var(--soft)] shrink-0" aria-label={t('Удалить стол')} title={t('Удалить стол')}><Trash2 size={15} /></button>
                 )}
                 </div>
               </div>
@@ -1334,7 +1348,7 @@ function InviteEditorContent() {
         </div>
         <div className="grid grid-cols-2 gap-2.5">
           {inviteThemes.map((x, k) => (
-            <button key={x.id} onClick={() => setThemeDraft(k)} className={cn('press rounded-[20px] p-2 text-left bg-[var(--card)]', th === x && 'ring-2 ring-[var(--rose)]')} style={{ boxShadow: 'var(--shadow)' }}>
+            <button key={x.id} type="button" aria-pressed={th === x} onClick={() => setThemeDraft(k)} className={cn('press rounded-[20px] p-2 text-left bg-[var(--card)]', th === x && 'ring-2 ring-[var(--rose)]')} style={{ boxShadow: 'var(--shadow)' }}>
               <div className="h-[64px] rounded-[14px] flex items-center justify-center text-[22px]" style={{ background: x.overlay }}>{x.emoji}</div>
               <b className="text-[11.5px] block mt-2 px-1">«{t(x.name)}»</b>
               <span className="text-[9px] text-[var(--soft)] block px-1 pb-1 leading-tight">{t(x.desc)}</span>
@@ -1347,7 +1361,7 @@ function InviteEditorContent() {
           <span className="text-[10px] tracking-[.18em] uppercase text-[var(--soft)] font-semibold">{t('Дресс-код и палитра')}</span>
           <div className="space-y-2.5 mt-3">
             {dressPalettes.map(p => (
-              <button key={p.id} onClick={() => setDress(p.id)} className={cn('press w-full flex items-center gap-3 rounded-[14px] p-2 text-left', dressId === p.id && 'ring-2 ring-[var(--rose)] bg-[var(--track)]')}>
+              <button key={p.id} type="button" aria-pressed={dressId === p.id} onClick={() => setDress(p.id)} className={cn('press w-full flex items-center gap-3 rounded-[14px] p-2 text-left', dressId === p.id && 'ring-2 ring-[var(--rose)] bg-[var(--track)]')}>
                 <span className="flex -space-x-1.5">
                   {p.colors.map(c => <span key={c} className="w-6 h-6 rounded-full border-2 border-[var(--card)]" style={{ background: c }} />)}
                 </span>
@@ -1356,15 +1370,20 @@ function InviteEditorContent() {
               </button>
             ))}
           </div>
-          <input value={dressText} onChange={e => setDressNote(e.target.value)} placeholder={t('Комментарий: например, дамы — без белого')}
-            className="w-full bg-[var(--track)] rounded-[12px] px-3.5 py-2.5 text-[12.5px] outline-none mt-3" />
+          <label className="block mt-3">
+            <span className="text-[10px] tracking-[.18em] uppercase text-[var(--soft)] font-semibold">{t('Дресс-код')} · {t('Комментарий')}</span>
+            <input value={dressText} onChange={e => setDressNote(e.target.value)} placeholder={t('Комментарий: например, дамы — без белого')}
+              className="w-full bg-[var(--track)] rounded-[12px] px-3.5 py-2.5 text-[12.5px] mt-1" />
+          </label>
         </div>
 
         {/* Текст */}
         <div className="card p-4 mt-4">
-          <span className="text-[10px] tracking-[.18em] uppercase text-[var(--soft)] font-semibold">{t('Текст приглашения')}</span>
-          <textarea value={inviteText} onChange={e => setTextDraft(e.target.value)} rows={3}
-            className="w-full mt-2 bg-[var(--bg)] rounded-xl px-4 py-3 text-[12.5px] outline-none leading-relaxed resize-none" />
+          <label className="block">
+            <span className="text-[10px] tracking-[.18em] uppercase text-[var(--soft)] font-semibold">{t('Текст приглашения')}</span>
+            <textarea value={inviteText} onChange={e => setTextDraft(e.target.value)} rows={3}
+              className="w-full mt-2 bg-[var(--bg)] rounded-xl px-4 py-3 text-[12.5px] leading-relaxed resize-none" />
+          </label>
           <p className="text-[9.5px] text-[var(--soft2)] mt-1.5">{t('Имя гостя подставляется автоматически в начало')}</p>
         </div>
         </>}
