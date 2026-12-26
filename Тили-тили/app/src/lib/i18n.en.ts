@@ -883,6 +883,8 @@ export const EN: Record<string, string> = {
   'Команда собрана': 'Team assembled',
   'Конструктор, бюджет, гости, день X': 'Planner, budget, guests, Day X',
   'Крепкие напитки': 'Spirits',
+  'Уменьшить число гостей': 'Decrease guest count',
+  'Увеличить число гостей': 'Increase guest count',
   'Крепкое': 'Strong drinks',
   'Кто вы?': 'Who are you?',
   'Кто планирует?': 'Who’s planning?',

@@ -22,7 +22,7 @@ export function CateringEntry({ renderMenu }: { renderMenu: RenderMenu }) {
   if (cateringPath + search === unscopedCateringNoticePath) return <CateringEntryStatus>
     <div className="px-5 py-6">
       <p>{t('В этом уведомлении не указана свадьба.')}</p>
-      <Link className="btn btn-ghost mt-3" to="/wedding">{t('Выберите свадьбу')}</Link>
+      <Link className="press mt-3 inline-flex min-h-11 max-w-full items-center rounded-xl border border-[var(--soft)] bg-[var(--card)] px-3 py-2 text-sm font-semibold text-[var(--ink)] break-words" to="/wedding">{t('Выберите свадьбу')}</Link>
     </div>
   </CateringEntryStatus>
   if (!new URLSearchParams(search).has('wedding')) return renderMenu()

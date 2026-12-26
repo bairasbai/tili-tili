@@ -214,8 +214,7 @@ function AdminHomeContent() {
             { icon: Search, tile: 'bg-[var(--blue)]', to: '/admin/wedding', label: t('Карточка свадьбы'), sub: t('Просмотр по обращению пары — записывается в журнал') },
           ].map(it => (
             <button key={it.to} onClick={() => nav(it.to)} className="press w-full flex items-center gap-3 py-3.5 text-left border-b border-[var(--track)] last:border-none">
-              <Tile icon="" tile={it.tile} size={38} />
-              <span className="absolute ml-3"><it.icon size={16} className="text-[var(--ink2)]" /></span>
+              <Tile icon={<it.icon aria-hidden="true" size={16} className="text-[var(--ink2)]" />} tile={it.tile} size={38} />
               <span className="flex-1 min-w-0 ml-1">
                 <b className="text-[13px] font-medium block">{it.label}</b>
                 <span className="text-[10.5px] text-[var(--soft)] block mt-0.5">{it.sub}</span>

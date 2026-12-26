@@ -1094,7 +1094,7 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Armchair size={10} className="text-[var(--soft)]" />
                   <input value={capDraft} onChange={e => setCapDraft(e.target.value.replace(/\D/g, '').slice(0, 3))} onKeyDown={e => e.key === 'Enter' && saveTable(tb.id)} inputMode="numeric" aria-label={t('Мест за столом')} className="w-12 h-7 px-2 rounded-lg bg-[var(--bg)] text-[11px] outline-none tabular" />
-                  <span className="text-[9px] text-[var(--soft)]">{t('мест')}</span>
+                  <span className="text-xs text-[var(--soft)]">{t('мест')}</span>
                   <div className="flex-1" />
                   <button disabled={busy || !nameDraft.trim() || !parseInt(capDraft, 10)} onClick={() => saveTable(tb.id)} className="press min-h-11 min-w-11 px-2 text-[12px] font-bold text-[var(--sage-deep)] disabled:opacity-50">{t('Сохранить')}</button>
                   <button onClick={() => setEditId(null)} className="press min-h-11 min-w-11 px-2 text-[12px] text-[var(--soft)]">{t('Отмена')}</button>
@@ -1113,7 +1113,7 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
                   ) : tb.name}
                 </h2>
                 <div className="flex flex-wrap items-center gap-1.5 min-h-11">
-                <span className="text-[9px] text-[var(--soft)] flex items-center gap-1 shrink-0"><Armchair size={10} /> {tb.seated}/{tb.capacity}</span>
+                <span className="text-xs text-[var(--soft)] flex items-center gap-1 shrink-0"><Armchair size={10} /> {tb.seated}/{tb.capacity}</span>
                 <span className="flex-1" />
                 <button ref={editOpenerId === tb.id ? editFocus.triggerRef : undefined} onClick={e => { e.stopPropagation(); openEdit(tb) }} className="press h-11 w-11 flex items-center justify-center text-[var(--soft)] shrink-0" aria-label={t('Переименовать стол')} title={t('Переименовать стол')}><Pencil size={15} /></button>
                 {confirmDel === tb.id ? (
@@ -1351,7 +1351,7 @@ function InviteEditorContent() {
             <button key={x.id} type="button" aria-pressed={th === x} onClick={() => setThemeDraft(k)} className={cn('press rounded-[20px] p-2 text-left bg-[var(--card)]', th === x && 'ring-2 ring-[var(--rose)]')} style={{ boxShadow: 'var(--shadow)' }}>
               <div className="h-[64px] rounded-[14px] flex items-center justify-center text-[22px]" style={{ background: x.overlay }}>{x.emoji}</div>
               <b className="text-[11.5px] block mt-2 px-1">«{t(x.name)}»</b>
-              <span className="text-[9px] text-[var(--soft)] block px-1 pb-1 leading-tight">{t(x.desc)}</span>
+              <span className="text-xs text-[var(--soft)] block px-1 pb-1 leading-tight break-words">{t(x.desc)}</span>
             </button>
           ))}
         </div>

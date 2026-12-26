@@ -120,7 +120,7 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
               и не менялись ни у кого. */}
           <div className="flex justify-center -space-x-3.5">
             {(wedding?.title ?? '').split(/[&♥+]/).slice(0, 2).map((part, i) => (
-              <div key={i} className={cn('w-16 h-16 rounded-full text-[var(--on-grad)] font-serif-d text-[26px] flex items-center justify-center border-4 border-white', i === 0 ? 'bg-[var(--rose)]' : 'bg-[var(--sage)]')}>
+              <div key={i} className={cn('w-16 h-16 rounded-full text-[var(--on-grad)] font-serif-d text-[26px] flex items-center justify-center border-4 border-[var(--card)]', i === 0 ? 'bg-[var(--rose)]' : 'bg-[var(--sage)]')}>
                 {part.trim()[0] ?? '·'}
               </div>
             ))}
@@ -188,14 +188,12 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
             { icon: Shield, label: t('Сессии и устройства'), tile: 'bg-[var(--sage-soft)]', to: '/settings' },
           ].map(it => (
             <button key={it.label} onClick={() => nav(it.to)} className="press w-full flex items-center gap-3 py-3.5 text-left border-b border-[var(--track)] last:border-none">
-              <Tile icon="" tile={it.tile} size={38} />
-              <span className="absolute ml-3"><it.icon size={16} className="text-[var(--ink2)]" /></span>
+              <Tile icon={<it.icon aria-hidden="true" size={16} className="text-[var(--ink2)]" />} tile={it.tile} size={38} />
               <span className="flex-1 text-[13px] font-medium ml-1">{it.label}</span>
             </button>
           ))}
           <div className="flex items-center gap-3 py-3.5">
-            <Tile icon="" tile="bg-[var(--lav)]" size={38} />
-            <span className="absolute ml-3"><Globe size={16} className="text-[var(--ink2)]" /></span>
+            <Tile icon={<Globe aria-hidden="true" size={16} className="text-[var(--ink2)]" />} tile="bg-[var(--lav)]" size={38} />
             <span className="flex-1 text-[13px] font-medium ml-1">{t('Язык интерфейса')}</span>
             <div className="flex bg-[var(--bg)] rounded-full p-1">
               {(['ru', 'en'] as const).map(l => (
@@ -225,8 +223,7 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
               : []),
           ].map(it => (
             <button key={it.label} onClick={() => nav(it.to)} className="press w-full flex items-center gap-3 py-3.5 text-left border-b border-[var(--track)] last:border-none">
-              <Tile icon="" tile={it.tile} size={38} />
-              <span className="absolute ml-3"><it.icon size={16} className="text-[var(--ink2)]" /></span>
+              <Tile icon={<it.icon aria-hidden="true" size={16} className="text-[var(--ink2)]" />} tile={it.tile} size={38} />
               <span className="flex-1 text-[13px] font-medium ml-1">{it.label}</span>
             </button>
           ))}

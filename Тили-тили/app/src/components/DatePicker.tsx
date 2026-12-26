@@ -65,25 +65,27 @@ export function DatePicker({
     <PickerDialog label={t('Выбор даты свадьбы')} onClose={onClose}>
       <div className="px-5 pt-6 pb-3 flex items-center gap-3">
         <b className="flex-1 font-serif-d text-[20px]">{t('Дата свадьбы')}</b>
-        <button onClick={onClose} className="press w-10 h-10 rounded-full bg-[var(--card)] flex items-center justify-center" aria-label={t('Закрыть')}>
+        <button type="button" onClick={onClose} className="press w-11 h-11 shrink-0 rounded-full bg-[var(--card)] flex items-center justify-center" aria-label={t('Закрыть')}>
           <X size={17} />
         </button>
       </div>
 
       <div className="px-5 flex items-center gap-2">
         <button
+          type="button"
           onClick={() => shift(-1)}
           disabled={!canBack}
-          className={cn('press w-10 h-10 rounded-full bg-[var(--card)] flex items-center justify-center', !canBack && 'opacity-30')}
+          className={cn('press w-11 h-11 shrink-0 rounded-full bg-[var(--card)] flex items-center justify-center', !canBack && 'opacity-30')}
           aria-label={t('Предыдущий месяц')}
         >
           <ChevronLeft size={17} />
         </button>
         <b className="flex-1 text-center text-[14px] capitalize">{monthTitle(cursor)}</b>
         <button
+          type="button"
           onClick={() => shift(1)}
           disabled={!canForward}
-          className={cn('press w-10 h-10 rounded-full bg-[var(--card)] flex items-center justify-center', !canForward && 'opacity-30')}
+          className={cn('press w-11 h-11 shrink-0 rounded-full bg-[var(--card)] flex items-center justify-center', !canForward && 'opacity-30')}
           aria-label={t('Следующий месяц')}
         >
           <ChevronRight size={17} />
@@ -92,7 +94,7 @@ export function DatePicker({
 
       <div className="px-5 mt-4 grid grid-cols-7 gap-1 text-center">
         {weekdays().map(w => (
-          <span key={w} className="text-[10px] text-[var(--soft2)] font-semibold py-1 capitalize">{w}</span>
+          <span key={w} className="text-xs text-[var(--soft2)] font-semibold py-1 capitalize">{w}</span>
         ))}
         {Array.from({ length: blanks }, (_, k) => <span key={`b${k}`} />)}
         {Array.from({ length: daysInMonth }, (_, k) => {
@@ -102,6 +104,7 @@ export function DatePicker({
           const chosen = iso === value
           return (
             <button
+              type="button"
               key={iso}
               onClick={() => onPick(iso)}
               disabled={disabled}
@@ -124,7 +127,7 @@ export function DatePicker({
 
       {error && <p role="alert" className="px-6 mt-4 text-[12px] text-[var(--rose-ink)]">{error}</p>}
       {busy && <p role="status" className="px-6 mt-4 text-sm">{t('Загружаем…')}</p>}
-      <p className="px-6 mt-5 text-[10.5px] text-[var(--soft2)] leading-relaxed">
+      <p className="px-6 mt-5 text-xs text-[var(--soft2)] leading-relaxed">
         {hint ?? t('Дату можно менять и позже — команда и чек-лист переедут вместе с ней.')}
       </p>
     </PickerDialog>

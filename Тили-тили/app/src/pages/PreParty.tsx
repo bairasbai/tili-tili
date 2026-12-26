@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent } from 'react'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
 import { Button } from '@/components/ui/button'
@@ -36,6 +36,7 @@ export default function PreParty() {
 }
 
 function PrePartyEditor({ weddingId }: { weddingId: string | null }) {
+  const formId = useId()
   const [draft, setDraft] = useState<Draft | null>(null)
   const [replaceOnRead, setReplaceOnRead] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
@@ -133,18 +134,20 @@ function PrePartyEditor({ weddingId }: { weddingId: string | null }) {
             <span>{t('Место вечеринки')}</span>
             <Input className="min-h-11" value={form.venue} maxLength={240} onChange={event => change({ venue: event.target.value })} />
           </label>
-          <label className="block min-w-0 space-y-1 text-sm">
-            <span>{t('Общий бюджет, ₽')}</span>
-            <Input className="min-h-11" inputMode="decimal" value={form.budget} maxLength={24} aria-invalid={invalidBudget}
+          <div className="block min-w-0 space-y-1 text-sm">
+            <label className="block" htmlFor={`${formId}-budget`}>{t('Общий бюджет, ₽')}</label>
+            <Input id={`${formId}-budget`} className="min-h-11" inputMode="decimal" value={form.budget} maxLength={24} aria-invalid={invalidBudget}
+              aria-describedby={invalidBudget ? `${formId}-budget-error` : undefined}
               onChange={event => change({ budget: event.target.value })} />
-            {invalidBudget && <span className="text-[var(--rose-ink)]">{t('Введите сумму в рублях и копейках.')}</span>}
-          </label>
-          <label className="block min-w-0 space-y-1 text-sm">
-            <span>{t('Число участников')}</span>
-            <Input className="min-h-11" inputMode="numeric" value={form.participants} maxLength={10} aria-invalid={invalidCount}
+            {invalidBudget && <p id={`${formId}-budget-error`} className="text-[var(--rose-ink)]">{t('Введите сумму в рублях и копейках.')}</p>}
+          </div>
+          <div className="block min-w-0 space-y-1 text-sm">
+            <label className="block" htmlFor={`${formId}-participants`}>{t('Число участников')}</label>
+            <Input id={`${formId}-participants`} className="min-h-11" inputMode="numeric" value={form.participants} maxLength={10} aria-invalid={invalidCount}
+              aria-describedby={invalidCount ? `${formId}-participants-error` : undefined}
               onChange={event => change({ participants: event.target.value })} />
-            {invalidCount && <span className="text-[var(--rose-ink)]">{t('Введите целое положительное число участников.')}</span>}
-          </label>
+            {invalidCount && <p id={`${formId}-participants-error`} className="text-[var(--rose-ink)]">{t('Введите целое положительное число участников.')}</p>}
+          </div>
         </fieldset>
         {shares && <output className="block rounded-xl bg-[var(--bg)] p-3 text-sm">
           <span className="font-semibold">{t('Доли участников')}</span>

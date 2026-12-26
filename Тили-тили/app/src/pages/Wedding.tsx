@@ -1345,13 +1345,13 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
         <div className="card p-4 flex items-center gap-4">
           <div className="text-center shrink-0 w-[72px]">
             <b className="font-serif-d text-[28px] tabular leading-none">{stage.days === null ? '—' : Math.abs(stage.days)}</b>
-            <p className="text-[9.5px] text-[var(--soft)] mt-1">{stage.days === null ? t('дата не выбрана') : stage.days < 0 ? t('дней после свадьбы') : t('дней до дня X')}</p>
+            <p className="text-xs text-[var(--soft)] mt-1 break-words">{stage.days === null ? t('дата не выбрана') : stage.days < 0 ? t('дней после свадьбы') : t('дней до дня X')}</p>
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-[11px] text-[var(--soft)]">{t('Ваш этап сейчас:')} <b className="text-[var(--ink)]">{taskPeriodLabel(stage.period)}</b></p>
             {priorities.length === 0 && nextTask && (
               <button onClick={() => showTask(nextTask)} className="press mt-2 w-full text-left bg-[var(--rose-soft)] rounded-xl px-3 py-2">
-                <p className="text-[9px] font-bold uppercase tracking-wide text-[var(--rose-ink)]">{t('Следующий шаг →')}</p>
+                <p className="text-xs font-bold uppercase tracking-wide text-[var(--rose-ink)] break-words">{t('Следующий шаг →')}</p>
                 <p className="text-[12px] font-semibold mt-0.5 truncate">{nextTask.custom ? nextTask.title : t(nextTask.title)}</p>
               </button>
             )}
@@ -2366,7 +2366,7 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
         {[[num(q, persons('yes')), t('придут'), 'text-[var(--sage-deep)]'], [num(q, persons('pending')), t('ждём ответ'), 'text-[var(--honey-deep)]'], [num(q, persons('no')), t('не смогут'), 'text-[var(--rose-deep)]']].map(([v, l, c]) => (
           <div key={l} className="card-s p-3.5 text-center">
             <b className={cn('text-[20px] tabular', c)}>{v}</b>
-            <span className="text-[9.5px] text-[var(--soft)] block mt-0.5">{l}</span>
+            <span className="text-xs text-[var(--soft)] block mt-0.5 break-words">{l}</span>
           </div>
         ))}
       </div>

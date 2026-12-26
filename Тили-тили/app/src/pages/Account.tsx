@@ -1136,8 +1136,11 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
             <div className="w-10 h-10 rounded-full bg-[var(--rose)] text-[var(--on-grad)] font-serif-d text-[16px] flex items-center justify-center">{name[0] ?? '·'}</div>
             <div className="flex-1 min-w-0">
               {editName ? (
-                <input value={nameDraft ?? ''} onChange={e => setNameDraft(e.target.value)} onKeyDown={e => e.key === 'Enter' && commitName()} autoFocus
-                  className="w-full bg-[var(--bg)] rounded-lg px-3 py-2 text-[13px] outline-none" />
+                <label className="block">
+                  <span className="block text-xs font-medium text-[var(--soft)] mb-1">{t('Ваше имя')}</span>
+                  <input value={nameDraft ?? ''} onChange={e => setNameDraft(e.target.value)} onKeyDown={e => e.key === 'Enter' && commitName()} autoFocus
+                    className="w-full bg-[var(--bg)] rounded-lg px-3 py-2 text-[13px]" />
+                </label>
               ) : <b className="text-[13px]">{name || t('Имя не указано')}</b>}
               {/* Телефон — тот, по которому вошли. Раньше здесь у любого
                   человека стояло «+7 917 ···-45-67». */}

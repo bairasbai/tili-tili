@@ -505,17 +505,17 @@ export function VendorReviews() {
           <div className="card p-4 flex items-center gap-4">
             <div className="text-center">
               <b className="font-serif-d text-[30px] tabular">{rating ?? '—'}</b>
-              <p className="text-[9.5px] text-[var(--soft)]">{t('оценка в каталоге')}</p>
-              {profile.error && <p role="alert" className="text-[9.5px] text-[var(--rose-ink)] mt-0.5">{t('не загрузилась')}</p>}
+              <p className="text-xs text-[var(--soft)]">{t('оценка в каталоге')}</p>
+              {profile.error && <p role="alert" className="text-xs text-[var(--rose-ink)] mt-0.5">{t('не загрузилась')}</p>}
             </div>
             <div className="flex-1">
               <Bar pct={pct(answered, reviews.length)} />
-              <p className="text-[10.5px] text-[var(--soft)] mt-2">{t('Отвечено на')} {answered} {t('из')} {reviews.length}. {t('Ответ виден парам в карточке анкеты.')}</p>
+              <p className="text-xs text-[var(--soft)] mt-2">{t('Отвечено на')} {answered} {t('из')} {reviews.length}. {t('Ответ виден парам в карточке анкеты.')}</p>
               {/* Оценка взвешенная, со скидкой на давность и на вес гостя, и
                   появляется только с третьего отзыва — один отзыв от знакомого
                   не должен делать пятёрку. */}
               {ready(profile) && rating === null && (
-                <p className="text-[10px] text-[var(--soft2)] mt-1">{t('В каталоге оценка появится с третьего отзыва')}</p>
+                <p className="text-xs text-[var(--soft2)] mt-1">{t('В каталоге оценка появится с третьего отзыва')}</p>
               )}
             </div>
           </div>
@@ -524,21 +524,21 @@ export function VendorReviews() {
         <div className="space-y-2.5 mt-3.5 stagger">
           {reviews.map(r => (
             <div key={r.id} className="card p-4 fade-up">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-full bg-[var(--rose-soft)] flex items-center justify-center text-[13px] font-serif-d text-[var(--rose-ink)]">{(r.authorName ?? '?')[0]}</div>
-                <div className="flex-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="w-9 h-9 shrink-0 rounded-full bg-[var(--rose-soft)] flex items-center justify-center text-[13px] font-serif-d text-[var(--rose-ink)]">{(r.authorName ?? '?')[0]}</div>
+                <div className="flex-1 basis-20 min-w-0 break-words">
                   <b className="text-[12.5px]">{r.authorName}</b>
-                  <p className="text-[9.5px] text-[var(--soft)]">{r.createdAt ? new Date(r.createdAt).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'long', year: 'numeric' }) : ''}</p>
+                  <p className="text-xs text-[var(--soft)]">{r.createdAt ? new Date(r.createdAt).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'long', year: 'numeric' }) : ''}</p>
                 </div>
                 {/* Гость и пара весят в рейтинге по-разному — значок об этом
                     честно предупреждает (§15). */}
-                {r.source === 'guest' && <span className="text-[8.5px] font-bold px-2 py-1 rounded-full bg-[var(--blue)] text-[var(--blue-ink)]">{t('Гость')}</span>}
-                <span className="text-[10px] text-[var(--honey-deep)]">{'★'.repeat(r.rating ?? 0)}{'☆'.repeat(5 - (r.rating ?? 0))}</span>
+                {r.source === 'guest' && <span className="text-xs font-bold px-2 py-1 rounded-full bg-[var(--blue)] text-[var(--blue-ink)]">{t('Гость')}</span>}
+                <span className="text-xs text-[var(--honey-deep)]">{'★'.repeat(r.rating ?? 0)}{'☆'.repeat(5 - (r.rating ?? 0))}</span>
               </div>
               {r.text && <p className="text-[12px] text-[var(--ink2)] leading-relaxed mt-2.5">{r.text}</p>}
               {r.reply ? (
-                <div className="mt-2.5 pl-3 border-l-2 border-[#A9BCA0]">
-                  <p className="text-[10px] font-bold text-[var(--sage-deep)] mb-0.5">{t('Ваш ответ')}</p>
+                <div className="mt-2.5 pl-3 border-l-2 border-[var(--sage)]">
+                  <p className="text-xs font-bold text-[var(--sage-deep)] mb-0.5">{t('Ваш ответ')}</p>
                   <p className="text-[11.5px] text-[var(--ink2)] leading-relaxed">{r.reply.text}</p>
                 </div>
               ) : answering === r.id ? (

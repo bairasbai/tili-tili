@@ -131,8 +131,8 @@ function ArrivalsReader({ weddingId, active }: { weddingId: string; active: bool
           <label className="space-y-1">{t('Кто встречает')}
             <Input maxLength={120} value={draft.greeter} onChange={event => setDraft({ ...draft, greeter: event.target.value })} />
           </label>
-          {time?.status === 'ambiguous' && <label className="space-y-1">{t('Уточните смещение времени')}
-            <select required value={draft.offset} onChange={event => setDraft({ ...draft, offset: event.target.value })} className="block min-h-11">
+          {time?.status === 'ambiguous' && <label className="min-w-0 space-y-1">{t('Уточните смещение времени')}
+            <select required value={draft.offset} onChange={event => setDraft({ ...draft, offset: event.target.value })} className="block min-h-11 w-full min-w-0 max-w-full rounded-xl border border-[var(--line)] bg-[var(--bg)] text-[var(--ink)] px-3">
               <option value="">{t('Выбрать')}</option>
               {time.candidates.map((candidate, index) => <option key={candidate.instant} value={candidate.offsetMinutes}>
                 {t(index === 0 ? 'Первое наступление' : 'Второе наступление')} · {timeWithOffset(candidate.instant, data.timeZone)}
