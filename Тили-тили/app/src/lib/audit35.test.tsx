@@ -29,6 +29,7 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { StoreProvider, useStore } from './store'
 import { Checklist, Guests } from '@/pages/Wedding'
+import { getI18nLang, setI18nLang } from './i18n'
 import { VendorList } from '@/pages/Search'
 
 type Routes = Record<string, unknown>
@@ -143,6 +144,37 @@ describe('T1: «Добавить списком» — предпросмотр, 
     Object.defineProperty(file, 'arrayBuffer', { value: read ?? (() => Promise.resolve(new TextEncoder().encode(source).buffer)) })
     fireEvent.change(screen.getByLabelText('Загрузить список из файла'), { target: { files: [file] } })
   }
+
+  it('сообщает активный фильтр гостей и переключает только видимый список', async () => {
+    const guests = [
+      { ...MARK, id: 'g-yes', name: 'Гость Явка', status: 'yes' },
+      { ...MARK, id: 'g-pending', name: 'Гость Ожидание', status: 'pending' },
+      { ...MARK, id: 'g-no', name: 'Гость Отказ', status: 'no' },
+    ]
+    const calls = serve(base({ '/weddings/w1/guests': guests }))
+    openGuests()
+    await screen.findByText('Гость Явка')
+    const labels = ['Все', 'Придут', 'Ждём', 'Не придут'] as const
+    const expectFilter = (active: typeof labels[number], names: string[]) => {
+      for (const label of labels) {
+        const filter = screen.getByRole('button', { name: label, pressed: label === active })
+        expect(filter.getAttribute('aria-pressed')).toBe(label === active ? 'true' : 'false')
+      }
+      for (const g of guests) {
+        expect(!!screen.queryByText(g.name)).toBe(names.includes(g.name))
+      }
+    }
+    expectFilter('Все', guests.map(g => g.name))
+    fireEvent.click(screen.getByRole('button', { name: 'Придут', pressed: false }))
+    expectFilter('Придут', ['Гость Явка'])
+    fireEvent.click(screen.getByRole('button', { name: 'Ждём', pressed: false }))
+    expectFilter('Ждём', ['Гость Ожидание'])
+    fireEvent.click(screen.getByRole('button', { name: 'Не придут', pressed: false }))
+    expectFilter('Не придут', ['Гость Отказ'])
+    fireEvent.click(screen.getByRole('button', { name: 'Все', pressed: false }))
+    expectFilter('Все', guests.map(g => g.name))
+    expect(calls.filter(c => c.path.startsWith('/weddings/w1/guests') && c.method !== 'GET')).toHaveLength(0)
+  })
 
   it('открывает CSV в предпросмотре и сохраняет группу только после подтверждения', async () => {
     const attendee = { ...created('Анна, Петрова')[0], group: 'Друзья; семья' }
@@ -573,6 +605,37 @@ describe('T3: тап по задаче раскрывает срок и пери
     await waitFor(() => expect(text(r)).toContain('Заказать торт'), { timeout: 4000 })
     fireEvent.click(row('Заказать торт'))
     expect(text(r)).toContain('Срок: Срок не задан')
+  })
+
+  it('в EN переведённая шаблонная задача открывается без перезаписи при сохранении неизменённого названия', async () => {
+    const previous = getI18nLang()
+    const previousStoredLang = localStorage.getItem('tt_lang')
+    localStorage.setItem('tt_lang', 'en')
+    setI18nLang('en')
+    try {
+      const title = 'Выбрать дату свадьбы'
+      const calls = serve(base({ '/weddings/w1/tasks': [{ ...SYS, title }, { ...OWN, title }] }))
+      openList()
+      await waitFor(() => expect(row('Pick the wedding date')).toBeTruthy(), { timeout: 4000 })
+      fireEvent.click(row('Pick the wedding date'))
+      fireEvent.click(screen.getByRole('button', { name: 'Rename' }))
+      expect((screen.getByLabelText('Task title') as HTMLInputElement).value).toBe('Pick the wedding date')
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(screen.queryByLabelText('Task title')).toBeNull())
+      expect(patches(calls, T1)).toHaveLength(0)
+
+      fireEvent.click(row(title))
+      fireEvent.click(screen.getByRole('button', { name: 'Rename' }))
+      expect((screen.getByLabelText('Task title') as HTMLInputElement).value).toBe(title)
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(patches(calls, T2)).toHaveLength(0)
+      expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
+    } finally {
+      cleanup()
+      if (previousStoredLang === null) localStorage.removeItem('tt_lang')
+      else localStorage.setItem('tt_lang', previousStoredLang)
+      setI18nLang(previous)
+    }
   })
 
   it('«Переименовать» → поле с текущим названием → «Сохранить» → PATCH { title } → список перечитан', async () => {

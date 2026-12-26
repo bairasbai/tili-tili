@@ -398,7 +398,7 @@ function CompareTable({ items, icons, weddingDate, weddingTz, acceptance, slotId
           <div className="card-s p-3 text-center">
             <span className="text-[24px]" aria-hidden="true">{icons[item.vendor?.categoryId ?? ''] ?? '📋'}</span>
             <b className="font-serif-d text-[13px] block mt-1.5 leading-tight">{item.vendor?.name ?? t('Анкета недоступна')}</b>
-            {item.available === false && <span className="block mt-1 text-[10px] text-[var(--soft)]">{t('Анкета недоступна или сменила категорию')}</span>}
+            {item.available === false && <span className="block mt-1 text-[11.5px] text-[var(--soft)]">{t('Анкета недоступна или сменила категорию')}</span>}
           </div>
         </th>)}
       </tr></thead>
@@ -868,7 +868,10 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
     const start = programTime(block.startsAt, zone, getI18nLang())
     const end = programTime(block.endsAt, zone, getI18nLang())
     if (instant(block.startsAt) === null) return <span>{t('Время не задано')}</span>
-    if (!start) return <span className="break-words">{t('Часовой пояс неизвестен')} · <time dateTime={block.startsAt!}>{block.startsAt}</time></span>
+    if (!start) {
+      const utc = programTime(block.startsAt, 'UTC', getI18nLang())
+      return <span className="break-words">{t('Часовой пояс неизвестен')} · <time dateTime={block.startsAt!}>{utc ? `${utc} UTC` : block.startsAt}</time></span>
+    }
     if (instant(block.endsAt) !== null && instant(block.endsAt)! <= instant(block.startsAt)!) return <span>{start} · {t('Недопустимый интервал')} · {zone}</span>
     return <span>{start} · {end ?? t('Окончание неизвестно')} · {zone}</span>
   }
@@ -879,7 +882,7 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
         <button onClick={() => goBack(x => nav(x), (to, o) => nav(to, o))} className="press w-10 h-10 rounded-full flex items-center justify-center bg-[var(--card)]" aria-label={t('Назад')}><ChevronLeft size={18} /></button>
         <div className="text-center">
           <b ref={dayTitle} tabIndex={-1} className="font-serif-d text-[19px]">{offline?.weddingDate ? formatWeddingDate(offline.weddingDate) : !offlineMode && !checkingAccess && !accessDenied && w.data?.date ? formatWeddingDate(w.data.date) : t('День X')}</b>
-          <p className="text-[9.5px] tracking-[.2em] font-bold text-[var(--dark-gold)]">{t('РЕЖИМ ДНЯ СВАДЬБЫ')}</p>
+          <p className="text-[11.5px] tracking-[.2em] font-bold text-[var(--dark-gold)]">{t('РЕЖИМ ДНЯ СВАДЬБЫ')}</p>
         </div>
         <div className="w-10" />
       </div>
@@ -897,17 +900,17 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
             <div className="space-y-3">
               {current.map(block => <div key={block.id} className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <span className="text-[9px] tracking-[.2em] font-bold text-[var(--dark-gold)]">{t('СЕЙЧАС')}</span>
+                  <span className="text-[11.5px] tracking-[.2em] font-bold text-[var(--dark-gold)]">{t('СЕЙЧАС')}</span>
                   <b className="font-serif-d text-[21px] block mt-1 break-words">{block.name}</b>
                   <p className="text-[11px] opacity-60 mt-0.5 break-words">{programClock(block)}</p>
                 </div>
-                <span className="text-[10px] font-bold px-3 py-1.5 rounded-full shrink-0 bg-[var(--rose-deep)] text-[var(--card)]">● LIVE</span>
+                <span className="text-[11.5px] font-bold px-3 py-1.5 rounded-full shrink-0 bg-[var(--rose-deep)] text-[var(--card)]">● LIVE</span>
               </div>)}
               {next && <p className="text-[11px] opacity-60 break-words">{t('дальше')} · {next.name} · {programClock(next)}</p>}
             </div>
           ) : (
             <div>
-              <span className="text-[9px] tracking-[.2em] font-bold text-[var(--dark-gold)]">{next ? t('ДАЛЬШЕ') : t('ТАЙМИНГ')}</span>
+              <span className="text-[11.5px] tracking-[.2em] font-bold text-[var(--dark-gold)]">{next ? t('ДАЛЬШЕ') : t('ТАЙМИНГ')}</span>
               {/* До первого блока и после последнего честнее сказать это
                   словами, чем показывать «идёт фотосессия». */}
               {/* «Тайминг пуст» — про пришедший тайминг: при отказе сервера
@@ -951,7 +954,7 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
           {events.map(e => (
             <div key={e.id} data-timeline-block={e.id} className="relative mb-4">
               <span className={cn('absolute -left-[19.5px] top-1.5 w-[9px] h-[9px] rounded-full', current.some(block => block.id === e.id) ? 'bg-[var(--rose-deep)]' : 'bg-[var(--dark-gold)]')} style={{ boxShadow: '0 0 12px var(--dark-gold-glow)' }} />
-              <span className="text-[9.5px] font-bold text-[var(--dark-gold)] break-words">{programClock(e)}</span>
+              <span className="text-[11.5px] font-bold text-[var(--dark-gold)] break-words">{programClock(e)}</span>
               {e.eventId && eventContexts.find(event => event.id === e.eventId)?.name && <p className="text-[10.5px] opacity-60 break-words">{eventContexts.find(event => event.id === e.eventId)!.name}</p>}
               <b className="font-serif-d text-[15px] block break-words">{e.name}</b>
               {e.location && <p className="text-[10.5px] opacity-50">{e.location}</p>}
@@ -977,12 +980,12 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
                  паре после брони), и в день свадьбы он важнее переписки. */
               offline ? (
                 <a key={s.id} href={s.phone ? `tel:${s.phone}` : undefined} aria-disabled={!s.phone} className={cn('press flex items-center gap-2 px-4 py-3 min-h-[42px] rounded-lg text-[11px] font-semibold bg-[var(--card)]', !s.phone && 'opacity-50')}>
-                  <span className="w-6 h-6 shrink-0 rounded-full grad flex items-center justify-center text-[var(--on-grad)] text-[10px]">{(s.vendor ?? '?')[0]}</span>
+                  <span className="w-6 h-6 shrink-0 rounded-full grad flex items-center justify-center text-[var(--on-grad)] text-[11.5px]">{(s.vendor ?? '?')[0]}</span>
                   <span className="min-w-0 break-words">{`${s.vendor} · ${t(s.label)}`}<span className="block mt-0.5">{s.phone ?? t('телефона нет')}</span></span>
                 </a>
               ) : (
               <button key={s.id} disabled={offlineMode || accessDenied || chatBusy === `chat:${s.id}`} onClick={() => openChat('crew', `chat:${s.id}`, () => chatRouteForVendor(s.vendorId))} className="press flex items-center gap-2 px-4 h-[42px] rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 bg-[var(--card)] disabled:opacity-50">
-                <span className="w-6 h-6 rounded-full grad flex items-center justify-center text-[var(--on-grad)] text-[10px]">{(s.vendor ?? '?')[0]}</span>
+                <span className="w-6 h-6 rounded-full grad flex items-center justify-center text-[var(--on-grad)] text-[11.5px]">{(s.vendor ?? '?')[0]}</span>
                 {chatBusy === `chat:${s.id}` ? t('Открываем чат…') : `${s.vendor} · ${t(s.label)}`}
               </button>
               )
@@ -1021,7 +1024,7 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
             <CloudRain size={20} className="text-[var(--dark-gold)]" />
             <div className="flex-1 min-w-0 basis-[140px]">
               <b className="text-[13.5px]">{t('План Б')}</b>
-              <p className="text-[10.5px] opacity-60 mt-0.5">{planBOn
+              <p className="text-[11.5px] opacity-60 mt-0.5">{planBOn
                 ? t(PLAN_B_SCENARIOS.get(pb.data?.scenario ?? '') ?? 'Сценарий активирован')
                 : t('Активация дождевого сценария создаёт уведомления для команды.')}</p>
             </div>
@@ -1250,7 +1253,7 @@ function AfterReady({ weddingId, canManage, checkingAccess, lastEventDate, timeZ
           <div key={l} className="card-s p-4 text-center fade-up">
             <span className="text-[20px]">{icons[i]}</span>
             <b className="font-serif-d text-[24px] block mt-1 tabular">{v}</b>
-            <span className="text-[10px] text-[var(--soft)]">{l}</span>
+            <span className="text-[11.5px] text-[var(--soft)]">{l}</span>
           </div>
         ))}
       </div>
@@ -1277,7 +1280,7 @@ function AfterReady({ weddingId, canManage, checkingAccess, lastEventDate, timeZ
                 <div key={r.id} className="card-s p-4">
                   <div className="flex items-center justify-between gap-2">
                     <b className="text-[12.5px] flex-1">{r.vendorName ?? t('Подрядчик')}</b>
-                    <span className="text-[9.5px] font-semibold px-2 py-0.5 rounded-full bg-[var(--blue)] text-[var(--blue-ink)]">{t('Гость свадьбы')}</span>
+                    <span className="text-[11.5px] font-semibold px-2 py-0.5 rounded-full bg-[var(--blue)] text-[var(--blue-ink)]">{t('Гость свадьбы')}</span>
                   </div>
                   <div className="flex items-center gap-1 mt-1.5 text-[11px]" style={{ color: 'var(--gold-soft)' }}>{'★'.repeat(r.rating ?? 0)}<span className="text-[var(--track)]">{'★'.repeat(5 - (r.rating ?? 0))}</span></div>
                   {r.text && <p className="text-[11.5px] text-[var(--ink2)] mt-1.5 leading-relaxed">{r.text}</p>}
@@ -1337,20 +1340,20 @@ function CoupleReviewRow({ vendorId, name, done, doneAt }: { vendorId: string; n
     <div className="card p-4">
       <div className="flex items-center justify-between gap-2">
         <b className="text-[12.5px] flex-1">{name}</b>
-        {!done && <span className="text-[9.5px] font-semibold px-2 py-0.5 rounded-full bg-[var(--track)] text-[var(--track-ink)]">{t('после завершения сделки')}</span>}
-        {done && closed && <span className="text-[9.5px] font-semibold px-2 py-0.5 rounded-full bg-[var(--track)] text-[var(--track-ink)]">{t('Окно для отзыва закрылось')}</span>}
+        {!done && <span className="text-[11.5px] font-semibold px-2 py-0.5 rounded-full bg-[var(--track)] text-[var(--track-ink)]">{t('после завершения сделки')}</span>}
+        {done && closed && <span className="text-[11.5px] font-semibold px-2 py-0.5 rounded-full bg-[var(--track)] text-[var(--track-ink)]">{t('Окно для отзыва закрылось')}</span>}
       </div>
       {done && closed && (
         <p className="text-[11px] text-[var(--soft)] mt-1.5 leading-relaxed">{t('Отзыв принимается 14 дней после завершения сделки — срок вышел')} {deadlineText}</p>
       )}
       {done && !closed && !sent && (
         <>
-          <div className="flex items-center gap-1.5 mt-2">
+          <div className="flex flex-wrap items-center gap-1.5 mt-2">
             {[1, 2, 3, 4, 5].map(n => (
-              <button key={n} onClick={() => setStars(n)} className="press text-[17px]" aria-label={`${n}`} style={{ color: n <= stars ? 'var(--gold-soft)' : 'var(--track)' }}>★</button>
+              <button key={n} type="button" aria-pressed={n === stars} onClick={() => setStars(n)} className="press inline-flex items-center justify-center min-h-11 min-w-11 text-[17px]" aria-label={`${n} ${t('из 5')}`} style={{ color: n <= stars ? 'var(--gold-soft)' : 'var(--track)' }}>★</button>
             ))}
           </div>
-          <textarea value={text} onChange={e => setText(e.target.value)} rows={2} placeholder={t('Что получилось, а что нет')} className="w-full mt-2 px-4 py-3 rounded-xl bg-[var(--bg)] text-[12.5px] outline-none resize-none placeholder:text-[var(--soft2)]" />
+          <textarea value={text} onChange={e => setText(e.target.value)} rows={2} aria-label={t('Что получилось, а что нет')} placeholder={t('Что получилось, а что нет')} className="w-full mt-2 px-4 py-3 rounded-xl bg-[var(--bg)] text-[12.5px] resize-none placeholder:text-[var(--soft2)]" />
           {deadlineText && <p className="text-[10.5px] text-[var(--soft2)] mt-1.5">{t('Отзыв принимается до')} {deadlineText}</p>}
           {err && <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] mt-1.5">{err}</p>}
           <button disabled={busy || !stars || !text.trim()} onClick={send} className="press w-full h-[42px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold mt-2 disabled:opacity-40">

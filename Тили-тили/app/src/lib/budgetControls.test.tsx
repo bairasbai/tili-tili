@@ -241,6 +241,29 @@ describe('018-B: резерв и лимиты на экране бюджета (
     expect(writes[0]?.body).toEqual({ title: 'Печать', amount: money(50000), categoryId: 'b2', linkedDealId: 'deal1' })
     expect(writes[1]?.body).toEqual(writes[0]?.body)
   })
+  it('длинные названия вкладов и истории не теряются; раскрытие не изменяет данные', async () => {
+    const label = 'ДлинноеНазвание'.repeat(12)
+    const oldLabel = 'ПредыдущееНазвание'.repeat(10)
+    const record: FamilyContribution = { id: 'long', version: 2, label, side: 'bride_family',
+      promised: money(100), received: money(0), archived: false, recordedAt: '2026-11-12T12:00:00Z' }
+    family.set(record.id, [record, { ...record, version: 1, label: oldLabel }])
+    open()
+    const summary = await screen.findByText('Вклад семьи')
+    expect(summary.tagName).toBe('SUMMARY')
+    expect(summary.classList.contains('min-h-11')).toBe(true)
+    expect(familyReads).toBe(0)
+    fireEvent.click(summary)
+    const name = await screen.findByText(label)
+    expect(name.classList.contains('break-words')).toBe(true)
+    const history = within(name.parentElement!).getByText('История вклада')
+    expect(history.tagName).toBe('SUMMARY')
+    expect(history.classList.contains('min-h-11')).toBe(true)
+    fireEvent.click(history)
+    const previous = await within(name.parentElement!).findByText(new RegExp(oldLabel))
+    expect(previous.classList.contains('break-words')).toBe(true)
+    expect(writes).toHaveLength(0)
+  })
+
   it('FR016 отделяет обещание от частичного получения и открывает предыдущие версии', async () => {
     open()
     const section = await screen.findByText('Вклад семьи')

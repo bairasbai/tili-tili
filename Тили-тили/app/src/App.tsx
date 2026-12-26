@@ -6,6 +6,7 @@ import GuestInviteShared from '@/pages/GuestInviteShared'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { TabBar, VendorTabBar, OfflineBanner } from '@/components/chrome'
 import { AppUpdate } from '@/components/AppUpdate'
+import { RouteLoading } from '@/components/RouteLoading'
 import { CateringEntry } from '@/components/CateringEntry'
 import { getI18nLang, t } from '@/lib/i18n'
 import { safeGet } from '@/lib/usePersist'
@@ -153,12 +154,6 @@ const AdminCategories = lazy(() => load.admin().then(m => ({ default: m.AdminCat
 const AdminServicePlans = lazy(() => import('@/pages/AdminServicePlans').then(m => ({ default: m.AdminServicePlans })))
 const AdminSafeDeals = lazy(() => import('@/pages/AdminSafeDeals').then(m => ({ default: m.AdminSafeDeals })))
 const AdminWedding = lazy(() => load.admin().then(m => ({ default: m.AdminWedding })))
-
-/* Заглушка на время загрузки чанка. Нарочно пустая: мигать скелетоном на
-   переходе, который занимает десятки миллисекунд, хуже, чем не мигать. */
-function RouteLoading() {
-  return <div data-testid="route-loading" className="min-h-dvh" aria-busy="true" aria-label={t('Загрузка')} />
-}
 
 /**
  * Пути, свободные от гейта устаревшего согласия (F4, RL-1): документы (их

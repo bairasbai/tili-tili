@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Volume2, VolumeX } from 'lucide-react'
 import { t } from '@/lib/i18n'
 import { firstInstantOfLocalDate } from '@/lib/orderTime'
-import { daysUntil, isoToDate, isRealIso } from '@/lib/weddingDate'
+import { isRealIso } from '@/lib/weddingDate'
 
 export function InvitationMonogram({ title }: { title?: string }) {
   const parts = title?.trim().split(/\s+(?:и|and|—|–)\s+|\s*[&+]\s*/iu) ?? []
@@ -15,6 +15,7 @@ export function InvitationMonogram({ title }: { title?: string }) {
 }
 
 const secondsPerDay = 86_400
+const millisecondsPerDay = secondsPerDay * 1000
 const maxTimeout = 2_147_483_647
 
 export function InvitationCountdown({ date, timeZone, headingRef }: {
@@ -28,7 +29,7 @@ export function InvitationCountdown({ date, timeZone, headingRef }: {
   const deadline = useMemo(() => {
     if (!date || !isRealIso(date)) return null
     const weddingMidnight = timeZone ? firstInstantOfLocalDate(date, timeZone) : null
-    return { at: weddingMidnight ?? isoToDate(date).setHours(0, 0, 0, 0), showSeconds: weddingMidnight !== null }
+    return { at: weddingMidnight ?? Date.parse(`${date}T00:00:00Z`), showSeconds: weddingMidnight !== null }
   }, [date, timeZone])
   const future = deadline !== null && now < deadline.at
 
@@ -43,14 +44,21 @@ export function InvitationCountdown({ date, timeZone, headingRef }: {
     if (!deadline || !future) return
     const { at, showSeconds } = deadline
     const cadence = hidden ? maxTimeout : showSeconds ? 1000 : 60_000
-    let timer = window.setTimeout(tick, Math.max(0, Math.min(at - Date.now(), cadence)))
+    function delay(current: number) {
+      const remaining = at - current
+      if (hidden || showSeconds) return Math.min(remaining, cadence)
+      // Calendar-only countdowns change at midnight UTC, not on the minute cadence.
+      const nextMidnight = (Math.floor(current / millisecondsPerDay) + 1) * millisecondsPerDay
+      return Math.min(remaining, cadence, nextMidnight - current)
+    }
+
+    let timer = window.setTimeout(tick, Math.max(0, delay(Date.now())))
 
     function tick() {
       window.clearTimeout(timer)
       const current = Date.now()
-      const remaining = at - current
       updateTime(current)
-      if (remaining > 0) timer = window.setTimeout(tick, Math.min(remaining, cadence))
+      if (current < at) timer = window.setTimeout(tick, delay(current))
     }
 
     document.addEventListener('visibilitychange', tick)
@@ -61,8 +69,8 @@ export function InvitationCountdown({ date, timeZone, headingRef }: {
   }, [deadline, future, hidden, updateTime])
 
   if (!deadline || !future) return null
-  const seconds = deadline.showSeconds ? Math.ceil((deadline.at - now) / 1000) : daysUntil(date ?? null, new Date(now)) * secondsPerDay
-  const days = Math.floor(seconds / secondsPerDay)
+  const seconds = Math.ceil((deadline.at - now) / 1000)
+  const days = deadline.showSeconds ? Math.floor(seconds / secondsPerDay) : Math.ceil(seconds / secondsPerDay)
   const units = [
     { label: t('дн.'), value: String(days) },
     { label: t('ч.'), value: String(Math.floor(seconds / 3600) % 24).padStart(2, '0') },

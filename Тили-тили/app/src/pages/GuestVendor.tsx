@@ -404,10 +404,10 @@ function GuestVendorChat({ token, onRefused, composer }: {
             if (!id) return null
             return (
               <div key={id} className="text-[12.5px]">
-                {!item.mine && <span className="block text-[9.5px] text-[var(--soft)]">{item.senderId === null ? t('Подрядчик') : t('Пара')}</span>}
-                <p>{item.text}</p>
+                {!item.mine && <span className="block text-[11.5px] text-[var(--soft)]">{item.senderId === null ? t('Подрядчик') : t('Пара')}</span>}
+                <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{item.text}</p>
                 {item.editedAt && (
-                  <p className="text-[10px] text-[var(--soft)]"><ChatMessageEditedMark editedAt={item.editedAt} /></p>
+                  <p className="text-[11.5px] text-[var(--soft)]"><ChatMessageEditedMark editedAt={item.editedAt} /></p>
                 )}
                 {item.mine && (
                   <ChatMessageEdit maxLength={4000}
@@ -421,10 +421,10 @@ function GuestVendorChat({ token, onRefused, composer }: {
           })}
         </div>
       )}
-      <p className="text-[10px] text-[var(--soft)] mt-3">{t('обновление раз в 30 секунд')}</p>
+      <p className="text-[11.5px] text-[var(--soft)] mt-3">{t('обновление раз в 30 секунд')}</p>
       <div className="flex gap-2.5 mt-3">
         <input value={composer.draft} readOnly={sending} onChange={e => composer.change(e.target.value)} onKeyDown={e => e.key === 'Enter' && !e.repeat && !sending && send()}
-          placeholder={t('Сообщение…')} className="flex-1 bg-[var(--card)] rounded-full px-5 h-[44px] text-[13px] outline-none placeholder:text-[var(--soft2)]" style={{ boxShadow: 'var(--shadow)' }} />
+          aria-label={t('Сообщение…')} placeholder={t('Сообщение…')} className="flex-1 min-w-0 bg-[var(--card)] rounded-full px-5 h-[44px] text-[13px] placeholder:text-[var(--soft2)]" style={{ boxShadow: 'var(--shadow)' }} />
         <button disabled={sending || !composer.draft.trim()} onClick={send} aria-label={t('Отправить')}
           className="press w-[44px] h-[44px] rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0 disabled:opacity-40">
           <Send size={16} />

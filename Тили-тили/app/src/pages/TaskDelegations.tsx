@@ -270,6 +270,20 @@ function RecipientBoard({ scope, initialCode }: { scope: string; initialCode: st
   const [code, setCode] = useState(initialCode)
   const [showEmployeeCode, setShowEmployeeCode] = useState(false)
   const [confirmLeave, setConfirmLeave] = useState<string | null>(null)
+  const leaveButtons = useRef(new Map<string, HTMLButtonElement>())
+  const cancelLeave = useRef<HTMLButtonElement>(null)
+  const returnAfterCancel = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    if (confirmLeave) {
+      cancelLeave.current?.focus()
+      return
+    }
+    const target = returnAfterCancel.current
+    returnAfterCancel.current = null
+    if (target && document.activeElement === document.body) {
+      (leaveButtons.current.get(target) ?? region.current)?.focus()
+    }
+  }, [confirmLeave])
   const me = useApi(() => showEmployeeCode ? getMe(capture()) : Promise.resolve(null), [showEmployeeCode, capture])
   const codeId = useId()
   const tasks = online && ready(q) && !q.refreshing ? q.data : null
@@ -325,12 +339,21 @@ function RecipientBoard({ scope, initialCode }: { scope: string; initialCode: st
             }}>{t(task.done ? 'Вернуть в работу' : 'Отметить выполненной')}</button>
           </article>)}
           {weddingId && (confirmLeave === weddingId ? <div className="flex flex-wrap gap-2">
-            <button type="button" className={button} disabled={busy || q.refreshing} onClick={() => void run(
-              origin => leaveDelegatedWedding(weddingTasks[0]!.id, origin), () => setConfirmLeave(null))}>
+            <button type="button" className={button} aria-disabled={busy || q.refreshing} onClick={() => {
+              if (!busy && !q.refreshing) void run(
+                origin => leaveDelegatedWedding(weddingTasks[0]!.id, origin), () => setConfirmLeave(null))
+            }}>
               {t('Подтвердить выход из поручений')}
             </button>
-            <button type="button" className={button} disabled={busy} onClick={() => setConfirmLeave(null)}>{t('Отмена')}</button>
-          </div> : <button type="button" className={button} disabled={busy || q.refreshing} onClick={() => setConfirmLeave(weddingId)}>
+            <button ref={cancelLeave} type="button" className={button} aria-disabled={busy} onClick={() => {
+              if (busy) return
+              returnAfterCancel.current = weddingId
+              setConfirmLeave(null)
+            }}>{t('Отмена')}</button>
+          </div> : <button ref={node => {
+            if (node) leaveButtons.current.set(weddingId, node)
+            else leaveButtons.current.delete(weddingId)
+          }} type="button" className={button} disabled={busy || q.refreshing} onClick={() => setConfirmLeave(weddingId)}>
             {t('Выйти из поручений свадьбы')}
           </button>)}
         </section>)}

@@ -243,6 +243,29 @@ describe('shortlist019 · кандидаты и сравнение', () => {
     expect(existing.map(candidate => candidate.id)).toEqual(['f2', 'f3', 'f4'])
   })
 
+  it.each(['Отмена', 'Escape'])('после ошибки обновления списка замена запрещена, но доступен выход через %s', async exit => {
+    const existing = [entry('f1', 'v2', 'Борис Фото', 1, 'held')]
+    let attempted = false
+    const view = mount('/vendor/v1', {
+      [shortlistPath]: () => attempted ? withStatus(503, { error: { code: 'unavailable', message: 'Список недоступен' } }) : existing,
+      'PUT /weddings/w1/shortlist/v1': () => {
+        attempted = true
+        return withStatus(409, { error: { code: 'shortlist_full', message: 'Место заполнено', details: { shortlist: existing } } })
+      },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'В кандидаты' }))
+    await screen.findByRole('button', { name: 'Повторить' })
+    const dialog = await screen.findByRole('dialog')
+    const button = (name: string | RegExp) => within(dialog).getByRole('button', { name })
+    expect(button(/Борис Фото/).hasAttribute('disabled')).toBe(true)
+    expect(button('Отмена').hasAttribute('disabled')).toBe(false)
+    expect(button('Закрыть').hasAttribute('disabled')).toBe(false)
+    if (exit === 'Escape') fireEvent.keyDown(button('Закрыть'), { key: 'Escape' })
+    else fireEvent.click(button('Отмена'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(view.calls.filter(c => c.method === 'PUT' || c.method === 'DELETE')).toHaveLength(1)
+  })
+
   it('T5: сравнение различает held, busy и неизвестную занятость; пакет без цены не превращается в ноль', async () => {
     const view = mount('/compare?slot=s1&entries=e1,e2,e3', {
       [shortlistPath]: [E1, E2, E3],

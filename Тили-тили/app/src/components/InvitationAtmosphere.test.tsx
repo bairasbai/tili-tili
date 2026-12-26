@@ -38,7 +38,7 @@ it('counts down to midnight in the wedding zone and stops at the boundary', () =
 it('falls back to calendar days and allows disabling the clock', () => {
   setI18nLang('ru')
   vi.useFakeTimers()
-  vi.setSystemTime(new Date(2027, 5, 18, 12))
+  vi.setSystemTime(new Date('2027-06-18T12:00:00Z'))
   render(<InvitationCountdown date="2027-06-20" headingRef={createRef<HTMLHeadingElement>()} />)
   expect(screen.getByText('дн.').nextElementSibling?.textContent).toBe('2')
   expect(screen.queryByText('сек.')).toBeNull()
@@ -47,6 +47,32 @@ it('falls back to calendar days and allows disabling the clock', () => {
   expect(vi.getTimerCount()).toBe(1)
   fireEvent.click(screen.getByRole('button', { name: 'Показать отсчёт' }))
   expect(screen.getByText('дн.').nextElementSibling?.textContent).toBe('2')
+})
+
+it.each([undefined, 'Unknown/Zone'])('updates calendar days at an intermediate UTC midnight when the wedding time zone is %s', timeZone => {
+  setI18nLang('ru')
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2027-06-18T23:59:58Z'))
+  render(<InvitationCountdown date="2027-06-20" timeZone={timeZone} headingRef={createRef<HTMLHeadingElement>()} />)
+  expect(screen.getByText('дн.').nextElementSibling?.textContent).toBe('2')
+  expect(screen.queryByText('сек.')).toBeNull()
+  act(() => vi.advanceTimersByTime(1999))
+  expect(screen.getByText('дн.').nextElementSibling?.textContent).toBe('2')
+  act(() => vi.advanceTimersByTime(1))
+  expect(screen.getByText('дн.').nextElementSibling?.textContent).toBe('1')
+  expect(vi.getTimerCount()).toBe(1)
+})
+
+it.each([undefined, 'Unknown/Zone'])('expires at UTC midnight when the wedding time zone is %s', timeZone => {
+  setI18nLang('ru')
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2027-06-19T23:59:58Z'))
+  render(<InvitationCountdown date="2027-06-20" timeZone={timeZone} headingRef={createRef<HTMLHeadingElement>()} />)
+  expect(screen.getByText('дн.').nextElementSibling?.textContent).toBe('1')
+  expect(screen.queryByText('сек.')).toBeNull()
+  act(() => vi.advanceTimersByTime(2000))
+  expect(screen.queryByRole('region', { name: 'До свадебного дня' })).toBeNull()
+  expect(vi.getTimerCount()).toBe(0)
 })
 
 it.each([false, true])('expires at midnight and restores focus when hidden is %s', hidden => {
@@ -69,7 +95,7 @@ it.each([false, true])('expires at midnight and restores focus when hidden is %s
 it('keeps focus elsewhere when a hidden calendar countdown expires', () => {
   setI18nLang('ru')
   vi.useFakeTimers()
-  vi.setSystemTime(new Date(2027, 5, 19, 23, 59, 58))
+  vi.setSystemTime(new Date('2027-06-19T23:59:58Z'))
   const headingRef = createRef<HTMLHeadingElement>()
   render(<>
     <h1 tabIndex={-1} ref={headingRef}>Анна и Борис</h1>

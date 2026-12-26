@@ -49,12 +49,12 @@ export default function GuestDayChat() {
   return (
     <div className="h-dvh flex flex-col">
       <div className="glass-tab border-t-0 border-b px-4 pt-6 pb-3 flex items-center gap-3 z-10">
-        <button onClick={() => goBack(n => nav(n), (to, o) => nav(to, o), '/invite')} className="press w-9 h-9 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
+        <button onClick={() => goBack(n => nav(n), (to, o) => nav(to, o), '/invite')} className="press w-11 h-11 shrink-0 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
           <ChevronLeft size={17} />
         </button>
         <div className="flex-1 min-w-0">
           <b className="text-[14px] block truncate">{t('Чат дня свадьбы')}</b>
-          <span className="text-[10px] text-[var(--soft)]">{t('обновление раз в 30 секунд')}</span>
+          <span className="text-[11.5px] text-[var(--soft)]">{t('обновление раз в 30 секунд')}</span>
         </div>
       </div>
       <div ref={region} role="region" aria-label={t('Чат дня свадьбы')} tabIndex={-1} className="flex-1 min-h-0 flex flex-col">
@@ -300,16 +300,16 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
         {messages.map(item => {
           const id = item.id
           if (!id) return null
-          if (item.system === true) return <p key={id} className="text-center text-[11px] text-[var(--soft)] leading-relaxed px-6 py-2">⚠ {item.text}</p>
+          if (item.system === true) return <p key={id} className="text-center text-[11px] text-[var(--soft)] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] px-6 py-2">⚠ {item.text}</p>
           const mine = item.mine === true
           return (
             <div key={id} className={cn('flex fade-up', mine ? 'justify-end' : 'justify-start')}>
-              <div className={cn('max-w-[78%] px-4 py-3 text-[13px] leading-relaxed',
+              <div className={cn('min-w-0 max-w-[78%] px-4 py-3 text-[13px] leading-relaxed',
                 mine ? 'grad text-[var(--on-grad)] rounded-br-[6px]' : 'card rounded-bl-[6px] text-[var(--ink)]')}
                 style={{ borderRadius: 18 }}>
-                {!mine && <span className="block text-[9.5px] text-[var(--soft)] mb-1">{item.guestName ?? t('Команда')}</span>}
-                {item.text}
-                <span className={cn('block text-[9px] mt-1 text-right', mine ? 'text-white/70' : 'text-[var(--soft)]')}>
+                {!mine && <span className="block text-[11.5px] text-[var(--soft)] mb-1 [overflow-wrap:anywhere]">{item.guestName ?? t('Команда')}</span>}
+                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.text}</p>
+                <span className={cn('block text-[11.5px] mt-1 text-right break-words [overflow-wrap:anywhere]', mine ? 'text-[var(--on-grad)]' : 'text-[var(--soft)]')}>
                   {item.sentAt ? new Date(item.sentAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) : ''}
                   {item.editedAt && <> · <ChatMessageEditedMark editedAt={item.editedAt} /></>}
                 </span>
@@ -334,7 +334,7 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
         <div className="glass-tab border-t-0 border-b-0 px-4 pt-3 pb-[max(16px,env(safe-area-inset-bottom))] flex gap-2.5">
           <input value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') void send() }}
             readOnly={sending}
-            placeholder={t('Сообщение…')} className="flex-1 bg-[var(--card)] rounded-full px-5 h-[48px] text-[13.5px] outline-none placeholder:text-[var(--soft2)]" style={{ boxShadow: 'var(--shadow)' }} />
+            aria-label={t('Сообщение…')} placeholder={t('Сообщение…')} className="flex-1 min-w-0 bg-[var(--card)] rounded-full px-5 h-[48px] text-[13.5px] placeholder:text-[var(--soft2)]" style={{ boxShadow: 'var(--shadow)' }} />
           <button disabled={sending || !text.trim()} aria-disabled={q.refreshing || undefined} onClick={() => void send()}
             className="press w-[48px] h-[48px] rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0 disabled:opacity-40 aria-disabled:opacity-40"
             aria-label={t('Отправить')}><Send size={17} /></button>

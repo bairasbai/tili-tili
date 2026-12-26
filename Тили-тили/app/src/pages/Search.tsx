@@ -196,14 +196,15 @@ function CandidateControl({ weddingId, slotId, exactSlotId, vendorId, vendorName
 
   return (
     <>
-      {canAdd && <button type="button" disabled={busy} onClick={() => void add()} className="press px-3.5 h-9 rounded-full bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[11px] font-semibold disabled:opacity-50">
+      {canAdd && <button type="button" disabled={busy} onClick={() => void add()} className="press px-3.5 min-h-11 rounded-full bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[11px] font-semibold disabled:opacity-50">
         {busy ? t('Добавляем…') : t('В кандидаты')}
       </button>}
       {err && <p role="alert" className="text-[10.5px] text-[var(--rose-ink)] mt-1.5">{err}</p>}
       {replace && <ShortlistReplaceDialog
         entries={replace}
         incomingName={vendorName}
-        busy={busy || !canAdd}
+        busy={busy}
+        canReplace={canAdd}
         error={replaceErr}
         onClose={() => { if (!busy) { setReplace(null); setReplaceErr(null) } }}
         onReplace={entry => void replaceEntry(entry)}
@@ -275,7 +276,7 @@ export function SearchCategories() {
       {cats.forbidden && (
         <div className="py-6 text-center">
           <p role="alert" className="text-[12px] text-[var(--rose-ink)] leading-relaxed px-6">{cats.forbiddenText}</p>
-          <button onClick={() => nav('/auth')} className="press mt-3 px-5 h-[40px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
+          <button onClick={() => nav('/auth')} className="press mt-3 px-5 min-h-11 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
         </div>
       )}
       <div className="px-5 grid grid-cols-3 gap-2.5 mt-4 stagger">
@@ -286,11 +287,11 @@ export function SearchCategories() {
               <div className={cn('w-11 h-11 rounded-[14px] mx-auto flex items-center justify-center text-[19px]', CATEGORY_TILE[c.id ?? ''] ?? DEFAULT_TILE)}>{c.icon}</div>
               <b className="text-[11px] block mt-2 leading-tight">{c.title}</b>
               {typeof c.vendorsCount === 'number' && c.vendorsCount > 0 && (
-                <span className="block text-[9.5px] text-[var(--soft)] mt-0.5 tabular">{c.vendorsCount} {t('рядом')}</span>
+                <span className="block text-[11px] text-[var(--soft)] mt-0.5 tabular">{c.vendorsCount} {t('рядом')}</span>
               )}
               {/* «Уже забронировано вне приложения» из квиза (фича 018) — тоже «есть». */}
-              {(st === 'booked' || st === 'prebooked') && <span className="inline-block text-[8px] font-bold px-2 py-0.5 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)] mt-1.5">{t('✓ Есть')}</span>}
-              {(st === 'hold' || st === 'candidate') && <span className="inline-block text-[8px] font-bold px-2 py-0.5 rounded-full bg-[var(--honey)] text-[var(--honey-ink)] mt-1.5">{t('⏳ Ищем')}</span>}
+              {(st === 'booked' || st === 'prebooked') && <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)] mt-1.5">{t('✓ Есть')}</span>}
+              {(st === 'hold' || st === 'candidate') && <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full bg-[var(--honey)] text-[var(--honey-ink)] mt-1.5">{t('⏳ Ищем')}</span>}
             </button>
           )
         })}
@@ -302,7 +303,7 @@ export function SearchCategories() {
       {found.forbidden && (
         <div className="py-6 text-center">
           <p role="alert" className="text-[12px] text-[var(--rose-ink)] leading-relaxed px-6">{found.forbiddenText}</p>
-          <button onClick={() => nav('/auth')} className="press mt-3 px-5 h-[40px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
+          <button onClick={() => nav('/auth')} className="press mt-3 px-5 min-h-11 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
         </div>
       )}
       {foundVendors.length > 0 && (
@@ -520,7 +521,7 @@ function VendorListView() {
   return (
     <div className="pb-28">
       <TopBar back title={cat?.title ?? t('Категория')} sub={sub} right={
-        <button onClick={() => setShowFilters(s => !s)} className={cn('press w-10 h-10 rounded-full flex items-center justify-center', showFilters ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)]')} style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Фильтры')}>
+        <button onClick={() => setShowFilters(s => !s)} className={cn('press w-11 h-11 shrink-0 rounded-full flex items-center justify-center', showFilters ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)]')} style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Фильтры')}>
           <SlidersHorizontal size={16} />
         </button>
       } />
@@ -581,7 +582,7 @@ function VendorListView() {
         {(list.forbidden || cats.forbidden) && (
           <div className="py-6 text-center">
             <p role="alert" className="text-[12px] text-[var(--rose-ink)] leading-relaxed px-6">{list.forbiddenText ?? cats.forbiddenText}</p>
-            <button onClick={() => nav('/auth')} className="press mt-3 px-5 h-[40px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
+            <button onClick={() => nav('/auth')} className="press mt-3 px-5 min-h-11 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
           </div>
         )}
         <ExplicitSlotState active={explicitSlot && connection.online} valid={explicitValid} pending={exactSlots.loading || exactSlots.refreshing || slotsState === 'loading'} retry={() => { exactSlots.reload(); refreshSlots() }} />
@@ -694,6 +695,30 @@ function VendorDetailView({ id }: { id: string | undefined }) {
   /* «Поделиться» без Web Share (десктоп) копирует текст молча — как и в
      других местах, подтверждаем словом (живой обход ролей). */
   const [shared, setShared] = useState(false)
+  const shareAttempt = useRef(0)
+  const shareTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const clearShareTimer = () => {
+    if (shareTimer.current !== null) clearTimeout(shareTimer.current)
+    shareTimer.current = null
+  }
+  useLayoutEffect(() => () => {
+    shareAttempt.current++
+    if (shareTimer.current !== null) clearTimeout(shareTimer.current)
+    shareTimer.current = null
+  }, [])
+  const markCopied = async (text: string) => {
+    const attempt = ++shareAttempt.current
+    clearShareTimer()
+    setShared(false)
+    const current = () => shareAttempt.current === attempt
+    const copied = await copyText(text, current).catch(() => false)
+    if (!current() || !copied) return
+    setShared(true)
+    shareTimer.current = setTimeout(() => {
+      if (current()) setShared(false)
+      shareTimer.current = null
+    }, 1500)
+  }
   const preparation = useRef<{ scope: string; slotId: string; body: ResourceOrderPreparationWrite; key: string } | null>(null)
   const booking = useRef<LegacyCommandAttempt<{ slotId: string; vendorId: string; price: number; packageId?: string }> | null>(null)
   const alive = useRef(true)
@@ -1147,7 +1172,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
         {(detail.forbidden || needsSignIn) && (
           <>
             <p role="alert" className="text-[12.5px] text-[var(--rose-ink)] leading-relaxed">{needsSignIn ? t(SIGN_IN_REQUIRED) : detail.forbiddenText}</p>
-            <button onClick={() => nav('/auth', { state: { vendorProfileId: id } })} className="press mt-3 px-5 h-[40px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
+            <button onClick={() => nav('/auth', { state: { vendorProfileId: id } })} className="press mt-3 px-5 min-h-11 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
           </>
         )}
         {!detail.loading && !detail.error && !detail.forbidden && <p className="text-[12.5px] text-[var(--soft)]">{t('Анкета не найдена')}</p>}
@@ -1169,8 +1194,8 @@ function VendorDetailView({ id }: { id: string | undefined }) {
           const url = new URL(window.location.pathname, window.location.origin).href
           const data = { title: `${v.name}${t(' — Тили-тили')}`, text: `${[cat?.title, v.city?.trim()].filter(Boolean).join(' · ')}${v.priceFrom?.amount != null ? `${t(' · от ')}${fmt(v.priceFrom.amount)}` : ''}`, url }
           if (navigator.share) navigator.share(data).catch(() => {})
-          else { copyText(`${data.title}\n${data.text}\n${data.url}`); setShared(true); setTimeout(() => setShared(false), 1500) }
-        }} className="press h-10 px-4 rounded-full bg-[var(--card)] text-[11.5px] font-semibold text-[var(--rose-deep)]" style={{ boxShadow: 'var(--shadow)' }}>{shared ? t('Скопировано') : t('Поделиться')}</button>
+          else void markCopied(`${data.title}\n${data.text}\n${data.url}`)
+        }} className="press min-h-11 px-4 rounded-full bg-[var(--card)] text-[11.5px] font-semibold text-[var(--rose-deep)]" style={{ boxShadow: 'var(--shadow)' }}>{shared ? t('Скопировано') : t('Поделиться')}</button>
       } />
       {/* Что видят пары на самом деле: `published`/`blocked` приходят только
           владельцу, и его надо предупредить прежде, чем он начнёт проверять
@@ -1207,10 +1232,10 @@ function VendorDetailView({ id }: { id: string | undefined }) {
       {!v.blocked && <VendorPortfolioVideos media={v.media} />}
 
       <div className="px-5 mt-3">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <h1 className="font-serif-d text-[26px]">{v.name}</h1>
-            <p className="text-[12px] text-[var(--soft)] mt-1 flex items-center gap-1.5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex-1 basis-[10rem] min-w-0">
+            <h1 className="font-serif-d text-[26px] break-words [overflow-wrap:anywhere]">{v.name}</h1>
+            <p className="text-[12px] text-[var(--soft)] mt-1 flex flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]">
               {/* Город — из анкеты; «+ 100 км» стояло константой у всех: радиуса
                   выезда сервер не знает, а каталог ищет по точному городу. */}
               <MapPin size={12} /> {v.city?.trim() || t('город не указан')}
@@ -1224,7 +1249,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
                   : <span>{t('· Новый на платформе')}</span>}
             </p>
           </div>
-          {freeOnDate && <span className="text-[9px] font-bold px-2.5 py-1.5 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)] whitespace-nowrap">{t('● Свободен на вашу дату')}</span>}
+          {freeOnDate && <span className="text-[11px] font-bold px-2.5 py-1.5 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)] max-w-full whitespace-normal [overflow-wrap:anywhere]">{t('● Свободен на вашу дату')}</span>}
         </div>
         <p className="text-[13px] text-[var(--ink2)] leading-relaxed mt-3 font-light">{v.about}</p>
         {v.id && v.categoryId === 'venue' && <PublishedVenueHalls key={v.id} vendorId={v.id} weddingId={weddingId} />}
@@ -1237,15 +1262,15 @@ function VendorDetailView({ id }: { id: string | undefined }) {
         )}
 
         {/* Контакт: только своим — тем, кто уже забронировал */}
-        <div className="card-s p-4 mt-3.5 flex items-center gap-3">
+        <div className="card-s p-4 mt-3.5 flex flex-wrap items-center gap-3">
           <span className="w-9 h-9 rounded-full bg-[var(--sage-soft)] flex items-center justify-center shrink-0"><Phone size={15} className="text-[var(--sage-ink)]" /></span>
           {v.phone ? (
             <>
               <div className="flex-1 min-w-0">
-                <span className="text-[9.5px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold block">{t('Телефон подрядчика')}</span>
+                <span className="text-[11px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold block">{t('Телефон подрядчика')}</span>
                 <a href={`tel:${(v.phone ?? '').replace(/[^+\d]/g, '')}`} className="text-[14px] font-semibold tabular">{v.phone}</a>
               </div>
-              <a href={`tel:${(v.phone ?? '').replace(/[^+\d]/g, '')}`} className="press h-10 px-4 rounded-full grad text-[var(--on-grad)] text-[11.5px] font-bold flex items-center">{t('Позвонить')}</a>
+              <a href={`tel:${(v.phone ?? '').replace(/[^+\d]/g, '')}`} className="press min-h-11 px-4 rounded-full grad text-[var(--on-grad)] text-[11.5px] font-bold flex items-center">{t('Позвонить')}</a>
             </>
           ) : (
             <p className="text-[11.5px] text-[var(--soft)] leading-relaxed">
@@ -1262,11 +1287,11 @@ function VendorDetailView({ id }: { id: string | undefined }) {
           отзыв: по ней доверяют деньги. */}
       <div className="px-5 mt-4">
         {v.verified ? (
-        <div className="card p-4" style={{ border: '1.5px solid rgba(126,154,116,.4)' }}>
-          <div className="flex items-center gap-2.5">
-            <span className="w-8 h-8 rounded-full bg-[var(--sage-soft)] flex items-center justify-center text-[14px]">🛡</span>
+        <div className="card p-4" style={{ border: '1.5px solid var(--sage-deep)' }}>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="w-8 h-8 shrink-0 rounded-full bg-[var(--sage-soft)] flex items-center justify-center text-[14px]">🛡</span>
             <b className="text-[13px]">{t('Проверен «Тили-тили»')}</b>
-            <span className="ml-auto text-[9px] font-bold px-2 py-1 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)]">{t('✓ верифицирован')}</span>
+            <span className="ml-auto text-[11px] font-bold px-2 py-1 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)]">{t('✓ верифицирован')}</span>
           </div>
           <div className="mt-3 space-y-1.5 text-[11.5px] text-[var(--soft)]">
             {/*
@@ -1297,7 +1322,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
         <h2 className="font-serif-d text-[19px] px-1 mb-2">{t('Пакеты и цены')}</h2>
         <div className="space-y-2.5">
           {(v.packages ?? []).map((p, k) => (
-            <button key={p.id ?? `${k}-${p.name}`} onClick={() => setPkg(k)} className={cn('press w-full card p-4 text-left', pkg === k && 'ring-2 ring-[var(--rose)]')}>
+            <button key={p.id ?? `${k}-${p.name}`} type="button" aria-pressed={pkg === k} onClick={() => setPkg(k)} className={cn('press w-full card p-4 text-left', pkg === k && 'ring-2 ring-[var(--rose)]')}>
               <div className="flex justify-between items-center">
                 <b className="text-[14px]">{p.name}</b>
                 <span className={cn('font-serif-d text-[17px] font-semibold tabular', p.price?.amount != null ? 'text-[var(--rose-ink)]' : 'text-[var(--soft)] text-[12px]')}>{p.price?.amount != null ? fmt(p.price.amount) : t('цена не названа')}</span>
@@ -1340,7 +1365,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
             {replaced ? (
               <p role="status" className="text-[11px] font-semibold text-[var(--sage-ink)]">{t('Подрядчик заменён в свадьбе')}</p>
             ) : canReplace ? (
-              <button type="button" disabled={replaceBusy || !policyKnown || bookingPolicy.refreshing || (!resourceReplacement && (v.packages?.[pkg]?.price?.amount ?? 0) <= 0)} onClick={() => void replaceBooking()} className="press px-4 h-10 rounded-full grad text-[var(--on-grad)] text-[11px] font-semibold disabled:opacity-50">
+              <button type="button" disabled={replaceBusy || !policyKnown || bookingPolicy.refreshing || (!resourceReplacement && (v.packages?.[pkg]?.price?.amount ?? 0) <= 0)} onClick={() => void replaceBooking()} className="press px-4 min-h-11 rounded-full grad text-[var(--on-grad)] text-[11px] font-semibold disabled:opacity-50">
                 {replaceBusy ? t(resourceReplacement ? 'Подготавливаем заказ…' : 'Заменяем подрядчика…') : replaceUncertain ? t('Проверить и повторить замену') : t(resourceReplacement ? 'Согласовать замену' : 'Заменить в свадьбе')}
               </button>
             ) : null}
@@ -1402,14 +1427,14 @@ function VendorDetailView({ id }: { id: string | undefined }) {
             <div key={r.id} className="card-s p-4">
               <div className="flex justify-between items-center gap-2">
                 <b className="text-[12.5px]">{r.authorName}</b>
-                <span className="text-[10px] text-[var(--honey-deep)] tracking-wide">{'★'.repeat(r.rating ?? 0)}</span>
+                <span role={r.rating == null ? undefined : 'img'} aria-label={r.rating == null ? undefined : `${t('Рейтинг')}: ${r.rating}/5`} className="text-[10px] text-[var(--honey-deep)] tracking-wide">{'★'.repeat(r.rating ?? 0)}</span>
               </div>
               <p className="text-[11.5px] text-[var(--ink2)] leading-relaxed mt-1.5 font-light">{r.text}</p>
               {/* Источник ставит сервер: у пары договор, у гостя впечатление. */}
               {r.source === 'couple' ? (
-                <p className="text-[9px] font-bold text-[var(--sage-deep)] mt-2">✓ {t('сделка через «Тили-тили» — отзыв подтверждён')}</p>
+                <p className="text-[11px] font-bold text-[var(--sage-deep)] mt-2">✓ {t('сделка через «Тили-тили» — отзыв подтверждён')}</p>
               ) : (
-                <span className="inline-block text-[9.5px] font-semibold px-2 py-0.5 rounded-full bg-[var(--blue)] text-[var(--blue-ink)] mt-2">{t('Гость свадьбы')}</span>
+                <span className="inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--blue)] text-[var(--blue-ink)] mt-2">{t('Гость свадьбы')}</span>
               )}
               {r.reply?.text && (
                 <div className="mt-2.5 pl-3 border-l-2 border-[var(--track)]">
@@ -1432,7 +1457,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
         {ready(reviews) && reviewsCursor && (
           <div className="text-center mt-3">
             {reviewsErr && <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] leading-relaxed mb-2">{reviewsErr}</p>}
-            <button disabled={reviewsBusy} onClick={() => void loadMoreReviews()} className="press px-5 h-[40px] rounded-full card-s text-[12px] font-semibold disabled:opacity-50">
+            <button disabled={reviewsBusy} onClick={() => void loadMoreReviews()} className="press px-5 min-h-11 rounded-full card-s text-[12px] font-semibold disabled:opacity-50">
               {reviewsBusy ? t('Загружаем ещё…') : t('Показать ещё отзывы')}
             </button>
           </div>
@@ -1457,7 +1482,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
             }} className={cn('press w-[120px] shrink-0 card-s p-3 text-center', CATEGORY_TILE[x.categoryId ?? ''] ?? DEFAULT_TILE)}>
               <span className="text-[24px]">{cat?.icon}</span>
               <b className="text-[10.5px] block mt-1.5 leading-tight truncate">{x.name}</b>
-              {x.priceFrom?.amount != null && <span className="text-[9.5px] text-[var(--rose-ink)] font-bold tabular">{t('от')} {fmt(x.priceFrom.amount)}</span>}
+              {x.priceFrom?.amount != null && <span className="text-[11px] text-[var(--rose-ink)] font-bold tabular">{t('от')} {fmt(x.priceFrom.amount)}</span>}
             </button>
           ))}
         </div>
@@ -1499,7 +1524,7 @@ function VendorDetailView({ id }: { id: string | undefined }) {
       )}
       {err && (
         <div className="fixed bottom-[176px] left-1/2 -translate-x-1/2 w-full max-w-[430px] px-5 z-40">
-          <p className="rounded-2xl bg-[var(--card)] px-4 py-3 text-[12.5px] text-[var(--rose-ink)]" style={{ boxShadow: 'var(--shadow)' }}>{err}</p>
+          <p role="alert" className="rounded-2xl bg-[var(--card)] px-4 py-3 text-[12.5px] text-[var(--rose-ink)]" style={{ boxShadow: 'var(--shadow)' }}>{err}</p>
         </div>
       )}
     </div>

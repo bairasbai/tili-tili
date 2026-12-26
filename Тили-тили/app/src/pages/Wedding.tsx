@@ -746,6 +746,7 @@ export function Budget() {
 
 function BudgetContent({ weddingId }: { weddingId: string | null }) {
   const nav = useNavigate()
+  const draftLabelId = useId()
   const [adding, setAdding] = useState(false)
   const addFocus = useInlineFormFocus(adding)
   const [name, setName] = useState('')
@@ -968,8 +969,9 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
           ) : (
             <div className="mt-1">
               <p className="text-[11.5px] text-[var(--soft)]">{t('обязательств · итог не задан')}</p>
-              <div className="flex gap-2 mt-3">
-                <input value={totalDraft} onChange={e => setTotalDraft(e.target.value)} inputMode="numeric" placeholder={t('Общий бюджет, ₽')} className="flex-1 min-w-0 bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] outline-none placeholder:text-[var(--soft2)] tabular" />
+              <label htmlFor={`${draftLabelId}-total`} className="block mt-3 text-[11px] font-medium text-[var(--soft)]">{t('Общий бюджет, ₽')}</label>
+              <div className="flex gap-2 mt-1">
+                <input id={`${draftLabelId}-total`} value={totalDraft} onChange={e => setTotalDraft(e.target.value)} inputMode="numeric" placeholder={t('Общий бюджет, ₽')} className="flex-1 min-w-0 bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] placeholder:text-[var(--soft2)] tabular" />
                 <button disabled={busyId === 'total'} onClick={saveTotal} className="press px-4 rounded-xl grad text-[var(--on-grad)] text-[12px] font-semibold disabled:opacity-50 shrink-0">{busyId === 'total' ? t('Сохраняем…') : t('Задать бюджет')}</button>
               </div>
               <p className="text-[10px] text-[var(--soft2)] mt-2 leading-relaxed">{t('Лимиты категорий и резерв появятся, когда задан общий бюджет.')}</p>
@@ -1095,12 +1097,15 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
 
         {adding ? (
           <div className="card p-4 mt-3.5 fade-up">
-            <input ref={addFocus.fieldRef} value={name} disabled={createUncertain || !!busyId} onChange={e => setName(e.target.value)} placeholder={t('Статья расхода (например, «Фейерверк»)')} className="w-full bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] outline-none placeholder:text-[var(--soft2)]" />
-            <input value={amount} disabled={createUncertain || !!busyId} onChange={e => setAmount(e.target.value)} inputMode="numeric" placeholder={t('Сумма, ₽')} className="w-full bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] outline-none placeholder:text-[var(--soft2)] mt-2.5 tabular" />
+            <label htmlFor={`${draftLabelId}-expense-name`} className="block text-[11px] font-medium text-[var(--soft)]">{t('Название статьи расхода')}</label>
+            <input id={`${draftLabelId}-expense-name`} ref={addFocus.fieldRef} value={name} disabled={createUncertain || !!busyId} onChange={e => setName(e.target.value)} placeholder={t('Статья расхода (например, «Фейерверк»)')} className="w-full bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] mt-1 placeholder:text-[var(--soft2)]" />
+            <label htmlFor={`${draftLabelId}-expense-amount`} className="block mt-2.5 text-[11px] font-medium text-[var(--soft)]">{t('Сумма статьи, ₽')}</label>
+            <input id={`${draftLabelId}-expense-amount`} value={amount} disabled={createUncertain || !!busyId} onChange={e => setAmount(e.target.value)} inputMode="numeric" placeholder={t('Сумма, ₽')} className="w-full bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] placeholder:text-[var(--soft2)] mt-1 tabular" />
             {/* Категорию спрашиваем, а не угадываем: сервер требует её при
                 создании статьи, и «Прочее» по умолчанию спрятало бы расход не
                 там, где его будут искать. */}
-            <select aria-label={t('Категория бюджета')} disabled={createUncertain || !!busyId} value={cat || cats[0]?.id || ''} onChange={e => setCat(e.target.value)} className="w-full bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] outline-none mt-2.5">
+            <label htmlFor={`${draftLabelId}-expense-category`} className="block mt-2.5 text-[11px] font-medium text-[var(--soft)]">{t('Категория бюджета')}</label>
+            <select id={`${draftLabelId}-expense-category`} disabled={createUncertain || !!busyId} value={cat || cats[0]?.id || ''} onChange={e => setCat(e.target.value)} className="w-full bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] mt-1">
               {cats.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
             {(choices.length > 0 || linkedDeal) && <label className="block mt-2.5 text-[11.5px] text-[var(--soft)]">
@@ -1192,6 +1197,7 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
    */
   const [openId, setOpenId] = useState<string | null>(linkedTask)
   const [renaming, setRenaming] = useState<string | null>(null)
+  const localizedRenameDraft = useRef<{ id: string; title: string } | null>(null)
   const renameFocus = useInlineFormFocus(renaming !== null, renaming)
   const planFocus = useInlineFormFocus<HTMLElement>(planningId !== null, planningId)
   const exclusionFocus = useInlineFormFocus<HTMLTextAreaElement>(exclusion !== null, exclusion?.id)
@@ -1265,6 +1271,11 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
   const rename = (id: string) => void write(async () => {
     const title = draft.trim()
     if (!title) return
+    // Не превращаем неизменённый перевод шаблонной задачи в новое сохранённое название.
+    if (localizedRenameDraft.current?.id === id && localizedRenameDraft.current.title.trim() === title) {
+      setRenaming(null)
+      return
+    }
     await renameTask(weddingId!, id, title)
     setRenaming(null)
   }, id)
@@ -1334,13 +1345,13 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
         <div className="card p-4 flex items-center gap-4">
           <div className="text-center shrink-0 w-[72px]">
             <b className="font-serif-d text-[28px] tabular leading-none">{stage.days === null ? '—' : Math.abs(stage.days)}</b>
-            <p className="text-[9.5px] text-[var(--soft)] mt-1">{stage.days === null ? t('дата не выбрана') : stage.days < 0 ? t('дней после свадьбы') : t('дней до дня X')}</p>
+            <p className="text-xs text-[var(--soft)] mt-1 break-words">{stage.days === null ? t('дата не выбрана') : stage.days < 0 ? t('дней после свадьбы') : t('дней до дня X')}</p>
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-[11px] text-[var(--soft)]">{t('Ваш этап сейчас:')} <b className="text-[var(--ink)]">{taskPeriodLabel(stage.period)}</b></p>
             {priorities.length === 0 && nextTask && (
               <button onClick={() => showTask(nextTask)} className="press mt-2 w-full text-left bg-[var(--rose-soft)] rounded-xl px-3 py-2">
-                <p className="text-[9px] font-bold uppercase tracking-wide text-[var(--rose-ink)]">{t('Следующий шаг →')}</p>
+                <p className="text-xs font-bold uppercase tracking-wide text-[var(--rose-ink)] break-words">{t('Следующий шаг →')}</p>
                 <p className="text-[12px] font-semibold mt-0.5 truncate">{nextTask.custom ? nextTask.title : t(nextTask.title)}</p>
               </button>
             )}
@@ -1387,8 +1398,11 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
       <div className="px-5 mt-4">
         {adding && (
           <div role="group" aria-label={t('Новая задача')} className="card p-4 mb-3.5 fade-up">
-            <input ref={addFocus.fieldRef} value={title} onChange={e => setTitle(e.target.value)} onKeyDown={e => e.key === 'Enter' && addTask()}
-              placeholder={t('Новая задача…')} className="w-full bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] outline-none placeholder:text-[var(--soft2)]" />
+            <label className="block">
+              <span className="block mb-1 text-[11px] font-medium text-[var(--soft)]">{t('Название новой задачи')}</span>
+              <input ref={addFocus.fieldRef} value={title} onChange={e => setTitle(e.target.value)} onKeyDown={e => e.key === 'Enter' && addTask()}
+              placeholder={t('Новая задача…')} className="w-full bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] placeholder:text-[var(--soft2)]" />
+            </label>
             <TaskPlanningFields value={newPlan} onChange={setNewPlan} members={members} membersReady={membersReady}
               hasWeddingDate={!!weddingDate} disabled={!!busyId || q.refreshing} />
             <div className="flex gap-2.5 mt-3">
@@ -1492,7 +1506,11 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
                     ) : (
                       <div className="flex gap-2 mt-2">
                         <button ref={taskOpeners.rename === task.id ? renameFocus.triggerRef : undefined}
-                          onClick={() => { rememberTaskOpener('rename', task.id); setRenaming(task.id); setDraft(task.title); setConfirmDel(null) }}
+                          onClick={() => {
+                            const title = task.custom ? task.title : t(task.title)
+                            localizedRenameDraft.current = !task.custom && title !== task.title ? { id: task.id, title } : null
+                            rememberTaskOpener('rename', task.id); setRenaming(task.id); setDraft(title); setConfirmDel(null)
+                          }}
                           className="press text-[11px] font-semibold px-3 py-1.5 rounded-full bg-[var(--bg)]">{t('Переименовать')}</button>
                         {task.custom && (
                           confirmDel === task.id
@@ -1705,9 +1723,12 @@ export function Timeline() {
   const addEvent = () => void (async () => {
     if (!name.trim()) return
     const startsAt = from && weddingDate ? isoAtWeddingTime(weddingDate, from, tz) : ''
-    if (from && !startsAt) { setErr(t('Укажите дату и время начала блока')); return }
+    if ((from || till) && !startsAt) { setErr(t('Укажите дату и время начала блока')); return }
     const endsAt = till && weddingDate ? isoAtWeddingTime(weddingDate, till, tz) : null
-    if (till && !startsAt) { setErr(t('Укажите дату и время начала блока')); return }
+    if (till && !endsAt) { setErr(t('Время окончания блока недействительно')); return }
+    if (startsAt && endsAt && Date.parse(endsAt) < Date.parse(startsAt)) {
+      setErr(t('Окончание блока не может быть раньше начала')); return
+    }
     const ok = await save([...asDraft(), { name: name.trim(), startsAt: startsAt || '', ...(endsAt ? { endsAt } : {}), forGuests: forGuestsNew }])
     if (!ok) return
     setName(''); setFrom(''); setTill(''); setForGuestsNew(true); setEditing(false)
@@ -1767,13 +1788,22 @@ export function Timeline() {
       <div className="px-5 mt-2 space-y-2.5 stagger">
         {editing && (
           <div className="card p-4 fade-up">
-            <input value={name} onChange={e => setName(e.target.value)} placeholder={t('Событие (например, «Первый танец»)')} className="w-full bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] outline-none placeholder:text-[var(--soft2)]" />
+            <label className="block">
+              <span className="block mb-1 text-[11px] font-medium text-[var(--soft)]">{t('Название нового блока')}</span>
+              <input value={name} onChange={e => setName(e.target.value)} placeholder={t('Событие (например, «Первый танец»)')} className="w-full bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] placeholder:text-[var(--soft2)]" />
+            </label>
             {/* Время вводится полями «с» и «до», а не одной строкой «19:00 —
                 19:10»: сервер хранит две метки времени, и разбирать их из
                 свободного текста значит гадать. */}
             <div className="flex gap-2.5 mt-2.5">
-              <input value={from} onChange={e => setFrom(e.target.value)} type="time" aria-label={t('Начало')} className="flex-1 bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] outline-none tabular" />
-              <input value={till} onChange={e => setTill(e.target.value)} type="time" aria-label={t('Конец')} className="flex-1 bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] outline-none tabular" />
+              <label className="block min-w-0 flex-1">
+                <span className="block mb-1 text-[11px] font-medium text-[var(--soft)]">{t('Начало')}</span>
+                <input value={from} onChange={e => setFrom(e.target.value)} type="time" className="w-full min-w-0 bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] tabular" />
+              </label>
+              <label className="block min-w-0 flex-1">
+                <span className="block mb-1 text-[11px] font-medium text-[var(--soft)]">{t('Конец')}</span>
+                <input value={till} onChange={e => setTill(e.target.value)} type="time" className="w-full min-w-0 bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] tabular" />
+              </label>
             </div>
             {/* Видят ли блок гости в день X: снятая галочка — блок только для
                 команды («Сборы невесты», «Монтаж арки»), гостю его не отдаёт
@@ -1805,7 +1835,7 @@ export function Timeline() {
           <div key={e.id} className="card-s p-4 flex gap-3 fade-up items-start">
             <Tile icon={e.icon} tile={e.tile} size={42} />
             <div className="min-w-0 flex-1">
-              <b className="text-[13.5px]">{e.name}</b>
+              <b id={`timeline-block-name-${encodeURIComponent(e.id)}`} className="break-words text-[13.5px]">{e.name}</b>
               <p className="text-[11px] text-[var(--soft)] mt-0.5">{e.loc}</p>
               <p className="text-[11px] text-[var(--rose-deep)] font-semibold mt-1 tabular">{e.time}</p>
               <p className="text-[10px] text-[var(--sage-deep)] mt-0.5">{e.who}</p>
@@ -1829,7 +1859,7 @@ export function Timeline() {
                 </label>
               )}
               {editing && <button type="button" title={t('Изменить блок')} aria-label={`${t('Изменить блок')}: ${e.name}`}
-                aria-disabled={locked || !!activeEditor || !e.timeZone} className={`press mt-2 h-8 w-8 inline-flex items-center justify-center text-[var(--rose-deep)] aria-disabled:opacity-50 ${timelineFocus}`}
+                aria-disabled={locked || !!activeEditor || !e.timeZone} className={`press mt-2 h-11 w-11 inline-flex items-center justify-center text-[var(--rose-deep)] aria-disabled:opacity-50 ${timelineFocus}`}
                 onClick={event => {
                   if (!weddingId || !version || locked || activeEditor || !e.timeZone) return
                   editorTrigger.current = event.currentTarget
@@ -1843,10 +1873,12 @@ export function Timeline() {
                 serverError={err ?? (editorStale ? t('Программа уже изменена — обновите её и проверьте свои правки') : null)}
                 disabled={locked || editorStale}
                 onCancel={closeEditor} onSave={next => save(activeEditor.list.map(r => r.id === next.id ? next : r), activeEditor.version)} />}
+              {editing && (
+                <div className="mt-3 pt-2 border-t border-[var(--track)] flex justify-end">
+                  <button disabled={locked || !!activeEditor} onClick={() => removeEvent(e.id)} className={`press h-11 w-11 shrink-0 inline-flex items-center justify-center text-[var(--rose-deep)] text-[14px] disabled:opacity-50 ${timelineFocus}`} aria-label={t('Убрать из тайминга')} aria-describedby={`timeline-block-name-${encodeURIComponent(e.id)}`}>×</button>
+                </div>
+              )}
             </div>
-            {editing && (
-              <button disabled={locked || !!activeEditor} onClick={() => removeEvent(e.id)} className="press text-[var(--rose-deep)] text-[14px] shrink-0 disabled:opacity-50" aria-label={t('Убрать из тайминга')}>×</button>
-            )}
           </div>
         ))}
         {/* Автоплан и конфликты — с сервера. Здесь стояло «Автоплан готов:
@@ -2302,14 +2334,23 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
       {adding && (
         <div className="px-5 mt-3 fade-up">
           <div className="card p-4 space-y-2.5">
-            <input ref={addFocus.fieldRef} value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()} placeholder={t('Имя гостя или семьи')} className="w-full h-11 px-4 rounded-full bg-[var(--bg)] text-[13px] outline-none" />
-            <div className="flex items-center gap-2 h-11 px-4 rounded-full bg-[var(--bg)]">
+            <label className="block">
+              <span className="block mb-1 text-[11px] font-medium text-[var(--soft)]">{t('Имя гостя или семьи')}</span>
+              <input ref={addFocus.fieldRef} value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()} placeholder={t('Имя гостя или семьи')} className="w-full h-11 px-4 rounded-full bg-[var(--bg)] text-[13px]" />
+            </label>
+            <label className="block">
+              <span className="block mb-1 text-[11px] font-medium text-[var(--soft)]">{t('Телефон — для SMS-напоминания (необязательно)')}</span>
+              <span className="flex items-center gap-2 h-11 px-4 rounded-full bg-[var(--bg)]">
               <span className="text-[13px] text-[var(--soft)] tabular">+7</span>
-              <input value={phone} onChange={e => setPhone(e.target.value.replace(/\D/g, '').slice(0, PHONE_DIGITS))} onKeyDown={e => e.key === 'Enter' && add()} inputMode="tel" placeholder={t('Телефон — для SMS-напоминания (необязательно)')} className="flex-1 bg-transparent text-[13px] outline-none tabular" />
-            </div>
-            <input value={familyMember} onChange={e => setFamilyMember(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()}
-              placeholder={t('Второй человек семьи (необязательно)')} aria-label={t('Второй человек семьи')}
-              className="w-full h-11 px-4 rounded-full bg-[var(--bg)] text-[13px] outline-none" />
+              <input value={phone} onChange={e => setPhone(e.target.value.replace(/\D/g, '').slice(0, PHONE_DIGITS))} onKeyDown={e => e.key === 'Enter' && add()} inputMode="tel" placeholder={t('Телефон — для SMS-напоминания (необязательно)')} className="flex-1 min-w-0 bg-transparent text-[13px] tabular" />
+            </span>
+            </label>
+            <label className="block">
+              <span className="block mb-1 text-[11px] font-medium text-[var(--soft)]">{t('Второй человек семьи')}</span>
+              <input value={familyMember} onChange={e => setFamilyMember(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()}
+              placeholder={t('Второй человек семьи (необязательно)')}
+              className="w-full h-11 px-4 rounded-full bg-[var(--bg)] text-[13px]" />
+            </label>
             <p className="text-[10.5px] text-[var(--soft)]">{t('У каждого человека будет отдельный RSVP, меню, место и трансфер; ссылка у семьи одна.')}</p>
             <div className="flex items-center gap-2">
               <div className="flex-1" />
@@ -2325,13 +2366,13 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
         {[[num(q, persons('yes')), t('придут'), 'text-[var(--sage-deep)]'], [num(q, persons('pending')), t('ждём ответ'), 'text-[var(--honey-deep)]'], [num(q, persons('no')), t('не смогут'), 'text-[var(--rose-deep)]']].map(([v, l, c]) => (
           <div key={l} className="card-s p-3.5 text-center">
             <b className={cn('text-[20px] tabular', c)}>{v}</b>
-            <span className="text-[9.5px] text-[var(--soft)] block mt-0.5">{l}</span>
+            <span className="text-xs text-[var(--soft)] block mt-0.5 break-words">{l}</span>
           </div>
         ))}
       </div>
       <div className="px-5 flex gap-2 mt-3 overflow-x-auto no-scrollbar">
         {[['all', t('Все')], ['yes', t('Придут')], ['pending', t('Ждём')], ['no', t('Не придут')]].map(([id, l]) => (
-          <button key={id} onClick={() => setFilter(id)} className={cn('press px-4 py-2.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap', filter === id ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)] text-[var(--soft)]')} style={{ boxShadow: 'var(--shadow)' }}>{l}</button>
+          <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)} className={cn('press px-4 py-2.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap', filter === id ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)] text-[var(--soft)]')} style={{ boxShadow: 'var(--shadow)' }}>{l}</button>
         ))}
       </div>
       <div className="px-5 mt-4">
@@ -2340,7 +2381,7 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
           {!shown.length && ready(q) && <p className="py-4 text-[12px] text-[var(--soft)] text-center">{list.length ? t('В этом фильтре пусто') : t('Список пуст — добавьте первого гостя')}</p>}
           {shown.map((g, i) => (
             <div key={g.id} className={cn('flex items-center gap-3 py-3', i !== shown.length - 1 && 'border-b border-[var(--track)]')}>
-              <div className={cn('w-9 h-9 rounded-full flex items-center justify-center text-[13px] font-serif-d text-white shrink-0',
+              <div className={cn('w-9 h-9 rounded-full flex items-center justify-center text-[13px] font-serif-d text-[var(--on-grad)] shrink-0',
                 g.status === 'yes' ? 'bg-[var(--sage)]' : g.status === 'no' ? 'bg-[var(--rose)]' : 'bg-[var(--gold-soft)]')}>
                 {g.name[0]}
               </div>
@@ -2358,29 +2399,31 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
                   <button
                     ref={familyOpener === g.id ? familyFocus.triggerRef : undefined}
                     onClick={() => { setFamilyOpener(g.id); setFamilyAddFor(g.id); setFamilyDraft('') }}
-                    className="press block text-[10px] mt-1 text-[var(--sage-deep)] font-semibold"
+                    className="press block min-h-11 min-w-11 max-w-full text-left text-[12px] mt-1 text-[var(--sage-deep)] font-semibold"
                   >
                     + {t('Добавить человека в семью')}
                   </button>
                 )}
                 {familyAddFor === g.id && (
-                  <div className="flex items-center gap-1.5 mt-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                    <label htmlFor="guest-inline-family-name" className="w-full text-[11px] font-medium text-[var(--soft)]">{t('Имя человека')}</label>
                     <input
+                      id="guest-inline-family-name"
                       ref={familyFocus.fieldRef}
                       value={familyDraft}
                       onChange={e => setFamilyDraft(e.target.value)}
                       onKeyDown={e => e.key === 'Enter' && addMember(g)}
                       placeholder={t('Имя человека')}
-                      className="min-w-0 flex-1 h-8 px-2.5 rounded-lg bg-[var(--bg)] text-[11px] outline-none"
+                      className="w-full min-w-0 min-h-11 px-2.5 rounded-lg bg-[var(--bg)] text-[12px]"
                     />
                     <button
                       disabled={busyId === `family-${g.id}` || !familyDraft.trim()}
                       onClick={() => addMember(g)}
-                      className="press text-[10px] font-bold text-[var(--sage-deep)] disabled:opacity-50"
+                      className="press min-h-11 min-w-11 px-2 text-[12px] font-bold text-[var(--sage-deep)] disabled:opacity-50"
                     >
                       {t('Добавить')}
                     </button>
-                    <button onClick={() => { setFamilyAddFor(null); setFamilyDraft('') }} className="press text-[10px] text-[var(--soft)]">
+                    <button onClick={() => { setFamilyAddFor(null); setFamilyDraft('') }} className="press min-h-11 min-w-11 px-2 text-[12px] text-[var(--soft)]">
                       {t('Отмена')}
                     </button>
                   </div>
@@ -2388,17 +2431,20 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
                 {/* Телефон — единственное, что пара вводит за гостя: по нему
                     уходит напоминание. Пустое поле стирает номер. */}
                 {phoneEdit === g.id ? (
-                  <div className="flex items-center gap-1.5 mt-1">
-                    <span className="text-[10px] text-[var(--soft)] tabular">+7</span>
-                    <input ref={phoneFocus.fieldRef} value={phoneDraft} onChange={e => setPhoneDraft(e.target.value.replace(/\D/g, '').slice(0, PHONE_DIGITS))} onKeyDown={e => e.key === 'Enter' && savePhone(g)} inputMode="tel" aria-label={t('Телефон гостя')} className="w-[118px] h-7 px-2 rounded-lg bg-[var(--bg)] text-[11px] outline-none tabular" />
-                    <button disabled={busyId === g.id || (phoneDraft.length !== 0 && phoneDraft.length !== PHONE_DIGITS)} onClick={() => savePhone(g)} className="press text-[10px] font-bold text-[var(--sage-deep)] disabled:opacity-50">{t('Сохранить')}</button>
-                    <button onClick={() => setPhoneEdit(null)} className="press text-[10px] text-[var(--soft)]">{t('Отмена')}</button>
+                  <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                    <label htmlFor="guest-inline-phone-number" className="w-full text-[11px] font-medium text-[var(--soft)]">{t('Телефон гостя')}</label>
+                    <div className="flex w-full min-w-0 items-center gap-1.5">
+                      <span className="text-[10px] text-[var(--soft)] tabular">+7</span>
+                      <input id="guest-inline-phone-number" ref={phoneFocus.fieldRef} value={phoneDraft} onChange={e => setPhoneDraft(e.target.value.replace(/\D/g, '').slice(0, PHONE_DIGITS))} onKeyDown={e => e.key === 'Enter' && savePhone(g)} inputMode="tel" className="flex-1 min-w-0 min-h-11 px-2 rounded-lg bg-[var(--bg)] text-[12px] tabular" />
+                    </div>
+                    <button disabled={busyId === g.id || (phoneDraft.length !== 0 && phoneDraft.length !== PHONE_DIGITS)} onClick={() => savePhone(g)} className="press min-h-11 min-w-11 px-2 text-[12px] font-bold text-[var(--sage-deep)] disabled:opacity-50">{t('Сохранить')}</button>
+                    <button onClick={() => setPhoneEdit(null)} className="press min-h-11 min-w-11 px-2 text-[12px] text-[var(--soft)]">{t('Отмена')}</button>
                   </div>
                 ) : g.phone == null && g.hasPhone ? (
                   <span className="block text-[10px] mt-0.5 text-[var(--soft)]">{t('телефон записан')}</span>
                 ) : (
                   <button ref={phoneOpener === g.id ? phoneFocus.triggerRef : undefined}
-                    onClick={() => { setPhoneOpener(g.id); setPhoneEdit(g.id); setPhoneDraft((g.phone ?? '').replace(/^\+7/, '')) }} className="press block text-[10px] mt-0.5 text-[var(--sage-deep)] tabular">
+                    onClick={() => { setPhoneOpener(g.id); setPhoneEdit(g.id); setPhoneDraft((g.phone ?? '').replace(/^\+7/, '')) }} className="press block min-h-11 min-w-11 max-w-full text-left text-[12px] mt-0.5 text-[var(--sage-deep)] tabular">
                     {g.phone ?? t('+ телефон для напоминания')}
                   </button>
                 )}
@@ -2444,12 +2490,13 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
               g.status === 'yes' ? t('Придёт') : g.status === 'no' ? t('Не придёт') : t('Ждём'),
               g.partySize > 1 ? t('да') : t('нет')])].map(row => row.map(cell).join(';')).join('\n')
             const a = document.createElement('a')
-            a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' }))
+            const href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' }))
+            a.href = href
             /* Имя файла общее: пара в нём не названа, а прежнее «alina-timur»
                доставалось всем скачавшим. Номер стола убран из выгрузки —
                рассадка живёт отдельным списком столов. */
             a.download = 'gosti.csv'
-            a.click()
+            try { a.click() } finally { window.setTimeout(() => URL.revokeObjectURL(href), 1000) }
           }} className="press card-s py-4 text-[12.5px] font-semibold flex items-center justify-center gap-2"><Download size={15} />{t('Список CSV')}</button>
         </div>
         <OwnedPdfButton weddingId={weddingId} snapshot={q.data} disabled={!ready(q) || busyId !== null} label={t('Список гостей PDF')}

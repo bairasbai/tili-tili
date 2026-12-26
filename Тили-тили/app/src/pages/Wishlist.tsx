@@ -458,7 +458,7 @@ function GuestGiftPick({ token, generation }: { token: string | null; generation
                   <p className="text-[13.5px] font-semibold truncate">{g.name}</p>
                   <p className="text-[11px] text-[var(--sage-deep)] font-medium">{t('Вы зарезервировали этот подарок')}</p>
                 </div>
-                <button disabled={busyId === g.id} onClick={() => doRelease(g.id ?? '')} className="press text-[10.5px] font-bold px-3 py-1.5 rounded-full bg-[var(--track)] text-[var(--track-ink)] disabled:opacity-50">{t('Снять резерв')}</button>
+                <button disabled={busyId === g.id} onClick={() => doRelease(g.id ?? '')} className="press min-h-[44px] shrink-0 text-[10.5px] font-bold px-3 py-1.5 rounded-full bg-[var(--track)] text-[var(--track-ink)] disabled:opacity-50">{t('Снять резерв')}</button>
               </div>
             ))}
           </div>
@@ -482,8 +482,8 @@ function GuestGiftPick({ token, generation }: { token: string | null; generation
                     нет, кнопка лишь ставила отметку «заказ оформлен». Гость
                     резервирует подарок и покупает его сам. */}
                 {!g.group && (confirmId === g.id
-                  ? <button disabled={busyId === g.id} onClick={() => doReserve(g.id ?? '')} className="press text-[11px] font-bold px-3.5 py-2 rounded-full grad text-[var(--on-grad)] disabled:opacity-50">{busyId === g.id ? t('Резервируем…') : t('Подтвердить')}</button>
-                  : <button onClick={() => setConfirmId(g.id ?? null)} className="press text-[11px] font-bold px-3.5 py-2 rounded-full card-s">{t('Подарю')}</button>)}
+                  ? <button disabled={busyId === g.id} onClick={() => doReserve(g.id ?? '')} className="press min-h-[44px] shrink-0 text-[11px] font-bold px-3.5 py-2 rounded-full grad text-[var(--on-grad)] disabled:opacity-50">{busyId === g.id ? t('Резервируем…') : t('Подтвердить')}</button>
+                  : <button onClick={() => setConfirmId(g.id ?? null)} className="press min-h-[44px] shrink-0 text-[11px] font-bold px-3.5 py-2 rounded-full card-s">{t('Подарю')}</button>)}
               </div>
               {g.group && (
                 <div className="mt-3">
@@ -633,15 +633,15 @@ function GuestReviewForInvitation({ token, generation }: { token: string; genera
             <button key={v.vendorId} onClick={() => setVendorId(v.vendorId ?? '')} className={cn('press text-[10.5px] font-medium px-3 py-1.5 rounded-full transition-all', vendorId === v.vendorId ? 'grad text-[var(--on-grad)]' : 'bg-[var(--bg)] text-[var(--soft)]')}>{v.name}</button>
           ))}
         </div>
-        <div className="flex items-center gap-1.5 mt-3">
+        <div className="flex flex-wrap items-center gap-1.5 mt-3">
           {[1, 2, 3, 4, 5].map(n => (
-            <button key={n} onClick={() => setStars(n)} className="press p-1" aria-label={`${n}`}>
+            <button key={n} type="button" aria-pressed={n === stars} onClick={() => setStars(n)} className="press inline-flex items-center justify-center min-h-11 min-w-11" aria-label={`${n} ${t('из 5')}`}>
               <Star size={22} className={n <= stars ? 'fill-[var(--gold-soft)] text-[var(--gold-soft)]' : 'text-[var(--track)]'} />
             </button>
           ))}
           {stars > 0 && <span className="text-[11px] text-[var(--soft)] ml-1.5">{stars}/5</span>}
         </div>
-        <textarea value={text} onChange={e => setText(e.target.value)} rows={2} placeholder={t('Пара слов о впечатлениях (необязательно)')} className="w-full mt-2.5 px-4 py-3 rounded-xl bg-[var(--bg)] text-[12.5px] outline-none resize-none placeholder:text-[var(--soft2)]" />
+        <textarea value={text} onChange={e => setText(e.target.value)} rows={2} aria-label={t('Пара слов о впечатлениях (необязательно)')} placeholder={t('Пара слов о впечатлениях (необязательно)')} className="w-full mt-2.5 px-4 py-3 rounded-xl bg-[var(--bg)] text-[12.5px] resize-none placeholder:text-[var(--soft2)]" />
         {err && <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] mt-2">{err}</p>}
         <button onClick={submit} disabled={busy || q.refreshing || !vendorId || !stars} className="press w-full h-[46px] rounded-full grad text-[var(--on-grad)] text-[12.5px] font-semibold mt-2.5 disabled:opacity-40">
           {busy ? t('Отправляем…') : sentOk ? t('✓ Спасибо! Отзыв отправлен') : t('Отправить отзыв гостя')}

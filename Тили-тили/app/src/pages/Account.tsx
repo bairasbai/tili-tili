@@ -1,4 +1,4 @@
-import { lazy, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { ChevronLeft, Shield, Smartphone, ChevronRight, Eye, HelpCircle, LogOut, MapPin, MonitorSmartphone, Moon } from 'lucide-react'
 import { TopBar, Tile } from '@/components/chrome'
@@ -624,7 +624,7 @@ function Row({ label, value, onChange }: { label: string; value: boolean; onChan
   return (
     <div className="flex items-center justify-between py-3.5 border-b border-[var(--track)] last:border-none">
       <span className="text-[13px] font-medium">{label}</span>
-      <button onClick={() => onChange(!value)} className={cn('w-[46px] h-[27px] rounded-full transition-colors relative', value ? 'grad' : 'bg-[var(--track)]')} aria-label={label}>
+      <button type="button" role="switch" aria-checked={value} onClick={() => onChange(!value)} className={cn('w-[46px] h-[27px] rounded-full transition-colors relative', value ? 'grad' : 'bg-[var(--track)]')} aria-label={label}>
         <span className={cn('absolute top-[3px] w-[21px] h-[21px] rounded-full bg-[var(--card)] shadow transition-all', value ? 'left-[22px]' : 'left-[3px]')} />
       </button>
     </div>
@@ -1113,7 +1113,7 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
           </button>
         )}
         <div className="card px-4 py-1.5">
-          <Row label={theme === 'dark' ? t('🌙 Тёмная тема') : t('☀️ Светлая тема')} value={theme === 'dark'} onChange={v => setTheme(v ? 'dark' : 'light')} />
+          <Row label={t('🌙 Тёмная тема')} value={theme === 'dark'} onChange={v => setTheme(v ? 'dark' : 'light')} />
           <div className="flex items-center justify-between py-3.5">
             <span className="text-[13px] font-medium">{t('Язык интерфейса')}</span>
             <div className="flex bg-[var(--track)] rounded-full p-[3px]">
@@ -1136,8 +1136,11 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
             <div className="w-10 h-10 rounded-full bg-[var(--rose)] text-[var(--on-grad)] font-serif-d text-[16px] flex items-center justify-center">{name[0] ?? '·'}</div>
             <div className="flex-1 min-w-0">
               {editName ? (
-                <input value={nameDraft ?? ''} onChange={e => setNameDraft(e.target.value)} onKeyDown={e => e.key === 'Enter' && commitName()} autoFocus
-                  className="w-full bg-[var(--bg)] rounded-lg px-3 py-2 text-[13px] outline-none" />
+                <label className="block">
+                  <span className="block text-xs font-medium text-[var(--soft)] mb-1">{t('Ваше имя')}</span>
+                  <input value={nameDraft ?? ''} onChange={e => setNameDraft(e.target.value)} onKeyDown={e => e.key === 'Enter' && commitName()} autoFocus
+                    className="w-full bg-[var(--bg)] rounded-lg px-3 py-2 text-[13px]" />
+                </label>
               ) : <b className="text-[13px]">{name || t('Имя не указано')}</b>}
               {/* Телефон — тот, по которому вошли. Раньше здесь у любого
                   человека стояло «+7 917 ···-45-67». */}
@@ -1176,7 +1179,7 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
             {/* Тумблер — тоже утверждение: «22:00–09:00» из значений по
                 умолчанию при лежащем сервере выдавалось за настройку человека. */}
             {ready(me) && (
-              <button onClick={() => setQuiet(!quiet)} className={cn('w-[46px] h-[27px] rounded-full transition-colors relative', quiet ? 'grad' : 'bg-[var(--track)]')} aria-label={t('Тихие часы')}>
+              <button type="button" role="switch" aria-checked={quiet} onClick={() => setQuiet(!quiet)} className={cn('w-[46px] h-[27px] rounded-full transition-colors relative', quiet ? 'grad' : 'bg-[var(--track)]')} aria-label={t('Тихие часы')}>
                 <span className={cn('absolute top-[3px] w-[21px] h-[21px] rounded-full bg-[var(--card)] shadow transition-all', quiet ? 'left-[22px]' : 'left-[3px]')} />
               </button>
             )}
@@ -1319,6 +1322,7 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
 }
 
 export function Support() {
+  const faqId = useId()
   const [open, setOpen] = useState<number | null>(0)
   const faq = [
     [t('Как работает бронирование даты?'), t('Мягкая бронь (hold) держит дату 72 часа. После подтверждения подрядчиком и отметки об авансе дата закрывается для других пар.')],
@@ -1335,22 +1339,30 @@ export function Support() {
     <div className="pb-28">
       <TopBar back title={t('Поддержка')} sub={t('Ответы на частые вопросы и связь с нами')} />
       <div className="px-5 mt-3 space-y-2.5 stagger">
-        <SupportCases />
+        <Suspense fallback={<div role="status" className="card-s min-h-11 p-4 text-[13px] text-[var(--soft)]">{t('Загружаем…')}</div>}>
+          <SupportCases />
+        </Suspense>
         <Link to="/support/complaints" className="press card-s flex items-center justify-between gap-3 p-4 text-[13px] font-semibold">
           {t('Мои жалобы')} <ChevronRight size={16} aria-hidden />
         </Link>
         <Link to="/support/moderation" className="press card-s flex items-center justify-between gap-3 p-4 text-[13px] font-semibold">
           {t('Решения модерации')} <ChevronRight size={16} aria-hidden />
         </Link>
-        {faq.map(([q, a], k) => (
-          <button key={k} onClick={() => setOpen(open === k ? null : k)} className="press w-full card-s p-4 text-left fade-up">
-            <div className="flex items-center justify-between gap-3">
-              <b className="text-[13px]">{q}</b>
-              <HelpCircle size={15} className={cn('shrink-0 transition-colors', open === k ? 'text-[var(--rose-deep)]' : 'text-[var(--soft2)]')} />
+        {faq.map(([q, a], k) => {
+          const expanded = open === k
+          const panelId = `${faqId}-answer-${k}`
+          return (
+            <div key={k} className="card-s fade-up">
+              <button type="button" aria-expanded={expanded} aria-controls={panelId}
+                onClick={() => setOpen(open === k ? null : k)}
+                className={cn('press w-full flex items-center justify-between gap-3 px-4 pt-4 text-left', !expanded && 'pb-4')}>
+                <b className="text-[13px]">{q}</b>
+                <HelpCircle size={15} aria-hidden className={cn('shrink-0 transition-colors', expanded ? 'text-[var(--rose-deep)]' : 'text-[var(--soft2)]')} />
+              </button>
+              <p id={panelId} hidden={!expanded} className="mx-4 text-[12px] text-[var(--soft)] leading-relaxed mt-2.5 pb-4 fade-in">{a}</p>
             </div>
-            {open === k && <p className="text-[12px] text-[var(--soft)] leading-relaxed mt-2.5 fade-in">{a}</p>}
-          </button>
-        ))}
+          )
+        })}
         <a href="mailto:hello@tili-tili.ru" className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px] mt-2 flex items-center justify-center" style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>
           {t('Написать на почту')}
         </a>

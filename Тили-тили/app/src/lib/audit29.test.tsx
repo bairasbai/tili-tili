@@ -395,6 +395,21 @@ describe('карточка подрядчика: «Написать» с оши�
     ? { items: [11, 12, 13].map(review), nextCursor: null }
     : { items: Array.from({ length: 10 }, (_, i) => review(i + 1)), nextCursor: 'r2' }
 
+  it('DES-B3-05: выбранный пакет и оценка отзыва доступны без действий бронирования', async () => {
+    const second = { name: 'Расширенный', price: null, includes: [] }
+    const calls = serve({ ...detailRoutes({ ...DETAIL, packages: [...DETAIL.packages, second] }), '/catalog/vendors/v1/reviews': { items: [review(1)], nextCursor: null } })
+    await open('/vendor/v1', 'Пара 1')
+    const first = screen.getByRole('button', { name: /Базовый/ })
+    const next = screen.getByRole('button', { name: /Расширенный/ })
+    expect(first.getAttribute('aria-pressed')).toBe('true')
+    expect(next.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(next)
+    expect(first.getAttribute('aria-pressed')).toBe('false')
+    expect(next.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('img', { name: 'Рейтинг: 5/5' }).textContent).toBe('★★★★★')
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
+  })
+
   it('«47 отзывов» не обрывается на десяти: «Показать ещё отзывы» дочитывает по курсору', async () => {
     const calls = serve({ ...detailRoutes({ ...DETAIL, rating: 4.9, reviewsCount: 13 }), '/catalog/vendors/v1/reviews': reviewsPaged })
     const r = await open('/vendor/v1', 'Пара 10')
@@ -955,6 +970,25 @@ describe('после свадьбы: форма отзыва только в о�
     await waitFor(() => expect(screen.getByText('Отправить отзыв')).toBeTruthy())
     expect(r.container.textContent ?? '').toContain('Отзыв принимается до')
     expect(r.container.textContent ?? '').not.toContain('Окно для отзыва закрылось')
+  })
+
+  it('звёзды имеют имя со шкалой, выбранное значение и поле отзыва имеет имя', async () => {
+    const calls = serve(afterRoutes(daysAgo(3)))
+    await open('/after', 'Оставить отзывы команде')
+    fireEvent.click(screen.getByText('Оставить отзывы команде'))
+    const submit = await screen.findByRole('button', { name: 'Отправить отзыв' }) as HTMLButtonElement
+    const stars = [1, 2, 3, 4, 5].map(n => screen.getByRole('button', { name: `${n} из 5` }))
+    const field = screen.getByRole('textbox', { name: 'Что получилось, а что нет' })
+    expect(stars.every(star => star.getAttribute('aria-pressed') === 'false')).toBe(true)
+    expect(submit.disabled).toBe(true)
+    fireEvent.click(stars[2]!)
+    expect(stars.map(star => star.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'true', 'false', 'false'])
+    expect(submit.disabled).toBe(true)
+    fireEvent.change(field, { target: { value: 'Спасибо за работу' } })
+    expect(submit.disabled).toBe(false)
+    fireEvent.click(stars[4]!)
+    expect(stars.map(star => star.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false', 'false', 'true'])
+    expect(calls.filter(call => call.method === 'POST' && call.path.endsWith('/reviews'))).toHaveLength(0)
   })
 
   it('дата завершения не пришла — форма открыта, а срок не выдумывается', async () => {

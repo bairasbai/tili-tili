@@ -22,7 +22,7 @@ export function AppUpdate() {
       else setError(true)
     } catch { setError(true) }
   }
-  return <div role="status" className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-[13px] bg-[var(--card)] text-[var(--ink)] border-b border-[var(--border)]">
+  return <div role="status" className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-[13px] bg-[var(--card)] text-[var(--ink)] border-b border-[var(--line)]">
     <span>{t('Доступно обновление')}</span>
     <button type="button" onClick={() => setOpen(true)} title={t('Обновить приложение')} aria-label={t('Обновить приложение')} className="inline-flex h-9 items-center gap-2 px-2 font-semibold"><RefreshCw size={16} />{t('Обновить')}</button>
     <Dialog open={open} onOpenChange={next => { if (!busy) setOpen(next) }}>

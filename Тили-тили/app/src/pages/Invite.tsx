@@ -1324,22 +1324,22 @@ function GuestEventRequestForm({ token, eventId, guestId, online, T, onDone, onC
     <div className="mt-2 space-y-2">
       <fieldset disabled={sending} className="grid grid-cols-2 gap-2 min-w-0">
         <button type="button" aria-pressed={status === 'attending'} onClick={() => setStatus('attending')}
-          className="press h-9 rounded-full text-[11.5px] font-semibold disabled:opacity-50"
+          className="press min-h-11 rounded-full px-2 py-2 text-xs font-semibold disabled:opacity-50"
           style={status === 'attending' ? { background: T.accentGrad, color: '#FFF7F0' } : { background: T.bg, color: T.ink }}>{t('Приду')}</button>
         <button type="button" aria-pressed={status === 'declined'} onClick={() => setStatus('declined')}
-          className="press h-9 rounded-full text-[11.5px] font-semibold disabled:opacity-50"
+          className="press min-h-11 rounded-full px-2 py-2 text-xs font-semibold disabled:opacity-50"
           style={status === 'declined' ? { background: T.accentGrad, color: '#FFF7F0' } : { background: T.bg, color: T.ink }}>{t('Не приду')}</button>
       </fieldset>
       <textarea value={comment} disabled={sending} maxLength={500} rows={2} onChange={e => setComment(e.target.value)}
         placeholder={t('Комментарий (необязательно)')} aria-label={t('Комментарий (необязательно)')}
         className="w-full rounded-xl p-2 text-[11.5px] outline-none" style={{ background: T.bg, color: T.ink }} />
       {error && <p role="alert" className="text-[11px]" style={{ color: T.accent }}>{error}</p>}
-      <div className="flex gap-2">
-        <button type="button" disabled={sending} onClick={onCancel} className="press h-9 px-3 rounded-full text-[11.5px] disabled:opacity-50" style={{ background: T.bg, color: T.ink }}>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={sending} onClick={onCancel} className="press min-h-11 px-3 py-2 rounded-full text-xs disabled:opacity-50" style={{ background: T.bg, color: T.ink }}>
           {t('Отмена')}
         </button>
         <button type="button" disabled={!online || sending || !status} onClick={submit}
-          className="press h-9 px-3 rounded-full text-[11.5px] font-semibold disabled:opacity-50" style={{ background: T.accentGrad, color: '#FFF7F0' }}>
+          className="press min-h-11 px-3 py-2 rounded-full text-xs font-semibold disabled:opacity-50" style={{ background: T.accentGrad, color: '#FFF7F0' }}>
           {sending ? t('Отправляем…') : t('Отправить просьбу')}
         </button>
       </div>

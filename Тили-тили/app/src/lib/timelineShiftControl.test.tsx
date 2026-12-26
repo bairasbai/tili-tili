@@ -35,6 +35,48 @@ beforeEach(() => { localStorage.clear(); localStorage.setItem('tt_auth', JSON.st
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); setI18nLang('ru') })
 
 describe('scoped timeline shift control', () => {
+  it.each(['light', 'dark'] as const)('keeps the Day X dark dialog in either app theme and closes without a write: %s', async theme => {
+    const html = document.documentElement
+    const previousTheme = html.dataset.theme
+    html.dataset.theme = theme
+    try {
+      const calls = serve(() => ({ body: {} }))
+      render(<div data-theme="dark"><TimelineShiftControl {...props} /></div>)
+      fireEvent.click(button('Сдвиг тайминга'))
+      const dialog = await screen.findByRole('dialog', { name: 'Сдвиг тайминга' })
+      expect(html.dataset.theme).toBe(theme)
+      expect(dialog.getAttribute('data-theme')).toBe('dark')
+      const close = within(dialog).getByRole('button', { name: 'Закрыть' })
+      expect(close.classList.contains('h-11')).toBe(true)
+      expect(close.classList.contains('w-11')).toBe(true)
+      fireEvent.click(close)
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Сдвиг тайминга' })).toBeNull())
+      expect(calls.every(c => c.method === 'GET')).toBe(true)
+      expect(props.onAccepted).not.toHaveBeenCalled()
+    } finally {
+      if (previousTheme === undefined) delete html.dataset.theme
+      else html.dataset.theme = previousTheme
+    }
+  })
+  it('offers a larger retry control after a failed event read and recovers without a write', async () => {
+    const eventsResponse: ResponseSpec = { status: 503, body: { error: { code: 'unavailable', message: 'Временно недоступно' } } }
+    const calls = serve(() => ({ body: {} }), eventsResponse)
+    render(<TimelineShiftControl {...props} />)
+    fireEvent.click(button('Сдвиг тайминга'))
+    const retry = await screen.findByRole('button', { name: 'Повторить' })
+    expect(retry.classList.contains('h-11')).toBe(true)
+    expect(retry.classList.contains('w-11')).toBe(true)
+    const before = calls.filter(c => c.path.endsWith('/events')).length
+    eventsResponse.status = 200
+    eventsResponse.body = [{ id: 'event2', name: 'Второй день', date: '2027-06-15', timeZone: 'Europe/Moscow' }]
+    fireEvent.click(retry)
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull())
+    fireEvent.change(screen.getByRole('combobox', { name: 'Область сдвига' }), { target: { value: 'event' } })
+    expect(await screen.findByRole('option', { name: 'Второй день' })).toBeTruthy()
+    expect(calls.filter(c => c.path.endsWith('/events'))).toHaveLength(before + 1)
+    expect(calls.every(c => c.method === 'GET')).toBe(true)
+    expect(props.onAccepted).not.toHaveBeenCalled()
+  })
   const personConsequences = (): TimelineShiftPreview => shiftPreviewFixture({ guestsAffected: 1,
     affectedGuests: [{ id: 'g1', name: 'Confirmed person' }], affectedGuestIds: ['g1'], unknownGuestCount: 1, guestConsequencesIncomplete: true,
     guestConsequences: [

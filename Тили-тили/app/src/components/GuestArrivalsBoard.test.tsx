@@ -13,6 +13,7 @@ it('retries an uncertain save with the same key and deletes the saved arrival', 
   const path = `/api/weddings/${weddingId}/dayx/guest-arrivals`
   const attempts: Array<{ key: string | null; body: object }> = []
   let item: object | null = null
+  let deletes = 0
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input) === path && init?.method === 'POST') {
       const body = JSON.parse(String(init.body))
@@ -22,6 +23,7 @@ it('retries an uncertain save with the same key and deletes the saved arrival', 
       return Response.json({ id: itemId }, { status: 201 })
     }
     if (String(input) === `${path}/${itemId}` && init?.method === 'DELETE') {
+      deletes += 1
       item = null
       return new Response(null, { status: 204 })
     }
@@ -41,6 +43,19 @@ it('retries an uncertain save with the same key and deletes the saved arrival', 
   expect(attempts).toEqual([{
     key: expect.any(String), body: { partyId, arrivesAt: '2027-06-14T10:30:00.000Z', timeZone: 'Asia/Yekaterinburg', transport: 'Рейс 456', greeter: '' },
   }, attempts[0]])
-  fireEvent.click(await screen.findByRole('button', { name: /Удалить встречу · Семья Орловых/ }))
+  const opener = await screen.findByRole('button', { name: /Удалить встречу · Семья Орловых/ })
+  fireEvent.click(opener)
+  expect(deletes).toBe(0)
+  expect(screen.getByText('Рейс 456')).toBeTruthy()
+  const cancel = screen.getByRole('button', { name: 'Отмена' })
+  expect(document.activeElement).toBe(cancel)
+  fireEvent.click(cancel)
+  expect(deletes).toBe(0)
+  const restored = screen.getByRole('button', { name: /Удалить встречу · Семья Орловых/ })
+  expect(document.activeElement).toBe(restored)
+  fireEvent.click(restored)
+  expect(deletes).toBe(0)
+  fireEvent.click(screen.getByRole('button', { name: /Удалить · Семья Орловых/ }))
   expect(await screen.findByText('Встреч пока нет')).toBeTruthy()
+  expect(deletes).toBe(1)
 })

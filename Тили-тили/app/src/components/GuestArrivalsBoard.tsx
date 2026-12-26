@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -131,8 +131,8 @@ function ArrivalsReader({ weddingId, active }: { weddingId: string; active: bool
           <label className="space-y-1">{t('Кто встречает')}
             <Input maxLength={120} value={draft.greeter} onChange={event => setDraft({ ...draft, greeter: event.target.value })} />
           </label>
-          {time?.status === 'ambiguous' && <label className="space-y-1">{t('Уточните смещение времени')}
-            <select required value={draft.offset} onChange={event => setDraft({ ...draft, offset: event.target.value })} className="block min-h-11">
+          {time?.status === 'ambiguous' && <label className="min-w-0 space-y-1">{t('Уточните смещение времени')}
+            <select required value={draft.offset} onChange={event => setDraft({ ...draft, offset: event.target.value })} className="block min-h-11 w-full min-w-0 max-w-full rounded-xl border border-[var(--line)] bg-[var(--bg)] text-[var(--ink)] px-3">
               <option value="">{t('Выбрать')}</option>
               {time.candidates.map((candidate, index) => <option key={candidate.instant} value={candidate.offsetMinutes}>
                 {t(index === 0 ? 'Первое наступление' : 'Второе наступление')} · {timeWithOffset(candidate.instant, data.timeZone)}
@@ -154,11 +154,43 @@ function ArrivalsReader({ weddingId, active }: { weddingId: string; active: bool
               {item.transport && <p>{item.transport}</p>}
               {item.greeter && <p>{t('Встречает')} · {item.greeter}</p>}
             </div>
-            <Button type="button" variant="outline" disabled={busy || !!attempt}
-              aria-label={`${t('Удалить встречу')} · ${label} · ${when}`} onClick={() => void remove(item.id)}>{t('Удалить встречу')}</Button>
+            <ArrivalRemoveControl key={busy || attempt ? 'locked' : 'ready'} disabled={busy || !!attempt} label={label} when={when}
+              onConfirm={() => void remove(item.id)} />
           </li>
         })}
       </ul> : <p className="text-sm text-[var(--soft)]">{t('Встреч пока нет')}</p>}
     </>}
   </section>
+}
+
+function ArrivalRemoveControl({ disabled, label, when, onConfirm }: {
+  disabled: boolean; label: string; when: string; onConfirm: () => void
+}) {
+  const [confirming, setConfirming] = useState(false)
+  const opener = useRef<HTMLButtonElement>(null)
+  const cancel = useRef<HTMLButtonElement>(null)
+  const restoreFocus = useRef(false)
+  useEffect(() => {
+    if (confirming) cancel.current?.focus()
+    else if (restoreFocus.current) {
+      restoreFocus.current = false
+      opener.current?.focus()
+    }
+  }, [confirming])
+
+  const context = `${label} · ${when}`
+  if (confirming && !disabled) return <div role="group" aria-label={`${t('Удалить?')} · ${context}`} className="flex flex-wrap items-center gap-2">
+    <span>{t('Удалить?')}</span>
+    <Button ref={cancel} type="button" variant="outline" className="min-h-11" onClick={() => {
+      restoreFocus.current = true
+      setConfirming(false)
+    }}>{t('Отмена')}</Button>
+    <Button type="button" variant="destructive" className="min-h-11"
+      aria-label={`${t('Удалить')} · ${context}`} onClick={() => {
+        setConfirming(false)
+        onConfirm()
+      }}>{t('Удалить')}</Button>
+  </div>
+  return <Button ref={opener} type="button" variant="outline" className="min-h-11" disabled={disabled}
+    aria-label={`${t('Удалить встречу')} · ${context}`} onClick={() => setConfirming(true)}>{t('Удалить встречу')}</Button>
 }

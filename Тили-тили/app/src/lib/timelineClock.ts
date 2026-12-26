@@ -43,3 +43,11 @@ export function programTime(value: string | null | undefined, zone: string | nul
     return null
   }
 }
+
+/** Display an observation without guessing the time zone of the event or device. */
+export function observationTime(value: string, zone: string | null, language: string): string {
+  const local = programTime(value, zone, language)
+  if (local !== null) return local
+  const utc = programTime(value, 'UTC', language)
+  return utc === null ? value : `${utc} UTC`
+}

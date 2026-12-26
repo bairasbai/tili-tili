@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import { OwnedPdfButton } from '@/components/OwnedPdfButton'
 import { accessTokenForWs } from '@/lib/api/client'
@@ -78,7 +78,7 @@ function MusicBriefEditor({ scope, storageKey, weddingId, refreshing }: {
         removeTrack={track => edit(current => ({ ...current, [list]: current[list].filter(item => item !== track) }))} />)}
       <label htmlFor={id} className="block text-[12px] font-semibold">{t('Пожелания ведущему')}</label>
       <textarea id={id} value={brief.notes} onChange={event => edit(current => ({ ...current, notes: event.target.value }))}
-        rows={3} maxLength={hostNoteLength} className="w-full rounded-xl bg-[var(--bg)] px-3 py-2 text-[13px]" />
+        rows={3} maxLength={hostNoteLength} className="w-full min-h-11 min-w-0 rounded-xl bg-[var(--bg)] px-3 py-2 text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]" />
       {!online && <p role="status" className="text-[11px] text-[var(--soft)]">{t('Подключитесь к сети, чтобы скачать PDF.')}</p>}
       <OwnedPdfButton weddingId={weddingId} snapshot={brief} disabled={!hasContent || !online || refreshing}
         label={t('Скачать музыкальный бриф в PDF')} canExport={() => navigator.onLine && snapshotIsCurrent()} requireCurrentSelection={false}
@@ -97,6 +97,7 @@ function TrackList({ list, title, tracks, addTrack, removeTrack }: {
 }) {
   const id = useId()
   const [input, setInput] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
 
   function add(event: FormEvent) {
     event.preventDefault()
@@ -108,21 +109,60 @@ function TrackList({ list, title, tracks, addTrack, removeTrack }: {
   return <section aria-labelledby={`${id}-heading`} className="space-y-2">
     <h3 id={`${id}-heading`} className="text-[12px] font-semibold">{title}</h3>
     <form onSubmit={add} className="flex gap-2">
-      <input value={input} onChange={event => setInput(event.target.value)} maxLength={trackLength}
+      <input ref={inputRef} value={input} onChange={event => setInput(event.target.value)} maxLength={trackLength}
         aria-label={t(list === 'play' ? 'Трек для списка «Включить»' : 'Трек для списка «Не включать»')}
-        className="min-w-0 flex-1 rounded-xl bg-[var(--bg)] px-3 text-[13px]" />
+        className="min-w-0 min-h-11 flex-1 rounded-xl bg-[var(--bg)] px-3 text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]" />
       <button type="submit" disabled={!input.trim() || tracks.length >= trackLimit}
         className="press min-h-11 min-w-11 rounded-xl card-s inline-flex items-center justify-center disabled:opacity-50"
         aria-label={t('Добавить трек')}><Plus size={16} /></button>
     </form>
     {tracks.length >= trackLimit && <p role="status" className="text-[11px] text-[var(--soft)]">{t('Список заполнен. Удалите трек, чтобы добавить другой.')}</p>}
     {!!tracks.length && <ul className="divide-y divide-[var(--line)]">
-      {tracks.map(track => <li key={track} className="flex items-center gap-2 text-[12px]">
-        <span className="flex-1 min-w-0 break-words">{track}</span>
-        <button type="button" onClick={() => removeTrack(track)}
-          className="press min-h-11 min-w-11 flex items-center justify-center text-[var(--rose-ink)]"
-          aria-label={`${t('Удалить трек')}. ${track}`}><Trash2 size={15} /></button>
-      </li>)}
+      {tracks.map(track => <TrackRow key={track} track={track} remove={() => {
+        removeTrack(track)
+        inputRef.current?.focus()
+      }} />)}
     </ul>}
   </section>
+}
+
+
+function TrackRow({ track, remove }: { track: string; remove: () => void }) {
+  const id = useId()
+  const [confirming, setConfirming] = useState(false)
+  const opener = useRef<HTMLButtonElement>(null)
+  const cancel = useRef<HTMLButtonElement>(null)
+
+  useLayoutEffect(() => {
+    if (confirming) cancel.current?.focus()
+  }, [confirming])
+
+  function close() {
+    setConfirming(false)
+    opener.current?.focus()
+  }
+
+  return <li className="space-y-1 text-[12px]"
+    onKeyDown={event => {
+      if (confirming && event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        close()
+      }
+    }}>
+    <div className="flex items-center gap-2">
+      <span className="flex-1 min-w-0 break-words">{track}</span>
+      <button ref={opener} type="button" onClick={() => confirming ? close() : setConfirming(true)}
+        aria-expanded={confirming} aria-controls={confirming ? id : undefined}
+        className="press min-h-11 min-w-11 flex items-center justify-center text-[var(--rose-ink)]"
+        aria-label={`${t('Удалить трек')}. ${track}`}><Trash2 size={15} /></button>
+    </div>
+    {confirming && <div id={id} className="flex flex-wrap justify-end gap-2">
+      <button ref={cancel} type="button" onClick={close} className="press min-h-11 card-s px-3"
+        aria-label={`${t('Отмена')}. ${track}`}>{t('Отмена')}</button>
+      <button type="button" onClick={() => { setConfirming(false); remove() }}
+        className="press min-h-11 card-s px-3 text-[var(--rose-ink)]"
+        aria-label={`${t('Удалить')}. ${track}`}>{t('Удалить')}</button>
+    </div>}
+  </li>
 }

@@ -530,6 +530,20 @@ const choose = (file: File) => fireEvent.change(document.querySelector('input[ty
 const png = (name = 'чек.png', lastModified = 1) => new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0])], name, { type: 'image/png', lastModified })
 const uploads = () => writes.filter(x => x.path === '/weddings/w1/payments/p1/receipts')
 describe('018-B: подтверждения оплаты в интерфейсе (ревью 018)', () => {
+  it('заголовки истории и документов имеют увеличенную область; чтение остаётся обычным', async () => {
+    open()
+    const history = await screen.findByText(/^История оплат/)
+    expect(history.tagName).toBe('SUMMARY')
+    expect(history.classList.contains('min-h-11')).toBe(true)
+    fireEvent.click(history)
+    const docs = await screen.findByText('Приложенные документы')
+    expect(docs.tagName).toBe('SUMMARY')
+    expect(docs.classList.contains('min-h-11')).toBe(true)
+    await openReceipts()
+    expect(screen.getByText(/Загружать и удалять файлы может пара/).classList.contains('text-[11px]')).toBe(true)
+    expect(writes).toHaveLength(0)
+  })
+
   it('BF-03: список не грузится, пока панель закрыта; раскрытие — один запрос', async () => {
     open(); await screen.findByRole('region', { name: 'Аванс' })
     // Эффекты отрисовки истории — до конца: иначе проверка «запроса нет» прошла бы и при жадной загрузке.

@@ -176,8 +176,8 @@ function AttachmentList({ scope, dealId, documentId, weddingId, archivedOnly }: 
               <AlertDialogTitle>{t(attachment ? 'Убрать вложение?' : 'Отменить загрузку?')}</AlertDialogTitle>
               <AlertDialogDescription>{t('Доступ к файлу закроется. Удаление из хранилища будет поставлено в очередь.')}</AlertDialogDescription>
               <AlertDialogFooter>
-                <AlertDialogCancel>{t('Назад')}</AlertDialogCancel>
-                <AlertDialogAction onClick={() => void run(async options => { await removeContractAttachment({ ...target, uploadId }, options) })}>
+                <AlertDialogCancel className="min-h-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]">{t('Назад')}</AlertDialogCancel>
+                <AlertDialogAction className="min-h-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]" onClick={() => void run(async options => { await removeContractAttachment({ ...target, uploadId }, options) })}>
                   {t(attachment ? 'Убрать вложение' : 'Отменить загрузку')}
                 </AlertDialogAction>
               </AlertDialogFooter>

@@ -34,7 +34,7 @@ export function VendorAvailabilityCalendar({ query, month, date, noDateText, onl
     <div className="px-5 mt-5">
       <h2 className="font-serif-d text-[19px] px-1 mb-2">{monthTitle(month)}</h2>
       <div className="card p-4">
-        <div className="grid grid-cols-7 gap-1 text-center text-[10px] text-[var(--soft)] font-semibold mb-1">
+        <div className="grid grid-cols-7 gap-1 text-center text-[11.5px] text-[var(--soft)] font-semibold mb-1">
           {[t('Пн'), t('Вт'), t('Ср'), t('Чт'), t('Пт'), t('Сб'), t('Вс')].map(day => <span key={day}>{day}</span>)}
         </div>
         {online && (ready ? (
@@ -60,11 +60,11 @@ export function VendorAvailabilityCalendar({ query, month, date, noDateText, onl
             })}
           </div>
         ) : <AsyncState q={query} />)}
-        <p aria-live="polite" className="text-[10px] text-[var(--soft)] mt-3 flex items-center gap-1.5">
+        <p aria-live="polite" className="text-[11.5px] text-[var(--soft)] mt-3 flex items-center gap-1.5">
           <Calendar size={11} aria-hidden="true" /><span>{message}</span>
         </p>
         {urgent && ready && mode === 'legacy_day' && (status === 'unknown' || status === 'confirmed') &&
-          <p className="text-[10px] text-[var(--soft)] mt-1">{t('Подтвердите время у подрядчика перед бронированием.')}</p>}
+          <p className="text-[11.5px] text-[var(--soft)] mt-1">{t('Подтвердите время у подрядчика перед бронированием.')}</p>}
         {online && !mode && <button type="button" className="press min-h-11 text-xs underline" onClick={refreshPolicy}>{t('Обновить способ бронирования')}</button>}
       </div>
     </div>

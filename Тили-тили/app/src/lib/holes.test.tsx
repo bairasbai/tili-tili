@@ -175,7 +175,7 @@ describe('бизнес-логика: рассадка', () => {
     wrap(<Seating />)
     const guest = await screen.findByText('Руслан Гареев')
     fireEvent.click(guest) // выбрать гостя
-    fireEvent.click(screen.getByText('Стол №1').closest('div')!.parentElement!)
+    fireEvent.click(screen.getByRole('button', { name: 'Посадить за стол Стол №1' }))
     /* Место гостя — поле на сервере, а не карта в браузере: проверяем ответ,
        а не то, что экран нарисовал сам. */
     await waitFor(() => expect(guestsState.list.find(g => g.id === 'g2')?.tableId).toBe('tb1'))
@@ -198,6 +198,8 @@ describe('дыра: ErrorBoundary', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     render(<ErrorBoundary><Boom /></ErrorBoundary>)
     expect(screen.getByText('Что-то пошло не так')).toBeTruthy()
+    expect(screen.getByText('Не удалось показать экран. Вернитесь на главную и проверьте последние изменения.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Вернуться на главную' })).toBeTruthy()
     spy.mockRestore()
   })
 })

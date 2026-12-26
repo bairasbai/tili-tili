@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { SeatingFloorPlan } from '@/components/SeatingFloorPlan'
 import { saveTokens } from './api/client'
 import { setI18nLang } from './i18n'
-import { FLOOR_WIDTH, floorHeight, floorNodes, floorTableSize, parseFloorPositions, snapFloor } from './seatingFloor'
+import { FLOOR_WIDTH, findFloorOverlap, floorHeight, floorNodes, floorOverlapIds, floorTableSize, parseFloorPositions, snapFloor } from './seatingFloor'
 
 it('starts from the server placement on a new tab and preserves a rotated local override', () => {
   const imported = { id: 'imported', name: 'Стол', capacity: 24, seated: 0,
@@ -29,6 +29,19 @@ it('allocates distinct initial positions and fits the final row even with many r
   expect(new Set(nodes.map(({ x, y }) => `${x}:${y}`)).size).toBe(31)
   expect(nodes[30]).toMatchObject({ id: 'table-30', seated: 8, x: 120, y: 1320 })
   expect(nodes.every(node => node.x >= 80 && node.x <= FLOOR_WIDTH - 80 && node.y >= 100 && node.y <= height - 60)).toBe(true)
+})
+
+it('marks every intersecting table but keeps the first print-blocking pair and excludes touching outlines', () => {
+  const nodes = [
+    { ...tabletop(1), x: 100, y: 120, shape: 'round' },
+    { ...tabletop(2), x: 180, y: 120, shape: 'round' },
+    { ...tabletop(3), x: 400, y: 220, shape: 'rect' },
+    { ...tabletop(4), x: 500, y: 220, shape: 'rect' },
+    { ...tabletop(5), x: 612, y: 220, shape: 'rect' },
+  ] as const
+  expect([...floorOverlapIds(nodes)].sort()).toEqual(['table-1', 'table-2', 'table-3', 'table-4'])
+  expect(findFloorOverlap(nodes)?.map(node => node.id)).toEqual(['table-1', 'table-2'])
+  expect(findFloorOverlap([nodes[3], nodes[4]])).toBeNull()
 })
 
 it('rejects invalid stored positions, clamps valid extremes, and handles deleted tables', () => {
@@ -81,14 +94,22 @@ it('moves the actual table using the keyboard and restores tab-local geometry on
 it('can select and raise either table when their positions overlap', async () => {
   await open('w1')
   const a = first()
+  expect(a.getAttribute('data-overlap')).toBeNull()
   for (let i = 0; i < 12; i++) fireEvent.keyDown(a, { key: 'ArrowRight' })
   const b = screen.getByRole('button', { name: 'Стол 3 · 3/8' })
   expect(a.style.left).toBe(b.style.left)
+  expect(a.getAttribute('data-overlap')).toBe('true')
+  expect(b.getAttribute('data-overlap')).toBe('true')
+  const descriptions = (a.getAttribute('aria-describedby') ?? '').split(' ')
+  expect(descriptions.some(id => document.getElementById(id)?.textContent?.includes('Разведите перекрытые столы для печати'))).toBe(true)
   expect(a.style.zIndex).toBe('1')
   fireEvent.change(screen.getByRole('combobox', { name: 'Стол на схеме' }), { target: { value: 'table-3' } })
   expect(b.getAttribute('aria-pressed')).toBe('true')
   expect(b.style.zIndex).toBe('1')
   expect(a.style.zIndex).toBe('0')
+  for (let i = 0; i < 5; i++) fireEvent.keyDown(b, { key: 'ArrowRight' })
+  expect(a.getAttribute('data-overlap')).toBeNull()
+  expect(b.getAttribute('data-overlap')).toBeNull()
 })
 
 it('never commits a cancelled gesture and places a dragged table at the grid position on release', async () => {
@@ -112,4 +133,35 @@ it('never commits a cancelled gesture and places a dragged table at the grid pos
   expect(table.style.left).toBe('136px')
   expect(table.style.top).toBe('116px')
   expect(screen.getByRole('status').textContent).toContain('9, 8')
+
+  // The warning is after the scrolling region, so it cannot push the board down.
+  const region = screen.getByRole('region', { name: 'Расположение столов' })
+  const second = screen.getByRole('button', { name: 'Стол 3 · 3/8' })
+  const indicators = (expected: string | null) => {
+    expect(table.getAttribute('data-overlap')).toBe(expected)
+    expect(second.getAttribute('data-overlap')).toBe(expected)
+  }
+  indicators(null)
+  fireEvent.pointerDown(table, { button: 0, pointerId: 5, clientX: 195, clientY: 190 })
+  fireEvent.pointerMove(table, { pointerId: 5, clientX: 375, clientY: 150 })
+  expect(table.style.left).toBe('316px')
+  expect(table.style.top).toBe('76px')
+  indicators('true')
+  const ids = (table.getAttribute('aria-describedby') ?? '').split(' ')
+  const warning = ids.map(id => document.getElementById(id)).find(el => el?.textContent?.includes('Разведите перекрытые столы для печати'))
+  expect(warning).toBeTruthy()
+  expect(region.compareDocumentPosition(warning!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+  fireEvent.pointerCancel(table, { pointerId: 5 })
+  expect(table.style.left).toBe('136px')
+  expect(table.style.top).toBe('116px')
+  indicators(null)
+  expect(warning!.isConnected).toBe(false)
+  fireEvent.pointerDown(table, { button: 0, pointerId: 6, clientX: 195, clientY: 190 })
+  fireEvent.pointerMove(table, { pointerId: 6, clientX: 375, clientY: 150 })
+  indicators('true')
+  fireEvent.pointerUp(table, { pointerId: 6 })
+  expect(table.style.left).toBe('316px')
+  expect(table.style.top).toBe('76px')
+  indicators('true')
+  expect(screen.getByRole('status').textContent).toContain('18, 6')
 })

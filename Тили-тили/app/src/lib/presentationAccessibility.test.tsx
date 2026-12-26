@@ -139,6 +139,9 @@ describe('date and action names', () => {
     render(<CityPicker onClose={() => {}} onPick={() => {}} />)
     const input = screen.getByRole('textbox') as HTMLInputElement
     expect(document.activeElement).toBe(input)
+    expect(input.classList.contains('outline-none')).toBe(false)
+    expect(input.classList.contains('text-base')).toBe(true)
+    expect(input.classList.contains('focus-visible:outline-[var(--rose-ink)]')).toBe(true)
     fireEvent.change(input, { target: { value: 'Сиб' } })
     const clear = screen.getByRole('button', { name: lang === 'ru' ? 'Очистить поиск города' : 'Clear city search' })
     clear.focus()

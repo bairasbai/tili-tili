@@ -56,6 +56,35 @@ it('uses the event time zone and saves arrival and readiness as separate actions
   ])
 })
 
+it('keeps the ambiguous local-time offset choices readable and clears a draft choice when time changes', async () => {
+  localStorage.setItem('tt_wedding_id', JSON.stringify('wedding'))
+  const claims = btoa(JSON.stringify({ sub: 'coordinator', sid: 'session', exp: 1 }))
+  saveTokens({ accessToken: `header.${claims}.signature`, refreshToken: 'synthetic-refresh' })
+  const performer: DayXPerformer = {
+    dealId: 'deal', label: 'Фотограф', name: 'Тестовый фотограф', phone: null,
+    event: { name: 'Церемония', date: '2026-11-01', timeZone: 'America/New_York' },
+    scopeKey: 'a'.repeat(64), revision: null, plannedArrivalAt: null, arrival: null, readiness: null,
+  }
+  const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ performers: [performer], openTasks: [] }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(<DayXCoordination weddingId="wedding" />)
+  const time = await screen.findByLabelText(/Время приезда по месту мероприятия/)
+  fireEvent.change(time, { target: { value: '2026-11-01T01:30' } })
+  const offset = screen.getByLabelText(/Уточните смещение времени/) as HTMLSelectElement
+  expect(offset.classList.contains('w-full')).toBe(true)
+  expect(offset.classList.contains('min-h-11')).toBe(true)
+  expect(Array.from(offset.options).map(o => [o.value, o.textContent])).toEqual([
+    ['', 'Выбрать'], ['-240', '2026-11-01T05:30:00.000Z'], ['-300', '2026-11-01T06:30:00.000Z'],
+  ])
+  fireEvent.change(offset, { target: { value: '-300' } })
+  expect(offset.value).toBe('-300')
+  fireEvent.change(time, { target: { value: '2026-11-01T02:30' } })
+  expect(screen.queryByLabelText(/Уточните смещение времени/)).toBeNull()
+  fireEvent.change(time, { target: { value: '2026-11-01T01:30' } })
+  expect((screen.getByLabelText(/Уточните смещение времени/) as HTMLSelectElement).value).toBe('')
+  expect(fetchMock.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true)
+})
+
 it('hides the coordinator summary on return or reconnect until access is confirmed', async () => {
   localStorage.setItem('tt_wedding_id', JSON.stringify('wedding'))
   const claims = btoa(JSON.stringify({ sub: 'coordinator', sid: 'session', exp: 1 }))

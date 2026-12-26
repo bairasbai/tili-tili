@@ -24,6 +24,26 @@ it('lays out every server table once across A3 sheets and keeps band-edge figure
   }
 })
 
+it('keeps table name and occupancy text boxes positive and separate for every supported shape and rotation', () => {
+  for (const shape of ['round', 'rect', 'long'] as const) for (const rotation of [0, 90] as const) {
+    const node = { ...table('test', 240, 200, shape), name: 'Очень длинное название стола', rotation }
+    const { template, fields } = prepareFloorPdf([node])
+    const page = template.schemas[0]!
+    const frame = page.find(item => item.name.startsWith('table-'))!
+    const name = page.find(item => fields[item.name] === node.name)!
+    const occupancy = page.find(item => fields[item.name] === '2/8')!
+    for (const item of [name, occupancy]) {
+      expect(item.width).toBeGreaterThan(0)
+      expect(item.height).toBeGreaterThan(0)
+      expect(item.position.x).toBeGreaterThanOrEqual(frame.position.x)
+      expect(item.position.y).toBeGreaterThanOrEqual(frame.position.y)
+      expect(item.position.x + item.width).toBeLessThanOrEqual(frame.position.x + frame.width + 1e-9)
+      expect(item.position.y + item.height).toBeLessThanOrEqual(frame.position.y + frame.height + 1e-9)
+    }
+    expect(occupancy.position.y - (name.position.y + name.height)).toBeCloseTo(1, 9)
+  }
+})
+
 it('rejects overlapped circles and rectangles and allows a touching boundary', () => {
   const a = table('a', 120, 120)
   expect(findFloorOverlap([a, table('b', 120, 120)])).not.toBeNull()

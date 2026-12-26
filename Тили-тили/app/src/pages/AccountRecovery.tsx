@@ -118,7 +118,7 @@ export default function AccountRecovery() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-md pb-10">
+    <main className="mx-auto w-full max-w-md pb-[max(2.5rem,env(safe-area-inset-bottom,0px))]">
       <TopBar title={t('Восстановление доступа')} />
       <section className="mx-5 mt-4 rounded-3xl card p-5">
         {availability.loading && <p role="status">{t('Загружаем…')}</p>}

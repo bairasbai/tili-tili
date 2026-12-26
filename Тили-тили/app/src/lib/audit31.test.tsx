@@ -338,6 +338,26 @@ describe('R3-02: тайминг — крестики и «Добавить» з�
     fireEvent.click(screen.getByText('Добавить в тайминг'))
   }
 
+  it('постоянные подписи быстрого добавления блока не исчезают после чернового ввода', async () => {
+    const calls = serve(base({ [TIMELINE]: [A, B] }))
+    const r = renderAt('/wedding/timeline', <Route path="/wedding/timeline" element={<Timeline />} />)
+    await waitFor(() => expect(text(r)).toContain('Церемония'))
+    fireEvent.click(screen.getByText('Править'))
+    const name = screen.getByLabelText('Название нового блока') as HTMLInputElement
+    const start = screen.getByLabelText('Начало') as HTMLInputElement
+    const end = screen.getByLabelText('Конец') as HTMLInputElement
+    fireEvent.change(name, { target: { value: 'Тестовый блок' } })
+    fireEvent.change(start, { target: { value: '10:00' } })
+    fireEvent.change(end, { target: { value: '10:30' } })
+    for (const [field, label, value] of [[name, 'Название нового блока', 'Тестовый блок'], [start, 'Начало', '10:00'], [end, 'Конец', '10:30']] as const) {
+      expect(screen.getByLabelText(label)).toBe(field)
+      expect(field.labels?.[0]?.textContent).toContain(label)
+      expect(field.classList.contains('outline-none')).toBe(false)
+      expect(field.value).toBe(value)
+    }
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
+  })
+
   it('× у A → PUT [B] → пока свежий список в пути, × у B и «Добавить» закрыты, второго PUT нет; после ответа — открыты', async () => {
     let timelines = 0
     const fresh = gate()
@@ -391,6 +411,51 @@ describe('R3-02: тайминг — крестики и «Добавить» з�
   })
 })
 
+describe('DES-B2-01: время нового блока', () => {
+  beforeEach(couple)
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  const submit = async (from: string, till: string) => {
+    const calls = serve(base({ [TIMELINE]: (c: Call) => c.method === 'PUT' ? c.body : [A] }))
+    renderAt('/wedding/timeline', <Route path="/wedding/timeline" element={<Timeline />} />)
+    fireEvent.click(screen.getByText('Править'))
+    fireEvent.change(screen.getByPlaceholderText('Событие (например, «Первый танец»)'), { target: { value: 'Новый блок' } })
+    fireEvent.change(screen.getByLabelText('Начало'), { target: { value: from } })
+    const end = screen.getByLabelText<HTMLInputElement>('Конец')
+    fireEvent.change(end, { target: { value: till } })
+    expect(end.value).toBe(till)
+    await waitFor(() => expect(disabled('Добавить в тайминг')).toBe(false))
+    fireEvent.click(screen.getByText('Добавить в тайминг'))
+    return { calls, end }
+  }
+
+  it.each([
+    ['', '09:30', 'Укажите дату и время начала блока'],
+    ['09:00', '09:30:05', 'Время окончания блока недействительно'],
+    ['23:30', '00:30', 'Окончание блока не может быть раньше начала'],
+  ])('не отправляет неподходящее время %s → %s', async (from, till, message) => {
+    const { calls, end } = await submit(from, till)
+    expect(await screen.findByText(message)).toBeTruthy()
+    expect(puts(calls, TIMELINE)).toHaveLength(0)
+    expect(end.value).toBe(till)
+  })
+
+  const validTimes: [from: string, till: string, startsAt: string, endsAt: string | null][] = [
+    ['', '', '', null],
+    ['09:00', '', '2027-06-14T04:00:00.000Z', null],
+    ['09:00', '09:00', '2027-06-14T04:00:00.000Z', '2027-06-14T04:00:00.000Z'],
+    ['09:00', '09:30', '2027-06-14T04:00:00.000Z', '2027-06-14T04:30:00.000Z'],
+  ]
+  it.each(validTimes)('сохраняет допустимое время %s → %s в поясе свадьбы', async (from, till, startsAt, endsAt) => {
+    const { calls } = await submit(from, till)
+    await waitFor(() => expect(puts(calls, TIMELINE)).toHaveLength(1))
+    expect(puts(calls, TIMELINE)[0]!.body).toEqual([
+      expect.objectContaining({ id: 'a' }),
+      { name: 'Новый блок', startsAt, ...(endsAt ? { endsAt } : {}), forGuests: true },
+    ])
+  })
+})
+
 const WISHLIST = '/weddings/w1/wishlist'
 describe('WP03 planning editor: complete snapshot and stale form isolation', () => {
   beforeEach(couple)
@@ -398,6 +463,38 @@ describe('WP03 planning editor: complete snapshot and stale form isolation', () 
   const planned = { ...A, endsAt: '2027-06-14T07:00:00.000Z', durationMinutes: 60, fixed: false,
     travelMinutes: 10, bufferMinutes: 5, dependsOn: ['b'], responsible: { kind: 'member', id: 'u1' }, participants: [{ kind: 'guest', id: 'g1' }] }
   const planningBase = (over: Routes = {}) => base({ '/weddings/w1/guests': [{ id: 'g1', name: 'Гость' }], ...over })
+  it('увеличенные кнопки блока не отнимают отдельную колонку у редактора; отмена без изменения программы', async () => {
+    const calls = serve(planningBase({ [TIMELINE]: [planned, B] }))
+    renderAt('/wedding/timeline', <Route path="/wedding/timeline" element={<Timeline />} />)
+    await waitFor(() => expect(screen.getByText('Церемония')).toBeTruthy())
+    fireEvent.click(button('Править'))
+    const edit = screen.getByLabelText('Изменить блок: Сборы')
+    await waitFor(() => expect(edit.getAttribute('aria-disabled')).toBe('false'))
+    expect(edit.classList.contains('h-11')).toBe(true)
+    expect(edit.classList.contains('w-11')).toBe(true)
+    const remove = within(edit.parentElement!).getByRole('button', { name: 'Убрать из тайминга' })
+    expect(remove.classList.contains('h-11')).toBe(true)
+    expect(remove.classList.contains('w-11')).toBe(true)
+    expect(remove.parentElement?.parentElement).toBe(edit.parentElement)
+    expect(remove.parentElement?.classList.contains('justify-end')).toBe(true)
+    expect(Boolean(edit.compareDocumentPosition(remove) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+    const visibility = within(edit.parentElement!).getByRole('checkbox', { name: 'Показывать гостям' })
+    expect(Boolean(visibility.compareDocumentPosition(edit) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+    expect(document.getElementById(remove.getAttribute('aria-describedby')!)).toBe(screen.getByText('Сборы'))
+    expect((remove as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(edit)
+    expect((remove as HTMLButtonElement).disabled).toBe(true)
+    const editor = screen.getByRole('form', { name: 'Планирование блока' })
+    expect(editor.parentElement).toBe(edit.parentElement)
+    expect(Boolean(editor.compareDocumentPosition(remove) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+    fireEvent.change(within(editor).getByLabelText('Место блока'), { target: { value: 'Черновик места' } })
+    fireEvent.click(within(editor).getByRole('button', { name: 'Отмена' }))
+    expect(screen.queryByRole('form', { name: 'Планирование блока' })).toBeNull()
+    expect(screen.getByText('Сборы')).toBeTruthy()
+    expect(screen.getByText('Церемония')).toBeTruthy()
+    expect(puts(calls, TIMELINE)).toHaveLength(0)
+  })
+
   it('editing location/duration and an external contractor sends exact structured references and keeps the other block', async () => {
     const calls = serve(planningBase({
       '/weddings/w1/slots': [{ id: 's1', label: 'Ведущий', deal: { id: 'd1', state: 'booked', externalName: 'Иван' } }],
@@ -656,8 +753,13 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     await waitFor(() => expect(text(r)).toContain('Мясо'), { timeout: 4000 })
     screen.getByRole('button', { name: 'Добавить вариант блюда' }).focus()
     openForm()
-    expect(document.activeElement).toBe(screen.getByPlaceholderText('Название блюда'))
+    const dish = screen.getByLabelText<HTMLInputElement>('Название блюда')
+    expect(dish.labels?.[0]?.querySelector('span')?.textContent).toBe('Название блюда')
+    expect(document.activeElement).toBe(dish)
     typeOption('Рыба')
+    expect(screen.getByLabelText('Название блюда')).toBe(dish)
+    expect(dish.value).toBe('Рыба')
+    expect(puts(calls, MENU)).toHaveLength(0)
     screen.getByRole('button', { name: 'Добавить' }).focus()
     fireEvent.click(screen.getByText('Добавить'))
     await waitFor(() => expect(puts(calls, MENU).length).toBe(1))

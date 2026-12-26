@@ -11,7 +11,7 @@ import { useProgramOnline } from '@/lib/offlineProgramHooks'
 import { useStore } from '@/lib/store'
 import { t } from '@/lib/i18n'
 
-const iconButton = 'press inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--card)] disabled:opacity-50'
+const iconButton = 'press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-[var(--card)] disabled:opacity-50'
 type Opened = { roster: EventInvitationRoster; version: string; serial: number }
 export default function EventInvitations() {
   const { weddingId } = useStore(), { eventId } = useParams()
@@ -88,17 +88,17 @@ function RosterForm({ weddingId, eventId, opened, enabled, stale, onFresh, onRef
   }
   return <form onSubmit={e => { e.preventDefault(); void submit() }} className="space-y-3">
     <fieldset disabled={!enabled || busy || blocked || stale} className="min-w-0 divide-y divide-[var(--line)]">
-      {opened.roster.people.map(person => <label key={person.guestId} className="py-3 flex gap-3 items-start text-[13px] min-w-0">
+      {opened.roster.people.map(person => <label key={person.guestId} className="py-3 flex min-h-11 gap-3 items-start text-[13px] min-w-0">
         <input type="checkbox" aria-label={person.name} checked={selected.includes(person.guestId)} className="h-4 w-4 shrink-0 mt-0.5 accent-[var(--rose-ink)]"
           onChange={e => { setSelected(old => e.target.checked ? [...old, person.guestId] : old.filter(id => id !== person.guestId)); setError(null) }} />
         <span className="min-w-0 break-words [overflow-wrap:anywhere]">{person.name}</span>
       </label>)}
     </fieldset>
     {error && <p role="alert" className="text-[12px] text-[var(--rose-ink)] break-words">{error}</p>}
-    {(blocked || stale) && <div className="space-y-2"><p role="alert" className="text-[12px] text-[var(--rose-ink)]">{t('Перед повторным изменением откройте свежую версию')}</p><button type="button" disabled={!enabled || busy} onClick={onFresh} className="inline-flex gap-2 items-center text-[12px] font-semibold disabled:opacity-50"><RefreshCw size={16} />{t('Открыть свежую версию')}</button></div>}
+    {(blocked || stale) && <div className="space-y-2"><p role="alert" className="text-[12px] text-[var(--rose-ink)]">{t('Перед повторным изменением откройте свежую версию')}</p><button type="button" disabled={!enabled || busy} onClick={onFresh} className="inline-flex min-h-11 gap-2 items-center text-[12px] font-semibold disabled:opacity-50"><RefreshCw size={16} />{t('Открыть свежую версию')}</button></div>}
     <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--line)] pt-3">
-      <button type="button" disabled={busy} onClick={onCancel} className="h-10 px-3 text-[13px] rounded-lg disabled:opacity-50">{t('Отмена')}</button>
-      <button type="submit" disabled={!enabled || !changed || busy || blocked || stale} className="inline-flex h-10 items-center gap-2 px-3 rounded-lg bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[13px] font-semibold disabled:opacity-50"><Save size={16} />{busy ? t('Сохраняем…') : t('Сохранить')}</button>
+      <button type="button" disabled={busy} onClick={onCancel} className="min-h-11 px-3 text-[13px] rounded-lg disabled:opacity-50">{t('Отмена')}</button>
+      <button type="submit" disabled={!enabled || !changed || busy || blocked || stale} className="inline-flex min-h-11 items-center gap-2 px-3 rounded-lg bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[13px] font-semibold disabled:opacity-50"><Save size={16} />{busy ? t('Сохраняем…') : t('Сохранить')}</button>
     </div>
   </form>
 }

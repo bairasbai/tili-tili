@@ -510,6 +510,8 @@ describe('RF-06: приглашение гостя после ответа ос�
     const movedDuringRead = await download()
 
     expect(create).toHaveBeenCalledTimes(4)
+    // Keep the four delayed URL revocations inside this test's URL stub.
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledTimes(4), { timeout: 2500 })
     const uidLine = (text: string) => text.replaceAll('\r\n ', '').match(/^UID:[^\r\n]+/m)?.[0]
     expect(uidLine(again)).toBe(uidLine(first))
     expect(uidLine(moved)).toBe(uidLine(first))
@@ -672,6 +674,44 @@ describe('RF-09: редактор приглашений не паре — то�
     expect(screen.getByText('Перевыпустить')).toBeTruthy()
     expect(screen.getByText('Сохранить оформление')).toBeTruthy()
     expect(screen.queryByText('Оформление и ссылки — у пары')).toBeNull()
+  })
+
+  it.each([{ theme: 3, expected: 'Editorial' }, { theme: 99, expected: 'Театро' }])('сообщает выбранные черновые сценарий и палитру, включая fallback темы $theme', async ({ theme, expected }) => {
+    const calls = serve({ ...editorRoutes('couple'), '/weddings/w1': { ...WEDDING, inviteThemeId: theme, dressCode: 'd3' } })
+    renderAt('/wedding/invites', <Route path="/wedding/invites" element={<InviteEditor />} />)
+    const activeTheme = await screen.findByRole('button', { name: new RegExp('«' + expected + '»') })
+    const bloom = screen.getByRole('button', { name: /«Bloom»/ })
+    const lavender = screen.getByRole('button', { name: /Лавандовый вечер/ })
+    const sage = screen.getByRole('button', { name: /Шалфей и сливки/ })
+    await waitFor(() => {
+      expect(activeTheme.getAttribute('aria-pressed')).toBe('true')
+      expect(bloom.getAttribute('aria-pressed')).toBe('false')
+      expect(lavender.getAttribute('aria-pressed')).toBe('true')
+      expect(sage.getAttribute('aria-pressed')).toBe('false')
+    })
+    fireEvent.click(bloom)
+    fireEvent.click(sage)
+    expect(activeTheme.getAttribute('aria-pressed')).toBe('false')
+    expect(bloom.getAttribute('aria-pressed')).toBe('true')
+    expect(lavender.getAttribute('aria-pressed')).toBe('false')
+    expect(sage.getAttribute('aria-pressed')).toBe('true')
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
+  })
+
+  it('сохраняет доступные подписи текста приглашения и комментария при редактировании черновика', async () => {
+    const calls = serve(editorRoutes('couple'))
+    renderAt('/wedding/invites', <Route path="/wedding/invites" element={<InviteEditor />} />)
+    const comment = await screen.findByRole('textbox', { name: 'Дресс-код · Комментарий' })
+    const invitation = screen.getByRole('textbox', { name: 'Текст приглашения' })
+    fireEvent.change(comment, { target: { value: 'Светлые оттенки' } })
+    fireEvent.change(invitation, { target: { value: 'До встречи на празднике!' } })
+    expect(screen.getByRole('textbox', { name: 'Дресс-код · Комментарий' })).toBe(comment)
+    expect(screen.getByRole('textbox', { name: 'Текст приглашения' })).toBe(invitation)
+    expect((comment as HTMLInputElement).value).toBe('Светлые оттенки')
+    expect((invitation as HTMLTextAreaElement).value).toBe('До встречи на празднике!')
+    expect(comment.classList.contains('outline-none')).toBe(false)
+    expect(invitation.classList.contains('outline-none')).toBe(false)
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
   })
 
   it('показывает одну ссылку на семью в строке основного гостя', async () => {

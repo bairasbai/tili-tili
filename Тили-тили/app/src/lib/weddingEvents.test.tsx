@@ -65,6 +65,39 @@ describe('event management through the versioned API', () => {
     expect(writes(state)[0]?.body).toEqual({ timeZone: 'UTC' })
   })
 
+  it.each(['light', 'dark'] as const)('диалог мероприятия наследует тему %s и оставляет отмену без записи', async theme => {
+    const root = document.documentElement
+    const prior = root.getAttribute('data-theme')
+    root.setAttribute('data-theme', theme)
+    try {
+      const state = fixture(); open(); await loaded()
+      const row = screen.getByTestId('wedding-event-extra')
+      for (const name of ['Согласовать перенос', 'Приглашённые', 'Ответы']) {
+        const link = within(row).getByRole('link', { name })
+        expect(link.classList.contains('min-h-11')).toBe(true)
+        expect(link.classList.contains('focus-visible:outline-2')).toBe(true)
+      }
+      const add = button('Добавить мероприятие')
+      add.focus()
+      fireEvent.click(add)
+      const dialog = await screen.findByRole('dialog')
+      expect(dialog.hasAttribute('data-theme')).toBe(false)
+      expect(dialog.closest('[data-theme]')).toBe(root)
+      for (const name of ['Отмена', 'Сохранить']) {
+        const action = within(dialog).getByRole('button', { name })
+        expect(action.classList.contains('min-h-11')).toBe(true)
+        expect(action.classList.contains('focus-visible:outline-2')).toBe(true)
+      }
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      await waitFor(() => expect(document.activeElement).toBe(add))
+      expect(writes(state)).toHaveLength(0)
+    } finally {
+      if (prior === null) root.removeAttribute('data-theme')
+      else root.setAttribute('data-theme', prior)
+    }
+  })
+
   it('returns focus to the event editor opener after closing', async () => {
     fixture(); open(); await loaded()
     const edit = button('Изменить мероприятие: Second')

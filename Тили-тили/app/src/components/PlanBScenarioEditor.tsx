@@ -195,7 +195,7 @@ function ScenarioForm({ weddingId, scenario, initial, capture, suspended }: Edit
                 <div className="space-y-1.5">
                   <Label htmlFor={`${id}-person`}>{t('Ответственный')}</Label>
                   <select id={`${id}-person`} required
-                    className="w-full min-h-10 rounded-md border border-input bg-background px-2"
+                    className="tili-input-contrast w-full min-w-0 max-w-full min-h-11 rounded-[10px] border bg-[var(--bg)] text-[var(--ink)] px-2"
                     value={members.some(member => member.id === action.responsibleUserId) ? action.responsibleUserId : ''}
                     onChange={event => changeAction(action.id, { responsibleUserId: event.target.value })}>
                     <option value="">{t('Выберите ответственного')}</option>

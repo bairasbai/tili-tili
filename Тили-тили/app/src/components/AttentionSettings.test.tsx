@@ -52,6 +52,24 @@ describe('optional truthful wedding attention settings', () => {
     expect(screen.getByText(/Выбор необязателен/)).toBeTruthy()
   })
 
+  it('highlights only the locally selected radio without saving', async () => {
+    const calls = serve(() => read())
+    render(view()); await loaded()
+    const selectedBorder = 'border-[var(--rose-ink)]'
+    const normalBorder = 'border-[var(--line)]'
+    const essential = radio('Только важное'), detailed = radio('Подробный обзор'), coordinator = radio('Через координатора')
+    expect(essential.checked).toBe(true)
+    expect(essential.closest('label')?.classList.contains(selectedBorder)).toBe(true)
+    expect(detailed.closest('label')?.classList.contains(normalBorder)).toBe(true)
+    choose('Подробный обзор')
+    expect(detailed.checked).toBe(true)
+    expect(detailed.closest('label')?.classList.contains(selectedBorder)).toBe(true)
+    expect(essential.closest('label')?.classList.contains(normalBorder)).toBe(true)
+    expect(coordinator.closest('label')?.classList.contains(normalBorder)).toBe(true)
+    expect(screen.getByText('Сейчас действует:').textContent).toContain('Только важное')
+    expect(calls.map(call => call.method)).toEqual(['GET'])
+  })
+
   it('retries a failed read instead of displaying defaults as actual settings', async () => {
     let down = true
     const calls = serve(() => down ? { down: true } : read())

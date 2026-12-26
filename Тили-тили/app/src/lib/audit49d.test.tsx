@@ -112,6 +112,14 @@ describe('audit49d · ERR-0274/R-274 · EN-квиз: быстрый выбор �
     fireEvent.click(chip)
     expect(stored('tt_city'), 'в сторе должен лежать русский ключ, а не перевод').toBe('Уфа')
     expect(stored('tt_city_region'), 'регион должен быть русским ключом').toBe('Башкортостан')
+    expect(chip.getAttribute('aria-pressed')).toBe('true')
+    const moscow = screen.getByRole('button', { name: t('Москва') })
+    expect(moscow.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(moscow)
+    expect(moscow.getAttribute('aria-pressed')).toBe('true')
+    expect(chip.getAttribute('aria-pressed')).toBe('false')
+    expect(stored('tt_city')).toBe('Москва')
+    expect(stored('tt_city_region')).toBe('Москва')
   })
 
   it('T2: POST /weddings несёт city { name: "Уфа", region: "Башкортостан" } — не перевод', async () => {

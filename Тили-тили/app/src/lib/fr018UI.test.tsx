@@ -149,6 +149,22 @@ describe('FR018 · actual condition DOM and accepted projection (unit seams)', (
     expect(screen.getByText(QUOTED.delivery!)).toBeTruthy()
     expect(view.container.textContent).toContain('123,45')
   })
+  it('long ordinary offer text is kept intact and receives wrap classes', () => {
+    const request = fullRequest(QUOTED)
+    if (!request.offer || request.offer.kind !== 'offer') throw Error('Invalid controlled offer')
+    const title = 'LongTitle'.repeat(25)
+    const item = 'LongItem'.repeat(25)
+    const message = 'LongMessage'.repeat(25)
+    request.offer.title = title
+    request.offer.includes = [item]
+    request.offer.message = message
+    render(<OfferSummary request={request} />)
+    for (const text of [title, item, message]) {
+      const node = screen.getByText(text)
+      expect(node.textContent).toBe(text)
+      expect(node.className).toContain('[overflow-wrap:anywhere]')
+    }
+  })
   it('D07: actual status-only OfferPublic cannot display extra poisoned offer/condition fields', () => {
     const publicPayload = { status: 'responded' as const, offer: fullRequest(OTHER).offer, comparisonTerms: OTHER }
     const view = render(<OfferSummary request={publicPayload} />)

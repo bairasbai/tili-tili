@@ -243,14 +243,14 @@ export function AlcoholCalc() {
           <div className="flex items-center justify-between">
             <span className="text-[13px] font-medium flex items-center gap-2"><Users size={15} className="text-[var(--rose-deep)]" />{t('Гостей')}</span>
             <div className="flex items-center gap-3">
-              <button onClick={() => setGuestsN(g => Math.max(10, g - 10))} className="press w-9 h-9 rounded-full bg-[var(--bg)] font-bold">−</button>
+              <button type="button" aria-label={t('Уменьшить число гостей')} onClick={() => setGuestsN(g => Math.max(10, g - 10))} className="press w-9 h-9 rounded-full bg-[var(--bg)] font-bold">−</button>
               <b className="tabular text-[18px] w-10 text-center">{guestsN}</b>
-              <button onClick={() => setGuestsN(g => Math.min(300, g + 10))} className="press w-9 h-9 rounded-full bg-[var(--bg)] font-bold">+</button>
+              <button type="button" aria-label={t('Увеличить число гостей')} onClick={() => setGuestsN(g => Math.min(300, g + 10))} className="press w-9 h-9 rounded-full bg-[var(--bg)] font-bold">+</button>
             </div>
           </div>
           <div className="flex items-center justify-between mt-4">
             <span className="text-[13px] font-medium flex items-center gap-2"><Wine size={15} className="text-[var(--rose-deep)]" />{t('Крепкие напитки')}</span>
-            <button onClick={() => setStrong(!strong)} className={cn('w-[46px] h-[27px] rounded-full transition-colors relative', strong ? 'grad' : 'bg-[var(--track)]')} aria-label={t('Крепкие напитки')}>
+            <button type="button" role="switch" aria-checked={strong} onClick={() => setStrong(!strong)} className={cn('w-[46px] h-[27px] rounded-full transition-colors relative', strong ? 'grad' : 'bg-[var(--track)]')} aria-label={t('Крепкие напитки')}>
               <span className={cn('absolute top-[3px] w-[21px] h-[21px] rounded-full bg-[var(--card)] shadow transition-all', strong ? 'left-[22px]' : 'left-[3px]')} />
             </button>
           </div>

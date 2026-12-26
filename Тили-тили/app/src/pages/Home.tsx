@@ -236,7 +236,7 @@ export default function Home() {
               «0% готово · 0 гостей · 0/0 команда» при лежащем сервере пара
               читает не как «мы не знаем», а как «всё пропало»: чек-лист пуст,
               никто не ответил, подрядчиков нет. */}
-          <div className="grid grid-cols-4 gap-2 mt-5 relative">
+          <div className="grid grid-cols-2 min-[375px]:grid-cols-4 gap-2 mt-5 relative">
             {/* Без свадьбы запросы не уходят и отвечают «пусто» сами себе —
                 прочерк здесь ставится по факту отсутствия свадьбы, а не по
                 ответу, которого не было. */}
@@ -246,9 +246,9 @@ export default function Home() {
               [weddingId && guestsReady ? persons('yes') : '—', tr('гостей')],
               [confirmedWedding && slotsReady ? `${booked.length + prebooked.length}/${slots.length}` : '—', tr('команда')],
             ].map(([v, l]) => (
-              <div key={String(l)} className="bg-[var(--card)]/25 rounded-2xl py-3 text-center backdrop-blur-sm">
+              <div key={String(l)} className="min-w-0 bg-[var(--card)]/25 rounded-2xl px-1 py-3 text-center backdrop-blur-sm [overflow-wrap:anywhere]">
                 <b className="text-[19px] block tabular">{v}</b>
-                <span className="text-[8.5px] opacity-90">{l}</span>
+                <span className="block text-[11px] leading-tight opacity-90">{l}</span>
               </div>
             ))}
           </div>
@@ -273,12 +273,12 @@ export default function Home() {
           <p className="text-[11px] text-[var(--soft)] mt-1">
             {[cityName ? `📍 ${cityName}` : null, style ? `🎨 ${style}` : null, guestsPlanned ? `🥂 ${guestsPlanned} ${tr('гостей')}` : null].filter(Boolean).join(' · ') || tr('Город пока не выбран')}
           </p>
-          <div className="grid grid-cols-4 gap-2 mt-4">
+          <div className="grid grid-cols-2 min-[375px]:grid-cols-4 gap-2 mt-4">
             {/* «00 МЕС · 00 ДН» без даты — не отсчёт, а его отсутствие. */}
             {[[left?.m, tr('МЕС')], [left?.d, tr('ДН')], [left?.h, tr('ЧАС')], [left?.min, tr('МИН')]].map(([v, l]) => (
-              <div key={String(l)} className="bg-[var(--bg)] rounded-2xl py-3">
+              <div key={String(l)} className="min-w-0 bg-[var(--bg)] rounded-2xl px-1 py-3 [overflow-wrap:anywhere]">
                 <b className="text-[19px] block tabular">{v === undefined ? '—' : String(v).padStart(2, '0')}</b>
-                <span className="text-[8px] tracking-[.14em] text-[var(--soft)]">{l}</span>
+                <span className="block text-[11px] leading-tight tracking-[.14em] text-[var(--soft)]">{l}</span>
               </div>
             ))}
           </div>

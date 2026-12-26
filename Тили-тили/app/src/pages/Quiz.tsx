@@ -283,7 +283,6 @@ function QuizView({ resetView }: { resetView: () => void }) {
         planner: collected.planner ? PLANNER_CODE[collected.planner] : undefined,
         attentionMode: collected.attentionMode,
         prebooked: answers[BOOKED_STEP] ? collected.booked.flatMap(b => PREBOOKED_CODE[b] ?? []) : undefined,
-        quizAnswers: { ...collected },
       }, { assertCurrent })
       assertCurrent()
       finishDraft()
@@ -383,25 +382,31 @@ function QuizView({ resetView }: { resetView: () => void }) {
           <p className="text-[12.5px] text-[var(--soft)] mt-2">{t('Из имён сложится название вашей свадьбы')}</p>
           <div className="card-s flex items-center gap-3 px-5 py-4 mt-6">
             <UserRound size={16} className="text-[var(--rose-ink)]" />
-            <input
-              value={ownName}
-              onChange={e => updateDraft({ ownEdit: e.target.value.slice(0, 120) })}
-              autoComplete="given-name"
-              placeholder={t('Ваше имя')}
-              aria-label={t('Ваше имя')}
-              className="bg-transparent text-[15px] w-full placeholder:text-[var(--soft2)]"
-            />
+            <div className="min-w-0 flex-1">
+              <label htmlFor="quiz-own-name" className="block text-[12.5px] font-semibold">{t('Ваше имя')}</label>
+              <input
+                id="quiz-own-name"
+                value={ownName}
+                onChange={e => updateDraft({ ownEdit: e.target.value.slice(0, 120) })}
+                autoComplete="given-name"
+                placeholder={t('Ваше имя')}
+                className="bg-transparent text-[15px] w-full placeholder:text-[var(--soft2)]"
+              />
+            </div>
           </div>
           <div className="card-s flex items-center gap-3 px-5 py-4 mt-2.5">
             <Heart size={16} className="text-[var(--rose-ink)]" />
-            <input
-              value={partner}
-              onChange={e => updateDraft({ partner: e.target.value.slice(0, 120) })}
-              autoComplete="off"
-              placeholder={t('Имя партнёра')}
-              aria-label={t('Имя партнёра')}
-              className="bg-transparent text-[15px] w-full placeholder:text-[var(--soft2)]"
-            />
+            <div className="min-w-0 flex-1">
+              <label htmlFor="quiz-partner-name" className="block text-[12.5px] font-semibold">{t('Имя партнёра')}</label>
+              <input
+                id="quiz-partner-name"
+                value={partner}
+                onChange={e => updateDraft({ partner: e.target.value.slice(0, 120) })}
+                autoComplete="off"
+                placeholder={t('Имя партнёра')}
+                className="bg-transparent text-[15px] w-full placeholder:text-[var(--soft2)]"
+              />
+            </div>
           </div>
           <p className="text-[10.5px] text-[var(--soft2)] mt-5 leading-relaxed">
             {t('💡 Ваше имя сохранится в профиле — его можно изменить в настройках.')}
@@ -436,11 +441,15 @@ function QuizView({ resetView }: { resetView: () => void }) {
             <MapPin size={15} className="text-[var(--rose-deep)]" />
           </button>
           <div className="flex flex-wrap gap-2 mt-4">
-            {['Уфа', 'Сибай', 'Баймак', 'Стерлитамак', 'Москва', 'Казань'].map(n => (
-              <button key={n} onClick={() => pickCity(n, n === 'Москва' ? 'Москва' : n === 'Казань' ? 'Татарстан' : 'Башкортостан')}
-                className={cn('press px-3.5 py-2 rounded-full text-[11.5px] font-semibold', sel.includes(n) ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)] text-[var(--ink2)]')}
-                style={{ boxShadow: 'var(--shadow)' }}>{t(n)}</button>
-            ))}
+            {['Уфа', 'Сибай', 'Баймак', 'Стерлитамак', 'Москва', 'Казань'].map(n => {
+              const region = n === 'Москва' ? 'Москва' : n === 'Казань' ? 'Татарстан' : 'Башкортостан'
+              const selected = sel.includes(n) && city === n && cityRegion === region
+              return (
+                <button key={n} type="button" onClick={() => pickCity(n, region)} aria-pressed={selected}
+                  className={cn('press min-h-11 px-3.5 py-2 rounded-full text-[11.5px] font-semibold', selected ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)] text-[var(--ink2)]')}
+                  style={{ boxShadow: 'var(--shadow)' }}>{t(n)}</button>
+              )
+            })}
           </div>
           <label htmlFor="quiz-venue" className="block mt-5 text-[12.5px] font-semibold">{t('Название площадки (необязательно)')}</label>
           <input id="quiz-venue" value={venue} onChange={event => updateDraft({ venue: event.target.value })} maxLength={200}
@@ -459,7 +468,7 @@ function QuizView({ resetView }: { resetView: () => void }) {
           {s.opts.map(o => {
             const on = sel.includes(o)
             return (
-              <button key={o} onClick={() => pick(o)} className={cn('press w-full card-s p-4 flex items-center justify-between gap-3 text-left text-[14px] fade-up', on && 'ring-2 ring-[var(--rose)]')}>
+              <button key={o} onClick={() => pick(o)} aria-pressed={on} className={cn('press w-full card-s p-4 flex items-center justify-between gap-3 text-left text-[14px] fade-up', on && 'ring-2 ring-[var(--rose)]')}>
                 <span className="min-w-0">
                   <span className="font-medium block">{t(o)}</span>
                   {/* Объяснение всегда видно: раскрывать его тапом значит просить
@@ -480,15 +489,16 @@ function QuizView({ resetView }: { resetView: () => void }) {
 
       <div className="px-6 pb-[max(28px,env(safe-area-inset-bottom))] pt-4">
         {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)] text-center mb-3 leading-relaxed">{err}</p>}
+        {last && !online && <p role="status" className="text-[12px] text-[var(--soft)] text-center mb-3 leading-relaxed">{t('Подключитесь к интернету, чтобы создать свадьбу.')}</p>}
         <button
           onClick={next}
           disabled={!canNext || busy || (last && !online)}
-          className={cn('press w-full h-[54px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px] tracking-wide transition-opacity', (!canNext || busy) && 'opacity-40')}
+          className={cn('press w-full h-[54px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px] tracking-wide transition-opacity', (!canNext || busy || (last && !online)) && 'opacity-40')}
           style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}
         >
           {busy ? t('Создаём…') : last ? t('Создать мою свадьбу ✨') : t('Далее')}
         </button>
-        {!last && <button onClick={skip} className="w-full text-center text-[12px] text-[var(--soft)] mt-3 press">{t('Пропустить вопрос')}</button>}
+        {!last && <button type="button" onClick={skip} className="w-full min-h-11 text-center text-[12px] text-[var(--soft)] mt-3 press">{t('Пропустить вопрос')}</button>}
       </div>
 
       {datePicker && (

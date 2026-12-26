@@ -277,12 +277,13 @@ describe('D2-03 мастер договора', () => {
   it('без ?deal= кнопка недоступна и объяснено, почему', async () => {
     const calls = serve(base())
     const r = await open('/wedding/documents/new', 'Новый договор')
-    fireEvent.click(screen.getByText('Далее'))
-    const btn = screen.getByText('Сгенерировать договор ✨').closest('button')!
+    const btn = screen.getByRole<HTMLButtonElement>('button', { name: 'Далее' })
     expect(btn.disabled).toBe(true)
     expect(text(r)).toContain('Договор оформляется по сделке')
+    expect(screen.queryByRole('button', { name: 'Сгенерировать договор ✨' })).toBeNull()
     fireEvent.click(btn)
-    expect(calls.some(c => c.method === 'POST')).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Сгенерировать договор ✨' })).toBeNull()
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
   })
 
   it('409 not_booked — словами сервера, экран «Договор готов» не показывается', async () => {
@@ -1078,8 +1079,54 @@ describe('D3-22 удаление маршрута с бронями — с по�
     await open('/wedding/logistics', 'Автобус №1')
     fireEvent.click(screen.getByLabelText('Удалить'))
     expect(calls.some(c => c.method === 'DELETE'), 'маршрут с гостями удалён без подтверждения').toBe(false)
+    const cancel = screen.getByRole('button', { name: 'Отмена' })
+    expect(document.activeElement).toBe(cancel)
+    fireEvent.click(cancel)
+    expect(calls.some(c => c.method === 'DELETE')).toBe(false)
+    expect(screen.queryByText('Удалить маршрут? 3 гостя потеряют место')).toBeNull()
+    const restored = screen.getByLabelText('Удалить')
+    expect(document.activeElement).toBe(restored)
+    fireEvent.click(restored)
+    expect(calls.some(c => c.method === 'DELETE')).toBe(false)
     fireEvent.click(screen.getByText('Удалить маршрут? 3 гостя потеряют место'))
     await waitFor(() => expect(calls.some(c => c.method === 'DELETE' && c.path === '/weddings/w1/logistics/buses/b1')).toBe(true))
+  })
+
+  it('отмена подтверждения блока с бронями сохраняет запись', async () => {
+    const hotel = { id: 'h1', name: 'Учебный отель', rooms: 4, booked: 2 }
+    const calls = serve(base({ '/weddings/w1/logistics/buses': [], '/weddings/w1/logistics/hotels': [hotel] }))
+    await open('/wedding/logistics', hotel.name)
+    fireEvent.click(screen.getByLabelText('Удалить'))
+    const cancel = screen.getByRole('button', { name: 'Отмена' })
+    expect(document.activeElement).toBe(cancel)
+    expect(calls.some(c => c.method === 'DELETE')).toBe(false)
+    fireEvent.click(cancel)
+    expect(screen.queryByText('Удалить блок? 2 гостя потеряют номер')).toBeNull()
+    expect(screen.getByText(hotel.name)).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByLabelText('Удалить'))
+    expect(calls.some(c => c.method === 'DELETE')).toBe(false)
+  })
+
+  it('с одинаковым условным id у рейса и отельного блока отменяется только выбранное предупреждение', async () => {
+    const hotel = { id: BUS.id, name: 'Учебный отель', rooms: 4, booked: 2 }
+    const calls = serve(base({ '/weddings/w1/logistics/buses': [BUS], '/weddings/w1/logistics/hotels': [hotel] }))
+    await open('/wedding/logistics', 'Автобус №1')
+    await screen.findByText(hotel.name)
+    const [routeDelete, hotelDelete] = screen.getAllByLabelText('Удалить')
+    fireEvent.click(routeDelete)
+    expect(screen.getByText('Удалить маршрут? 3 гостя потеряют место')).toBeTruthy()
+    expect(screen.queryByText('Удалить блок? 2 гостя потеряют номер')).toBeNull()
+    expect(screen.getByLabelText('Удалить')).toBe(hotelDelete)
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    const [restoredRoute, unchangedHotel] = screen.getAllByLabelText('Удалить')
+    expect(document.activeElement).toBe(restoredRoute)
+    fireEvent.click(unchangedHotel)
+    expect(screen.getByText('Удалить блок? 2 гостя потеряют номер')).toBeTruthy()
+    expect(screen.queryByText('Удалить маршрут? 3 гостя потеряют место')).toBeNull()
+    expect(screen.getByLabelText('Удалить')).toBe(restoredRoute)
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    expect(document.activeElement).toBe(screen.getAllByLabelText('Удалить')[1])
+    expect(calls.some(c => c.method === 'DELETE')).toBe(false)
   })
 
   it('taken 0 — удаляется сразу', async () => {
@@ -1155,6 +1202,22 @@ describe('D3-18 отзыв гостя открывается по состоян
       vendors: [{ vendorId: 'v1', name: 'Елена Фото', categoryId: 'photo' }] },
   })
 
+  it('шкала гостевого отзыва объявляет выбранную оценку и имя текстового поля', async () => {
+    clock('2027-06-18T05:00:00.000Z')
+    const calls = serve(team('UTC', true))
+    await open('/gifts', 'Отправить отзыв гостя')
+    const stars = [1, 2, 3, 4, 5].map(n => screen.getByRole('button', { name: `${n} из 5` }))
+    const field = screen.getByRole('textbox', { name: 'Пара слов о впечатлениях (необязательно)' })
+    expect(stars.map(star => star.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false', 'false', 'false'])
+    fireEvent.click(stars[1]!)
+    expect(stars.map(star => star.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false', 'false', 'false'])
+    fireEvent.change(field, { target: { value: 'Хороший вечер' } })
+    fireEvent.click(stars[4]!)
+    expect(stars.map(star => star.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false', 'false', 'true'])
+    expect((field as HTMLTextAreaElement).value).toBe('Хороший вечер')
+    expect(calls.filter(call => call.method === 'POST' && call.path.endsWith('/guest-reviews'))).toHaveLength(0)
+  })
+
   it('при отстающих часах форма открыта по ответу сервера', async () => {
     clock('2027-06-13T20:00:00.000Z')
     serve(team('Pacific/Kiritimati', true))
@@ -1183,7 +1246,7 @@ describe('D3-18 отзыв гостя открывается по состоян
     })
     await open('/gifts', 'Отправить отзыв гостя')
     fireEvent.click(screen.getByRole('button', { name: 'Елена Фото' }))
-    fireEvent.click(screen.getByRole('button', { name: '4' }))
+    fireEvent.click(screen.getByRole('button', { name: '4 из 5' }))
     fireEvent.change(screen.getByPlaceholderText('Пара слов о впечатлениях (необязательно)'), { target: { value: 'Мой отзыв' } })
     fireEvent.click(screen.getByRole('button', { name: 'Отправить отзыв гостя' }))
     await screen.findByText('Оценить команду можно после последнего мероприятия.')
