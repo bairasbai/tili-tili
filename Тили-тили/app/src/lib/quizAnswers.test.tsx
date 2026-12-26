@@ -125,6 +125,43 @@ const postOf = (calls: Call[]) => calls.find(c => c.method === 'POST' && c.path 
 const patchIndex = (calls: Call[]) => calls.findIndex(c => c.method === 'PATCH' && c.path === '/users/me')
 const postIndex = (calls: Call[]) => calls.findIndex(c => c.method === 'POST' && c.path === '/weddings')
 
+describe('Доступное состояние кнопок выбора в анкете', () => {
+  beforeEach(signedIn)
+
+  it('на одиночном шаге смена ответа переносит состояние выбора на новую кнопку', () => {
+    serve(quizRoutes({ id: 'u1', name: 'Тест' }))
+    quizScreen()
+    skip() // дата
+    skip() // город
+    const first = button('До 30')
+    const second = button('30–60')
+    expect(first.getAttribute('aria-pressed')).toBe('false')
+    expect(second.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(first)
+    expect(first.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(second)
+    expect(first.getAttribute('aria-pressed')).toBe('false')
+    expect(second.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('на шаге множественного выбора повторное нажатие снимает состояние только у одной кнопки', () => {
+    serve(quizRoutes({ id: 'u1', name: 'Тест' }))
+    quizScreen()
+    // Дата, город, гости, бюджет, формат, стиль, организатор.
+    for (let step = 0; step < 7; step++) skip()
+    const venue = button('Площадка')
+    const photo = button('Фотограф')
+    expect(venue.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(venue)
+    fireEvent.click(photo)
+    expect(venue.getAttribute('aria-pressed')).toBe('true')
+    expect(photo.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(venue)
+    expect(venue.getAttribute('aria-pressed')).toBe('false')
+    expect(photo.getAttribute('aria-pressed')).toBe('true')
+  })
+})
+
 describe('К1: последний шаг — «Как вас зовут?», два обязательных имени', () => {
   beforeEach(signedIn)
 
@@ -141,6 +178,30 @@ describe('К1: последний шаг — «Как вас зовут?», дв
     expect(createButton().disabled).toBe(false)
     type(ownInput(), '   ')
     expect(createButton().disabled, 'пустое своё имя — тоже нельзя').toBe(true)
+  })
+
+  it('видимые подписи имён связаны с полями и остаются после заполнения', async () => {
+    serve(quizRoutes({ id: 'u1', name: 'Алина' }))
+    quizScreen()
+    walkToNames()
+    await waitFor(() => expect(ownInput().value).toBe('Алина'))
+    const ownLabel = screen.getByText('Ваше имя', { selector: 'label' }) as HTMLLabelElement
+    const partnerLabel = screen.getByText('Имя партнёра', { selector: 'label' }) as HTMLLabelElement
+    expect(ownLabel.control).toBe(ownInput())
+    expect(partnerLabel.control).toBe(partnerInput())
+    type(partnerInput(), 'Тимур')
+    expect(ownInput().value).toBe('Алина')
+    expect(partnerInput().value).toBe('Тимур')
+    for (const [name, input] of [['Ваше имя', ownInput()], ['Имя партнёра', partnerInput()]] as const) {
+      const label = screen.getByText(name, { selector: 'label' }) as HTMLLabelElement
+      expect(label.isConnected).toBe(true)
+      expect(label.control).toBe(input)
+      expect(label.closest('[hidden]')).toBeNull()
+      expect(getComputedStyle(label).display).not.toBe('none')
+      expect(getComputedStyle(label).visibility).not.toBe('hidden')
+      expect(getComputedStyle(label).visibility).not.toBe('collapse')
+      expect(screen.getByRole('textbox', { name })).toBe(input)
+    }
   })
 
   it('пустой профиль — поле «Ваше имя» пусто, а не «undefined»', async () => {

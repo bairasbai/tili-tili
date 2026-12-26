@@ -49,6 +49,20 @@ it('falls back to calendar days and allows disabling the clock', () => {
   expect(screen.getByText('дн.').nextElementSibling?.textContent).toBe('2')
 })
 
+it.each([undefined, 'Unknown/Zone'])('updates calendar days at an intermediate UTC midnight when the wedding time zone is %s', timeZone => {
+  setI18nLang('ru')
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2027-06-18T23:59:58Z'))
+  render(<InvitationCountdown date="2027-06-20" timeZone={timeZone} headingRef={createRef<HTMLHeadingElement>()} />)
+  expect(screen.getByText('дн.').nextElementSibling?.textContent).toBe('2')
+  expect(screen.queryByText('сек.')).toBeNull()
+  act(() => vi.advanceTimersByTime(1999))
+  expect(screen.getByText('дн.').nextElementSibling?.textContent).toBe('2')
+  act(() => vi.advanceTimersByTime(1))
+  expect(screen.getByText('дн.').nextElementSibling?.textContent).toBe('1')
+  expect(vi.getTimerCount()).toBe(1)
+})
+
 it.each([undefined, 'Unknown/Zone'])('expires at UTC midnight when the wedding time zone is %s', timeZone => {
   setI18nLang('ru')
   vi.useFakeTimers()

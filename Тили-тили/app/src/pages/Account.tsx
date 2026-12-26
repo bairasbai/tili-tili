@@ -1319,6 +1319,7 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
 }
 
 export function Support() {
+  const faqId = useId()
   const [open, setOpen] = useState<number | null>(0)
   const faq = [
     [t('Как работает бронирование даты?'), t('Мягкая бронь (hold) держит дату 72 часа. После подтверждения подрядчиком и отметки об авансе дата закрывается для других пар.')],
@@ -1342,15 +1343,21 @@ export function Support() {
         <Link to="/support/moderation" className="press card-s flex items-center justify-between gap-3 p-4 text-[13px] font-semibold">
           {t('Решения модерации')} <ChevronRight size={16} aria-hidden />
         </Link>
-        {faq.map(([q, a], k) => (
-          <button key={k} onClick={() => setOpen(open === k ? null : k)} className="press w-full card-s p-4 text-left fade-up">
-            <div className="flex items-center justify-between gap-3">
-              <b className="text-[13px]">{q}</b>
-              <HelpCircle size={15} className={cn('shrink-0 transition-colors', open === k ? 'text-[var(--rose-deep)]' : 'text-[var(--soft2)]')} />
+        {faq.map(([q, a], k) => {
+          const expanded = open === k
+          const panelId = `${faqId}-answer-${k}`
+          return (
+            <div key={k} className="card-s fade-up">
+              <button type="button" aria-expanded={expanded} aria-controls={panelId}
+                onClick={() => setOpen(open === k ? null : k)}
+                className={cn('press w-full flex items-center justify-between gap-3 px-4 pt-4 text-left', !expanded && 'pb-4')}>
+                <b className="text-[13px]">{q}</b>
+                <HelpCircle size={15} aria-hidden className={cn('shrink-0 transition-colors', expanded ? 'text-[var(--rose-deep)]' : 'text-[var(--soft2)]')} />
+              </button>
+              <p id={panelId} hidden={!expanded} className="mx-4 text-[12px] text-[var(--soft)] leading-relaxed mt-2.5 pb-4 fade-in">{a}</p>
             </div>
-            {open === k && <p className="text-[12px] text-[var(--soft)] leading-relaxed mt-2.5 fade-in">{a}</p>}
-          </button>
-        ))}
+          )
+        })}
         <a href="mailto:hello@tili-tili.ru" className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px] mt-2 flex items-center justify-center" style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>
           {t('Написать на почту')}
         </a>

@@ -15,6 +15,7 @@ export function InvitationMonogram({ title }: { title?: string }) {
 }
 
 const secondsPerDay = 86_400
+const millisecondsPerDay = secondsPerDay * 1000
 const maxTimeout = 2_147_483_647
 
 export function InvitationCountdown({ date, timeZone, headingRef }: {
@@ -43,14 +44,21 @@ export function InvitationCountdown({ date, timeZone, headingRef }: {
     if (!deadline || !future) return
     const { at, showSeconds } = deadline
     const cadence = hidden ? maxTimeout : showSeconds ? 1000 : 60_000
-    let timer = window.setTimeout(tick, Math.max(0, Math.min(at - Date.now(), cadence)))
+    function delay(current: number) {
+      const remaining = at - current
+      if (hidden || showSeconds) return Math.min(remaining, cadence)
+      // Calendar-only countdowns change at midnight UTC, not on the minute cadence.
+      const nextMidnight = (Math.floor(current / millisecondsPerDay) + 1) * millisecondsPerDay
+      return Math.min(remaining, cadence, nextMidnight - current)
+    }
+
+    let timer = window.setTimeout(tick, Math.max(0, delay(Date.now())))
 
     function tick() {
       window.clearTimeout(timer)
       const current = Date.now()
-      const remaining = at - current
       updateTime(current)
-      if (remaining > 0) timer = window.setTimeout(tick, Math.min(remaining, cadence))
+      if (current < at) timer = window.setTimeout(tick, delay(current))
     }
 
     document.addEventListener('visibilitychange', tick)

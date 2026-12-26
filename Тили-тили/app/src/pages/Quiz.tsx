@@ -382,25 +382,31 @@ function QuizView({ resetView }: { resetView: () => void }) {
           <p className="text-[12.5px] text-[var(--soft)] mt-2">{t('Из имён сложится название вашей свадьбы')}</p>
           <div className="card-s flex items-center gap-3 px-5 py-4 mt-6">
             <UserRound size={16} className="text-[var(--rose-ink)]" />
-            <input
-              value={ownName}
-              onChange={e => updateDraft({ ownEdit: e.target.value.slice(0, 120) })}
-              autoComplete="given-name"
-              placeholder={t('Ваше имя')}
-              aria-label={t('Ваше имя')}
-              className="bg-transparent text-[15px] w-full placeholder:text-[var(--soft2)]"
-            />
+            <div className="min-w-0 flex-1">
+              <label htmlFor="quiz-own-name" className="block text-[12.5px] font-semibold">{t('Ваше имя')}</label>
+              <input
+                id="quiz-own-name"
+                value={ownName}
+                onChange={e => updateDraft({ ownEdit: e.target.value.slice(0, 120) })}
+                autoComplete="given-name"
+                placeholder={t('Ваше имя')}
+                className="bg-transparent text-[15px] w-full placeholder:text-[var(--soft2)]"
+              />
+            </div>
           </div>
           <div className="card-s flex items-center gap-3 px-5 py-4 mt-2.5">
             <Heart size={16} className="text-[var(--rose-ink)]" />
-            <input
-              value={partner}
-              onChange={e => updateDraft({ partner: e.target.value.slice(0, 120) })}
-              autoComplete="off"
-              placeholder={t('Имя партнёра')}
-              aria-label={t('Имя партнёра')}
-              className="bg-transparent text-[15px] w-full placeholder:text-[var(--soft2)]"
-            />
+            <div className="min-w-0 flex-1">
+              <label htmlFor="quiz-partner-name" className="block text-[12.5px] font-semibold">{t('Имя партнёра')}</label>
+              <input
+                id="quiz-partner-name"
+                value={partner}
+                onChange={e => updateDraft({ partner: e.target.value.slice(0, 120) })}
+                autoComplete="off"
+                placeholder={t('Имя партнёра')}
+                className="bg-transparent text-[15px] w-full placeholder:text-[var(--soft2)]"
+              />
+            </div>
           </div>
           <p className="text-[10.5px] text-[var(--soft2)] mt-5 leading-relaxed">
             {t('💡 Ваше имя сохранится в профиле — его можно изменить в настройках.')}
@@ -458,7 +464,7 @@ function QuizView({ resetView }: { resetView: () => void }) {
           {s.opts.map(o => {
             const on = sel.includes(o)
             return (
-              <button key={o} onClick={() => pick(o)} className={cn('press w-full card-s p-4 flex items-center justify-between gap-3 text-left text-[14px] fade-up', on && 'ring-2 ring-[var(--rose)]')}>
+              <button key={o} onClick={() => pick(o)} aria-pressed={on} className={cn('press w-full card-s p-4 flex items-center justify-between gap-3 text-left text-[14px] fade-up', on && 'ring-2 ring-[var(--rose)]')}>
                 <span className="min-w-0">
                   <span className="font-medium block">{t(o)}</span>
                   {/* Объяснение всегда видно: раскрывать его тапом значит просить
