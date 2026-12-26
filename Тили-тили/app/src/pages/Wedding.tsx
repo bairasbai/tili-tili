@@ -1197,6 +1197,7 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
    */
   const [openId, setOpenId] = useState<string | null>(linkedTask)
   const [renaming, setRenaming] = useState<string | null>(null)
+  const localizedRenameDraft = useRef<{ id: string; title: string } | null>(null)
   const renameFocus = useInlineFormFocus(renaming !== null, renaming)
   const planFocus = useInlineFormFocus<HTMLElement>(planningId !== null, planningId)
   const exclusionFocus = useInlineFormFocus<HTMLTextAreaElement>(exclusion !== null, exclusion?.id)
@@ -1270,6 +1271,11 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
   const rename = (id: string) => void write(async () => {
     const title = draft.trim()
     if (!title) return
+    // Не превращаем неизменённый перевод шаблонной задачи в новое сохранённое название.
+    if (localizedRenameDraft.current?.id === id && localizedRenameDraft.current.title.trim() === title) {
+      setRenaming(null)
+      return
+    }
     await renameTask(weddingId!, id, title)
     setRenaming(null)
   }, id)
@@ -1500,7 +1506,11 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
                     ) : (
                       <div className="flex gap-2 mt-2">
                         <button ref={taskOpeners.rename === task.id ? renameFocus.triggerRef : undefined}
-                          onClick={() => { rememberTaskOpener('rename', task.id); setRenaming(task.id); setDraft(task.title); setConfirmDel(null) }}
+                          onClick={() => {
+                            const title = task.custom ? task.title : t(task.title)
+                            localizedRenameDraft.current = !task.custom && title !== task.title ? { id: task.id, title } : null
+                            rememberTaskOpener('rename', task.id); setRenaming(task.id); setDraft(title); setConfirmDel(null)
+                          }}
                           className="press text-[11px] font-semibold px-3 py-1.5 rounded-full bg-[var(--bg)]">{t('Переименовать')}</button>
                         {task.custom && (
                           confirmDel === task.id
@@ -1825,7 +1835,7 @@ export function Timeline() {
           <div key={e.id} className="card-s p-4 flex gap-3 fade-up items-start">
             <Tile icon={e.icon} tile={e.tile} size={42} />
             <div className="min-w-0 flex-1">
-              <b className="text-[13.5px]">{e.name}</b>
+              <b id={`timeline-block-name-${encodeURIComponent(e.id)}`} className="break-words text-[13.5px]">{e.name}</b>
               <p className="text-[11px] text-[var(--soft)] mt-0.5">{e.loc}</p>
               <p className="text-[11px] text-[var(--rose-deep)] font-semibold mt-1 tabular">{e.time}</p>
               <p className="text-[10px] text-[var(--sage-deep)] mt-0.5">{e.who}</p>
@@ -1849,7 +1859,7 @@ export function Timeline() {
                 </label>
               )}
               {editing && <button type="button" title={t('Изменить блок')} aria-label={`${t('Изменить блок')}: ${e.name}`}
-                aria-disabled={locked || !!activeEditor || !e.timeZone} className={`press mt-2 h-8 w-8 inline-flex items-center justify-center text-[var(--rose-deep)] aria-disabled:opacity-50 ${timelineFocus}`}
+                aria-disabled={locked || !!activeEditor || !e.timeZone} className={`press mt-2 h-11 w-11 inline-flex items-center justify-center text-[var(--rose-deep)] aria-disabled:opacity-50 ${timelineFocus}`}
                 onClick={event => {
                   if (!weddingId || !version || locked || activeEditor || !e.timeZone) return
                   editorTrigger.current = event.currentTarget
@@ -1863,10 +1873,12 @@ export function Timeline() {
                 serverError={err ?? (editorStale ? t('Программа уже изменена — обновите её и проверьте свои правки') : null)}
                 disabled={locked || editorStale}
                 onCancel={closeEditor} onSave={next => save(activeEditor.list.map(r => r.id === next.id ? next : r), activeEditor.version)} />}
+              {editing && (
+                <div className="mt-3 pt-2 border-t border-[var(--track)] flex justify-end">
+                  <button disabled={locked || !!activeEditor} onClick={() => removeEvent(e.id)} className={`press h-11 w-11 shrink-0 inline-flex items-center justify-center text-[var(--rose-deep)] text-[14px] disabled:opacity-50 ${timelineFocus}`} aria-label={t('Убрать из тайминга')} aria-describedby={`timeline-block-name-${encodeURIComponent(e.id)}`}>×</button>
+                </div>
+              )}
             </div>
-            {editing && (
-              <button disabled={locked || !!activeEditor} onClick={() => removeEvent(e.id)} className="press text-[var(--rose-deep)] text-[14px] shrink-0 disabled:opacity-50" aria-label={t('Убрать из тайминга')}>×</button>
-            )}
           </div>
         ))}
         {/* Автоплан и конфликты — с сервера. Здесь стояло «Автоплан готов:
@@ -2387,29 +2399,31 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
                   <button
                     ref={familyOpener === g.id ? familyFocus.triggerRef : undefined}
                     onClick={() => { setFamilyOpener(g.id); setFamilyAddFor(g.id); setFamilyDraft('') }}
-                    className="press block text-[10px] mt-1 text-[var(--sage-deep)] font-semibold"
+                    className="press block min-h-11 min-w-11 max-w-full text-left text-[12px] mt-1 text-[var(--sage-deep)] font-semibold"
                   >
                     + {t('Добавить человека в семью')}
                   </button>
                 )}
                 {familyAddFor === g.id && (
-                  <div className="flex items-center gap-1.5 mt-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                    <label htmlFor="guest-inline-family-name" className="w-full text-[11px] font-medium text-[var(--soft)]">{t('Имя человека')}</label>
                     <input
+                      id="guest-inline-family-name"
                       ref={familyFocus.fieldRef}
                       value={familyDraft}
                       onChange={e => setFamilyDraft(e.target.value)}
                       onKeyDown={e => e.key === 'Enter' && addMember(g)}
                       placeholder={t('Имя человека')}
-                      className="min-w-0 flex-1 h-8 px-2.5 rounded-lg bg-[var(--bg)] text-[11px] outline-none"
+                      className="w-full min-w-0 min-h-11 px-2.5 rounded-lg bg-[var(--bg)] text-[12px]"
                     />
                     <button
                       disabled={busyId === `family-${g.id}` || !familyDraft.trim()}
                       onClick={() => addMember(g)}
-                      className="press text-[10px] font-bold text-[var(--sage-deep)] disabled:opacity-50"
+                      className="press min-h-11 min-w-11 px-2 text-[12px] font-bold text-[var(--sage-deep)] disabled:opacity-50"
                     >
                       {t('Добавить')}
                     </button>
-                    <button onClick={() => { setFamilyAddFor(null); setFamilyDraft('') }} className="press text-[10px] text-[var(--soft)]">
+                    <button onClick={() => { setFamilyAddFor(null); setFamilyDraft('') }} className="press min-h-11 min-w-11 px-2 text-[12px] text-[var(--soft)]">
                       {t('Отмена')}
                     </button>
                   </div>
@@ -2417,17 +2431,20 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
                 {/* Телефон — единственное, что пара вводит за гостя: по нему
                     уходит напоминание. Пустое поле стирает номер. */}
                 {phoneEdit === g.id ? (
-                  <div className="flex items-center gap-1.5 mt-1">
-                    <span className="text-[10px] text-[var(--soft)] tabular">+7</span>
-                    <input ref={phoneFocus.fieldRef} value={phoneDraft} onChange={e => setPhoneDraft(e.target.value.replace(/\D/g, '').slice(0, PHONE_DIGITS))} onKeyDown={e => e.key === 'Enter' && savePhone(g)} inputMode="tel" aria-label={t('Телефон гостя')} className="w-[118px] h-7 px-2 rounded-lg bg-[var(--bg)] text-[11px] outline-none tabular" />
-                    <button disabled={busyId === g.id || (phoneDraft.length !== 0 && phoneDraft.length !== PHONE_DIGITS)} onClick={() => savePhone(g)} className="press text-[10px] font-bold text-[var(--sage-deep)] disabled:opacity-50">{t('Сохранить')}</button>
-                    <button onClick={() => setPhoneEdit(null)} className="press text-[10px] text-[var(--soft)]">{t('Отмена')}</button>
+                  <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                    <label htmlFor="guest-inline-phone-number" className="w-full text-[11px] font-medium text-[var(--soft)]">{t('Телефон гостя')}</label>
+                    <div className="flex w-full min-w-0 items-center gap-1.5">
+                      <span className="text-[10px] text-[var(--soft)] tabular">+7</span>
+                      <input id="guest-inline-phone-number" ref={phoneFocus.fieldRef} value={phoneDraft} onChange={e => setPhoneDraft(e.target.value.replace(/\D/g, '').slice(0, PHONE_DIGITS))} onKeyDown={e => e.key === 'Enter' && savePhone(g)} inputMode="tel" className="flex-1 min-w-0 min-h-11 px-2 rounded-lg bg-[var(--bg)] text-[12px] tabular" />
+                    </div>
+                    <button disabled={busyId === g.id || (phoneDraft.length !== 0 && phoneDraft.length !== PHONE_DIGITS)} onClick={() => savePhone(g)} className="press min-h-11 min-w-11 px-2 text-[12px] font-bold text-[var(--sage-deep)] disabled:opacity-50">{t('Сохранить')}</button>
+                    <button onClick={() => setPhoneEdit(null)} className="press min-h-11 min-w-11 px-2 text-[12px] text-[var(--soft)]">{t('Отмена')}</button>
                   </div>
                 ) : g.phone == null && g.hasPhone ? (
                   <span className="block text-[10px] mt-0.5 text-[var(--soft)]">{t('телефон записан')}</span>
                 ) : (
                   <button ref={phoneOpener === g.id ? phoneFocus.triggerRef : undefined}
-                    onClick={() => { setPhoneOpener(g.id); setPhoneEdit(g.id); setPhoneDraft((g.phone ?? '').replace(/^\+7/, '')) }} className="press block text-[10px] mt-0.5 text-[var(--sage-deep)] tabular">
+                    onClick={() => { setPhoneOpener(g.id); setPhoneEdit(g.id); setPhoneDraft((g.phone ?? '').replace(/^\+7/, '')) }} className="press block min-h-11 min-w-11 max-w-full text-left text-[12px] mt-0.5 text-[var(--sage-deep)] tabular">
                     {g.phone ?? t('+ телефон для напоминания')}
                   </button>
                 )}

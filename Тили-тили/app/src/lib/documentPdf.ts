@@ -2,11 +2,15 @@ import { t } from './i18n'
 
 export interface ContractPdfFacts { city: string; customer: string; passport: string; vendor: string; date: string; amount: string }
 
+export function contractDateHeader(city: string, generatedDate: string): string {
+  return [city.replace(/\s*·\s*$/, '').trim(), generatedDate].filter(Boolean).join(' · ')
+}
+
 /** Plain data only: no DOM parsing, HTML interpolation, external URL or template execution. */
 export function contractPdfBody(facts: ContractPdfFacts, generatedDate: string): string {
   const customer = facts.passport ? `${facts.customer}, ${facts.passport}` : facts.customer
   return [
-    [facts.city.replace(/\s*·\s*$/, '').trim(), generatedDate].filter(Boolean).join(' · '),
+    contractDateHeader(facts.city, generatedDate),
     `${t('Заказчик:')} ${customer}`,
     `${t('Исполнитель:')} ${facts.vendor}`,
     `${t('1. Предмет договора: услуги на свадебное торжество ')}${facts.date}.`,

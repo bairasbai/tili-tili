@@ -887,10 +887,17 @@ describe('T3: столы переименовываются и удаляютс�
     const calls = serve(seating())
     openSeating()
     const trigger = await screen.findByRole('button', { name: 'Удалить стол' })
+    expect(trigger.classList.contains('h-11')).toBe(true)
+    expect(trigger.classList.contains('w-11')).toBe(true)
+    expect(trigger.parentElement?.classList.contains('flex-wrap')).toBe(true)
     trigger.focus()
     fireEvent.click(trigger)
-    expect(screen.getByRole('button', { name: 'Удалить?' })).toBeTruthy()
+    const confirm = screen.getByRole('button', { name: 'Удалить?' })
     const cancel = screen.getByRole('button', { name: 'Отмена' })
+    for (const button of [confirm, cancel]) {
+      expect(button.classList.contains('min-h-11')).toBe(true)
+      expect(button.classList.contains('min-w-11')).toBe(true)
+    }
     expect(document.activeElement).toBe(cancel)
     expect((cancel as HTMLButtonElement).disabled).toBe(false)
     fireEvent.click(cancel)
@@ -898,6 +905,26 @@ describe('T3: столы переименовываются и удаляютс�
     expect(screen.getByRole('heading', { name: TABLE.name })).toBeTruthy()
     expect(calls.filter(c => c.method !== 'GET' && (c.path.startsWith('/weddings/w1/tables') || c.path.startsWith('/weddings/w1/guests')))).toHaveLength(0)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Удалить стол' }))
+  })
+
+  it('кнопки редактирования стола имеют увеличенную заданную область и отменяют черновик без записи', async () => {
+    const calls = serve(seating())
+    openSeating()
+    const rename = await screen.findByRole('button', { name: 'Переименовать стол' })
+    expect(rename.classList.contains('h-11')).toBe(true)
+    expect(rename.classList.contains('w-11')).toBe(true)
+    fireEvent.click(rename)
+    const save = screen.getByRole('button', { name: 'Сохранить' })
+    const cancel = screen.getByRole('button', { name: 'Отмена' })
+    for (const button of [save, cancel]) {
+      expect(button.classList.contains('min-h-11')).toBe(true)
+      expect(button.classList.contains('min-w-11')).toBe(true)
+      expect(button.parentElement?.classList.contains('flex-wrap')).toBe(true)
+    }
+    fireEvent.change(screen.getByLabelText('Название стола'), { target: { value: 'Черновик' } })
+    fireEvent.click(cancel)
+    expect(screen.getByRole('heading', { name: TABLE.name })).toBeTruthy()
+    expect(calls.filter(c => c.method !== 'GET' && (c.path.startsWith('/weddings/w1/tables') || c.path.startsWith('/weddings/w1/guests')))).toHaveLength(0)
   })
 
   it('409 table_full на вместимость — текст сервера под «Сохранить», форма остаётся', async () => {
@@ -926,7 +953,7 @@ describe('T4: мастер договора без ?deal= предлагает �
   const openWizard = () => renderAt('/wedding/documents/new', <Route path="/wedding/documents/new" element={<ContractWizard />} />)
 
   it('две забронированные — две кнопки, кандидат не предлагается; выбор подставляет исполнителя', async () => {
-    serve(base({ '/weddings/w1/slots': [
+    const calls = serve(base({ '/weddings/w1/slots': [
       bookedSlot('s1', 'd1', 'Фото «Кадр»'),
       bookedSlot('s2', 'd2', 'Видео «Свет»', 'paid_deposit'),
       { id: 's3', categoryId: 'venue', label: 'Площадка', tileState: 'candidate', deal: { id: 'd3', state: 'candidate', vendor: { id: 'v3', name: 'Усадьба «Липки»' } } },
@@ -936,10 +963,16 @@ describe('T4: мастер договора без ?deal= предлагает �
     expect(text(r)).toContain('Видео «Свет»')
     expect(text(r), 'кандидат предложен для договора — сервер ответит 409 not_booked').not.toContain('Усадьба «Липки»')
     expect(text(r)).not.toContain('откройте мастер кнопкой «Договор»')
+    const next = screen.getByRole<HTMLButtonElement>('button', { name: 'Далее' })
+    expect(next.disabled).toBe(true)
+    fireEvent.click(next)
+    expect(screen.queryByPlaceholderText('ФИО или название исполнителя')).toBeNull()
     fireEvent.click(screen.getByText('Фото «Кадр»'))
     await waitFor(() => expect(screen.queryByText('Видео «Свет»')).toBeNull())
-    fireEvent.click(screen.getByText('Далее'))
+    await waitFor(() => expect(next.disabled).toBe(false))
+    fireEvent.click(next)
     await waitFor(() => expect((screen.getByPlaceholderText('ФИО или название исполнителя') as HTMLInputElement).value).toBe('Фото «Кадр»'))
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
   })
 
   it('объявляет активный шаблон договора и меняет только черновой выбор', async () => {
@@ -975,10 +1008,15 @@ describe('T4: мастер договора без ?deal= предлагает �
   })
 
   it('забронированных нет — честный текст, а не «недоступно»', async () => {
-    serve(base({ '/weddings/w1/slots': [] }))
+    const calls = serve(base({ '/weddings/w1/slots': [] }))
     const r = openWizard()
     await waitFor(() => expect(text(r)).toContain('Забронированных сделок пока нет'), { timeout: 4000 })
     expect(text(r)).not.toContain('откройте мастер кнопкой «Договор»')
+    const next = screen.getByRole<HTMLButtonElement>('button', { name: 'Далее' })
+    expect(next.disabled).toBe(true)
+    fireEvent.click(next)
+    expect(screen.queryByPlaceholderText('ФИО или название исполнителя')).toBeNull()
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
   })
 })
 

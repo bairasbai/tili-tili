@@ -304,7 +304,7 @@ function ScheduleSession({ weddingId, day }: { weddingId: string | null; day: st
           </div>}
           <PaymentAmendmentHistory weddingId={weddingId!} id={item.id} type="installment" revision={item.version} denied={revoke} />
         </section>)}
-        <details className="card p-4"><summary className="cursor-pointer font-bold py-1">{t('История оплат')} · {data.payments.length}</summary>
+        <details className="card p-4"><summary className="cursor-pointer min-h-11 font-bold py-2">{t('История оплат')} · {data.payments.length}</summary>
           <p className="text-xs text-[var(--soft)] my-3">{t('Все отметки по сделкам, в том числе отменённым. Возвраты вычитаются, отменённые отметки не входят в итог.')}</p>
           {!data.payments.length && <p className="text-sm">{t('Отметок оплат пока нет')}</p>}
           {data.payments.map(p => <div key={p.id} className="border-t border-[var(--line)] py-3 space-y-1">
@@ -364,7 +364,7 @@ function Filters({ data, busy, apply }: { data: PaymentScheduleData; busy: boole
 function ReceiptPanel({ weddingId, paymentId, disabled }: { weddingId: string; paymentId: string; disabled: boolean }) {
   const [open, setOpen] = useState(false)
   return <details className="mt-2" onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary className="text-xs cursor-pointer py-2">{t('Приложенные документы')}</summary>
+    <summary className="text-xs cursor-pointer min-h-11 py-2">{t('Приложенные документы')}</summary>
     {open && <>
       <p className="text-xs text-[var(--soft)] mb-2">{t('Файл приложен пользователем. Приложение не сверяет его с банковской операцией.')}</p>
       <ReceiptList weddingId={weddingId} paymentId={paymentId} disabled={disabled} />
@@ -448,7 +448,7 @@ function ReceiptList({ weddingId, paymentId, disabled }: { weddingId: string; pa
           {busy === 'upload' ? t('Загружаем…') : t('Прикрепить файл')}
           <input className="sr-only" type="file" accept={RECEIPT_TYPES.join(',')} disabled={!canUpload} onChange={e => void upload(e.currentTarget)} />
         </label>
-        <p className="text-[10px] text-[var(--soft)]">{t('Загружать и удалять файлы может пара · до 512 КБ · максимум 5 файлов')}{' '}{items && <>· {t('прикреплено')}: <span className="tabular">{items.length}</span></>}</p>
+        <p className="text-[11px] text-[var(--soft)]">{t('Загружать и удалять файлы может пара · до 512 КБ · максимум 5 файлов')}{' '}{items && <>· {t('прикреплено')}: <span className="tabular">{items.length}</span></>}</p>
       </>
       : <p className="text-xs text-[var(--soft)]">{t('Загрузка документов пока не включена на сервере — прикреплённые раньше файлы можно скачать и удалить.')}</p>)}
     {items?.map(r => <div key={r.id} className="flex flex-wrap gap-x-3 gap-y-1 items-center text-xs">

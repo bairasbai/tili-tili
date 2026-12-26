@@ -27,6 +27,7 @@ import { StoreProvider } from './store'
 import Invite from '@/pages/Invite'
 import { Deal } from '@/pages/Tools'
 import { Logistics } from '@/pages/Logistics'
+import * as utils from '@/lib/utils'
 import { VendorDeals } from '@/pages/VendorApp'
 
 type Routes = Record<string, unknown>
@@ -148,6 +149,88 @@ describe('T1: логистика — подпись перевозчика, вы
   const logistics = (over: Routes = {}) => base({ [BUSES]: [BUS], '/weddings/w1/logistics/hotels': [], ...over })
   const openLogistics = (search = '') => renderAt(`/wedding/logistics${search}`, <Route path="/wedding/logistics" element={<Logistics />} />)
   const alerts = () => screen.queryAllByRole('alert').map(e => e.textContent).join(' | ')
+
+  it.each(['Добавить автобус', 'Изменить'] as const)('DES-B2b-02 five persistent bus field labels in %s, cancel without write', async action => {
+    const calls = serve(logistics())
+    openLogistics()
+    await screen.findByText('Автобус №1')
+    fireEvent.click(screen.getByRole('button', { name: action, exact: true }))
+    const fields = [
+      ['Название маршрута', 'Тестовый маршрут'], ['Точка сбора', 'Центр'],
+      ['Время отправления', '14:35'], ['Мест', '18'],
+    ] as const
+    for (const [name, value] of fields) {
+      const input = screen.getByLabelText<HTMLInputElement>(name)
+      expect(input.labels?.[0]?.querySelector('span')?.textContent).toBe(name)
+      fireEvent.change(input, { target: { value } })
+      expect(input.value).toBe(value)
+      expect(screen.getByLabelText(name)).toBe(input)
+    }
+    const carrier = screen.getByLabelText<HTMLSelectElement>('Перевозчик')
+    expect(carrier.labels?.[0]?.querySelector('span')?.textContent).toBe('Перевозчик')
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена', exact: true }))
+    expect(screen.queryByLabelText('Название маршрута')).toBeNull()
+    expect(posts(calls, BUSES)).toHaveLength(0)
+    expect(patches(calls, BUS1)).toHaveLength(0)
+  })
+
+  it.each([
+    [5, 0, false], [5, 1, true], [20, 14, false], [20, 15, true], [20, 20, true],
+    [20, 0, false], [undefined, 3, false], [5, undefined, false],
+  ] as const)('предупреждение о местах: всего %s, занято %s → %s', async (seats, taken, show) => {
+    const calls = serve(logistics({ [BUSES]: [{ ...BUS, seats, taken }] }))
+    openLogistics()
+    await waitFor(() => expect(screen.getByText('Автобус №1')).toBeTruthy())
+    expect(Boolean(screen.queryByText('Осталось мало мест — добавьте ещё один автобус'))).toBe(show)
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
+  })
+
+  it('метка копирования промокода живёт от последнего успешного действия и не появляется при отказе', async () => {
+    const copyMock = vi.spyOn(utils, 'copyText').mockResolvedValue(true)
+    const calls = serve(logistics({ '/weddings/w1/logistics/hotels': [
+      { id: 'h1', name: 'Тест-отель A', promo: 'TEST-A', rooms: 5, booked: 0 },
+      { id: 'h2', name: 'Тест-отель B', promo: 'TEST-B', rooms: 5, booked: 0 },
+    ] }))
+    const view = openLogistics()
+    await waitFor(() => expect(screen.getByRole('button', { name: /TEST-A/ })).toBeTruthy())
+    vi.useFakeTimers()
+    const schedule = vi.spyOn(globalThis, 'setTimeout')
+    const clear = vi.spyOn(globalThis, 'clearTimeout')
+    try {
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /TEST-A/ })) })
+      expect(screen.getByRole('button', { name: 'Скопировано' })).toBeTruthy()
+      act(() => vi.advanceTimersByTime(1000))
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /TEST-B/ })) })
+      expect(screen.getByRole('button', { name: /TEST-A/ })).toBeTruthy()
+      act(() => vi.advanceTimersByTime(600))
+      expect(screen.getByRole('button', { name: 'Скопировано' })).toBeTruthy()
+      act(() => vi.advanceTimersByTime(1000))
+      expect(screen.queryByRole('button', { name: 'Скопировано' })).toBeNull()
+
+      copyMock.mockResolvedValueOnce(false)
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /TEST-A/ })) })
+      expect(screen.queryByRole('button', { name: 'Скопировано' })).toBeNull()
+
+      const scheduledBefore = schedule.mock.calls.length
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /TEST-A/ })) })
+      expect(screen.getByRole('button', { name: 'Скопировано' })).toBeTruthy()
+      const markerTimers = schedule.mock.calls.map((args, index) => ({ args, index }))
+        .filter(({ args, index }) => index >= scheduledBefore && args[1] === 1600)
+      expect(markerTimers).toHaveLength(1)
+      const markerTimer = schedule.mock.results[markerTimers[0]!.index]!
+      expect(markerTimer.type).toBe('return')
+      const clearedBefore = clear.mock.calls.length
+      view.unmount()
+      expect(clear.mock.calls.slice(clearedBefore)).toContainEqual([markerTimer.value])
+      expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
+    } finally {
+      try { view.unmount() } finally {
+        clear.mockRestore()
+        schedule.mockRestore()
+        vi.useRealTimers()
+      }
+    }
+  })
 
   it.each(['сеть', 'история'] as const)('убирает пассажиров и действия до свежей проверки: %s', async trigger => {
     let online = true

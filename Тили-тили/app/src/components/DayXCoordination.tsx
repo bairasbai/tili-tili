@@ -122,9 +122,9 @@ function Performer({ performer, visible, submit }: {
                 onChange={event => { setDraft(event.target.value); setOffset(''); setTimeError(false) }} />
               <Button size="sm" type="submit" disabled={!canEdit}>{t('Сохранить время')}</Button>
             </div>
-            {time?.status === 'ambiguous' && <label className="block">
+            {time?.status === 'ambiguous' && <label className="block min-w-0">
               {t('Уточните смещение времени')}
-              <select value={offset} disabled={!canEdit} onChange={event => { setOffset(event.target.value); setTimeError(false) }} className="ml-2 border border-input">
+              <select value={offset} disabled={!canEdit} onChange={event => { setOffset(event.target.value); setTimeError(false) }} className="block mt-1 min-h-11 w-full min-w-0 max-w-full rounded-md border border-[var(--line)] bg-[var(--bg)] px-3 py-2 text-[var(--ink)]">
                 <option value="">{t('Выбрать')}</option>
                 {time.candidates.map(candidate => <option key={candidate.instant} value={candidate.offsetMinutes}>{candidate.instant}</option>)}
               </select>

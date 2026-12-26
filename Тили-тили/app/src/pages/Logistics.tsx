@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { Bus, Hotel, Plus, Send, Copy, Check, Trash2, MapPin, Clock3 } from 'lucide-react'
 import { Bar, SectionHead, TopBar } from '@/components/chrome'
@@ -85,7 +85,10 @@ function BusFields({ draft, onChange, slots, slotsState, events, scopeLocked, na
   const deals = carriers(slots)
   return (
     <>
-      <input ref={nameRef} value={draft.name} onChange={e => set({ name: e.target.value })} placeholder={t('Название (Автобус №3)')} aria-label={t('Название маршрута')} className="w-full h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
+      <label className="block min-w-0 space-y-1">
+        <span className="block text-[11px] text-[var(--soft)] font-medium">{t('Название маршрута')}</span>
+        <input ref={nameRef} value={draft.name} onChange={e => set({ name: e.target.value })} placeholder={t('Название (Автобус №3)')} aria-label={t('Название маршрута')} className="block w-full min-w-0 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px]" />
+      </label>
       <div className="grid grid-cols-2 gap-2">
         <select value={draft.eventId} disabled={scopeLocked} onChange={e => set({ eventId: e.target.value })}
           aria-label={t('Мероприятие')} className="min-w-0 h-11 px-3 rounded-xl bg-[var(--bg)] text-[13px]">
@@ -105,11 +108,20 @@ function BusFields({ draft, onChange, slots, slotsState, events, scopeLocked, na
         {t('Дата отправления')}<input value={draft.departureDate} onChange={e => set({ departureDate: e.target.value })}
           type="date" className="block w-full h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] text-[var(--ink)]" />
       </label>
-      <input value={draft.from} onChange={e => set({ from: e.target.value })} placeholder={t('Точка сбора')} aria-label={t('Точка сбора')} className="w-full h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
-      <div className="flex gap-2">
+      <label className="block min-w-0 space-y-1">
+        <span className="block text-[11px] text-[var(--soft)] font-medium">{t('Точка сбора')}</span>
+        <input value={draft.from} onChange={e => set({ from: e.target.value })} placeholder={t('Точка сбора')} aria-label={t('Точка сбора')} className="block w-full min-w-0 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px]" />
+      </label>
+      <div className="grid grid-cols-1 min-[375px]:grid-cols-2 gap-2">
         {/* Время — полем времени, а не строкой: сервер принимает ЧЧ:ММ. */}
-        <input value={draft.time} onChange={e => set({ time: e.target.value })} type="time" aria-label={t('Время отправления')} className="flex-1 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none tabular" />
-        <input value={draft.seats} onChange={e => set({ seats: e.target.value })} placeholder={t('Мест')} aria-label={t('Мест')} inputMode="numeric" className="flex-1 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
+        <label className="block min-w-0 space-y-1">
+          <span className="block text-[11px] text-[var(--soft)] font-medium">{t('Время отправления')}</span>
+          <input value={draft.time} onChange={e => set({ time: e.target.value })} type="time" aria-label={t('Время отправления')} className="block w-full min-w-0 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] tabular" />
+        </label>
+        <label className="block min-w-0 space-y-1">
+          <span className="block text-[11px] text-[var(--soft)] font-medium">{t('Мест')}</span>
+          <input value={draft.seats} onChange={e => set({ seats: e.target.value })} placeholder={t('Мест')} aria-label={t('Мест')} inputMode="numeric" className="block w-full min-w-0 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px]" />
+        </label>
       </div>
       <input value={draft.destination} onChange={e => set({ destination: e.target.value })} maxLength={300}
         placeholder={t('Куда едет рейс')} aria-label={t('Куда едет рейс')} className="w-full h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px]" />
@@ -129,10 +141,13 @@ function BusFields({ draft, onChange, slots, slotsState, events, scopeLocked, na
       <textarea value={draft.replacementInstructions} onChange={e => set({ replacementInstructions: e.target.value })} maxLength={1000}
         placeholder={t('Инструкция при замене рейса')} aria-label={t('Инструкция при замене рейса')}
         className="w-full px-4 py-2 rounded-xl bg-[var(--bg)] text-[13px]" />
-      <select value={draft.dealId} onChange={e => set({ dealId: e.target.value })} aria-label={t('Перевозчик')} className="w-full h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none">
-        <option value="">{t('Без перевозчика')}</option>
-        {deals.map(d => <option key={d.dealId} value={d.dealId}>{d.vendor ?? t(d.label)}</option>)}
-      </select>
+      <label className="block min-w-0 space-y-1">
+        <span className="block text-[11px] text-[var(--soft)] font-medium">{t('Перевозчик')}</span>
+        <select value={draft.dealId} onChange={e => set({ dealId: e.target.value })} aria-label={t('Перевозчик')} className="block w-full min-w-0 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px]">
+          <option value="">{t('Без перевозчика')}</option>
+          {deals.map(d => <option key={d.dealId} value={d.dealId}>{d.vendor ?? t(d.label)}</option>)}
+        </select>
+      </label>
       {!deals.length && slotsState === 'ready' && (
         <p className="text-[10.5px] text-[var(--soft2)] px-1 leading-relaxed">{t('Перевозчик заводится в слоте «Транспорт» — маршрут можно завести и без него')}</p>
       )}
@@ -192,6 +207,13 @@ function ScopedLogistics({ scope }: { scope: string }) {
   const [notified, setNotified] = useState<string | null>(null)
   const [pickupNotified, setPickupNotified] = useState<number | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const copyAttempt = useRef(0)
+  useEffect(() => () => {
+    copyAttempt.current += 1
+    if (copyTimer.current !== null) clearTimeout(copyTimer.current)
+    copyTimer.current = null
+  }, [])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   /* Удаление маршрута или блока с бронями гостей — необратимое: каскад уносит
@@ -366,9 +388,19 @@ function ScopedLogistics({ scope }: { scope: string }) {
       : `${broadcastSummary(res)} · ${t('гостям пока не доставляется — отправьте точки сбора сами')}`)
   })
 
-  const copy = (code: string) => {
-    copyText(code)
-    setCopied(code); setTimeout(() => setCopied(null), 1600)
+  const copy = async (code: string) => {
+    const attempt = ++copyAttempt.current
+    if (copyTimer.current !== null) clearTimeout(copyTimer.current)
+    copyTimer.current = null
+    setCopied(null)
+    const isCurrent = () => copyAttempt.current === attempt
+    const copiedOk = await copyText(code, isCurrent).catch(() => false)
+    if (!copiedOk || !isCurrent()) return
+    setCopied(code)
+    copyTimer.current = setTimeout(() => {
+      copyTimer.current = null
+      setCopied(null)
+    }, 1600)
   }
 
   const totalSeats = buses.reduce((a, b) => a + (b.seats ?? 0), 0)
@@ -422,19 +454,21 @@ function ScopedLogistics({ scope }: { scope: string }) {
                 {b.carrier ? (
                   <p className="text-[10.5px] text-[var(--ink2)] mt-0.5 truncate">{t('Перевозчик:')} {b.carrier}</p>
                 ) : b.dealId === null ? (
-                  <p className="text-[10px] text-[var(--soft2)] mt-0.5">{t('без перевозчика')}</p>
+                  <p className="text-[11px] text-[var(--soft2)] mt-0.5">{t('без перевозчика')}</p>
                 ) : null}
               </div>
               <span className="text-[11px] font-bold text-[var(--ink2)]">{b.taken}/{b.seats}</span>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
               {editId !== b.id && (
-                <button ref={editTriggerId === b.id ? editBusFocus.triggerRef : undefined} disabled={busy} onClick={() => openEdit(b)} className="press text-[10.5px] font-semibold px-2.5 h-8 rounded-full bg-[var(--bg)] text-[var(--ink2)] disabled:opacity-50">{t('Изменить')}</button>
+                <button ref={editTriggerId === b.id ? editBusFocus.triggerRef : undefined} disabled={busy} onClick={() => openEdit(b)} className="press text-[10.5px] font-semibold px-3 min-h-11 rounded-full bg-[var(--bg)] text-[var(--ink2)] disabled:opacity-50">{t('Изменить')}</button>
               )}
               {confirmDel === b.id ? (
-                <button disabled={busy} onClick={() => removeBus(b.id ?? '')} className="press text-[10.5px] font-bold px-3 py-1.5 rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight disabled:opacity-50">
+                <button disabled={busy} onClick={() => removeBus(b.id ?? '')} className="press text-[10.5px] font-bold px-3 py-1.5 min-h-11 max-w-full rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight disabled:opacity-50">
                   {`${t('Удалить маршрут?')} ${b.taken ?? 0} ${plural(b.taken ?? 0, t('гость потеряет место'), t('гостя потеряют место'), t('гостей потеряют место'))}`}
                 </button>
               ) : (
-                <button disabled={busy} onClick={() => ((b.taken ?? 0) > 0 ? setConfirmDel(b.id ?? '') : removeBus(b.id ?? ''))} className="press w-8 h-8 rounded-full bg-[var(--bg)] flex items-center justify-center text-[var(--soft)] disabled:opacity-50" aria-label={t('Удалить')}><Trash2 size={13} /></button>
+                <button disabled={busy} onClick={() => ((b.taken ?? 0) > 0 ? setConfirmDel(b.id ?? '') : removeBus(b.id ?? ''))} className="press w-11 h-11 shrink-0 rounded-full bg-[var(--bg)] flex items-center justify-center text-[var(--soft)] disabled:opacity-50" aria-label={t('Удалить')}><Trash2 size={13} /></button>
               )}
             </div>
             <div className="mt-3"><Bar pct={pct(b.taken, b.seats)} /></div>
@@ -444,7 +478,7 @@ function ScopedLogistics({ scope }: { scope: string }) {
                 {b.passengers.map(passenger => <li key={passenger.guestId}>{passenger.name}</li>)}
               </ul> : <p>{t('Пассажиров пока нет')}</p>}
             </details>}
-            {(b.seats ?? 0) - (b.taken ?? 0) <= 5 && <p className="text-[10px] text-[var(--rose-deep)] font-semibold mt-2">{t('Осталось мало мест — добавьте ещё один автобус')}</p>}
+            {b.seats != null && b.seats > 0 && b.taken != null && b.taken > 0 && b.seats - b.taken <= 5 && <p className="text-[11px] text-[var(--rose-deep)] font-semibold mt-2">{t('Осталось мало мест — добавьте ещё один автобус')}</p>}
             {editId === b.id && (
               <div ref={editBusEditor} className="mt-3 space-y-2">
                 <BusFields nameRef={editBusFocus.fieldRef} draft={editDraft} onChange={setEditDraft} slots={slots} slotsState={slotsState} events={eventsQ} scopeLocked={(b.taken ?? 0) > 0} />
@@ -486,7 +520,7 @@ function ScopedLogistics({ scope }: { scope: string }) {
         {canManageTrips && pickupNotified !== null && <p role="status" className="text-[11px] text-[var(--soft)] px-1">
           {t('Уведомлений пассажирам')} · {pickupNotified}
         </p>}
-        <p className="text-[10px] text-[var(--soft2)] px-1 leading-relaxed">{t('При смене точки посадки пассажиры увидят уведомление в приглашении.')}</p>
+        <p className="text-[11px] text-[var(--soft2)] px-1 leading-relaxed">{t('При смене точки посадки пассажиры увидят уведомление в приглашении.')}</p>
       </div>
 
       {/* ОТЕЛЬНЫЙ БЛОК */}
@@ -514,12 +548,14 @@ function ScopedLogistics({ scope }: { scope: string }) {
                   {[h.price?.amount != null ? `${fmt(h.price.amount)}${t('/ночь')}` : '', h.deadline ? `${t('бронь до ')}${shortWeddingDate(h.deadline)}` : ''].filter(Boolean).join(' · ')}
                 </p>
               </div>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
               {confirmDel === h.id ? (
-                <button disabled={busy} onClick={() => removeHotel(h.id ?? '')} className="press text-[10.5px] font-bold px-3 py-1.5 rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight disabled:opacity-50">
+                <button disabled={busy} onClick={() => removeHotel(h.id ?? '')} className="press text-[10.5px] font-bold px-3 py-1.5 min-h-11 max-w-full rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight disabled:opacity-50">
                   {`${t('Удалить блок?')} ${h.booked ?? 0} ${plural(h.booked ?? 0, t('гость потеряет номер'), t('гостя потеряют номер'), t('гостей потеряют номер'))}`}
                 </button>
               ) : (
-                <button disabled={busy} onClick={() => ((h.booked ?? 0) > 0 ? setConfirmDel(h.id ?? '') : removeHotel(h.id ?? ''))} className="press w-8 h-8 rounded-full bg-[var(--bg)] flex items-center justify-center text-[var(--soft)] disabled:opacity-50" aria-label={t('Удалить')}><Trash2 size={13} /></button>
+                <button disabled={busy} onClick={() => ((h.booked ?? 0) > 0 ? setConfirmDel(h.id ?? '') : removeHotel(h.id ?? ''))} className="press w-11 h-11 shrink-0 rounded-full bg-[var(--bg)] flex items-center justify-center text-[var(--soft)] disabled:opacity-50" aria-label={t('Удалить')}><Trash2 size={13} /></button>
               )}
             </div>
             <div className="mt-3 flex items-center gap-3">
@@ -537,14 +573,29 @@ function ScopedLogistics({ scope }: { scope: string }) {
         ))}
         {hotelForm ? (
           <div className="card p-4 space-y-2 fade-up">
-            <input ref={hotelFocus.fieldRef} value={hn} onChange={e => setHn(e.target.value)} placeholder={t('Название отеля')} className="w-full h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
-            <div className="flex gap-2">
-              <input value={hr} onChange={e => setHr(e.target.value)} placeholder={t('Номеров')} inputMode="numeric" className="flex-1 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
-              <input value={hp} onChange={e => setHp(e.target.value)} placeholder={t('₽/ночь')} inputMode="numeric" className="flex-1 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
+            <label className="block min-w-0 space-y-1">
+              <span className="block text-[11px] text-[var(--soft)] font-medium">{t('Название отеля')}</span>
+              <input ref={hotelFocus.fieldRef} value={hn} onChange={e => setHn(e.target.value)} placeholder={t('Название отеля')} className="block w-full min-w-0 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px]" />
+            </label>
+            <div className="grid grid-cols-1 min-[375px]:grid-cols-2 gap-2">
+              <label className="block min-w-0 space-y-1">
+                <span className="block text-[11px] text-[var(--soft)] font-medium">{t('Номеров')}</span>
+                <input value={hr} onChange={e => setHr(e.target.value)} placeholder={t('Номеров')} inputMode="numeric" className="block w-full min-w-0 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px]" />
+              </label>
+              <label className="block min-w-0 space-y-1">
+                <span className="block text-[11px] text-[var(--soft)] font-medium">{t('₽/ночь')}</span>
+                <input value={hp} onChange={e => setHp(e.target.value)} placeholder={t('₽/ночь')} inputMode="numeric" className="block w-full min-w-0 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px]" />
+              </label>
             </div>
-            <div className="flex gap-2">
-              <input value={hd} onChange={e => setHd(e.target.value)} type="date" aria-label={t('Бронь до')} className="flex-1 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
-              <input value={hc} onChange={e => setHc(e.target.value)} placeholder={t('Промокод отеля')} className="flex-1 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
+            <div className="grid grid-cols-1 min-[375px]:grid-cols-2 gap-2">
+              <label className="block min-w-0 space-y-1">
+                <span className="block text-[11px] text-[var(--soft)] font-medium">{t('Бронь до')}</span>
+                <input value={hd} onChange={e => setHd(e.target.value)} type="date" className="block w-full min-w-0 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px]" />
+              </label>
+              <label className="block min-w-0 space-y-1">
+                <span className="block text-[11px] text-[var(--soft)] font-medium">{t('Промокод отеля')}</span>
+                <input value={hc} onChange={e => setHc(e.target.value)} placeholder={t('Промокод отеля')} className="block w-full min-w-0 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px]" />
+              </label>
             </div>
             <div className="flex gap-2 pt-1">
               <button onClick={() => setHotelForm(false)} className="press flex-1 h-11 rounded-full bg-[var(--bg)] text-[12px] font-semibold">{t('Отмена')}</button>

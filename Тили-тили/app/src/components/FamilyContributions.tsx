@@ -31,7 +31,7 @@ export function FamilyContributions({ weddingId, checkingAccess = false }: { wed
     return () => { changed(); ended() }
   }, [])
   return <details className="card mt-3.5 p-4" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer font-semibold">{t('Вклад семьи')}</summary>
+    <summary className="cursor-pointer min-h-11 py-2 font-semibold">{t('Вклад семьи')}</summary>
     {open && (expired
       ? <p role="alert" className="mt-3 text-sm">{t('Сессия изменилась — откройте бюджет заново.')}</p>
       : <FamilyContributionList weddingId={weddingId} checkingAccess={checkingAccess} />)}
@@ -193,7 +193,7 @@ function FamilyContributionList({ weddingId, checkingAccess }: { weddingId: stri
       id: newIdempotencyKey(), version: 0, label: '', promised: '', received: '',
     })}>{t('Добавить вклад')}</button>}
     {q.data.items.map(record => <div key={record.id} className="space-y-2 border-t border-[var(--line)] pt-2 text-xs">
-      <p className="font-semibold">{record.label}</p>
+      <p className="font-semibold break-words">{record.label}</p>
       {supportsSide && <p className="text-[var(--soft)]">{t(sideLabels[record.side ?? 'unassigned'])}</p>}
       {record.archived && <p className="text-[var(--soft)]">{t('Запись в архиве')}</p>}
       <ContributionAmounts record={record} />
@@ -256,7 +256,7 @@ function ContributionAmounts({ record }: { record: FamilyContribution }) {
 function ContributionHistory({ weddingId, id, supportsSide }: { weddingId: string; id: string; supportsSide: boolean }) {
   const [open, setOpen] = useState(false)
   return <details onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer font-semibold">{t('История вклада')}</summary>
+    <summary className="cursor-pointer min-h-11 py-2 font-semibold">{t('История вклада')}</summary>
     {open && <ContributionVersions key={String(supportsSide)} weddingId={weddingId} id={id} supportsSide={supportsSide} />}
   </details>
 }
@@ -268,7 +268,7 @@ function ContributionVersions({ weddingId, id, supportsSide }: { weddingId: stri
   if (!ready(q) || !q.data) return <AsyncState q={q} />
   return <ul className="mt-2 space-y-2">
     {q.data.items.map(record => <li key={record.version}>
-      <p className="text-[var(--soft)]">{time.format(new Date(record.recordedAt))} · {record.label}</p>
+      <p className="text-[var(--soft)] break-words">{time.format(new Date(record.recordedAt))} · {record.label}</p>
       {supportsSide && <p>{t(sideLabels[record.side ?? 'unassigned'])}</p>}
       <ContributionAmounts record={record} />
       {record.archived && <p>{t('Запись в архиве')}</p>}

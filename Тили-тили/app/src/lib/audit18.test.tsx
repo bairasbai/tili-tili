@@ -128,6 +128,55 @@ describe('пара: телефон гостя вводится и уходит �
     expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
   })
 
+  it('inline редакторы семьи и телефона: увеличенные области и отмена черновиков без записи', async () => {
+    const calls = serve(COUPLE_OK)
+    await open('/wedding/guests', 'Гость Первый')
+    const familyTrigger = screen.getByRole('button', { name: /Добавить человека в семью/ })
+    expect(familyTrigger.classList.contains('min-h-11')).toBe(true)
+    familyTrigger.focus()
+    fireEvent.click(familyTrigger)
+    const family = screen.getByRole('textbox', { name: 'Имя человека' }) as HTMLInputElement
+    expect(family.labels?.[0]?.textContent).toBe('Имя человека')
+    expect(family.classList.contains('outline-none')).toBe(false)
+    expect(document.activeElement).toBe(family)
+    expect(family.classList.contains('min-h-11')).toBe(true)
+    expect(family.parentElement?.classList.contains('flex-wrap')).toBe(true)
+    fireEvent.change(family, { target: { value: 'Черновик семьи' } })
+    for (const button of [screen.getByRole('button', { name: 'Добавить', exact: true }), screen.getByRole('button', { name: 'Отмена' })]) {
+      expect(button.classList.contains('min-h-11')).toBe(true)
+      expect(button.classList.contains('min-w-11')).toBe(true)
+    }
+    const familyCancel = screen.getByRole('button', { name: 'Отмена' })
+    familyCancel.focus()
+    fireEvent.click(familyCancel)
+    expect(screen.queryByRole('textbox', { name: 'Имя человека' })).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Добавить человека в семью/ }))
+
+    const phoneTrigger = screen.getByRole('button', { name: /телефон для напоминания/ })
+    expect(phoneTrigger.classList.contains('min-h-11')).toBe(true)
+    phoneTrigger.focus()
+    fireEvent.click(phoneTrigger)
+    const phone = screen.getByRole('textbox', { name: 'Телефон гостя' }) as HTMLInputElement
+    expect(phone.labels?.[0]?.textContent).toBe('Телефон гостя')
+    expect(phone.classList.contains('outline-none')).toBe(false)
+    expect(document.activeElement).toBe(phone)
+    expect(phone.classList.contains('min-h-11')).toBe(true)
+    expect(phone.parentElement?.classList.contains('w-full')).toBe(true)
+    expect(phone.parentElement?.parentElement?.classList.contains('flex-wrap')).toBe(true)
+    fireEvent.change(phone, { target: { value: '123' } })
+    for (const button of [screen.getByRole('button', { name: 'Сохранить' }), screen.getByRole('button', { name: 'Отмена' })]) {
+      expect(button.classList.contains('min-h-11')).toBe(true)
+      expect(button.classList.contains('min-w-11')).toBe(true)
+    }
+    const phoneCancel = screen.getByRole('button', { name: 'Отмена' })
+    phoneCancel.focus()
+    fireEvent.click(phoneCancel)
+    expect(screen.queryByRole('textbox', { name: 'Телефон гостя' })).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /телефон для напоминания/ }))
+    expect(screen.getByText('Гость Первый')).toBeTruthy()
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
+  })
+
   it('«Добавить» шлёт телефон в E.164, «+ телефон для напоминания» — PATCH', async () => {
     const calls = serve(COUPLE_OK)
     await open('/wedding/guests', 'Гость Первый')

@@ -1,4 +1,4 @@
-import { lazy, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { ChevronLeft, Shield, Smartphone, ChevronRight, Eye, HelpCircle, LogOut, MapPin, MonitorSmartphone, Moon } from 'lucide-react'
 import { TopBar, Tile } from '@/components/chrome'
@@ -1336,7 +1336,9 @@ export function Support() {
     <div className="pb-28">
       <TopBar back title={t('Поддержка')} sub={t('Ответы на частые вопросы и связь с нами')} />
       <div className="px-5 mt-3 space-y-2.5 stagger">
-        <SupportCases />
+        <Suspense fallback={<div role="status" className="card-s min-h-11 p-4 text-[13px] text-[var(--soft)]">{t('Загружаем…')}</div>}>
+          <SupportCases />
+        </Suspense>
         <Link to="/support/complaints" className="press card-s flex items-center justify-between gap-3 p-4 text-[13px] font-semibold">
           {t('Мои жалобы')} <ChevronRight size={16} aria-hidden />
         </Link>

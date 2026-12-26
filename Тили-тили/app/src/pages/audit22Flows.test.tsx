@@ -160,6 +160,27 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
     await waitFor(() => expect(writes(`/weddings/${W}`), JSON.stringify(calls)).toHaveLength(1))
     expect(writes(`/weddings/${W}`)[0]!.body).toEqual({ budgetTotal: money(15_000_000) })
   })
+  it('DES-B2b-02 hotel form retains five visible labels and draft values until cancel', async () => {
+    localStorage.setItem('tt_wedding_id', JSON.stringify(W))
+    mount(<Logistics />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Добавить отельный блок' }))
+    const fields = [
+      ['Название отеля', 'Тестовый отель'], ['Номеров', '5'], ['₽/ночь', '1000'],
+      ['Бронь до', '2030-06-01'], ['Промокод отеля', 'TEST'],
+    ] as const
+    for (const [name, value] of fields) {
+      const input = screen.getByLabelText(name) as HTMLInputElement
+      const label = input.labels?.[0]
+      expect(label?.textContent).toBe(name)
+      fireEvent.change(input, { target: { value } })
+      expect(input.value).toBe(value)
+      expect(screen.getByLabelText(name)).toBe(input)
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена', exact: true }))
+    expect(screen.queryByLabelText('Название отеля')).toBeNull()
+    expect(writes('/hotels')).toHaveLength(0)
+  })
+
   it.each(['10 000', '10\u00a0000', '10\u202f000'])('FE08 hotel grouped price %s sends exactly ten thousand rubles', async price => {
     localStorage.setItem('tt_wedding_id', JSON.stringify(W))
     mount(<Logistics />); fireEvent.click(await screen.findByRole('button', { name: 'Добавить отельный блок' }))

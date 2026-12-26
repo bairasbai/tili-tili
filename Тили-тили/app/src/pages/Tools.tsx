@@ -45,7 +45,7 @@ import { SeatingFloorPlan } from '@/components/SeatingFloorPlan'
 import { SeatingHallImport, type HallImportFeedback } from '@/components/SeatingHallImport'
 import { BanquetSummaryCard } from '@/components/BanquetSummaryCard'
 import { ToolTabs } from '@/components/ToolTabs'
-import { contractPdfBody } from '@/lib/documentPdf'
+import { contractDateHeader, contractPdfBody } from '@/lib/documentPdf'
 import { InvitationDesigner } from '@/components/InvitationDesigner'
 import { GuestInviteQr } from '@/components/GuestInviteQr'
 import { GuestInviteCopy } from '@/components/GuestInviteCopy'
@@ -510,7 +510,7 @@ function contractHTML(name: string, f: ContractFacts) {
   // пользователя: оба идут в HTML не как код, а как экранированная строка
   // (R-273, F-RL5-01 — document.write отдавал их разметке без экранирования).
   const customer = f.passport ? `${f.customer}, ${f.passport}` : f.customer
-  return `<h1>${escapeHtml(name)}</h1><p>${escapeHtml(f.city)}${new Date().toLocaleDateString('ru-RU')}</p>
+  return `<h1>${escapeHtml(name)}</h1><p>${escapeHtml(contractDateHeader(f.city, new Date().toLocaleDateString('ru-RU')))}</p>
   <p><b>${cust}</b> ${escapeHtml(customer)}<br><b>${exec}</b> ${escapeHtml(f.vendor)}</p>
   <p>${subject}${escapeHtml(f.date)}.</p><p>${price}${escapeHtml(f.amount)}.</p><p>${p3}</p><p>${p4}</p>`
 }
@@ -693,7 +693,7 @@ export function ContractWizard() {
       )}
       <div className="px-5 mt-auto pt-6">
         {step === 0 ? (
-          <button onClick={() => setStep(1)} className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px]" style={{ boxShadow: 'var(--shadow-lift)' }}>{t('Далее')}</button>
+          <button disabled={!dealId} onClick={() => { if (dealId) setStep(1) }} className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px] disabled:opacity-50" style={{ boxShadow: 'var(--shadow-lift)' }}>{t('Далее')}</button>
         ) : (
           <button disabled={!canGenerate} onClick={generate} className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px] disabled:opacity-50" style={{ boxShadow: 'var(--shadow-lift)' }}>
             {busy ? t('Оформляем…') : t('Сгенерировать договор ✨')}
@@ -1091,13 +1091,13 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
             {editId === tb.id ? (
               <div className="space-y-1.5">
                 <input ref={editFocus.fieldRef} value={nameDraft} onChange={e => setNameDraft(e.target.value.slice(0, 60))} onKeyDown={e => e.key === 'Enter' && saveTable(tb.id)} aria-label={t('Название стола')} className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg)] text-[12px] font-semibold outline-none" />
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Armchair size={10} className="text-[var(--soft)]" />
                   <input value={capDraft} onChange={e => setCapDraft(e.target.value.replace(/\D/g, '').slice(0, 3))} onKeyDown={e => e.key === 'Enter' && saveTable(tb.id)} inputMode="numeric" aria-label={t('Мест за столом')} className="w-12 h-7 px-2 rounded-lg bg-[var(--bg)] text-[11px] outline-none tabular" />
                   <span className="text-[9px] text-[var(--soft)]">{t('мест')}</span>
                   <div className="flex-1" />
-                  <button disabled={busy || !nameDraft.trim() || !parseInt(capDraft, 10)} onClick={() => saveTable(tb.id)} className="press text-[10px] font-bold text-[var(--sage-deep)] disabled:opacity-50">{t('Сохранить')}</button>
-                  <button onClick={() => setEditId(null)} className="press text-[10px] text-[var(--soft)]">{t('Отмена')}</button>
+                  <button disabled={busy || !nameDraft.trim() || !parseInt(capDraft, 10)} onClick={() => saveTable(tb.id)} className="press min-h-11 min-w-11 px-2 text-[12px] font-bold text-[var(--sage-deep)] disabled:opacity-50">{t('Сохранить')}</button>
+                  <button onClick={() => setEditId(null)} className="press min-h-11 min-w-11 px-2 text-[12px] text-[var(--soft)]">{t('Отмена')}</button>
                 </div>
                 {editErr && <p role="alert" className="text-[10.5px] text-[var(--rose-ink)] leading-snug">{editErr}</p>}
               </div>
@@ -1112,18 +1112,18 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
                       onClick={e => seat(tb.id, e.currentTarget)}>{tb.name}</button>
                   ) : tb.name}
                 </h2>
-                <div className={cn("flex items-center gap-1.5 min-h-9", confirmDel === tb.id && "flex-wrap")}>
+                <div className="flex flex-wrap items-center gap-1.5 min-h-11">
                 <span className="text-[9px] text-[var(--soft)] flex items-center gap-1 shrink-0"><Armchair size={10} /> {tb.seated}/{tb.capacity}</span>
                 <span className="flex-1" />
-                <button ref={editOpenerId === tb.id ? editFocus.triggerRef : undefined} onClick={e => { e.stopPropagation(); openEdit(tb) }} className="press h-9 w-9 flex items-center justify-center text-[var(--soft)] shrink-0" aria-label={t('Переименовать стол')} title={t('Переименовать стол')}><Pencil size={15} /></button>
+                <button ref={editOpenerId === tb.id ? editFocus.triggerRef : undefined} onClick={e => { e.stopPropagation(); openEdit(tb) }} className="press h-11 w-11 flex items-center justify-center text-[var(--soft)] shrink-0" aria-label={t('Переименовать стол')} title={t('Переименовать стол')}><Pencil size={15} /></button>
                 {confirmDel === tb.id ? (
                   <>
-                    <button disabled={busy} onClick={e => { e.stopPropagation(); removeTable(tb.id) }} className="press text-[9px] font-bold px-2 py-0.5 rounded-full bg-[var(--rose-deep)] text-[var(--card)] shrink-0 disabled:opacity-50">{t('Удалить?')}</button>
+                    <button disabled={busy} onClick={e => { e.stopPropagation(); removeTable(tb.id) }} className="press min-h-11 min-w-11 text-[11px] font-bold px-2 rounded-full bg-[var(--rose-deep)] text-[var(--card)] shrink-0 disabled:opacity-50">{t('Удалить?')}</button>
                     <button id={`seating-cancel-delete-${tb.id}`} type="button" disabled={busy} onClick={e => { e.stopPropagation(); if (busy) return; deleteFocus.current = { tableId: tb.id, target: 'trigger' }; setConfirmDel(null) }}
                       className="press min-h-11 min-w-11 px-2 text-[12px] font-semibold text-[var(--soft)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">{t('Отмена')}</button>
                   </>
                 ) : (
-                  <button id={`seating-delete-${tb.id}`} type="button" aria-disabled={busy} onClick={e => { e.stopPropagation(); if (busy) return; deleteFocus.current = { tableId: tb.id, target: 'cancel' }; setConfirmDel(tb.id) }} className="press h-9 w-9 flex items-center justify-center text-[var(--soft)] shrink-0" aria-label={t('Удалить стол')} title={t('Удалить стол')}><Trash2 size={15} /></button>
+                  <button id={`seating-delete-${tb.id}`} type="button" aria-disabled={busy} onClick={e => { e.stopPropagation(); if (busy) return; deleteFocus.current = { tableId: tb.id, target: 'cancel' }; setConfirmDel(tb.id) }} className="press h-11 w-11 flex items-center justify-center text-[var(--soft)] shrink-0" aria-label={t('Удалить стол')} title={t('Удалить стол')}><Trash2 size={15} /></button>
                 )}
                 </div>
               </div>

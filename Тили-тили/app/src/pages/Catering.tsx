@@ -203,8 +203,11 @@ function CateringPoll({ weddingId, session, requireCurrentSelection, verifiedAct
           ))}
         </div>
         {adding ? (
-          <div className="mt-4 flex gap-2">
-            <input ref={addFocus.fieldRef} value={optName} onChange={e => setOptName(e.target.value)} placeholder={t('Название блюда')} className="flex-1 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px] outline-none" />
+          <div className="mt-4 flex flex-col min-[375px]:flex-row min-[375px]:items-end gap-2">
+            <label className="block min-w-0 flex-1 space-y-1">
+              <span className="block text-[11px] text-[var(--soft)] font-medium">{t('Название блюда')}</span>
+              <input ref={addFocus.fieldRef} value={optName} onChange={e => setOptName(e.target.value)} placeholder={t('Название блюда')} className="block w-full min-w-0 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px]" />
+            </label>
             {/* Для записи нужна версия опроса из последнего принятого ответа. */}
             <button disabled={busy || q.refreshing || !editablePoll?.revision} onClick={addOption} className="press h-11 px-5 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold disabled:opacity-50">{t('Добавить')}</button>
           </div>

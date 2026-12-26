@@ -100,10 +100,10 @@ function EventList({ weddingId }: { weddingId: string | null }) {
             </dl>
             <ArrivalDetails arrival={event.arrival} />
             <div className="mt-3 flex flex-wrap items-center gap-4">
-              {couple && !event.isMain && <Link to={`/wedding/events/${event.id}/moves`} className="text-[13px] font-semibold underline">{t('Согласовать перенос')}</Link>}
-              {couple && <Link to={`/wedding/events/${event.id}/invitations`} className="inline-flex items-center gap-2 text-[13px] font-semibold"><Users size={16} />{t('Приглашённые')}</Link>}
+              {couple && !event.isMain && <Link to={`/wedding/events/${event.id}/moves`} className={`inline-flex min-h-11 items-center text-[13px] font-semibold underline ${eventFocus}`}>{t('Согласовать перенос')}</Link>}
+              {couple && <Link to={`/wedding/events/${event.id}/invitations`} className={`inline-flex min-h-11 items-center gap-2 text-[13px] font-semibold ${eventFocus}`}><Users size={16} />{t('Приглашённые')}</Link>}
               {/* Срок и ответы T012 — читает вся команда свадьбы (couple/helper/coordinator), правит только пара; само это разграничение — внутри экрана. */}
-              <Link to={`/wedding/events/${event.id}/rsvp`} className="inline-flex items-center gap-2 text-[13px] font-semibold"><CalendarCheck size={16} />{t('Ответы')}</Link>
+              <Link to={`/wedding/events/${event.id}/rsvp`} className={`inline-flex min-h-11 items-center gap-2 text-[13px] font-semibold ${eventFocus}`}><CalendarCheck size={16} />{t('Ответы')}</Link>
             </div>
           </li>)}
         </ul>
@@ -189,7 +189,7 @@ function EventDialog({ weddingId, opened, enabled, stale, canReopen, onReopen, o
 
   const title = opened.mode === 'delete' ? t('Удалить мероприятие') : original ? t('Изменить мероприятие') : t('Добавить мероприятие')
   return <Dialog open onOpenChange={next => { if (!next && !submitting.current) onClose() }}>
-    <DialogContent data-theme="dark" aria-describedby={undefined} showCloseButton={false} onCloseAutoFocus={e => e.preventDefault()} onEscapeKeyDown={e => { if (submitting.current) e.preventDefault() }} onInteractOutside={e => { if (submitting.current) e.preventDefault() }} className="bg-[var(--card)] text-[var(--ink)] max-h-[85dvh] overflow-y-auto p-4">
+    <DialogContent aria-describedby={undefined} showCloseButton={false} onCloseAutoFocus={e => e.preventDefault()} onEscapeKeyDown={e => { if (submitting.current) e.preventDefault() }} onInteractOutside={e => { if (submitting.current) e.preventDefault() }} className="bg-[var(--card)] text-[var(--ink)] max-h-[85dvh] overflow-y-auto p-4">
       <header className="flex items-start justify-between gap-2"><DialogTitle className="text-[16px] font-semibold leading-6 break-words">{title}</DialogTitle><button type="button" title={t('Закрыть')} aria-label={t('Закрыть')} disabled={busy} onClick={onClose} className={iconButton}><X size={18} /></button></header>
       <form onSubmit={e => { e.preventDefault(); void submit() }} className="space-y-3">
         {opened.mode === 'delete' ? <p className="text-[14px] break-words [overflow-wrap:anywhere]">{original?.name}</p> : <fieldset disabled={locked} className="min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -219,8 +219,8 @@ function EventDialog({ weddingId, opened, enabled, stale, canReopen, onReopen, o
         {error && <p role="alert" className="text-[12px] text-[var(--rose-ink)] break-words">{error}</p>}
         {(blocked || stale) && <div className="space-y-2"><p role="alert" className="text-[12px] text-[var(--rose-ink)]">{t('Перед повторным изменением откройте свежую версию')}</p><button type="button" disabled={!canReopen || busy} onClick={onReopen} className={`inline-flex min-h-11 items-center gap-2 text-[12px] font-semibold disabled:opacity-50 ${eventFocus}`}><RefreshCw size={16} />{t('Открыть свежую версию')}</button></div>}
         <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--line)] pt-3">
-          <button type="button" disabled={busy} onClick={onClose} className="h-10 px-3 rounded-lg text-[13px] disabled:opacity-50">{t('Отмена')}</button>
-          <button type="submit" disabled={!enabled || !valid || busy || blocked || stale} className="h-10 px-3 rounded-lg bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[13px] font-semibold inline-flex items-center gap-2 disabled:opacity-50">{opened.mode === 'delete' ? <Trash2 size={16} /> : <Save size={16} />}{busy ? t('Сохраняем…') : opened.mode === 'delete' ? t('Удалить') : t('Сохранить')}</button>
+          <button type="button" disabled={busy} onClick={onClose} className={`min-h-11 px-3 rounded-lg text-[13px] disabled:opacity-50 ${eventFocus}`}>{t('Отмена')}</button>
+          <button type="submit" disabled={!enabled || !valid || busy || blocked || stale} className={`min-h-11 px-3 rounded-lg bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[13px] font-semibold inline-flex items-center gap-2 disabled:opacity-50 ${eventFocus}`}>{opened.mode === 'delete' ? <Trash2 size={16} /> : <Save size={16} />}{busy ? t('Сохраняем…') : opened.mode === 'delete' ? t('Удалить') : t('Сохранить')}</button>
         </div>
       </form>
     </DialogContent>

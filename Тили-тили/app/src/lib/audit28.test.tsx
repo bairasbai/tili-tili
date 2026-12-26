@@ -277,12 +277,13 @@ describe('D2-03 мастер договора', () => {
   it('без ?deal= кнопка недоступна и объяснено, почему', async () => {
     const calls = serve(base())
     const r = await open('/wedding/documents/new', 'Новый договор')
-    fireEvent.click(screen.getByText('Далее'))
-    const btn = screen.getByText('Сгенерировать договор ✨').closest('button')!
+    const btn = screen.getByRole<HTMLButtonElement>('button', { name: 'Далее' })
     expect(btn.disabled).toBe(true)
     expect(text(r)).toContain('Договор оформляется по сделке')
+    expect(screen.queryByRole('button', { name: 'Сгенерировать договор ✨' })).toBeNull()
     fireEvent.click(btn)
-    expect(calls.some(c => c.method === 'POST')).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Сгенерировать договор ✨' })).toBeNull()
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
   })
 
   it('409 not_booked — словами сервера, экран «Договор готов» не показывается', async () => {
