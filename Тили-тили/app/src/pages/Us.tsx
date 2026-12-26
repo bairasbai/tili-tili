@@ -6,7 +6,8 @@ import { ChevronLeft, Send, Settings, Globe, Bell, Shield, ShieldCheck, LogOut, 
 import { Tile, TopBar } from '@/components/chrome'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { useStore } from '@/lib/store'
-import { cn, copyText, goBack } from '@/lib/utils'
+import { cn, goBack } from '@/lib/utils'
+import { ReferralCopyButton } from '@/components/ReferralCopyButton'
 import { getI18nLang, t, reloadToRoot } from '@/lib/i18n'
 import { ComplaintSheet } from '@/components/ComplaintSheet'
 import { ChatMessageEdit, ChatMessageEditedMark } from '@/components/ChatMessageEdit'
@@ -50,7 +51,6 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
   const wedding = wq.data
   const [dateErr, setDateErr] = useState<string | null>(null)
   const nav = useNavigate()
-  const [copied, setCopied] = useState(false)
   const [datePicker, setDatePicker] = useState(false)
   /* Реферальный код — свой, а не написанный в разметке. */
   const ref = useApi(() => getReferral(options), [])
@@ -105,12 +105,6 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
   const me = useApi(() => getMe(options), [])
   // Время в теле компонента запрещено (R-04) — снимаем один раз.
   const [today] = useState(() => new Date())
-  const copy = (text: string, cb: () => void) => {
-    if (!isOriginCurrent()) return
-    copyText(text)
-    cb()
-    setTimeout(() => { if (isOriginCurrent()) setCopied(false) }, 1500)
-  }
   return (
     <div className="pb-28">
       <TopBar title={t('Мы')} sub={t('Профиль пары и настройки')} />
@@ -156,7 +150,7 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
                 <b className="text-[13px] tracking-[.12em]">{ref.data.code}</b>
                 <span className="text-[9.5px] text-[var(--soft)]">{t('приглашено:')} {ref.data.invited ?? 0}</span>
               </div>
-              <button onClick={() => copy(ref.data!.code!, () => setCopied(true))} className="press h-[44px] px-5 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{copied ? t('✓ Скопировано') : t('Копировать')}</button>
+              <ReferralCopyButton key={ref.data.code} value={ref.data.code} isOriginCurrent={isOriginCurrent} />
             </div>
           ) : (
             <p className="text-[11px] text-[var(--soft)] mt-3.5 relative">{t('Код появится, когда сервер его выдаст.')}</p>

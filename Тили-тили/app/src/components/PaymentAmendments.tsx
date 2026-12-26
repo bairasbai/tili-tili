@@ -140,10 +140,10 @@ function HistoryList({ weddingId, id, type, denied }: { weddingId: string; id: s
   return <div className="min-w-0 space-y-3 text-xs">
     <p className="text-[var(--soft)]">{t('Показаны сохранённые исправления. Более ранние редакции не восстанавливались.')}</p>
     {busy && <p role="status">{t('Загружаем…')}</p>}
-    {error && <p role="alert">{error}<button className={button} onClick={() => void load()}>{t('Повторить')}</button></p>}
+    {error && <p role="alert" className="flex flex-wrap items-center gap-2"><span className="min-w-0 break-words">{error}</span><button className={button} onClick={() => void load()}>{t('Повторить')}</button></p>}
     {loaded && !busy && !error && !items.length && <p>{t('Сохранённых исправлений пока нет')}</p>}
     {items.map(item => <article key={item.id} className="min-w-0 break-words border-t border-[var(--line)] pt-3 space-y-2">
-      <p><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString(getI18nLang()==='en'?'en-US':'ru-RU')}</time> · {item.actor ? item.actor.kind === 'self' ? t('Вы') : item.actor.name || t('Участник пары') : t('Автор недоступен')}</p>
+      <p><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString(getI18nLang()==='en'?'en-GB':'ru-RU')}</time> · {item.actor ? item.actor.kind === 'self' ? t('Вы') : item.actor.name || t('Участник пары') : t('Автор недоступен')}</p>
       <dl className="space-y-2"><div><dt className="font-semibold">{t('Было')}</dt><dd>{values(item, 'before')}</dd></div><div><dt className="font-semibold">{t('Стало')}</dt><dd>{values(item, 'after')}</dd></div></dl>
       {'reason' in item && <p>{t('Причина исправления')}: {item.reason}</p>}
     </article>)}

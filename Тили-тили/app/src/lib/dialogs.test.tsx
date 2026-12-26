@@ -5,7 +5,7 @@
  * (приложение адаптивно и работает на десктопе от 900px).
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 
 /* Код приглашения выпускает сервер, поэтому шторка команды открывается после
    ответа, а не по нажатию. Здесь сервер подменён: проверяем роль и Escape,
@@ -67,6 +67,10 @@ describe('шторка приглашения в команду', () => {
     fireEvent.click((await screen.findAllByText(/Помощник/))[0]!)
     /* Ждём ответа сервера: код выпускает он, и до ответа показывать нечего. */
     await waitFor(() => expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe('Пригласить в команду'))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByRole('button', { name: 'Закрыть' })).toBeTruthy()
+    expect(dialog.getByRole('button', { name: 'Копировать ссылку без закрытия' })).toBeTruthy()
+    expect(dialog.getByRole('button', { name: 'Скопировать ссылку' })).toBeTruthy()
     escape()
     expect(screen.queryByRole('dialog')).toBeNull()
   })

@@ -15,6 +15,7 @@ import { useEscape } from '@/lib/useEscape'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
 import { usePersist } from '@/lib/usePersist'
+import { useRowCopyFeedback } from '@/lib/useRowCopyFeedback'
 import { usePrivateRead } from '@/lib/usePrivateRead'
 
 /* «Наша команда» — единое пространство свадьбы: роли и приглашения.
@@ -88,6 +89,7 @@ function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore
   const [invite, setInvite] = useState<typeof ROLES[number] | null>(null)
   const [inviteCode, setInviteCode] = useState('')
   const [copied, setCopied] = useState(false)
+  const rowCopy = useRowCopyFeedback()
   const [members, setMembers] = useState<Member[]>([])
   const [membersCurrent, setMembersCurrent] = useState(false)
   const [memberReadError, setMemberReadError] = useState<string | null>(null)
@@ -217,6 +219,8 @@ function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore
 
   const copy = (text: string) => { copyText(text); setCopied(true); setTimeout(() => setCopied(false), 1800) }
   const inviteUrl = (code: string) => `tili-tili.ru/join/${code}`
+  const rowValue = (iv: Invite) => iv.url ?? inviteUrl(iv.code ?? '')
+  const rowCopyId = (iv: Invite) => JSON.stringify([iv.code, rowValue(iv)])
   const pageError = err ?? memberReadError
 
   return (
@@ -352,7 +356,13 @@ function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore
               </div>
               {/* Копировать и отзывать может только тот, кому сервер отдал код. */}
               {iAmCouple && !!iv.code && <>
-                <button onClick={() => copy(iv.url ?? inviteUrl(iv.code ?? ''))} className="press text-[10.5px] font-bold text-[var(--sage-deep)]">{copied ? '✓' : t('Копия')}</button>
+                <div className="min-w-0 max-w-[42%] shrink-0 text-right">
+                  <button type="button" disabled={rowCopy.busy} aria-busy={rowCopy.feedback?.id === rowCopyId(iv) && rowCopy.feedback.status === 'pending'}
+                    onClick={() => void rowCopy.copy(rowCopyId(iv), rowValue(iv))} className="press text-[10.5px] font-bold text-[var(--sage-deep)] disabled:opacity-50">{t('Копия')}</button>
+                  <p role="status" className="break-words text-xs">{rowCopy.feedback?.id === rowCopyId(iv)
+                    ? rowCopy.feedback.status === 'copied' ? t('Скопировано')
+                      : rowCopy.feedback.status === 'failed' ? t('Не получилось скопировать ссылку') : '' : ''}</p>
+                </div>
                 <button onClick={() => void revoke(iv.code)} className="press text-[var(--soft)]" aria-label={t('Отозвать ссылку')}><X size={14} /></button>
               </>}
             </div>
@@ -379,7 +389,7 @@ function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore
                 <b className="font-serif-d text-[19px]">{t('Пригласить:')}{invite.name}</b>
                 <p className="text-[10.5px] text-[var(--soft)]">{t('ссылка одноразовая · живёт 7 дней')}</p>
               </div>
-              <button onClick={closeInvite} className="press w-9 h-9 rounded-full bg-[var(--card)] flex items-center justify-center"><X size={15} /></button>
+              <button type="button" aria-label={t('Закрыть')} onClick={closeInvite} className="press w-9 h-9 rounded-full bg-[var(--card)] flex items-center justify-center"><X size={15} aria-hidden="true" /></button>
             </div>
             <div className="flex flex-wrap gap-1.5 mt-4">
               {invite.rights.map(r => (
@@ -396,7 +406,7 @@ function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore
                 <p className="text-[11px] font-bold tabular truncate">{inviteUrl(inviteCode)}</p>
                 <p className="text-[9.5px] text-[var(--soft)]">{t('одноразовая ссылка — отправьте её лично')}</p>
               </div>
-              <button onClick={() => copy(inviteUrl(inviteCode))} className="press w-10 h-10 rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0">{copied ? <Check size={15} /> : <Copy size={15} />}</button>
+              <button type="button" aria-label={t('Копировать ссылку без закрытия')} onClick={() => copy(inviteUrl(inviteCode))} className="press w-10 h-10 rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0">{copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}</button>
             </div>
             <button onClick={() => { copy(inviteUrl(inviteCode)); setInvite(null) }} className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px] mt-4" style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>
               {copied ? t('✓ Скопировано!') : t('Скопировать ссылку')}

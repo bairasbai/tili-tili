@@ -261,7 +261,9 @@ describe('optional private order draft through the real HTTP client', () => {
 
   it('clears a saved brief explicitly with null and the current version', async () => {
     const h = harness(order({ version: '8', brief: { categoryId: 'photo', values: { photographer: 'Мария' } } })); render(view()); await open()
-    click('Очистить пожелания'); await waitFor(() => expect(writes(h.calls)).toHaveLength(1))
+    click('Очистить пожелания'); expect(writes(h.calls)).toHaveLength(0)
+    click('Отмена'); expect(writes(h.calls)).toHaveLength(0)
+    click('Очистить пожелания'); click('Подтвердить очистку'); await waitFor(() => expect(writes(h.calls)).toHaveLength(1))
     expect(writeAt(h.calls, 0).body).toEqual({ expectedVersion: '8', brief: null })
   })
 

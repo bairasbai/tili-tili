@@ -19,7 +19,10 @@ afterEach(() => { cleanup(); saveTokens(null); vi.unstubAllGlobals(); vi.restore
 
 function open(onAccessCheckFailed?: (reason: string) => void) {
   render(<GuestInviteQr weddingId="w1" guestId="g1" guestName="Гость" issuedUrl={url} onAccessCheckFailed={onAccessCheckFailed} />)
-  fireEvent.click(screen.getByRole('button', { name: 'Показать QR: Гость' }))
+  const trigger = screen.getByRole('button', { name: 'Показать QR: Гость' })
+  expect(trigger.classList.contains('min-h-11')).toBe(true)
+  expect(trigger.classList.contains('min-w-11')).toBe(true)
+  fireEvent.click(trigger)
 }
 
 function api() {
@@ -46,7 +49,10 @@ it('encodes the current URL and rechecks it for explicit download', async () => 
   expect(encode).toHaveBeenCalledOnce()
   expect(encode.mock.calls[0][1]).toMatchObject({ bcid: 'qrcode', text: url, paddingwidth: 4, paddingheight: 4 })
   expect(click).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: 'Скачать QR в PNG' }))
+  const download = screen.getByRole('button', { name: 'Скачать QR в PNG' })
+  expect(download.classList.contains('min-h-11')).toBe(true)
+  expect(download.classList.contains('min-w-11')).toBe(true)
+  fireEvent.click(download)
   await waitFor(() => expect(click).toHaveBeenCalledOnce())
   expect(state.paths).toEqual(['/api/weddings', '/api/weddings/w1/guests', '/api/weddings', '/api/weddings/w1/guests'])
 })

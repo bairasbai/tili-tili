@@ -5,7 +5,7 @@ import { buildGuestInviteShareUrls } from '@/lib/guestInviteUrl'
 import { t } from '@/lib/i18n'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
-const actionClass = 'press min-h-10 rounded-full bg-[var(--bg)] px-3 text-[11px] font-bold disabled:opacity-50'
+const actionClass = 'press min-h-11 min-w-11 rounded-full bg-[var(--bg)] px-3 text-[11px] font-bold disabled:opacity-50'
 
 type Props = {
   weddingId: string

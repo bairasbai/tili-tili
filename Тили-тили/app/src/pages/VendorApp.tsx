@@ -157,10 +157,12 @@ function VendorDashboardContent() {
           <ChevronRight size={16} className="text-[var(--soft)]" />
         </button>
 
-        <button onClick={() => nav('/vendor-app/programs')} className="press w-full py-4 mt-3.5 flex items-center gap-3 text-left border-y border-[var(--line)]">
-          <CalendarDays size={20} className="shrink-0" />
-          <b className="text-[13px] min-w-0 flex-1">{t('Программы свадеб')}</b>
-          <ChevronRight size={16} className="shrink-0" />
+        <button onClick={() => nav('/vendor-app/programs')} className="press w-full card p-4 mt-3.5 flex items-center gap-3 text-left">
+          <span aria-hidden="true" className="w-[42px] h-[42px] shrink-0 rounded-xl bg-[var(--sage-soft)] flex items-center justify-center">
+            <CalendarDays size={20} className="text-[var(--ink2)]" />
+          </span>
+          <b className="text-[13px] min-w-0 flex-1 break-words">{t('Программы свадеб')}</b>
+          <ChevronRight aria-hidden="true" size={16} className="text-[var(--soft)] shrink-0" />
         </button>
 
         <VendorUpdatesCard ack={updateAck} onAcknowledge={acknowledgeUpdate} />
@@ -210,7 +212,7 @@ function VendorDashboardContent() {
               {ready(reviews) && reviewList.length > 0 && rating === null ? ` · ${t('оценка в каталоге появится с третьего отзыва')}` : ''}
             </p>
           </div>
-          <span className="text-[9px] font-bold text-[var(--sage-deep)] shrink-0">→</span>
+          <ChevronRight aria-hidden="true" size={16} className="text-[var(--soft)] shrink-0" />
         </button>
 
         <button onClick={() => nav('/vendor-app/analytics')} className="press w-full card-s p-4 mt-2.5 flex items-center gap-3 text-left">
@@ -376,10 +378,10 @@ function VendorCalendar({ month, online, calendar, canConfirm, changeMonth }: {
 
   return (
     <section aria-label={t('Календарь занятости')} className="card p-4 mt-3.5">
-      <div className="flex justify-between items-center mb-2.5">
-        <button onClick={() => goToMonth(-1)} disabled={saving} className={cn('press size-8 rounded-full bg-[var(--bg)] text-[12px]', calendarFocus)} aria-label={t('Прошлый месяц')}>‹</button>
-        <b role="status" className="text-[13px]">{monthTitle(month)}</b>
-        <button onClick={() => goToMonth(1)} disabled={saving} className={cn('press size-8 rounded-full bg-[var(--bg)] text-[12px]', calendarFocus)} aria-label={t('Следующий месяц')}>›</button>
+      <div className="flex justify-between items-center gap-2 mb-2.5">
+        <button onClick={() => goToMonth(-1)} disabled={saving} className={cn('press h-11 w-11 shrink-0 rounded-full bg-[var(--bg)] text-[12px]', calendarFocus)} aria-label={t('Прошлый месяц')}>‹</button>
+        <b role="status" className="min-w-0 flex-1 break-words text-center text-[13px]">{monthTitle(month)}</b>
+        <button onClick={() => goToMonth(1)} disabled={saving} className={cn('press h-11 w-11 shrink-0 rounded-full bg-[var(--bg)] text-[12px]', calendarFocus)} aria-label={t('Следующий месяц')}>›</button>
       </div>
       {!online ? <p role="status" className="text-xs text-[var(--soft)]">{t('Календарь недоступен без сети')}</p>
         : !ready(calendar) ? <AsyncState q={calendar} />

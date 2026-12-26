@@ -18,21 +18,22 @@ const actionClass = 'press min-h-11 rounded-xl bg-[var(--sage-soft)] px-4 py-2 t
 const answerLabel = (answer: Answer | null) => answer === 'approved' ? t('Согласие получено')
   : answer === 'rejected' ? t('Предложение отклонено') : t('Ответа пока нет')
 
-function DecisionCard({ item, weddingId, disabled, save }: {
+export function DecisionCard({ item, weddingId, disabled, save }: {
   item: CoupleDecision; weddingId: string; disabled: boolean; save: Save
 }) {
   const current = item.proposal
   const [editingVersion, setEditingVersion] = useState<number | null>(null)
   const [draft, setDraft] = useState(item.proposal.text)
   const draftId = useId()
-  const editing = editingVersion === current.version
-  if (editingVersion !== null && !editing) setEditingVersion(null)
+  const editing = editingVersion !== null
+  const needsReview = editing && editingVersion !== current.version
   const { triggerRef, fieldRef } = useInlineFormFocus<HTMLTextAreaElement>(editing)
   const agreed = item.effective?.version === current.version
   const reply = (response: Answer) => void save(origin =>
     respondCoupleDecision(weddingId, item.id, { version: current.version, response }, origin))
   const propose = async (event: FormEvent) => {
     event.preventDefault()
+    if (disabled || editingVersion !== current.version || !draft.trim() || draft.trim() === current.text) return
     if (await save(origin => proposeCoupleDecision(weddingId, item.id,
       { expectedVersion: current.version, proposal: draft.trim() }, origin))) setEditingVersion(null)
   }
@@ -58,10 +59,12 @@ function DecisionCard({ item, weddingId, disabled, save }: {
         <button type="button" className={actionClass} disabled={disabled || current.myResponse === 'rejected'} onClick={() => reply('rejected')}>{t('Отклонить предложение')}</button>
       </div>}
       {editing ? <form onSubmit={propose} className="space-y-2">
-        <label htmlFor={draftId} className="block text-sm font-semibold">{t('Новый вариант')}</label>
-        <textarea ref={fieldRef} id={draftId} className={fieldClass} rows={3} maxLength={2000} value={draft} onChange={event => setDraft(event.target.value)} required />
+        {needsReview && <p role="status" className="text-sm break-words">{t('Предложение изменилось. Сравните новую версию выше со своим черновиком и решите, продолжить или отменить.')}</p>}
+        <label htmlFor={draftId} className="block text-sm font-semibold">{t(needsReview ? 'Ваш черновик' : 'Новый вариант')}</label>
+        <textarea ref={fieldRef} id={draftId} className={fieldClass} rows={3} maxLength={2000} value={draft} readOnly={needsReview} onChange={event => setDraft(event.target.value)} required />
         <div className="flex flex-wrap gap-2">
-          <button className={actionClass} disabled={disabled || !draft.trim() || draft.trim() === current.text}>{t('Отправить на согласование')}</button>
+          {needsReview ? <button type="button" className={actionClass} disabled={disabled} onClick={event => { event.preventDefault(); setEditingVersion(current.version) }}>{t('Продолжить редактирование')}</button>
+            : <button type="submit" className={actionClass} disabled={disabled || !draft.trim() || draft.trim() === current.text}>{t('Отправить на согласование')}</button>}
           <button type="button" className="press min-h-11 px-3 text-sm" onClick={() => setEditingVersion(null)}>{t('Отмена')}</button>
         </div>
       </form> : <button ref={triggerRef} type="button" className={actionClass} disabled={disabled} onClick={() => { setDraft(current.text); setEditingVersion(current.version) }}>{t('Предложить новый вариант')}</button>}

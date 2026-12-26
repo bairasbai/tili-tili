@@ -739,6 +739,12 @@ describe('T3: дашборд — карточка «Чаты с парами» �
     const status = block.getByText(monthTitle(currentMonth()))
     expect(status.getAttribute('role')).toBe('status')
     const next = block.getByRole('button', { name: 'Следующий месяц' })
+    const previous = block.getByRole('button', { name: 'Прошлый месяц' })
+    for (const control of [previous, next]) {
+      expect(control.classList.contains('h-11')).toBe(true)
+      expect(control.classList.contains('w-11')).toBe(true)
+      expect(control.classList.contains('shrink-0')).toBe(true)
+    }
     next.focus()
     fireEvent.click(next)
     expect(status.textContent).not.toBe(monthTitle(currentMonth()))

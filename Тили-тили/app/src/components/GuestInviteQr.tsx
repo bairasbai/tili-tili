@@ -11,7 +11,7 @@ type Props = {
   onAccessCheckFailed?: (reason: string) => void
 }
 
-const actionClass = 'press min-h-10 rounded-lg bg-[var(--bg)] px-3 text-[12px] font-semibold disabled:opacity-50'
+const actionClass = 'press min-h-11 min-w-11 rounded-lg bg-[var(--bg)] px-3 text-[12px] font-semibold disabled:opacity-50'
 
 export function GuestInviteQr(props: Props) {
   const scope = useLegacySessionKey(JSON.stringify([props.weddingId, props.guestId]))

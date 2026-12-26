@@ -5,6 +5,7 @@ import { api, url } from '@/lib/api/client'
 import type { components } from '@/lib/api/schema'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { getI18nLang, t } from '@/lib/i18n'
+import { formatManualSubmissionDate } from '@/lib/manualSubmissionDate'
 import { fmt } from '@/lib/money'
 import { servicePlanName } from '@/lib/servicePlanNames'
 
@@ -119,7 +120,7 @@ function ReviewCard({ review, focused, assertOrigin, onConfirmed }: {
     </summary>
     <div className="mt-3 space-y-2">
       <p className="break-all">{t('Номер заказа')} · {order.id}</p>
-      {order.manual?.submittedAt && <p>{t('Дата заявки')} · {new Date(order.manual.submittedAt).toLocaleString(getI18nLang())}</p>}
+      {order.manual?.submittedAt && <p>{t('Дата заявки')} · {formatManualSubmissionDate(order.manual.submittedAt, getI18nLang())}</p>}
       {review.receiptEmail && <p className="break-all">{t('Электронная почта для чека')} · {review.receiptEmail}</p>}
       {review.receiptInn && <p>{t('ИНН покупателя')} · {review.receiptInn}</p>}
       <p>{t(requested ? 'Покупатель запросил копию чека в приложении' : 'Копия чека в приложении не запрошена')}</p>

@@ -13,7 +13,7 @@ import { explainError, useApi } from '@/lib/api/useApi'
 import { appRoot, t } from '@/lib/i18n'
 import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
-import { copyText } from '@/lib/utils'
+import { StaffCopyButton } from '@/components/StaffCopyButton'
 import { shortWeddingDate } from '@/lib/weddingDate'
 
 const button = 'press min-h-11 rounded-xl bg-[var(--sage-soft)] px-4 py-2 text-sm font-semibold disabled:opacity-50'
@@ -116,7 +116,7 @@ function TeamBoard({ scope, vendorId }: { scope: string; vendorId: string }) {
       </form>
       {link && <div className="card space-y-2 p-4">
         <input className={field} aria-label={t('Ссылка для сотрудника')} value={link} readOnly onFocus={e => e.target.select()} />
-        <button type="button" className={button} onClick={() => copyText(link)}>{t('Скопировать ссылку')}</button>
+        <StaffCopyButton key={link} value={link} label={t('Скопировать ссылку')} className={button} />
       </div>}
       {q.data?.map(member => <article key={member.id} className="card space-y-2 p-4">
         <p className="text-sm font-semibold">{t(states[member.state])}</p>
@@ -172,7 +172,7 @@ function StaffDutiesBoard({ scope, code }: { scope: string; code: string }) {
         {showCode && <>
           <AsyncState q={me} />
           {me.data?.id && <input readOnly className={field} aria-label={t('Код сотрудника')} value={me.data.id} onFocus={e => e.target.select()} />}
-          {me.data?.id && <button type="button" className={button} onClick={() => copyText(me.data!.id!)}>{t('Скопировать код сотрудника')}</button>}
+          {me.data?.id && <StaffCopyButton key={me.data.id} value={me.data.id} label={t('Скопировать код сотрудника')} className={button} />}
         </>}
       </div>
       {code && <section aria-label={t('Приглашение в команду')} className="card flex flex-wrap gap-2 p-4">

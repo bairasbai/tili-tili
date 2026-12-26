@@ -1087,6 +1087,19 @@ describe('T7: кабинет подрядчика — blocked без кнопк�
     ...over,
   })
 
+  it('дашборд: программы и отзывы имеют одинаковый декоративный индикатор перехода', async () => {
+    signedIn()
+    serve(cabinet())
+    renderAt('/vendor-app', <Route path="/vendor-app" element={<VendorDashboard />} />)
+    const programs = await screen.findByRole('button', { name: 'Программы свадеб' })
+    const reviews = (await screen.findByText('Отзывы')).closest('button')!
+    expect(programs.classList.contains('card')).toBe(true)
+    expect(reviews.classList.contains('card')).toBe(true)
+    expect(programs.querySelector('.lucide-chevron-right')?.getAttribute('aria-hidden')).toBe('true')
+    expect(reviews.querySelector('.lucide-chevron-right')?.getAttribute('aria-hidden')).toBe('true')
+    expect(programs.querySelector('.lucide-calendar-days')?.closest('[aria-hidden="true"]')).toBeTruthy()
+  })
+
   it('дашборд: blocked — плашка «заблокирована модератором», а не «не опубликована»', async () => {
     signedIn()
     serve(cabinet({ ...PROFILE, blocked: true }))

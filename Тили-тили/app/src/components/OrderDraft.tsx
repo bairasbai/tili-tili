@@ -9,6 +9,7 @@ import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { getI18nLang, key, t } from '@/lib/i18n'
 import { AsyncState, ready } from './AsyncState'
 import { LegacyCalendarBoundsHolder } from './LegacyCalendarBounds'
+import { ConfirmClearBrief } from './ConfirmClearBrief'
 
 type Part = WeddingOrder['parts'][number]
 type Kind = Part['kind']
@@ -370,7 +371,8 @@ function BriefForm({ order, catalog, disabled, send }: { order: WeddingOrder; ca
   const fields = sub?.fields ?? catalog.category.fields
   const values = useFields(fields, order.brief?.values ?? {}, null), [error, setError] = useState<string | null>(null), id = useId()
   const changed = subtype.edited || Object.values(values.edited).some(Boolean)
-  return <form className="min-w-0 space-y-3 py-2" onSubmit={event => {
+  const briefForm = useRef<HTMLFormElement>(null)
+  return <form ref={briefForm} tabIndex={-1} aria-label={t('Пожелания')} className="min-w-0 space-y-3 py-2" onSubmit={event => {
     event.preventDefault(); if (disabled || !changed) return
     try {
       const body = { expectedVersion: order.version, brief: { ...(subtype.value ? { subtypeId: subtype.value } : {}), values: values.collect() } }
@@ -383,7 +385,7 @@ function BriefForm({ order, catalog, disabled, send }: { order: WeddingOrder; ca
     </fieldset>
     {error && <p role="alert" className="text-xs">{error}</p>}
     <button type="submit" disabled={disabled || !changed} className={button}>{t('Сохранить пожелания')}</button>
-    {order.brief && <button type="button" disabled={disabled} className={button} onClick={() => send((key, options) => patchOrderBrief(order.dealId, { expectedVersion: order.version, brief: null }, key, options), 'brief')}>{t('Очистить пожелания')}</button>}
+    {order.brief && <ConfirmClearBrief key={order.dealId} source={order.dealId} version={order.version} brief={order.brief} disabled={disabled} className={button} focusFallback={() => { if (briefForm.current?.isConnected) briefForm.current.focus() }} onConfirm={() => send((key, options) => patchOrderBrief(order.dealId, { expectedVersion: order.version, brief: null }, key, options), 'brief')} />}
   </form>
 }
 
