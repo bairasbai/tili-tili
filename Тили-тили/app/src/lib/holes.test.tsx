@@ -175,7 +175,7 @@ describe('бизнес-логика: рассадка', () => {
     wrap(<Seating />)
     const guest = await screen.findByText('Руслан Гареев')
     fireEvent.click(guest) // выбрать гостя
-    fireEvent.click(screen.getByText('Стол №1').closest('div')!.parentElement!)
+    fireEvent.click(screen.getByRole('button', { name: 'Посадить за стол Стол №1' }))
     /* Место гостя — поле на сервере, а не карта в браузере: проверяем ответ,
        а не то, что экран нарисовал сам. */
     await waitFor(() => expect(guestsState.list.find(g => g.id === 'g2')?.tableId).toBe('tb1'))
