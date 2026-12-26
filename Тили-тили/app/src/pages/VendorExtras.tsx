@@ -448,8 +448,8 @@ function VendorLeadView({ id }: { id?: string }) {
       </div>
       {(status === 'new' || status === 'replied') && (
         <div className="px-5 pt-3 flex gap-2">
-          <input value={reply} onChange={e => setReply(e.target.value)} onKeyDown={e => e.key === 'Enter' && reply.trim() && act('reply', reply.trim())} placeholder={t('Написать паре…')} className="flex-1 h-12 px-5 rounded-full bg-[var(--card)] text-[13px] outline-none" style={{ boxShadow: 'var(--shadow)' }} />
-          <button disabled={disabled || !reply.trim()} onClick={() => act('reply', reply.trim())} className="press w-12 h-12 rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0 disabled:opacity-50"><Send size={16} /></button>
+          <input aria-label={t('Написать паре…')} value={reply} onChange={e => setReply(e.target.value)} onKeyDown={e => e.key === 'Enter' && reply.trim() && act('reply', reply.trim())} placeholder={t('Написать паре…')} className="flex-1 h-12 px-5 rounded-full bg-[var(--card)] text-[13px] outline-none" style={{ boxShadow: 'var(--shadow)' }} />
+          <button type="button" aria-label={t('Отправить')} disabled={disabled || !reply.trim()} onClick={() => act('reply', reply.trim())} className="press w-12 h-12 rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0 disabled:opacity-50"><Send size={16} aria-hidden="true" /></button>
         </div>
       )}
     </div>
