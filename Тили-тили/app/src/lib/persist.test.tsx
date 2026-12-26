@@ -258,26 +258,28 @@ describe('мозаика команды живёт на сервере, а не 
  * Проверяем ровно это: действие уходит на сервер и НИЧЕГО не оседает локально.
  */
 describe('настройки: тумблеры уходят на сервер, а не в браузер', () => {
-  it.each(['button', 'Escape'])('отменяет несохранённое имя через %s без записи', async via => {
+  it.each(['button', 'Escape', 'Escape on Done', 'Escape on Cancel'])('отменяет несохранённое имя через %s без записи', async via => {
     wrap(<Settings />)
     await waitFor(() => expect(screen.getByText('Тимур Волков')).toBeTruthy())
-    const edit = screen.getByRole('button', { name: 'Изменить', exact: true })
+    const edit = screen.getByRole('button', { name: 'Изменить' })
     edit.focus()
     fireEvent.click(edit)
     const input = screen.getByLabelText('Ваше имя') as HTMLInputElement
     expect(document.activeElement).toBe(input)
     fireEvent.change(input, { target: { value: 'Черновик имени' } })
-    if (via === 'Escape') {
-      input.focus()
-      fireEvent.keyDown(input, { key: 'Escape' })
-    } else {
-      const cancel = screen.getByRole('button', { name: 'Отмена', exact: true })
+    if (via === 'button') {
+      const cancel = screen.getByRole('button', { name: 'Отмена' })
       cancel.focus()
       fireEvent.click(cancel)
+    } else {
+      const target = via === 'Escape on Done' ? screen.getByRole('button', { name: 'Готово' })
+        : via === 'Escape on Cancel' ? screen.getByRole('button', { name: 'Отмена' }) : input
+      target.focus()
+      fireEvent.keyDown(target, { key: 'Escape' })
     }
     expect(screen.queryByLabelText('Ваше имя')).toBeNull()
     expect(screen.getByText('Тимур Волков')).toBeTruthy()
-    const restored = screen.getByRole('button', { name: 'Изменить', exact: true })
+    const restored = screen.getByRole('button', { name: 'Изменить' })
     expect(document.activeElement).toBe(restored)
     expect(profilePatches).toHaveLength(0)
     fireEvent.click(restored)

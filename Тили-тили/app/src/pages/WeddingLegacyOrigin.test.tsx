@@ -125,6 +125,24 @@ it('keeps the add-to-team control disabled while the existing mock action is pen
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Добавить в команду' })).toBeNull())
 })
 
+it('releases the add-to-team control after a request ends during an access recheck', async () => {
+  const h = server('external-create')
+  mount()
+  await clickAction('external-create')
+  await waitFor(() => expect(h.writes()).toHaveLength(1))
+  fireEvent(window, new Event('offline'))
+  expect(screen.getByText('Нет связи с сервером')).toBeTruthy()
+  fireEvent(window, new Event('online'))
+  const add = await screen.findByRole('button', { name: 'Добавить в команду' }) as HTMLButtonElement
+  expect(add.disabled).toBe(true)
+  await act(async () => {
+    h.original.resolve(json({ error: { code: 'synthetic_rejection', message: 'Тестовый отказ' } }, 422))
+    await settle()
+  })
+  await waitFor(() => expect(add.disabled).toBe(false))
+  expect(h.writes()).toHaveLength(1)
+})
+
 describe.each<Action>(['cancel', 'external-create', 'external-delete', 'invite', 'unmark'])('SlotView %s real-client origin', kind => {
   it.each<Boundary>(['actor', 'session', 'A-B-A', 'wedding', 'slot', 'unmount'])('refuses held original401 after %s before consuming refresh or replay', async which => {
     const h = server(kind), mounted = mount(); await clickAction(kind)

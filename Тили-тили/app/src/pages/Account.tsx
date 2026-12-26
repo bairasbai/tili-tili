@@ -1137,17 +1137,22 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
               указано» и включённые push — утверждения о профиле, которого
               экран не видел; тумблер при этом ещё и отправлял бы правку. */}
           {ready(me) && <>
-          <div className="flex items-center gap-3 py-3.5 border-b border-[var(--track)] last:border-none">
+          <div className="flex items-center gap-3 py-3.5 border-b border-[var(--track)] last:border-none"
+            onKeyDown={event => {
+              if (editName && event.key === 'Escape') {
+                event.preventDefault()
+                event.stopPropagation()
+                cancelName()
+              }
+            }}>
             <div className="w-10 h-10 rounded-full bg-[var(--rose)] text-[var(--on-grad)] font-serif-d text-[16px] flex items-center justify-center">{name[0] ?? '·'}</div>
             <div className="flex-1 min-w-0">
               {editName ? (
                 <label className="block">
                   <span className="block text-xs font-medium text-[var(--soft)] mb-1">{t('Ваше имя')}</span>
                   <input ref={nameFocus.fieldRef} value={nameDraft ?? ''} onChange={e => setNameDraft(e.target.value)}
-                    onKeyDown={e => {
-                      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelName() }
-                      else if (e.key === 'Enter') commitName()
-                    }} autoFocus className="w-full bg-[var(--bg)] rounded-lg px-3 py-2 text-[13px]" />
+                    onKeyDown={e => { if (e.key === 'Enter') commitName() }}
+                    autoFocus className="w-full bg-[var(--bg)] rounded-lg px-3 py-2 text-[13px]" />
                 </label>
               ) : <b className="text-[13px]">{name || t('Имя не указано')}</b>}
               {/* Телефон — тот, по которому вошли. Раньше здесь у любого

@@ -656,7 +656,7 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     openForm()
     expect(document.activeElement).toBe(screen.getByPlaceholderText('Название блюда'))
     typeOption('Рыба')
-    const cancel = screen.getByRole('button', { name: 'Отмена', exact: true })
+    const cancel = screen.getByRole('button', { name: 'Отмена' })
     cancel.focus()
     fireEvent.click(cancel)
     expect(screen.queryByPlaceholderText('Название блюда')).toBeNull()

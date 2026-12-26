@@ -460,7 +460,11 @@ function SlotView({ s, isCouple, accessMessage }: { s: Slot; isCouple: boolean; 
     setErr(null)
     try { await fn({ assertCurrent: action.assertCurrent }) }
     catch (e) { if (action.isCurrent()) setErr(explainError(e)) }
-    finally { if (action.isCurrent()) { actingRef.current = false; setActing(false) } }
+    finally {
+      // Перепроверка доступа может сменить контекст, пока этот запрос завершается.
+      actingRef.current = false
+      setActing(false)
+    }
   }
 
   /* Адрес переписки выдаёт сервер, и он может отказать (429, истёкшая сессия,
