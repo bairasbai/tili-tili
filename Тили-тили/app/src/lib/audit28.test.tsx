@@ -1156,6 +1156,22 @@ describe('D3-18 отзыв гостя открывается по состоян
       vendors: [{ vendorId: 'v1', name: 'Елена Фото', categoryId: 'photo' }] },
   })
 
+  it('шкала гостевого отзыва объявляет выбранную оценку и имя текстового поля', async () => {
+    clock('2027-06-18T05:00:00.000Z')
+    const calls = serve(team('UTC', true))
+    await open('/gifts', 'Отправить отзыв гостя')
+    const stars = [1, 2, 3, 4, 5].map(n => screen.getByRole('button', { name: `${n} из 5` }))
+    const field = screen.getByRole('textbox', { name: 'Пара слов о впечатлениях (необязательно)' })
+    expect(stars.map(star => star.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false', 'false', 'false'])
+    fireEvent.click(stars[1]!)
+    expect(stars.map(star => star.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false', 'false', 'false'])
+    fireEvent.change(field, { target: { value: 'Хороший вечер' } })
+    fireEvent.click(stars[4]!)
+    expect(stars.map(star => star.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false', 'false', 'true'])
+    expect((field as HTMLTextAreaElement).value).toBe('Хороший вечер')
+    expect(calls.filter(call => call.method === 'POST' && call.path.endsWith('/guest-reviews'))).toHaveLength(0)
+  })
+
   it('при отстающих часах форма открыта по ответу сервера', async () => {
     clock('2027-06-13T20:00:00.000Z')
     serve(team('Pacific/Kiritimati', true))
@@ -1184,7 +1200,7 @@ describe('D3-18 отзыв гостя открывается по состоян
     })
     await open('/gifts', 'Отправить отзыв гостя')
     fireEvent.click(screen.getByRole('button', { name: 'Елена Фото' }))
-    fireEvent.click(screen.getByRole('button', { name: '4' }))
+    fireEvent.click(screen.getByRole('button', { name: '4 из 5' }))
     fireEvent.change(screen.getByPlaceholderText('Пара слов о впечатлениях (необязательно)'), { target: { value: 'Мой отзыв' } })
     fireEvent.click(screen.getByRole('button', { name: 'Отправить отзыв гостя' }))
     await screen.findByText('Оценить команду можно после последнего мероприятия.')

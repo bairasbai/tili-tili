@@ -972,6 +972,25 @@ describe('после свадьбы: форма отзыва только в о�
     expect(r.container.textContent ?? '').not.toContain('Окно для отзыва закрылось')
   })
 
+  it('звёзды имеют имя со шкалой, выбранное значение и поле отзыва имеет имя', async () => {
+    const calls = serve(afterRoutes(daysAgo(3)))
+    await open('/after', 'Оставить отзывы команде')
+    fireEvent.click(screen.getByText('Оставить отзывы команде'))
+    const submit = await screen.findByRole('button', { name: 'Отправить отзыв' }) as HTMLButtonElement
+    const stars = [1, 2, 3, 4, 5].map(n => screen.getByRole('button', { name: `${n} из 5` }))
+    const field = screen.getByRole('textbox', { name: 'Что получилось, а что нет' })
+    expect(stars.every(star => star.getAttribute('aria-pressed') === 'false')).toBe(true)
+    expect(submit.disabled).toBe(true)
+    fireEvent.click(stars[2]!)
+    expect(stars.map(star => star.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'true', 'false', 'false'])
+    expect(submit.disabled).toBe(true)
+    fireEvent.change(field, { target: { value: 'Спасибо за работу' } })
+    expect(submit.disabled).toBe(false)
+    fireEvent.click(stars[4]!)
+    expect(stars.map(star => star.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false', 'false', 'true'])
+    expect(calls.filter(call => call.method === 'POST' && call.path.endsWith('/reviews'))).toHaveLength(0)
+  })
+
   it('дата завершения не пришла — форма открыта, а срок не выдумывается', async () => {
     serve(afterRoutes(null))
     const r = await open('/after', 'Оставить отзывы команде')

@@ -44,7 +44,8 @@ export function prepareFloorPdf(nodes: readonly FloorNode[]): { template: Templa
       const x = left + node.x * scale - width / 2, y = yOnPage(node.y) - height / 2
       page.push({ name: `table-${zone}-${index}`, type: node.shape === 'round' ? 'ellipse' : 'rectangle', position: { x, y }, width, height,
         readOnly: true, color: '#F7F3EE', borderColor: '#614E49', borderWidth: 0.45, radius: shape.radius * scale })
-      addText(page, node.name.trim() || t('Стол'), x + 5, y + 5, width - 10, height - 16, 14, true)
+      // Leave a 1 mm gap above the occupancy line (at y + height - 12).
+      addText(page, node.name.trim() || t('Стол'), x + 5, y + 5, width - 10, height - 18, 14, true)
       addText(page, `${node.seated}/${node.capacity}`, x + 5, y + height - 12, width - 10, 8, 11, true)
     }
     return page

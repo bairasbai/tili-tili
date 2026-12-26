@@ -2403,6 +2403,7 @@ Object.assign(EN, {
   'Пока некого оценивать — в команде нет забронированных подрядчиков': 'No one to review yet — there are no booked vendors on the team',
   'Гости пока не оставили отзывов. Форма откроется после окончания всей программы.': 'No guest reviews yet. The form opens after the full wedding program ends.',
   'после завершения сделки': 'after the deal is completed',
+  'из 5': 'out of 5',
   'Что получилось, а что нет': 'What worked and what did not',
   'Отправить отзыв': 'Send review',
   '✓ Отзыв отправлен': '✓ Review sent',

@@ -7,7 +7,7 @@ import { t } from '@/lib/i18n'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]'
-const primary = `press grad rounded-full px-4 py-2 font-semibold text-[var(--on-grad)] disabled:opacity-50 aria-disabled:opacity-50 ${focus}`
+const primary = `press grad min-h-11 rounded-full px-4 py-2 font-semibold text-[var(--on-grad)] disabled:opacity-50 aria-disabled:opacity-50 ${focus}`
 const recipientText = (recipient: ThanksPreview['recipients'][number]) => {
   const names = recipient.guestNames.join(', ')
   return names === recipient.label ? names : recipient.label + ' · ' + names
@@ -22,7 +22,7 @@ function GuestThanksDisclosure({ weddingId }: { weddingId: string }) {
   const [open, setOpen] = useState(false)
   const id = useId()
   return <section className="card-s p-4 mt-4 text-sm">
-    <button type="button" className={`press w-full text-left font-semibold ${focus}`} aria-expanded={open} aria-controls={id}
+    <button type="button" className={`press w-full min-h-11 text-left font-semibold ${focus}`} aria-expanded={open} aria-controls={id}
       onClick={() => setOpen(value => !value)}>{t('Поблагодарить гостей')}</button>
     <div id={id}>{open && <ThanksForm weddingId={weddingId} />}</div>
   </section>
@@ -103,7 +103,7 @@ function ThanksForm({ weddingId }: { weddingId: string }) {
             moveFocusFromForm('receipt')
             setReceipt(result); setPreview(null); setText(''); setSelection([])
           })}>{t('Подтвердить и разместить')}</button>
-          <button type="button" className={`press card-s px-3 py-2 aria-disabled:opacity-50 ${focus}`} aria-disabled={disabled}
+          <button type="button" className={`press card-s min-h-11 px-3 py-2 aria-disabled:opacity-50 ${focus}`} aria-disabled={disabled}
             onClick={() => {
               if (disabled || pending.current) return
               moveFocusFromForm('edit')
@@ -126,14 +126,14 @@ function ThanksForm({ weddingId }: { weddingId: string }) {
           <legend className="font-semibold">{t('Выберите приглашения')}</legend>
           <div className="max-h-56 overflow-y-auto">
             {recipients.map(recipient => (
-              <label key={recipient.partyId} className="flex items-start gap-2 py-1.5">
-                <input type="checkbox" className={`mt-1 ${focus}`} checked={selected.includes(recipient.partyId)}
+              <label key={recipient.partyId} className="flex min-h-11 items-start gap-2 py-1.5">
+                <input type="checkbox" className={`mt-1 shrink-0 ${focus}`} checked={selected.includes(recipient.partyId)}
                   disabled={selected.length >= 500 && !selected.includes(recipient.partyId)}
                   onChange={event => {
                     const checked = event.target.checked
                     setSelection(checked ? [...selected, recipient.partyId] : selected.filter(id => id !== recipient.partyId))
                   }} />
-                <span>{recipientText(recipient)}</span>
+                <span className="min-w-0 break-words">{recipientText(recipient)}</span>
               </label>
             ))}
           </div>

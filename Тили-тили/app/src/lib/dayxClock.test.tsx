@@ -165,6 +165,15 @@ describe('DayX known intervals and actual event clocks', () => {
     expect(screen.getAllByText(/Часовой пояс неизвестен/).length).toBeGreaterThan(0)
     expect(screen.queryByText(/18:00/)).toBeNull()
   })
+  it('formats unknown-zone start as an explicitly labelled UTC instant and preserves dateTime', async () => {
+    const original = '2027-06-15T00:30:00+05:00'
+    serve([block('offset', original, '2027-06-15T01:00:00+05:00', 'absent')])
+    const view = await open('Блок offset')
+    expect(screen.getAllByText(/Часовой пояс неизвестен/).length).toBeGreaterThan(0)
+    const times = Array.from(view.container.querySelectorAll('time')).filter(time => time.dateTime === original)
+    expect(times.length).toBeGreaterThan(0)
+    for (const time of times) expect(time.textContent).toBe('14.06.2027 · 19:30 UTC')
+  })
   it('offline copy is not a live state and does not guess an unknown captured event zone', async () => {
     localStorage.setItem('tt_auth', JSON.stringify({ accessToken: `e30.${btoa(JSON.stringify({ sub: 'u1', sid: 's1' }))}.test`, refreshToken: 'r' }))
     localStorage.setItem(OFFLINE_DAY_KEY, JSON.stringify({ schema: 2, scope: { userId: 'u1', sessionId: 's1' }, role: 'couple', etag: '"1"', weddingDate: wedding.date, weddingTimeZone: wedding.tz, events: [], weddingId: 'w1', savedAt: at('11:00'),

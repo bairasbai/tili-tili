@@ -123,7 +123,7 @@ function AttentionEditor({ weddingId, coordinators, initial }: Props & { initial
     {server.mode === 'coordinator' && server.coordinatorState !== 'active' && <p role="status" className="text-xs mt-2 text-[var(--soft)]">{t('Координатор не выбран или недоступен. Сейчас действует «Только важное».')}</p>}
     <fieldset disabled={busy} className="min-w-0 space-y-2 mt-3">
       <legend className="text-xs font-semibold mb-2">{t('Как получать обновления')}</legend>
-      {modes.map(item => <label key={item.id} className="flex items-start gap-3 rounded-xl border border-[var(--line)] p-3 min-w-0 cursor-pointer">
+      {modes.map(item => <label key={item.id} className={`flex items-start gap-3 rounded-xl border p-3 min-w-0 cursor-pointer ${mode === item.id ? 'border-[var(--rose-ink)]' : 'border-[var(--line)]'}`}>
         <input type="radio" name={`${id}-mode`} value={item.id} checked={mode === item.id} onChange={() => { if (!inFlight.current) { edited.current.mode = true; setMode(item.id); setMessage(null) } }} className="mt-1 shrink-0" />
         <span className="min-w-0 text-sm"><span className="font-semibold">{t(item.label)}</span><span className="block text-xs text-[var(--soft)] mt-1">{t(item.description)}</span></span>
       </label>)}

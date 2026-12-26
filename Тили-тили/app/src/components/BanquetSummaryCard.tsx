@@ -92,7 +92,7 @@ function BanquetReport({ weddingId, requireCurrentSelection }: BanquetScope) {
     </p>}
     <dl className="grid grid-cols-2 gap-2">
       {estimates.map(({ label, value }) => <div key={label} className="rounded-xl bg-[var(--bg)] p-2.5">
-        <dt className="text-[10.5px] text-[var(--soft)]">{label}</dt>
+        <dt className="text-[11.5px] break-words text-[var(--soft)]">{label}</dt>
         <dd className="text-[12.5px] font-semibold">{value}</dd>
       </div>)}
     </dl>

@@ -63,7 +63,7 @@ export function CabinetDenied() {
       </p>
       <button
         onClick={() => nav('/vendor-app/profile')}
-        className="press mt-3 px-5 h-[40px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold"
+        className="press mt-3 min-h-11 max-w-full px-5 py-2 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold break-words"
       >
         {t('Заполнить анкету')}
       </button>
@@ -90,14 +90,14 @@ export function ErrorState({ error, retry }: { error: string; retry: () => void 
   if (error === t(SESSION_EXPIRED) || error === t(SIGN_IN_FIRST) || error === t(SIGN_IN_REQUIRED)) return (
     <div className="py-6 text-center">
       <p role="alert" className="text-[12px] text-[var(--rose-ink)] leading-relaxed px-6">{error}</p>
-      <button onClick={() => nav('/auth')} className="press mt-3 px-5 h-[40px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
+      <button onClick={() => nav('/auth')} className="press mt-3 min-h-11 max-w-full px-5 py-2 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold break-words">{t('Войти')}</button>
     </div>
   )
   /* Свадьбы нет — не поломка и не «пусто»: повторять нечего, заводить — в квизе (ревью 015, FB6). */
   if (error === t(NO_WEDDING)) return (
     <div className="py-6 text-center">
       <p className="text-[12px] text-[var(--soft)] leading-relaxed px-6">{t(NO_WEDDING)}</p>
-      <button onClick={() => nav('/quiz')} className="press mt-3 px-5 h-[40px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Завести свадьбу')}</button>
+      <button onClick={() => nav('/quiz')} className="press mt-3 min-h-11 max-w-full px-5 py-2 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold break-words">{t('Завести свадьбу')}</button>
     </div>
   )
   return (
