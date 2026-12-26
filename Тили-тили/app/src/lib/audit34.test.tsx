@@ -988,6 +988,37 @@ describe('T4: заявка — «Открыть чат» ведёт в чат з
     await waitFor(() => expect(screen.getByText('Открыть чат')).toBeTruthy(), { timeout: 4000 })
   })
 
+  it('обычный ответ на заявку: доступная кнопка, черновик после ошибки, чат только после подтверждения', async () => {
+    let replied = false
+    let failFirst = true
+    const calls = serve(cabinet({
+      '/vendor/leads': () => [lead({ chatId: replied ? 'ch1' : null, status: replied ? 'replied' : 'new' })],
+      '/vendor/leads/l1': () => {
+        if (failFirst) { failFirst = false; return DOWN }
+        replied = true
+        return lead({ chatId: 'ch1', status: 'replied' })
+      },
+    }))
+    openLead()
+    const field = await screen.findByRole('textbox', { name: 'Написать паре…' }) as HTMLInputElement
+    const send = screen.getByRole('button', { name: 'Отправить' }) as HTMLButtonElement
+    expect(send.type).toBe('button')
+    expect(send.disabled).toBe(true)
+    const draft = 'Синтетический обычный ответ'
+    fireEvent.change(field, { target: { value: draft } })
+    fireEvent.click(send)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Сервер недоступен. Попробуйте позже')
+    expect(field.value).toBe(draft)
+    expect(screen.queryByText('Открыть чат')).toBeNull()
+    expect(posts(calls, '/vendor/leads/l1')).toHaveLength(1)
+    await waitFor(() => expect(send.disabled).toBe(false))
+    fireEvent.click(send)
+    await screen.findByText('Открыть чат')
+    expect((screen.getByRole('textbox', { name: 'Написать паре…' }) as HTMLInputElement).value).toBe('')
+    expect(posts(calls, '/vendor/leads/l1')).toHaveLength(2)
+  })
+
   it('после потери ответа отказ повторяется с прежним ключом, новый отказ после возврата получает новый ключ', async () => {
     let status = 'new'
     let failFirst = true
