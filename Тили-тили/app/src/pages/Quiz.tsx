@@ -143,17 +143,19 @@ function QuizView({ resetView }: { resetView: () => void }) {
      `setState`: профиль может прийти, когда человек уже печатает, и тогда
      напечатанное важнее. */
   const [profileName, setProfileName] = useState('')
+  const profileWrites = useRef(0)
   const [readRevision, setReadRevision] = useState(0)
   const reconnect = useCallback(() => setReadRevision(value => value + 1), [])
   const online = useProgramOnline(reconnect)
   useEffect(() => {
     if (!online || !navigator.onLine || !isAuthorized() || consentOutdated()) return
     let alive = true
+    const writesAtRead = profileWrites.current
     const owner = beginLocalSessionAction()
     const disconnect = () => { alive = false }
     window.addEventListener('offline', disconnect)
     const assertCurrent = () => {
-      if (!alive || !navigator.onLine) throw new Error('Profile read is no longer current')
+      if (!alive || !navigator.onLine || writesAtRead !== profileWrites.current) throw new Error('Profile read is no longer current')
       owner.assertCurrent()
     }
     // The same fence also guards the client's retry after access-token refresh.
@@ -161,7 +163,7 @@ function QuizView({ resetView }: { resetView: () => void }) {
       assertCurrent()
       setProfileName(profile.name?.trim() ?? '')
     }).catch(error => {
-      if (!alive || !navigator.onLine) return
+      if (!alive || !navigator.onLine || writesAtRead !== profileWrites.current) return
       try { owner.assertCurrent() } catch { return }
       if (error instanceof ApiError && [401, 403, 404, 410].includes(error.status)) setProfileName('')
     }).finally(() => owner.close())
@@ -268,7 +270,13 @@ function QuizView({ resetView }: { resetView: () => void }) {
          туда первым — и только если в профиле его нет или его изменили. Не
          сохранилось — свадьбу не заводим: она называлась бы одним партнёром. */
       const own = ownName.trim()
-      if (own !== profileName) await patchMe({ name: own }, { assertCurrent })
+      if (own !== profileName) {
+        await patchMe({ name: own }, { assertCurrent })
+        assertCurrent()
+        // A refused wedding does not undo the name change. Ignore earlier profile reads.
+        profileWrites.current++
+        setProfileName(own)
+      }
       assertCurrent()
       const id = await createWedding({
         partnerName: partner.trim(),
@@ -338,7 +346,7 @@ function QuizView({ resetView }: { resetView: () => void }) {
     <div className="min-h-dvh flex flex-col">
       <div className="flex items-center gap-3 px-5 pt-6">
         {i > 0 ? (
-          <button onClick={() => updateDraft({ step: i - 1 })} className="press w-10 h-10 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
+          <button disabled={busy} onClick={() => updateDraft({ step: i - 1 })} className="press w-10 h-10 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
             <ChevronLeft size={18} />
           </button>
         ) : <div className="w-10" />}
@@ -386,6 +394,7 @@ function QuizView({ resetView }: { resetView: () => void }) {
               <label htmlFor="quiz-own-name" className="block text-[12.5px] font-semibold">{t('Ваше имя')}</label>
               <input
                 id="quiz-own-name"
+                disabled={busy}
                 value={ownName}
                 onChange={e => updateDraft({ ownEdit: e.target.value.slice(0, 120) })}
                 autoComplete="given-name"
@@ -400,6 +409,7 @@ function QuizView({ resetView }: { resetView: () => void }) {
               <label htmlFor="quiz-partner-name" className="block text-[12.5px] font-semibold">{t('Имя партнёра')}</label>
               <input
                 id="quiz-partner-name"
+                disabled={busy}
                 value={partner}
                 onChange={e => updateDraft({ partner: e.target.value.slice(0, 120) })}
                 autoComplete="off"

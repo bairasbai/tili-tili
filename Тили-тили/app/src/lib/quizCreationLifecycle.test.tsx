@@ -29,11 +29,13 @@ let lists: ReturnType<typeof deferred<Response>>[] = []
 let refreshes: ReturnType<typeof deferred<Response>>[] = []
 let deferPost = false
 let deferList = false
+let delayedProfile: ReturnType<typeof deferred<Response>> | undefined
 
 beforeEach(() => {
   localStorage.clear(); setI18nLang('ru')
   online = true; calls = []; patches = []; posts = []; lists = []; refreshes = []
   deferPost = false; deferList = false
+  delayedProfile = undefined
   vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => online)
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), 'http://localhost').pathname.replace(/^\/api/, '')
@@ -43,7 +45,7 @@ beforeEach(() => {
     if (path === '/users/me' && method === 'PATCH') {
       const response = deferred<Response>(); patches.push(response); return response.promise
     }
-    if (path === '/users/me' && method === 'GET') return Promise.resolve(json({
+    if (path === '/users/me' && method === 'GET') return delayedProfile?.promise ?? Promise.resolve(json({
       id: authorization === `Bearer ${tokens('person-b', 'session-b').accessToken}` ? 'person-b' : 'person-a',
       name: 'Profile name',
     }))
@@ -347,6 +349,35 @@ describe('Quiz creation action lifecycle', () => {
     await startPost(); await settle(posts[0]!, refusal('wedding_exists', 'No current wedding ID'), 409)
     expect(state()).toMatchObject({ weddingId: null, onboarded: false, path: '/quiz', quiz: { guests: '60–100' } })
     expect(screen.getByText('No current wedding ID')).toBeTruthy(); expect(create().disabled).toBe(false)
+  })
+  it('locks the submitted names and back step through PATCH and POST, then unlocks on refusal', async () => {
+    deferPost = true
+    await mount(); names(); await startPatch()
+    const locked = (expected: boolean) => {
+      expect(own().disabled).toBe(expected)
+      expect(partner().disabled).toBe(expected)
+      expect((screen.getByRole('button', { name: t('Назад') }) as HTMLButtonElement).disabled).toBe(expected)
+    }
+    locked(true)
+    await patchReply(); await waitFor(() => expect(posts).toHaveLength(1))
+    locked(true)
+    await settle(posts[0]!, refusal(), 422)
+    locked(false)
+  })
+  it.each([false, true])('restores the original name before retrying a refused wedding (late profile: %s)', async late => {
+    if (late) delayedProfile = deferred<Response>()
+    await startPost()
+    if (delayedProfile) await settle(delayedProfile, { id: 'person-a', name: 'Profile name' })
+    await settle(posts[0]!, refusal(), 422)
+    fireEvent.change(own(), { target: { value: 'Profile name' } })
+    fireEvent.click(create())
+    await waitFor(() => expect(patches.length + posts.length).toBe(3))
+    expect(posts).toHaveLength(1)
+    expect(calls.filter(call => call.method === 'PATCH')[1]?.body).toEqual({ name: 'Profile name' })
+    await settle(patches[1]!, { id: 'person-a', name: 'Profile name' })
+    await waitFor(() => expect(posts).toHaveLength(2))
+    await settle(posts[1]!, { id: 'new-wedding' }, 201)
+    expect(state().path).toBe('/home')
   })
   it('unchanged profile name omits PATCH and creates exactly once', async () => {
     await mount(); names(); fireEvent.change(own(), { target: { value: 'Profile name' } })
