@@ -178,3 +178,16 @@ test('не принимает метку из вложенного шаблон�
     return true
   })
 })
+
+test('отклоняет оболочку, когда точка монтирования или скрипт существуют только в шаблоне', async (t) => {
+  const inactive = (part) => appShell[2].replace(part, '<template>' + part + '</template>')
+  await assert.rejects(runAgainst(t, {
+    '/legal/privacy': [200, 'text/html', inactive('<div id="root"></div>')],
+    '/legal/offer': [200, 'text/html', inactive(shellScript)],
+  }), (error) => {
+    assert.equal(error.code, 1)
+    assert.match(error.stderr, /\[FAIL\] \/legal\/privacy/)
+    assert.match(error.stderr, /\[FAIL\] \/legal\/offer/)
+    return true
+  })
+})
