@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type RefObject } from 'react'
 import { DatePicker } from './DatePicker'
 import { PickerDialog } from './PickerDialog'
 import { ApiError, newIdempotencyKey } from '@/lib/api/client'
@@ -67,18 +67,28 @@ function Impact({ preview }: { preview: WeddingReschedulePreview }) {
   </div>
 }
 
-export function WeddingDateChange({ weddingId, currentDate, now, onApply, onClose }: {
+export function WeddingDateChange({ weddingId, currentDate, now, onApply, onClose, returnFocusRef }: {
   weddingId: string
   currentDate: string | null
   now: Date
   onApply: (date: string, confirmation: WeddingDateConfirmation) => Promise<void>
   onClose: () => void
+  returnFocusRef: RefObject<HTMLButtonElement | null>
 }) {
   const capture = useLegacyActionScope(weddingId, weddingId)
   const [attempt, setAttempt] = useState<{ preview: WeddingReschedulePreview; idempotencyKey: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<'loading' | 'saving' | null>(null)
   const pending = useRef<typeof busy>(null)
+  const restoreFocusOnClose = useRef(false)
+
+  // Календарь и предпросмотр меняют друг друга. Фокус возвращается на экран после закрытия всего переноса.
+  const getReturnFocusTarget = () => restoreFocusOnClose.current ? returnFocusRef.current : null
+
+  function close() {
+    restoreFocusOnClose.current = true
+    onClose()
+  }
 
   async function load(date: string) {
     const origin = capture()
@@ -108,7 +118,7 @@ export function WeddingDateChange({ weddingId, currentDate, now, onApply, onClos
     setError(null)
     try {
       await onApply(preview.newDate, { previewToken: preview.previewToken, idempotencyKey, assertCurrent: origin.assertCurrent })
-      if (origin.isCurrent()) onClose()
+      if (origin.isCurrent()) close()
     } catch (cause) {
       if (!origin.isCurrent()) return
       if (cause instanceof ApiError && refreshCodes.has(cause.code)) {
@@ -126,10 +136,11 @@ export function WeddingDateChange({ weddingId, currentDate, now, onApply, onClos
     }
   }
 
-  if (!attempt) return <DatePicker value={currentDate} now={now} onClose={onClose} error={error}
+  if (!attempt) return <DatePicker value={currentDate} now={now} onClose={close} error={error} getReturnFocusTarget={getReturnFocusTarget}
     onPick={date => void select(date)} busy={Boolean(busy)} hint={t('Выберите дату, чтобы увидеть последствия переноса.')} />
 
-  return <PickerDialog label={t('Предпросмотр переноса')} onClose={() => { if (!pending.current) onClose() }}>
+  return <PickerDialog label={t('Предпросмотр переноса')} onClose={() => { if (!pending.current) close() }}
+    getReturnFocusTarget={getReturnFocusTarget}>
     <div className="space-y-4 px-5 py-6">
       <h2 className="font-serif-d text-xl">{t('Предпросмотр переноса')}</h2>
       {error && <p role="alert" className="text-sm text-[var(--rose-ink)]">{error}</p>}
@@ -141,7 +152,7 @@ export function WeddingDateChange({ weddingId, currentDate, now, onApply, onClos
         <button type="button" className={button} onClick={() => void confirm()} disabled={Boolean(busy) || !attempt.preview.canConfirm}>
           {busy === 'saving' ? t('Секунду…') : t('Подтвердить перенос')}
         </button>
-        <button type="button" className="press min-h-11 px-4 text-sm" disabled={Boolean(busy)} onClick={onClose}>{t('Отмена')}</button>
+        <button type="button" className="press min-h-11 px-4 text-sm" disabled={Boolean(busy)} onClick={close}>{t('Отмена')}</button>
       </div>
     </div>
   </PickerDialog>

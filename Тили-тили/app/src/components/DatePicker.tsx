@@ -37,6 +37,7 @@ export function DatePicker({
   error,
   busy = false,
   hint,
+  getReturnFocusTarget,
 }: {
   value: string | null
   /** «Сегодня» приходит снаружи: время в теле компонента запрещено (R-04). */
@@ -47,6 +48,7 @@ export function DatePicker({
   error?: string | null
   busy?: boolean
   hint?: string
+  getReturnFocusTarget?: () => HTMLElement | null
 }) {
   const { min, max } = dateRange(now)
   const start = value ? isoToDate(value) : now
@@ -62,7 +64,7 @@ export function DatePicker({
   const canForward = new Date(cursor.getFullYear(), cursor.getMonth(), 1, 12) < new Date(max.getFullYear(), max.getMonth(), 1, 12)
 
   return (
-    <PickerDialog label={t('Выбор даты свадьбы')} onClose={onClose}>
+    <PickerDialog label={t('Выбор даты свадьбы')} onClose={onClose} getReturnFocusTarget={getReturnFocusTarget}>
       <div className="px-5 pt-6 pb-3 flex items-center gap-3">
         <b className="flex-1 font-serif-d text-[20px]">{t('Дата свадьбы')}</b>
         <button type="button" onClick={onClose} className="press w-11 h-11 shrink-0 rounded-full bg-[var(--card)] flex items-center justify-center" aria-label={t('Закрыть')}>

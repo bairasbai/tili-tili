@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WeddingDateChange } from '@/components/WeddingDateChange'
 import { ApiError } from './api/client'
@@ -19,10 +20,27 @@ const response: WeddingReschedulePreview = {
 
 function open(onApply = vi.fn().mockResolvedValue(undefined)) {
   const onClose = vi.fn()
-  render(<WeddingDateChange weddingId="wedding" currentDate={response.currentDate} now={new Date(2027, 5, 10)}
-    onApply={onApply} onClose={onClose} />)
+  function ProfileDate() {
+    const [currentDate, setCurrentDate] = useState(response.currentDate)
+    const [opened, setOpened] = useState(false)
+    const returnFocusRef = useRef<HTMLButtonElement>(null)
+    return <>
+      <button type="button" ref={returnFocusRef} onClick={() => setOpened(true)}>Дата {currentDate}</button>
+      {opened && <WeddingDateChange weddingId="wedding" currentDate={currentDate} now={new Date(2027, 5, 10)}
+        returnFocusRef={returnFocusRef}
+        onApply={async (nextDate, confirmation) => {
+          await onApply(nextDate, confirmation)
+          setCurrentDate(nextDate)
+        }}
+        onClose={() => { setOpened(false); onClose() }} />}
+    </>
+  }
+  render(<ProfileDate />)
+  const trigger = screen.getByRole('button', { name: /^Дата 2027-06-10$/ })
+  trigger.focus()
+  fireEvent.click(trigger)
   fireEvent.click(screen.getByRole('button', { name: /15 июня/ }))
-  return { onApply, onClose }
+  return { onApply, onClose, trigger }
 }
 
 describe('предпросмотр даты на экране пары', () => {
@@ -41,6 +59,27 @@ describe('предпросмотр даты на экране пары', () => {
     expect(onApply).toHaveBeenCalledWith(date, expect.objectContaining({
       previewToken: 'preview-one', idempotencyKey: expect.any(String),
     }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Дата 2027-06-15' })))
+  })
+
+  it('по Escape из предпросмотра возвращает фокус на кнопку прежней даты', async () => {
+    vi.mocked(previewWeddingReschedule).mockResolvedValue(response)
+    const { onApply, trigger } = open()
+    const preview = await screen.findByRole('dialog', { name: 'Предпросмотр переноса' })
+    fireEvent.keyDown(preview, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    expect(onApply).not.toHaveBeenCalled()
+  })
+
+  it('при выборе другой даты удерживает фокус в календаре и возвращает его при закрытии', async () => {
+    vi.mocked(previewWeddingReschedule).mockResolvedValue(response)
+    const { trigger } = open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Выбрать другую дату' }))
+    const calendar = await screen.findByRole('dialog', { name: 'Выбор даты свадьбы' })
+    await waitFor(() => expect(calendar.contains(document.activeElement)).toBe(true))
+    fireEvent.keyDown(calendar, { key: 'Escape' })
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
   })
 
   it('после изменения условий показывает новый снимок и блокирует подтверждение конфликта', async () => {
@@ -55,6 +94,8 @@ describe('предпросмотр даты на экране пары', () => {
     expect(await screen.findByText('В календаре есть конфликт')).not.toBeNull()
     expect(screen.getByRole('alert').textContent).toContain('Условия изменились')
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Подтвердить перенос' }).disabled).toBe(true)
+    const preview = screen.getByRole('dialog', { name: 'Предпросмотр переноса' })
+    await waitFor(() => expect(preview.contains(document.activeElement)).toBe(true))
     expect(onApply).toHaveBeenCalledOnce()
     expect(onClose).not.toHaveBeenCalled()
   })

@@ -2,10 +2,11 @@ import { useRef, type ReactNode } from 'react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 
 /** Полноэкранный пикер без сайдбара; Radix изолирует фокус и фон. */
-export function PickerDialog({ label, onClose, children }: {
+export function PickerDialog({ label, onClose, children, getReturnFocusTarget }: {
   label: string
   onClose: () => void
   children: ReactNode
+  getReturnFocusTarget?: () => HTMLElement | null
 }) {
   const opener = useRef<HTMLElement | null>(null)
 
@@ -24,7 +25,8 @@ export function PickerDialog({ label, onClose, children }: {
           onCloseAutoFocus={event => {
             // Пикеры открываются из разных экранов, без Radix DialogTrigger.
             event.preventDefault()
-            if (opener.current?.isConnected) opener.current.focus({ preventScroll: true })
+            const target = getReturnFocusTarget ? getReturnFocusTarget() : opener.current
+            if (target?.isConnected) target.focus({ preventScroll: true })
           }}
         >
           <DialogPrimitive.Title className="sr-only">{label}</DialogPrimitive.Title>
