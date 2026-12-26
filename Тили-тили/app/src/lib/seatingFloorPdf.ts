@@ -1,5 +1,6 @@
 import type { Schema, Template } from '@pdfme/common'
 import { t } from './i18n'
+import { printableSeatingLabel } from './printableSeatingLabel'
 import { FLOOR_WIDTH, findFloorOverlap, floorTableSize, type FloorNode } from './seatingFloor'
 
 const paper = { width: 420, height: 297 }
@@ -23,7 +24,7 @@ export function prepareFloorPdf(nodes: readonly FloorNode[]): { template: Templa
   const fields: Record<string, string> = {}
   const addText = (page: Schema[], text: string, x: number, y: number, width: number, height: number, fontSize: number, center = false) => {
     const name = `field-${++sequence}`
-    fields[name] = text.replace(/\s+/g, ' ').trim()
+    fields[name] = printableSeatingLabel(text)
     page.push({ name, type: 'text', position: { x, y }, width, height, fontName, fontSize,
       alignment: center ? 'center' : 'left', verticalAlignment: 'middle', fontColor: '#1E1A16',
       dynamicFontSize: { min: 8, max: fontSize, fit: 'vertical' } })
@@ -45,7 +46,7 @@ export function prepareFloorPdf(nodes: readonly FloorNode[]): { template: Templa
       page.push({ name: `table-${zone}-${index}`, type: node.shape === 'round' ? 'ellipse' : 'rectangle', position: { x, y }, width, height,
         readOnly: true, color: '#F7F3EE', borderColor: '#614E49', borderWidth: 0.45, radius: shape.radius * scale })
       // Leave a 1 mm gap above the occupancy line (at y + height - 12).
-      addText(page, node.name.trim() || t('Стол'), x + 5, y + 5, width - 10, height - 18, 14, true)
+      addText(page, printableSeatingLabel(node.name) || t('Стол'), x + 5, y + 5, width - 10, height - 18, 14, true)
       addText(page, `${node.seated}/${node.capacity}`, x + 5, y + height - 12, width - 10, 8, 11, true)
     }
     return page

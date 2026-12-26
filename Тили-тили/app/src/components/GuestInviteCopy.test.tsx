@@ -26,6 +26,8 @@ function hold() {
 it('copies the exact guest URL and waits for actual success', async () => {
   const finish = hold()
   render(row())
+  expect(button().classList.contains('min-h-11')).toBe(true)
+  expect(button().classList.contains('min-w-11')).toBe(true)
   fireEvent.click(button())
   fireEvent.click(button())
   expect(copyText).toHaveBeenCalledExactlyOnceWith(url, expect.any(Function))

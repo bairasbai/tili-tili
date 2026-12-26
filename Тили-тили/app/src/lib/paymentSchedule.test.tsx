@@ -211,6 +211,7 @@ describe('018-A: график платежей в интерфейсе', () => {
     const details = control.closest('details')!
     details.open = true; fireEvent(details, new Event('toggle'))
     await screen.findByText(/Уточнили дату перевода/)
+    const timestamp = details.querySelector('time[datetime="2027-01-02T12:00:00Z"]'); expect(timestamp?.textContent).toBe(new Date('2027-01-02T12:00:00Z').toLocaleString('ru-RU'))
     expect(reads.filter(p => p.includes('/history'))).toEqual(['/weddings/w1/payments/p1/history'])
     expect(screen.getByText('Было')).toBeTruthy(); expect(screen.getByText('Стало')).toBeTruthy()
   })
@@ -310,6 +311,7 @@ describe('018-A: график платежей в интерфейсе', () => {
   })
   it.each([['self','You'],['partner','Partner'],['unknown','Author unavailable']] as const)('FR011: EN history actor %s has translated identity',async(actor,label)=>{
     setI18nLang('en');historyActor=actor;open();fireEvent.click(await screen.findByText(/^Payment history/));const details=(await screen.findByText('Correction history')).closest('details')!;details.open=true;fireEvent(details,new Event('toggle'));await screen.findByText(new RegExp(label));expect(screen.queryByText(/Участник пары|Автор недоступен/)).toBeNull()
+    const timestamp = details.querySelector('time[datetime="2027-01-02T12:00:00Z"]'); expect(timestamp?.textContent).toBe(new Date('2027-01-02T12:00:00Z').toLocaleString('en-GB'))
   })
   it('FR011: unknown amount correction sendsnull and preserves incompleteness copy',async()=>{
     state.payments[0]={...state.payments[0]!,canCorrect:true};open();fireEvent.click(await screen.findByText(/^История оплат/));fireEvent.click(await screen.findByRole('button',{name:'Исправить отметку'}))

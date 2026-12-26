@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useNavigate } from 'react-router'
-import { MessageSquareHeart, Plus, ShieldCheck, Star, Trash2, Users, X } from 'lucide-react'
+import { MessageSquareHeart, Plus, ShieldCheck, Star, Trash2, Users } from 'lucide-react'
 import { fmt } from '@/lib/money'
 import { rub } from '@/lib/money'
 import { Bar, SectionHead, Tile, TopBar } from '@/components/chrome'
@@ -16,6 +16,7 @@ import { cn, goBack, pct } from '@/lib/utils'
 import { t } from '@/lib/i18n'
 import { beginGiftContribution, finishGiftContribution, readGiftContribution } from '@/lib/giftContributionAttempt'
 import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
+import { AntiGiftRemoveButton } from '@/components/AntiGiftRemoveButton'
 
 /* ── Сторона пары: управление списком желаний ── */
 
@@ -212,6 +213,7 @@ function AntiManage({ weddingId, anti, shown, busy, write }: {
   write: WriteFn
 }) {
   const [val, setVal] = useState('')
+  const antiInput = useRef<HTMLInputElement>(null)
   /*
    * Последний список, который сервер принял, и ответ, что был на экране в тот
    * момент. Пока свежий ответ его не заменил — или пропал, если перечитывание
@@ -241,12 +243,12 @@ function AntiManage({ weddingId, anti, shown, busy, write }: {
             {anti.map(a => (
               <span key={a} className="flex items-center gap-1.5 text-[11.5px] font-medium px-3 py-1.5 rounded-full bg-[var(--track)] text-[var(--track-ink)]">
                 {a}
-                <button disabled={locked} onClick={() => save(base.filter(y => y !== a))} className="press disabled:opacity-50" aria-label={t('Удалить')}><X size={12} /></button>
+                <AntiGiftRemoveButton key={weddingId} label={a} weddingId={weddingId} base={base} shown={shown} locked={locked} onConfirm={() => save(base.filter(y => y !== a))} focusFallback={() => antiInput.current?.focus()} />
               </span>
             ))}
           </div>
           <div className="flex gap-2 mt-3">
-            <input value={val} onChange={e => setVal(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()} placeholder={t('Например: сервизы')} className="flex-1 bg-[var(--track)] rounded-[12px] px-3.5 py-2.5 text-[12.5px] outline-none" />
+            <input ref={antiInput} value={val} onChange={e => setVal(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()} placeholder={t('Например: сервизы')} className="flex-1 bg-[var(--track)] rounded-[12px] px-3.5 py-2.5 text-[12.5px] outline-none" />
             <button disabled={locked} onClick={add} className="press px-4 py-2.5 rounded-[12px] card-s text-[12px] font-bold disabled:opacity-50">{t('Добавить')}</button>
           </div>
         </div>

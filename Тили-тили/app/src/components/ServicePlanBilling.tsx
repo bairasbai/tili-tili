@@ -90,7 +90,7 @@ function PlanCheckout({ plan, targetId, assertOrigin }: { plan: Offer; targetId:
       {error && <p role="alert">{error}</p>}
       {(!submittedOrder || submittedOrder.state === 'pending') && (
         <button disabled={busy || !ready(existing)} onClick={startPayment} type="button"
-          className="press rounded-full grad text-[var(--on-grad)] px-4 py-2 disabled:opacity-50">
+          className="press min-h-11 min-w-11 rounded-full grad text-[var(--on-grad)] px-4 py-2 disabled:opacity-50">
           {busy ? t('Загружаем…') : t(previous ? 'Продолжить оплату' : 'Перейти к оплате')}
         </button>
       )}
@@ -116,10 +116,10 @@ function OrderStatus({ orderId, assertOrigin }: { orderId: string; assertOrigin:
         <p role="status">{t(q.data.state === 'pending' && q.data.manual?.submittedAt
           ? 'Проверяем перевод' : orderState[q.data.state])} · {fmt(q.data.amount)}</p>
         {q.data.manual?.receiptUrl && <a href={q.data.manual.receiptUrl} target="_blank"
-          rel="noopener noreferrer" className="font-semibold underline">{t('Открыть чек')}</a>}
+          rel="noopener noreferrer" className="inline-flex min-h-11 min-w-11 items-center font-semibold underline">{t('Открыть чек')}</a>}
         {q.data.refundedAmount > 0 && <p>{t('Возвращено')} · {fmt(q.data.refundedAmount)}</p>}
         {q.data.state === 'pending' && <button type="button" onClick={q.reload} disabled={q.refreshing}
-          className="press py-2 font-semibold">{t('Проверить оплату')}</button>}
+          className="press min-h-11 min-w-11 py-2 font-semibold">{t('Проверить оплату')}</button>}
       </>}
     </section>
   )

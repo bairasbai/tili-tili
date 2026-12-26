@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { Link, useParams } from 'react-router'
 import { CalendarDays, MapPin, Pencil, RefreshCw, Save, Users } from 'lucide-react'
@@ -305,6 +305,7 @@ function DeadlineEditor({ weddingId, eventId, opened, enabled, stale, refreshing
   const [busy, setBusy] = useState(false)
   const [blocked, setBlocked] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const errorId = useId()
   const submitting = useRef(false)
   const alive = useRef(false)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
@@ -326,10 +327,10 @@ function DeadlineEditor({ weddingId, eventId, opened, enabled, stale, refreshing
       <fieldset disabled={!enabled || busy || blocked || stale} className="min-w-0">
         <label className="text-[12px] block">{t('Срок ответа')}
           <input type="date" min="2000-01-01" max={eventDate ?? '2100-12-31'} value={date}
-            onChange={e => { setDate(e.target.value); setError(null) }} className={dateField} />
+            onChange={e => { setDate(e.target.value); setError(null) }} aria-describedby={error ? errorId : undefined} className={dateField} />
         </label>
       </fieldset>
-      {error && <p role="alert" className="text-[12px] text-[var(--rose-ink)] break-words">{error}</p>}
+      {error && <p id={errorId} role="alert" className="text-[12px] text-[var(--rose-ink)] break-words">{error}</p>}
       {(blocked || stale) && (
         <button type="button" disabled={busy || refreshing} onClick={onReopen} className="press inline-flex items-center gap-2 text-[12px] font-semibold disabled:opacity-50">
           <RefreshCw size={16} />{t('Открыть свежую версию')}

@@ -288,6 +288,7 @@ function coupleFixture(options: {
   people?: EventRsvpCouplePerson[]
   requests?: EventRsvpRequest[]
   roster?: (call: Call) => Promise<Response> | Response
+  deadlinePatch?: (call: Call) => Promise<Response> | Response
   decision?: (call: Call) => Promise<Response> | Response | undefined
 } = {}) {
   const event = { id: 'e1', name: 'Second day', kind: 'second_day', date: '2026-12-30', timeZone: 'Europe/Moscow', location: 'Дача', isMain: false, rsvpDeadline: null as string | null, ...options.event }
@@ -308,6 +309,7 @@ function coupleFixture(options: {
     if (path === '/weddings' && call.method === 'GET') return json([{ id: 'w1', role: state.role }])
     if (path === '/weddings/w1/events' && call.method === 'GET') return json([state.event], 200, state.eventsEtag ? { etag: state.eventsEtag } : {})
     if (path === '/weddings/w1/events/e1' && call.method === 'PATCH') {
+      if (options.deadlinePatch) return options.deadlinePatch(call)
       const body = call.body as { rsvpDeadline?: string | null }
       state.event.rsvpDeadline = body.rsvpDeadline ?? null
       state.deadline = state.event.rsvpDeadline
@@ -355,6 +357,26 @@ function coupleFixture(options: {
 const screenAt = () => <MemoryRouter initialEntries={['/wedding/events/e1/rsvp']}><Routes><Route path="/wedding/events/:eventId/rsvp" element={<EventRsvp />} /></Routes></MemoryRouter>
 
 describe('пара: экран ответов мероприятия (T012)', () => {
+  it('связывает ошибку срока ответа с полем и убирает связь после исправления', async () => {
+    const state = coupleFixture({ deadlinePatch: () => refusal(422, 'validation_failed', 'Fixture validation message') })
+    render(screenAt())
+    await screen.findByText('Срок ответа не задан')
+    fireEvent.click(screen.getByRole('button', { name: 'Изменить срок ответа' }))
+    const date = screen.getByLabelText<HTMLInputElement>('Срок ответа')
+    expect(date.getAttribute('aria-describedby')).toBeNull()
+    fireEvent.change(date, { target: { value: '2026-12-20' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    const error = await screen.findByText('Fixture validation message')
+    expect(error.getAttribute('role')).toBe('alert')
+    expect(error.id).not.toBe('')
+    expect(date.getAttribute('aria-describedby')).toBe(error.id)
+    expect(date.getAttribute('aria-invalid')).toBeNull()
+    fireEvent.change(date, { target: { value: '2026-12-21' } })
+    expect(date.getAttribute('aria-describedby')).toBeNull()
+    expect(screen.queryByText('Fixture validation message')).toBeNull()
+    expect(state.calls.filter(c => c.method === 'PATCH')).toHaveLength(1)
+  })
+
   it('задаёт срок с If-Match из снимка мероприятий, затем снимает его свежей версией', async () => {
     const state = coupleFixture({})
     render(screenAt())

@@ -609,7 +609,7 @@ describe('R3-02: анти-вишлист — «Добавить» и крест�
     fresh.release({ gifts: [], funds: [], antiGifts: ['сервизы'] })
     await waitFor(() => expect(text(r)).toContain('сервизы'))
     await waitFor(() => expect(disabled('Добавить')).toBe(false))
-    expect(screen.getByLabelText('Удалить').hasAttribute('disabled')).toBe(false)
+    expect(screen.getByLabelText('Удалить: сервизы').hasAttribute('disabled')).toBe(false)
     fireEvent.click(screen.getByText('Добавить'))
     await waitFor(() => expect(puts(calls, ANTI).length).toBe(2))
     expect(puts(calls, ANTI)[1]!.body).toEqual(['сервизы', 'вазы'])

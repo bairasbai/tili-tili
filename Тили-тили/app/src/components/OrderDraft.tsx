@@ -9,6 +9,7 @@ import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { getI18nLang, key, t } from '@/lib/i18n'
 import { AsyncState, ready } from './AsyncState'
 import { LegacyCalendarBoundsHolder } from './LegacyCalendarBounds'
+import { ConfirmClearBrief } from './ConfirmClearBrief'
 
 type Part = WeddingOrder['parts'][number]
 type Kind = Part['kind']
@@ -74,6 +75,7 @@ function OrderRead({ dealId, open, onExternalContactChanged, onChanged }: DraftP
 }
 
 function OrderEditor({ dealId, initial, open, onExternalContactChanged, onChanged }: DraftProps & { initial: Snapshot; open: boolean }) {
+  const briefSummary = useRef<HTMLElement>(null)
   const [snapshot, setSnapshot] = useState(initial), [busy, setBusy] = useState(false), [closed, setClosed] = useState(false)
   const [calendarParent, setCalendarParent] = useState(initial)
   const [message, setMessage] = useState<string | null>(null), [pending, setPending] = useState<Command | null>(null)
@@ -209,8 +211,8 @@ function OrderEditor({ dealId, initial, open, onExternalContactChanged, onChange
         ? <ExternalContactForm key={epochs['external-contact'] ?? 0} order={order} disabled={blocked} send={send} />
         : <p className="text-sm break-words">{order.externalContact.name}{order.externalContact.phone ? ` · ${order.externalContact.phone}` : ''}</p>}
     </section>}
-    <details className="min-w-0"><summary className="min-h-11 py-2 cursor-pointer text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">{t('Пожелания по услуге')}</summary>
-      <BriefForm key={epochs.brief ?? 0} order={order} catalog={catalog} disabled={blocked} send={send} />
+    <details className="min-w-0"><summary ref={briefSummary} className="min-h-11 py-2 cursor-pointer text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">{t('Пожелания по услуге')}</summary>
+      <BriefForm key={epochs.brief ?? 0} order={order} catalog={catalog} disabled={blocked} send={send} focusFallback={() => briefSummary.current?.focus()} />
     </details>
     <div className="min-w-0 space-y-2">
       <h3 className="text-sm font-semibold">{t('Работы и результаты')}</h3>
@@ -363,14 +365,16 @@ function Fields({ fields, draft, zone }: { fields: Field[]; draft: FieldDraft; z
   </div>
 }
 
-function BriefForm({ order, catalog, disabled, send }: { order: WeddingOrder; catalog: OrderCatalog; disabled: boolean; send: Send }) {
+function BriefForm({ order, catalog, disabled, send, focusFallback }: {
+  order: WeddingOrder; catalog: OrderCatalog; disabled: boolean; send: Send; focusFallback: () => void
+}) {
   const [subtype, setSubtype] = useState({ value: order.brief?.subtypeId ?? '', edited: false, baseline: order.brief?.subtypeId ?? '' })
   if (subtype.baseline !== (order.brief?.subtypeId ?? '')) setSubtype({ ...subtype, baseline: order.brief?.subtypeId ?? '', value: subtype.edited ? subtype.value : order.brief?.subtypeId ?? '' })
   const sub = catalog.category.subtypes?.find(item => item.id === subtype.value)
   const fields = sub?.fields ?? catalog.category.fields
   const values = useFields(fields, order.brief?.values ?? {}, null), [error, setError] = useState<string | null>(null), id = useId()
   const changed = subtype.edited || Object.values(values.edited).some(Boolean)
-  return <form className="min-w-0 space-y-3 py-2" onSubmit={event => {
+  return <form aria-label={t('Пожелания по услуге')} className="min-w-0 space-y-3 py-2" onSubmit={event => {
     event.preventDefault(); if (disabled || !changed) return
     try {
       const body = { expectedVersion: order.version, brief: { ...(subtype.value ? { subtypeId: subtype.value } : {}), values: values.collect() } }
@@ -383,7 +387,7 @@ function BriefForm({ order, catalog, disabled, send }: { order: WeddingOrder; ca
     </fieldset>
     {error && <p role="alert" className="text-xs">{error}</p>}
     <button type="submit" disabled={disabled || !changed} className={button}>{t('Сохранить пожелания')}</button>
-    {order.brief && <button type="button" disabled={disabled} className={button} onClick={() => send((key, options) => patchOrderBrief(order.dealId, { expectedVersion: order.version, brief: null }, key, options), 'brief')}>{t('Очистить пожелания')}</button>}
+    {order.brief && <ConfirmClearBrief key={order.dealId} source={order.dealId} version={order.version} brief={order.brief} disabled={disabled} className={button} focusFallback={focusFallback} onConfirm={() => send((key, options) => patchOrderBrief(order.dealId, { expectedVersion: order.version, brief: null }, key, options), 'brief')} />}
   </form>
 }
 

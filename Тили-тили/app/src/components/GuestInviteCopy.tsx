@@ -51,7 +51,7 @@ function CopyButton({ scope, url, onCopyStarted }: Pick<Props, 'url' | 'onCopySt
 
   return (
     <div className={state === 'failed' ? 'min-w-0 basis-full space-y-1' : 'shrink-0'}>
-      <button type="button" disabled={state === 'pending'} onClick={() => void copy()} className="press text-[11px] font-bold px-3 py-1.5 rounded-full bg-[var(--bg)] flex items-center gap-1.5">
+      <button type="button" disabled={state === 'pending'} onClick={() => void copy()} className="press min-h-11 min-w-11 text-[11px] font-bold px-3 py-1.5 rounded-full bg-[var(--bg)] flex items-center gap-1.5">
         {state === 'copied' ? <><Check size={12} aria-hidden="true" className="text-[var(--sage-deep)]" />{t('Скопировано')}</> : <><Copy size={12} aria-hidden="true" />{t('Копировать')}</>}
       </button>
       {state === 'failed' && <>

@@ -260,9 +260,23 @@ describe('optional private order draft through the real HTTP client', () => {
   })
 
   it('clears a saved brief explicitly with null and the current version', async () => {
-    const h = harness(order({ version: '8', brief: { categoryId: 'photo', values: { photographer: 'Мария' } } })); render(view()); await open()
-    click('Очистить пожелания'); await waitFor(() => expect(writes(h.calls)).toHaveLength(1))
+    const pending = deferred()
+    const h = harness(order({ version: '8', brief: { categoryId: 'photo', values: { photographer: 'Мария' } } }), catalog(), () => pending.promise)
+    render(view())
+    await open()
+    const briefSummary = screen.getByText('Пожелания по услуге')
+    fireEvent.click(briefSummary)
+    const previousInput = screen.getByLabelText('Имя фотографа')
+    click('Очистить пожелания'); expect(writes(h.calls)).toHaveLength(0)
+    click('Отмена'); expect(writes(h.calls)).toHaveLength(0)
+    click('Очистить пожелания'); click('Подтвердить очистку'); await waitFor(() => expect(writes(h.calls)).toHaveLength(1))
     expect(writeAt(h.calls, 0).body).toEqual({ expectedVersion: '8', brief: null })
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    h.state.current = order({ version: '9' })
+    await act(async () => pending.resolve({ body: h.state.current }))
+    await waitFor(() => expect(screen.getByLabelText('Имя фотографа')).not.toBe(previousInput))
+    await waitFor(() => expect(document.activeElement).toBe(briefSummary))
+    expect(writes(h.calls)).toHaveLength(1)
   })
 
   it.each(['timed_service', 'supply', 'rental', 'deliverable', 'appointment'])('composes %s with actual assignments and no finance/readiness fields', async kind => {
