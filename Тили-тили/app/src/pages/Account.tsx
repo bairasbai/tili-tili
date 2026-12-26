@@ -18,6 +18,7 @@ import { explainError, useApi } from '@/lib/api/useApi'
 import { getPolicy } from '@/lib/api/legal'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { LEGAL_TEXT_VERSION } from '@/lib/legal'
 import { endSession, getMe, getPushSubscriptions, getSessions, patchMe, signOutEverywhere, signOutHere, forgetLocally, withdrawConsent, JOIN_CODE_KEY, SESSION_EXPIRED_STATE } from '@/lib/api/auth'
 import { cateringNoticeWedding, getNotificationChannels, getNotifications, isExplicitDealNotice, markAllNotificationsRead, markNotificationRead, notificationRoute, unscopedCateringNoticePath, type NotificationPush } from '@/lib/api/notifications'
@@ -624,8 +625,10 @@ function Row({ label, value, onChange }: { label: string; value: boolean; onChan
   return (
     <div className="flex items-center justify-between py-3.5 border-b border-[var(--track)] last:border-none">
       <span className="text-[13px] font-medium">{label}</span>
-      <button type="button" role="switch" aria-checked={value} onClick={() => onChange(!value)} className={cn('w-[46px] h-[27px] rounded-full transition-colors relative', value ? 'grad' : 'bg-[var(--track)]')} aria-label={label}>
-        <span className={cn('absolute top-[3px] w-[21px] h-[21px] rounded-full bg-[var(--card)] shadow transition-all', value ? 'left-[22px]' : 'left-[3px]')} />
+      <button type="button" role="switch" aria-checked={value} onClick={() => onChange(!value)} className="w-[46px] min-h-[44px] shrink-0 flex items-center justify-center rounded-full" aria-label={label}>
+        <span aria-hidden="true" className={cn('block w-[46px] h-[27px] rounded-full transition-colors relative', value ? 'grad' : 'bg-[var(--track)]')}>
+          <span className={cn('absolute top-[3px] w-[21px] h-[21px] rounded-full bg-[var(--card)] shadow transition-all', value ? 'left-[22px]' : 'left-[3px]')} />
+        </span>
       </button>
     </div>
   )
@@ -878,6 +881,8 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
   const name = prof?.name ?? ''
   const [nameDraft, setNameDraft] = useState<string | null>(null)
   const editName = nameDraft !== null
+  const nameFocus = useInlineFormFocus(editName)
+  const cancelName = () => setNameDraft(null)
   const commitName = () => {
     const v = (nameDraft ?? '').trim()
     setNameDraft(null)
@@ -1132,21 +1137,32 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
               указано» и включённые push — утверждения о профиле, которого
               экран не видел; тумблер при этом ещё и отправлял бы правку. */}
           {ready(me) && <>
-          <div className="flex items-center gap-3 py-3.5 border-b border-[var(--track)] last:border-none">
+          <div className="flex items-center gap-3 py-3.5 border-b border-[var(--track)] last:border-none"
+            onKeyDown={event => {
+              if (editName && event.key === 'Escape') {
+                event.preventDefault()
+                event.stopPropagation()
+                cancelName()
+              }
+            }}>
             <div className="w-10 h-10 rounded-full bg-[var(--rose)] text-[var(--on-grad)] font-serif-d text-[16px] flex items-center justify-center">{name[0] ?? '·'}</div>
             <div className="flex-1 min-w-0">
               {editName ? (
                 <label className="block">
                   <span className="block text-xs font-medium text-[var(--soft)] mb-1">{t('Ваше имя')}</span>
-                  <input value={nameDraft ?? ''} onChange={e => setNameDraft(e.target.value)} onKeyDown={e => e.key === 'Enter' && commitName()} autoFocus
-                    className="w-full bg-[var(--bg)] rounded-lg px-3 py-2 text-[13px]" />
+                  <input ref={nameFocus.fieldRef} value={nameDraft ?? ''} onChange={e => setNameDraft(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter') commitName() }}
+                    autoFocus className="w-full bg-[var(--bg)] rounded-lg px-3 py-2 text-[13px]" />
                 </label>
               ) : <b className="text-[13px]">{name || t('Имя не указано')}</b>}
               {/* Телефон — тот, по которому вошли. Раньше здесь у любого
                   человека стояло «+7 917 ···-45-67». */}
               <p className="text-[10px] text-[var(--soft)]">{prof?.phone ?? ''}</p>
             </div>
-            <button onClick={() => (editName ? commitName() : setNameDraft(name))} className="text-[10.5px] font-bold text-[var(--rose-deep)] press">{editName ? t('Готово') : t('Изменить')}</button>
+            <div className="flex shrink-0 flex-col items-end gap-1">
+              <button ref={nameFocus.triggerRef} type="button" onClick={() => (editName ? commitName() : setNameDraft(name))} className="min-h-11 px-2 text-xs font-bold text-[var(--rose-deep)] press">{editName ? t('Готово') : t('Изменить')}</button>
+              {editName && <button type="button" onClick={cancelName} className="min-h-11 px-2 text-xs font-semibold text-[var(--ink)] press">{t('Отмена')}</button>}
+            </div>
           </div>
           {saveErr && <p role="alert" className="text-[11px] text-[var(--rose-ink)] py-2">{saveErr}</p>}
           {/* Это виды уведомлений в приложении (и push, когда он включён на
@@ -1179,8 +1195,10 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
             {/* Тумблер — тоже утверждение: «22:00–09:00» из значений по
                 умолчанию при лежащем сервере выдавалось за настройку человека. */}
             {ready(me) && (
-              <button type="button" role="switch" aria-checked={quiet} onClick={() => setQuiet(!quiet)} className={cn('w-[46px] h-[27px] rounded-full transition-colors relative', quiet ? 'grad' : 'bg-[var(--track)]')} aria-label={t('Тихие часы')}>
-                <span className={cn('absolute top-[3px] w-[21px] h-[21px] rounded-full bg-[var(--card)] shadow transition-all', quiet ? 'left-[22px]' : 'left-[3px]')} />
+              <button type="button" role="switch" aria-checked={quiet} onClick={() => setQuiet(!quiet)} className="w-[46px] min-h-[44px] shrink-0 flex items-center justify-center rounded-full" aria-label={t('Тихие часы')}>
+                <span aria-hidden="true" className={cn('block w-[46px] h-[27px] rounded-full transition-colors relative', quiet ? 'grad' : 'bg-[var(--track)]')}>
+                  <span className={cn('absolute top-[3px] w-[21px] h-[21px] rounded-full bg-[var(--card)] shadow transition-all', quiet ? 'left-[22px]' : 'left-[3px]')} />
+                </span>
               </button>
             )}
           </div>

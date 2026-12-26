@@ -109,6 +109,40 @@ async function boundary(which: Boundary, mounted: ReturnType<typeof mount>) {
 beforeEach(() => { localStorage.clear(); saveTokens(A); localStorage.setItem('tt_wedding_id', JSON.stringify(W)); localStorage.setItem('tt_wedding_date', JSON.stringify('2027-06-14')); setI18nLang('ru') })
 afterEach(() => { cleanup(); saveTokens(null); vi.unstubAllGlobals() })
 
+it('keeps the add-to-team control disabled while the existing mock action is pending', async () => {
+  const h = server('external-create')
+  mount()
+  try {
+    await clickAction('external-create')
+    await waitFor(() => expect(h.writes()).toHaveLength(1))
+    expect((screen.getByRole('button', { name: 'Добавить в команду' }) as HTMLButtonElement).disabled).toBe(true)
+    // Past useBusy's 700 ms cooldown, the ordinary action is still pending.
+    await act(async () => { await new Promise<void>(resolve => setTimeout(resolve, 800)) })
+    expect((screen.getByRole('button', { name: 'Добавить в команду' }) as HTMLButtonElement).disabled).toBe(true)
+  } finally {
+    await act(async () => { h.original.resolve(h.success()); await settle() })
+  }
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Добавить в команду' })).toBeNull())
+})
+
+it('releases the add-to-team control after a request ends during an access recheck', async () => {
+  const h = server('external-create')
+  mount()
+  await clickAction('external-create')
+  await waitFor(() => expect(h.writes()).toHaveLength(1))
+  fireEvent(window, new Event('offline'))
+  expect(screen.getByText('Нет связи с сервером')).toBeTruthy()
+  fireEvent(window, new Event('online'))
+  const add = await screen.findByRole('button', { name: 'Добавить в команду' }) as HTMLButtonElement
+  expect(add.disabled).toBe(true)
+  await act(async () => {
+    h.original.resolve(json({ error: { code: 'synthetic_rejection', message: 'Тестовый отказ' } }, 422))
+    await settle()
+  })
+  await waitFor(() => expect(add.disabled).toBe(false))
+  expect(h.writes()).toHaveLength(1)
+})
+
 describe.each<Action>(['cancel', 'external-create', 'external-delete', 'invite', 'unmark'])('SlotView %s real-client origin', kind => {
   it.each<Boundary>(['actor', 'session', 'A-B-A', 'wedding', 'slot', 'unmount'])('refuses held original401 after %s before consuming refresh or replay', async which => {
     const h = server(kind), mounted = mount(); await clickAction(kind)

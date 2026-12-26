@@ -258,6 +258,35 @@ describe('мозаика команды живёт на сервере, а не 
  * Проверяем ровно это: действие уходит на сервер и НИЧЕГО не оседает локально.
  */
 describe('настройки: тумблеры уходят на сервер, а не в браузер', () => {
+  it.each(['button', 'Escape', 'Escape on Done', 'Escape on Cancel'])('отменяет несохранённое имя через %s без записи', async via => {
+    wrap(<Settings />)
+    await waitFor(() => expect(screen.getByText('Тимур Волков')).toBeTruthy())
+    const edit = screen.getByRole('button', { name: 'Изменить' })
+    edit.focus()
+    fireEvent.click(edit)
+    const input = screen.getByLabelText('Ваше имя') as HTMLInputElement
+    expect(document.activeElement).toBe(input)
+    fireEvent.change(input, { target: { value: 'Черновик имени' } })
+    if (via === 'button') {
+      const cancel = screen.getByRole('button', { name: 'Отмена' })
+      cancel.focus()
+      fireEvent.click(cancel)
+    } else {
+      const target = via === 'Escape on Done' ? screen.getByRole('button', { name: 'Готово' })
+        : via === 'Escape on Cancel' ? screen.getByRole('button', { name: 'Отмена' }) : input
+      target.focus()
+      fireEvent.keyDown(target, { key: 'Escape' })
+    }
+    expect(screen.queryByLabelText('Ваше имя')).toBeNull()
+    expect(screen.getByText('Тимур Волков')).toBeTruthy()
+    const restored = screen.getByRole('button', { name: 'Изменить' })
+    expect(document.activeElement).toBe(restored)
+    expect(profilePatches).toHaveLength(0)
+    fireEvent.click(restored)
+    expect((screen.getByLabelText('Ваше имя') as HTMLInputElement).value).toBe('Тимур Волков')
+    expect(profilePatches).toHaveLength(0)
+  })
+
   it('выключенный push уходит запросом и не оседает локально', async () => {
     wrap(<Settings />)
     await waitFor(() => expect(screen.getByText('Тимур Волков')).toBeTruthy())
@@ -272,11 +301,19 @@ describe('настройки: тумблеры уходят на сервер, �
     profile.quietHours = { from: '22:00', to: '22:00' }
     wrap(<Settings />)
 
-    await waitFor(() => expect(screen.getByLabelText('Push: сообщения').className).toContain('grad'))
-    expect(screen.getByLabelText('Push: дедлайны задач').className).not.toContain('grad')
+    const track = (label: string) => screen.getByRole('switch', { name: label }).firstElementChild
+    await waitFor(() => expect(track('Push: сообщения')?.className).toContain('grad'))
+    expect(track('Push: дедлайны задач')?.className).not.toContain('grad')
     /* Пустое окно `22:00–22:00` сервер считает отсутствием тишины — тумблер
        обязан показывать выключенным именно его, а не отсутствие поля. */
-    expect(screen.getByLabelText('Тихие часы').className).not.toContain('grad')
+    expect(track('Тихие часы')?.className).not.toContain('grad')
+    for (const label of ['Push: сообщения', 'Push: дедлайны задач', 'Тихие часы']) {
+      const button = screen.getByRole('switch', { name: label })
+      expect(button.classList.contains('min-h-[44px]')).toBe(true)
+      expect(button.classList.contains('w-[46px]')).toBe(true)
+      expect(track(label)?.classList.contains('h-[27px]')).toBe(true)
+      expect(track(label)?.getAttribute('aria-hidden')).toBe('true')
+    }
     expect(screen.getByRole('switch', { name: 'Push: сообщения' }).getAttribute('aria-checked')).toBe('true')
     expect(screen.getByRole('switch', { name: 'Push: дедлайны задач' }).getAttribute('aria-checked')).toBe('false')
     expect(screen.getByRole('switch', { name: 'Тихие часы' }).getAttribute('aria-checked')).toBe('false')

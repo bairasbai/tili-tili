@@ -648,6 +648,26 @@ describe('R3-02: варианты меню — «Добавить» закрыт
   const openForm = () => fireEvent.click(screen.getByText('Добавить вариант блюда'))
   const typeOption = (value: string) => fireEvent.change(screen.getByPlaceholderText('Название блюда'), { target: { value } })
 
+  it('отмена черновика блюда возвращает фокус и не изменяет меню', async () => {
+    const calls = serve(base({ [MENU]: POLL, '/weddings/w1/guests': [] }))
+    const r = renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
+    await waitFor(() => expect(text(r)).toContain('Мясо'), { timeout: 4000 })
+    screen.getByRole('button', { name: 'Добавить вариант блюда' }).focus()
+    openForm()
+    expect(document.activeElement).toBe(screen.getByPlaceholderText('Название блюда'))
+    typeOption('Рыба')
+    const cancel = screen.getByRole('button', { name: 'Отмена' })
+    cancel.focus()
+    fireEvent.click(cancel)
+    expect(screen.queryByPlaceholderText('Название блюда')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Добавить вариант блюда' }))
+    expect(puts(calls, MENU)).toHaveLength(0)
+    expect(text(r)).toContain('Мясо')
+    openForm()
+    expect((screen.getByPlaceholderText('Название блюда') as HTMLInputElement).value).toBe('')
+    expect(puts(calls, MENU)).toHaveLength(0)
+  })
+
   it('после возврата по истории приложения ждёт список гостей даже с уже полученным меню', async () => {
     function Back() {
       const navigate = useNavigate()

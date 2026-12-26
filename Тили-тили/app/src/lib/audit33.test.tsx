@@ -396,6 +396,22 @@ describe('T1: логистика — подпись перевозчика, вы
     expect(posts(calls, BUSES)[0]!.body).toEqual({ name: 'Автобус №2', seats: 20 })
   })
 
+  it.each(['2.5', '501'])('не создаёт маршрут с недопустимым числом мест: %s', async value => {
+    const calls = serve(logistics({ [BUSES]: (c: Call) => c.method === 'POST' ? { ...BUS, id: 'b9' } : [BUS] }))
+    const r = openLogistics()
+    await waitFor(() => expect(text(r)).toContain('Автобус №1'), { timeout: 4000 })
+    fireEvent.click(screen.getByText('Добавить автобус'))
+    fireEvent.change(screen.getByPlaceholderText('Название (Автобус №3)'), { target: { value: 'Автобус №2' } })
+    fireEvent.change(screen.getByLabelText('Мест'), { target: { value } })
+    fireEvent.click(screen.getByText('Добавить автобус'))
+    expect(text(r)).toContain('Укажите число мест в автобусе')
+    expect(posts(calls, BUSES)).toHaveLength(0)
+    fireEvent.change(screen.getByLabelText('Мест'), { target: { value: '500' } })
+    fireEvent.click(screen.getByText('Добавить автобус'))
+    await waitFor(() => expect(posts(calls, BUSES)).toHaveLength(1), { timeout: 4000 })
+    expect(posts(calls, BUSES)[0]?.body).toEqual({ name: 'Автобус №2', seats: 500 })
+  })
+
   it('«Сохранить» отправляет изменённые места и снятие перевозчика, затем перечитывает маршруты', async () => {
     let reads = 0
     const calls = serve(logistics({
@@ -418,6 +434,36 @@ describe('T1: логистика — подпись перевозчика, вы
     expect(patches(calls, BUS1)[0]!.body).toEqual({ seats: 10, dealId: null })
     await waitFor(() => expect(reads).toBe(2), { timeout: 4000 })
     await waitFor(() => expect(screen.queryByLabelText('Название маршрута')).toBeNull(), { timeout: 4000 })
+  })
+
+  it.each(['', '0', '-1', 'abc', '2.5', '12abc', '501'])('не отправляет неверное число мест при редактировании: %s', async value => {
+    const calls = serve(logistics({ [BUS1]: (c: Call) => ({ ...BUS, ...(c.body as object) }) }))
+    const r = openLogistics()
+    await waitFor(() => expect(text(r)).toContain('Автобус №1'), { timeout: 4000 })
+    fireEvent.click(screen.getByText('Изменить'))
+    const seats = await screen.findByLabelText('Мест', {}, { timeout: 4000 }) as HTMLInputElement
+    fireEvent.change(seats, { target: { value } })
+    fireEvent.click(screen.getByText('Сохранить'))
+    expect(alerts()).toContain('Укажите число мест в автобусе')
+    expect(seats.value).toBe(value)
+    expect(patches(calls, BUS1)).toHaveLength(0)
+    fireEvent.change(seats, { target: { value: '500' } })
+    fireEvent.click(screen.getByText('Сохранить'))
+    await waitFor(() => expect(patches(calls, BUS1)).toHaveLength(1), { timeout: 4000 })
+    expect(patches(calls, BUS1)[0]?.body).toEqual({ seats: 500 })
+  })
+
+  it('сохраняет название ранее записанного маршрута без отправки неизменённых мест вне диапазона', async () => {
+    const legacyBus = { ...BUS, seats: 501 }
+    const calls = serve(logistics({ [BUSES]: [legacyBus], [BUS1]: { ...legacyBus, name: 'Другая остановка' } }))
+    const r = openLogistics()
+    await waitFor(() => expect(text(r)).toContain('Автобус №1'))
+    fireEvent.click(screen.getByText('Изменить'))
+    const name = await screen.findByLabelText('Название маршрута')
+    fireEvent.change(name, { target: { value: 'Другая остановка' } })
+    fireEvent.click(screen.getByText('Сохранить'))
+    await waitFor(() => expect(patches(calls, BUS1)).toHaveLength(1))
+    expect(patches(calls, BUS1)[0]?.body).toEqual({ name: 'Другая остановка' })
   })
 
   it('409 bus_full на «Сохранить» — текст сервера под кнопкой, форма остаётся', async () => {

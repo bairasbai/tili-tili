@@ -460,7 +460,11 @@ function SlotView({ s, isCouple, accessMessage }: { s: Slot; isCouple: boolean; 
     setErr(null)
     try { await fn({ assertCurrent: action.assertCurrent }) }
     catch (e) { if (action.isCurrent()) setErr(explainError(e)) }
-    finally { if (action.isCurrent()) { actingRef.current = false; setActing(false) } }
+    finally {
+      // Перепроверка доступа может сменить контекст, пока этот запрос завершается.
+      actingRef.current = false
+      setActing(false)
+    }
   }
 
   /* Адрес переписки выдаёт сервер, и он может отказать (429, истёкшая сессия,
@@ -522,7 +526,7 @@ function SlotView({ s, isCouple, accessMessage }: { s: Slot; isCouple: boolean; 
           </div>
           <div className="flex gap-2">
             <button onClick={() => setOwnOpen(false)} className="press flex-1 card-s py-3 text-[12px] font-semibold">{t('Отмена')}</button>
-            <button disabled={ownBusy || !ownEventReady} onClick={addOwn} className="press flex-1 py-3 rounded-[16px] grad text-[var(--on-grad)] text-[12px] font-bold disabled:opacity-50">{t('Добавить в команду')}</button>
+            <button disabled={ownBusy || acting || !ownEventReady} onClick={addOwn} className="press flex-1 py-3 rounded-[16px] grad text-[var(--on-grad)] text-[12px] font-bold disabled:opacity-50">{t('Добавить в команду')}</button>
           </div>
         </div>
       )}

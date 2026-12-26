@@ -203,13 +203,17 @@ function CateringPoll({ weddingId, session, requireCurrentSelection, verifiedAct
           ))}
         </div>
         {adding ? (
-          <div className="mt-4 flex flex-col min-[375px]:flex-row min-[375px]:items-end gap-2">
-            <label className="block min-w-0 flex-1 space-y-1">
+          <div className="mt-4 flex flex-col gap-2">
+            <label className="block min-w-0 space-y-1">
               <span className="block text-[11px] text-[var(--soft)] font-medium">{t('Название блюда')}</span>
               <input ref={addFocus.fieldRef} value={optName} onChange={e => setOptName(e.target.value)} placeholder={t('Название блюда')} className="block w-full min-w-0 h-11 px-4 rounded-xl bg-[var(--bg)] text-[13px]" />
             </label>
-            {/* Для записи нужна версия опроса из последнего принятого ответа. */}
-            <button disabled={busy || q.refreshing || !editablePoll?.revision} onClick={addOption} className="press h-11 px-5 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold disabled:opacity-50">{t('Добавить')}</button>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" disabled={busy} onClick={() => { setOptName(''); setAdding(false) }}
+                className="press flex-1 min-h-11 px-3 rounded-full bg-[var(--bg)] text-[var(--ink)] text-[12px] font-semibold disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]">{t('Отмена')}</button>
+              {/* Для записи нужна версия опроса из последнего принятого ответа. */}
+              <button type="button" disabled={busy || q.refreshing || !editablePoll?.revision} onClick={addOption} className="press flex-1 h-11 px-5 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold disabled:opacity-50">{t('Добавить')}</button>
+            </div>
           </div>
         ) : (
           <button ref={addFocus.triggerRef} onClick={() => setAdding(true)} className="press mt-4 w-full card-s py-3 text-[12px] font-semibold flex items-center justify-center gap-2"><Plus size={14} />{t('Добавить вариант блюда')}</button>
