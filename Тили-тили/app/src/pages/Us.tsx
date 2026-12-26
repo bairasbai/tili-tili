@@ -52,6 +52,7 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
   const [dateErr, setDateErr] = useState<string | null>(null)
   const nav = useNavigate()
   const [datePicker, setDatePicker] = useState(false)
+  const dateButtonRef = useRef<HTMLButtonElement>(null)
   /* Реферальный код — свой, а не написанный в разметке. */
   const ref = useApi(() => getReferral(options), [])
   /*
@@ -123,7 +124,7 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
           {/* Отказ на своей свадьбе раньше не показывался: карточка молча
               стояла с «Ваша свадьба» вместо названия. */}
           {wq.error && <p role="alert" className="text-[11px] text-[var(--rose-ink)] mt-1 leading-relaxed">{wq.error}</p>}
-          <button onClick={() => setDatePicker(true)} className="press text-[11.5px] text-[var(--soft)] mt-1 underline decoration-dotted underline-offset-4">
+          <button ref={dateButtonRef} onClick={() => setDatePicker(true)} className="press text-[11.5px] text-[var(--soft)] mt-1 underline decoration-dotted underline-offset-4">
             {[weddingDate ? formatWeddingDate(weddingDate) : t('Выбрать дату свадьбы'), wedding?.city?.name].filter(Boolean).join(' · ')}
           </button>
           <button onClick={() => nav('/us/team')} className="press mt-4 px-5 h-[42px] rounded-full bg-[var(--bg)] text-[12px] font-semibold text-[var(--rose-deep)]">
@@ -231,6 +232,7 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
       </div>
 
       {datePicker && weddingId && <WeddingDateChange key={weddingId} weddingId={weddingId} currentDate={weddingDate} now={today}
+        returnFocusRef={dateButtonRef}
         onApply={async (date, confirmation) => { await setWeddingDate(date, confirmation); wq.reload() }}
         onClose={() => setDatePicker(false)} />}
       {datePicker && !weddingId && (
