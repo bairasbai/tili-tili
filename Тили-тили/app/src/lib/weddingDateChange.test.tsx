@@ -36,7 +36,7 @@ function open(onApply = vi.fn().mockResolvedValue(undefined)) {
     </>
   }
   render(<ProfileDate />)
-  const trigger = screen.getByRole('button', { name: 'Дата 2027-06-10', exact: true })
+  const trigger = screen.getByRole('button', { name: /^Дата 2027-06-10$/ })
   trigger.focus()
   fireEvent.click(trigger)
   fireEvent.click(screen.getByRole('button', { name: /15 июня/ }))
