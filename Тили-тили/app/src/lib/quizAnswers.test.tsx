@@ -285,10 +285,10 @@ describe('К3: на сервер уходят коды, а не подписи',
     return postOf(calls)!.body as Record<string, unknown>
   }
 
-  it('«Выездная церемония», «С помощью агентства», «Площадка» и «Ведущий» → outdoor, agency, [venue, host]; сырые ответы — как есть', async () => {
+  it('«Выездная церемония», «С помощью агентства», «Площадка» и «Ведущий» → outdoor, agency, [venue, host]; сырые ответы не уходят', async () => {
     const body = await createWith({ format: 'Выездная церемония', planner: 'С помощью агентства', booked: ['Площадка', 'Ведущий'] })
     expect(body).toMatchObject({ format: 'outdoor', planner: 'agency', prebooked: ['venue', 'host'] })
-    expect(body.quizAnswers).toMatchObject({ format: 'Выездная церемония', planner: 'С помощью агентства', booked: ['Площадка', 'Ведущий'] })
+    expect(body).not.toHaveProperty('quizAnswers')
   })
 
   it.each([
@@ -339,21 +339,21 @@ describe('К3: на сервер уходят коды, а не подписи',
   it('записывает название площадки без отметки о бронировании', async () => {
     const body = await createWith({ venue: '  Зал у парка  ' })
     expect(body.venue).toBe('Зал у парка')
-    expect(body.quizAnswers).toHaveProperty('venue', 'Зал у парка')
+    expect(body).not.toHaveProperty('quizAnswers')
     expect(body).not.toHaveProperty('prebooked')
   })
 
   it('не отправляет выбранную дату после пропуска вопроса', async () => {
     const body = await createWith({ dateDay: '15', skipDate: true })
     expect(body).not.toHaveProperty('date')
-    expect(body.quizAnswers).toHaveProperty('date', null)
+    expect(body).not.toHaveProperty('quizAnswers')
     expect(localStorage.getItem('tt_wedding_date')).toBeNull()
   })
 
   it.each([{ venue: '  ' }, { venue: 'Зал у парка', skipCity: true }])('не отправляет пустое или пропущенное название площадки', async answers => {
     const body = await createWith(answers)
     expect(body).not.toHaveProperty('venue')
-    expect(body.quizAnswers).not.toHaveProperty('venue')
+    expect(body).not.toHaveProperty('quizAnswers')
   })
 
   it('вариант выбрали, а потом «Пропустить вопрос» — ответа нет: коды не уходят (ревью PR, D-03)', async () => {

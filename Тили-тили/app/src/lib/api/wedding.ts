@@ -28,7 +28,6 @@ export interface WeddingDraft {
   attentionMode?: components['schemas']['WeddingAttention']['mode']
   /** Что уже забронировано вне приложения; пустой список — «Пока ничего». */
   prebooked?: components['schemas']['PrebookedCategory'][]
-  quizAnswers?: Record<string, unknown>
 }
 
 /*
@@ -74,7 +73,6 @@ export async function createWedding(draft: WeddingDraft, options?: { assertCurre
     ...(draft.planner ? { planner: draft.planner } : {}),
     ...(draft.attentionMode ? { attentionMode: draft.attentionMode } : {}),
     ...(draft.prebooked ? { prebooked: draft.prebooked } : {}),
-    ...(draft.quizAnswers ? { quizAnswers: draft.quizAnswers } : {}),
   }, options)
   const id = created?.id
   if (!id) throw new Error('сервер не вернул идентификатор свадьбы')

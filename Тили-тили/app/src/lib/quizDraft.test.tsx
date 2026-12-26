@@ -222,9 +222,11 @@ describe('Quiz draft in the current local session', () => {
     await screen.findByRole('heading', { name: 'Свадьба открыта' })
     expect(postBodies).toMatchObject([{
       date: dateToIso(today), partnerName, format: 'outdoor', planner: 'coordinator',
+      budgetTotal: { amount: 100_000_000, currency: 'RUB' },
+      style: '🍋 Средиземноморская',
       prebooked: ['venue', 'photo'], attentionMode: 'detailed',
-      quizAnswers: { budget: '1–2 млн ₽', style: '🍋 Средиземноморская' },
     }])
+    expect(postBodies[0]).not.toHaveProperty('quizAnswers')
   })
 
   it('discards a draft across queued A to B to A session events', async () => {

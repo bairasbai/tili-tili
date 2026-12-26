@@ -143,7 +143,7 @@ async function startPost() {
   await mount(); names(); await startPatch(); await patchReply()
   await waitFor(() => expect(posts).toHaveLength(1))
   expect(postCalls()[0]).toMatchObject({ authorization: `Bearer ${tokens().accessToken}`, online: true,
-    body: { partnerName: 'Partner A', guestsPlanned: 60, quizAnswers: { guests: '60–100', date: null } } })
+    body: { partnerName: 'Partner A', guestsPlanned: 60 } })
 }
 function untouched(current: ReturnType<typeof state>, auth: string | null) {
   expect(state()).toEqual(current)

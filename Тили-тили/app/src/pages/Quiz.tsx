@@ -283,7 +283,6 @@ function QuizView({ resetView }: { resetView: () => void }) {
         planner: collected.planner ? PLANNER_CODE[collected.planner] : undefined,
         attentionMode: collected.attentionMode,
         prebooked: answers[BOOKED_STEP] ? collected.booked.flatMap(b => PREBOOKED_CODE[b] ?? []) : undefined,
-        quizAnswers: { ...collected },
       }, { assertCurrent })
       assertCurrent()
       finishDraft()
