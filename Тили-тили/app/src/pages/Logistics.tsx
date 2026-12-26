@@ -333,7 +333,7 @@ function ScopedLogistics({ scope }: { scope: string }) {
     if (!name || !b.id || !editBase || editConflict(b)) return
     const from = editDraft.from.trim()
     const time = editDraft.time
-    const seats = parseBusSeats(editDraft.seats)
+    const seats = editDraft.seats === editBase.seats ? undefined : parseBusSeats(editDraft.seats)
     if (seats === null) { setEditErr(t('Укажите число мест в автобусе')); return }
     setEditErr(null)
     writeTrip(async action => {
@@ -344,7 +344,7 @@ function ScopedLogistics({ scope }: { scope: string }) {
           ...(name !== editBase.name.trim() ? { name } : {}),
           ...(from !== editBase.from.trim() ? { from: from || null } : {}),
           ...(time !== editBase.time ? { time: time || null } : {}),
-          ...(seats !== (b.seats ?? 1) ? { seats } : {}),
+          ...(seats !== undefined && seats !== b.seats ? { seats } : {}),
           ...(editDraft.dealId !== editBase.dealId ? { dealId: editDraft.dealId || null } : {}),
           ...tripChanges(editDraft, editBase),
         }, action)
