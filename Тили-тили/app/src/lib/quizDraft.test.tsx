@@ -128,6 +128,30 @@ function leave() {
 }
 
 describe('Quiz draft in the current local session', () => {
+  it('DES-B1-04: восстановленный город с другим регионом не отмечает быстрый чип одноимённого города', async () => {
+    await mount()
+    click('Ещё не решили')
+    click('Далее')
+    click('Уфа')
+    expect(button('Уфа').getAttribute('aria-pressed')).toBe('true')
+    leave()
+    // Созданный в этой фикстуре черновик; меняем только поле региона, не владельца или сессию.
+    const raw = sessionStorage.getItem(draftKey)
+    expect(raw).not.toBeNull()
+    const saved = JSON.parse(raw!)
+    expect(saved.draft.step).toBe(1)
+    expect(saved.draft.answers[1]).toEqual(['Уфа'])
+    expect(saved.draft.city).toEqual({ name: 'Уфа', region: 'Башкортостан' })
+    saved.draft.city.region = 'Татарстан'
+    sessionStorage.setItem(draftKey, JSON.stringify(saved))
+    await act(async () => { click('Снова открыть форму') })
+    expect(button('Уфа').getAttribute('aria-pressed')).toBe('false')
+    click('Уфа')
+    expect(button('Уфа').getAttribute('aria-pressed')).toBe('true')
+    expect(postBodies).toHaveLength(0)
+  })
+
+
   it.each(['route return', 'full remount'] as const)('restores the current step and typed names after %s without submitting', async mode => {
     const view = await mount()
     editNames()

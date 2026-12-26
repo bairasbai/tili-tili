@@ -455,6 +455,51 @@ describe('vendor location is a profile fact rather than the couple search city',
     expect(await screen.findByRole('button', { name: 'Скопировано' })).toBeTruthy()
     expect(writes(view.calls)).toEqual([])
   })
+
+  it('DES-B3-03 clipboard feedback waits for success and latest attempt only', async () => {
+    const first = deferred<void>(), second = deferred<void>()
+    const writeText = vi.fn<(value: string) => Promise<void>>()
+      .mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    navigatorCapability('share', undefined)
+    navigatorCapability('clipboard', { writeText })
+    const view = mount()
+    await screen.findByRole('heading', { name: vendor.name })
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Поделиться' }))
+      expect(screen.queryByRole('button', { name: 'Скопировано' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Поделиться' }))
+      await act(async () => { first.resolve(undefined); await first.promise })
+      expect(screen.queryByRole('button', { name: 'Скопировано' })).toBeNull()
+      await act(async () => { second.resolve(undefined); await second.promise })
+      expect(screen.getByRole('button', { name: 'Скопировано' })).toBeTruthy()
+      act(() => { vi.advanceTimersByTime(1499) })
+      expect(screen.getByRole('button', { name: 'Скопировано' })).toBeTruthy()
+      act(() => { vi.advanceTimersByTime(1) })
+      expect(screen.getByRole('button', { name: 'Поделиться' })).toBeTruthy()
+      expect(writes(view.calls)).toEqual([])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('DES-B3-03 rejected mocked clipboard and failed fallback never show success', async () => {
+    navigatorCapability('share', undefined)
+    navigatorCapability('clipboard', { writeText: vi.fn().mockRejectedValue(new Error('fixture rejected')) })
+    const original = Object.getOwnPropertyDescriptor(document, 'execCommand')
+    const fallback = vi.fn(() => false)
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: fallback })
+    try {
+      const view = mount()
+      await screen.findByRole('heading', { name: vendor.name })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Поделиться' })); await Promise.resolve() })
+      expect(fallback).toHaveBeenCalledWith('copy')
+      expect(screen.queryByRole('button', { name: 'Скопировано' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Поделиться' })).toBeTruthy()
+      expect(writes(view.calls)).toEqual([])
+    } finally {
+      if (original) Object.defineProperty(document, 'execCommand', original)
+      else Reflect.deleteProperty(document, 'execCommand')
+    }
+  })
 })
 
 describe('catalogue resource order: deliberate preparation, never a day booking', () => {

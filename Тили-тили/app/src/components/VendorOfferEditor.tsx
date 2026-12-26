@@ -284,7 +284,7 @@ function OfferRevisionEditor({ latest, retained, setRetained, refreshing, onRelo
             disabled={item === 'package' && !snapshot && packages.length === 0}
             aria-pressed={mode === item}
             onClick={() => { if (mode !== item) update({ mode: item }) }}
-            className={cn('press h-9 rounded-full text-[10.5px] font-semibold disabled:opacity-40', replyFocusStyle, mode === item ? 'grad text-[var(--on-grad)]' : 'bg-[var(--bg)] text-[var(--soft)]')}
+            className={cn('press min-h-11 min-w-0 px-1 py-2 rounded-full text-[11.5px] font-semibold break-words [overflow-wrap:anywhere] disabled:opacity-40', replyFocusStyle, mode === item ? 'grad text-[var(--on-grad)]' : 'bg-[var(--bg)] text-[var(--soft)]')}
           >{item === 'package' ? t('Пакет') : item === 'custom' ? t('Своё предложение') : t('Отказ')}</button>
         ))}
       </div>
@@ -319,7 +319,7 @@ function OfferRevisionEditor({ latest, retained, setRetained, refreshing, onRelo
       {mode !== 'decline' && <OfferPriceEditor value={quotedPricing} onChange={value => update({ quotedPricing: value })} />}
       {mode !== 'decline' && <fieldset className="space-y-2.5 min-w-0">
         <legend className="text-[11px] font-semibold">{t('Условия предложения')}</legend>
-        <p id={conditionsHintId} className="text-[10px] text-[var(--soft)]">{t('До 2000 символов на условие. Пустое поле означает, что условие неизвестно.')}</p>
+        <p id={conditionsHintId} className="text-[11.5px] text-[var(--soft)]">{t('До 2000 символов на условие. Пустое поле означает, что условие неизвестно.')}</p>
         {OFFER_COMPARISON_FIELDS.map(({ name, label }) => <label key={name} className="block text-[11px] min-w-0">
           <span className="block mb-1 font-medium">{t(label)}</span>
           <textarea value={quotedTerms[name]} aria-describedby={conditionsHintId}
@@ -334,7 +334,7 @@ function OfferRevisionEditor({ latest, retained, setRetained, refreshing, onRelo
         placeholder={t(mode === 'decline' ? 'Причина отказа' : 'Сообщение паре (необязательно)')}
         className={cn('w-full min-h-20 rounded-[14px] bg-[var(--bg)] px-3 py-2.5 text-[12px] resize-y', replyFocusStyle)}
       />
-      {mode !== 'decline' && !validUntil && <p className="text-[10px] text-[var(--soft)]">{t('Если срок не выбрать, предложение действует семь дней')}</p>}
+      {mode !== 'decline' && !validUntil && <p className="text-[11.5px] text-[var(--soft)]">{t('Если срок не выбрать, предложение действует семь дней')}</p>}
       {visibleError && <p role="alert" className="text-[11px] text-[var(--rose-ink)]">{visibleError}</p>}
       {superseded && <button ref={reloadButton} type="button" disabled={refreshing} onClick={reload}
         className={cn('press text-left text-[11px] font-semibold text-[var(--rose-deep)] underline', replyFocusStyle)}>{t('Перечитать — несохранённые правки заменятся')}</button>}
@@ -342,9 +342,9 @@ function OfferRevisionEditor({ latest, retained, setRetained, refreshing, onRelo
         {latest.request.offer && <button type="button" disabled={busy} onClick={event => {
           if (origin.key !== latest.key && document.activeElement === event.currentTarget) onReplyFocus()
           close()
-        }} className="press flex-1 h-10 rounded-full bg-[var(--track)] text-[11px] font-semibold disabled:opacity-50">{t('Отмена')}</button>}
+        }} className="press flex-1 min-w-0 min-h-11 px-2 py-2 rounded-full bg-[var(--track)] text-[11.5px] font-semibold break-words [overflow-wrap:anywhere] disabled:opacity-50">{t('Отмена')}</button>}
         <button ref={sendButton} type="button" aria-disabled={busy || superseded || refreshing} onClick={() => void submit()}
-          className={cn('press flex-1 h-10 rounded-full grad text-[var(--on-grad)] text-[11px] font-semibold aria-disabled:opacity-50', replyFocusStyle)}>{busy ? t('Отправляем…') : mode === 'decline' ? t('Отправить отказ') : t('Отправить предложение')}</button>
+          className={cn('press flex-1 min-w-0 min-h-11 px-2 py-2 rounded-full grad text-[var(--on-grad)] text-[11.5px] font-semibold break-words [overflow-wrap:anywhere] aria-disabled:opacity-50', replyFocusStyle)}>{busy ? t('Отправляем…') : mode === 'decline' ? t('Отправить отказ') : t('Отправить предложение')}</button>
       </div>
     </div>
   )

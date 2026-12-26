@@ -143,7 +143,7 @@ function OfferRequestForm({
           type="button"
           disabled={disabled || !canRequest || entries.length < 1 || entries.length > 3}
           onClick={() => { setOpen(true); setError(null); setResults([]) }}
-          className="press w-full py-3 rounded-[16px] grad text-[var(--on-grad)] text-[12px] font-semibold disabled:opacity-50"
+          className="press w-full min-h-11 px-2 py-3 rounded-[16px] grad text-[var(--on-grad)] text-[12px] font-semibold break-words [overflow-wrap:anywhere] disabled:opacity-50"
         >{forArtist ? t('Пригласить артиста') : entries.length > 1 ? `${t('Запросить предложение')} (${entries.length})` : t('Запросить предложение')}</button>
       )}
       {open && (
@@ -155,8 +155,9 @@ function OfferRequestForm({
             value={wishes}
             onChange={event => setWishes(event.target.value)}
             maxLength={2000}
+            aria-label={t('Пожелания к предложению (необязательно)')}
             placeholder={t('Пожелания к предложению (необязательно)')}
-            className="w-full min-h-20 rounded-[14px] bg-[var(--bg)] px-3 py-2.5 text-[12px] outline-none resize-y"
+            className="w-full min-h-20 rounded-[14px] bg-[var(--bg)] px-3 py-2.5 text-[12px] resize-y"
           />
           <input
             value={budget}
@@ -164,11 +165,11 @@ function OfferRequestForm({
             inputMode="numeric"
             placeholder={t('Ориентир бюджета, ₽ (необязательно)')}
             aria-label={t('Ориентир бюджета, ₽ (необязательно)')}
-            className="w-full h-11 rounded-[14px] bg-[var(--bg)] px-3 text-[12px] outline-none"
+            className="w-full h-11 rounded-[14px] bg-[var(--bg)] px-3 text-[12px]"
           />
           <div className="flex gap-2">
-            <button type="button" disabled={busy} onClick={() => setOpen(false)} className="press flex-1 h-10 rounded-full bg-[var(--track)] text-[11px] font-semibold disabled:opacity-50">{t('Отмена')}</button>
-            <button type="button" disabled={busy || disabled || !canRequest} onClick={() => void submit()} className="press flex-1 h-10 rounded-full grad text-[var(--on-grad)] text-[11px] font-semibold disabled:opacity-50">{busy ? t('Отправляем…') : t('Отправить запрос')}</button>
+            <button type="button" disabled={busy} onClick={() => setOpen(false)} className="press flex-1 min-w-0 min-h-11 px-2 py-2 rounded-full bg-[var(--track)] text-[11px] font-semibold break-words [overflow-wrap:anywhere] disabled:opacity-50">{t('Отмена')}</button>
+            <button type="button" disabled={busy || disabled || !canRequest} onClick={() => void submit()} className="press flex-1 min-w-0 min-h-11 px-2 py-2 rounded-full grad text-[var(--on-grad)] text-[11px] font-semibold break-words [overflow-wrap:anywhere] disabled:opacity-50">{busy ? t('Отправляем…') : t('Отправить запрос')}</button>
           </div>
         </div>
       )}

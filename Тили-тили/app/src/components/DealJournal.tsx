@@ -43,7 +43,7 @@ export function DealJournalView({ events, vendor = false }: {
   const authors = vendor ? vendorAuthors : coupleAuthors
   const locale = getI18nLang() === 'en' ? 'en-GB' : 'ru-RU'
   return <section className="card p-5">
-    <h3 className="text-[10px] tracking-[.2em] uppercase text-[var(--soft)] font-semibold">{t('Что происходило')}</h3>
+    <h3 className="text-[11.5px] tracking-[.2em] uppercase text-[var(--soft)] font-semibold">{t('Что происходило')}</h3>
     {online ? <AsyncState q={events} forbiddenText={events.forbiddenText} />
       : <p role="status" className="text-xs text-[var(--soft)] mt-3">{t('Нет связи с сервером')}</p>}
     {online && events.refreshing && <p role="status" className="text-xs text-[var(--soft)] mt-3">{t('Обновляем…')}</p>}
@@ -56,8 +56,8 @@ export function DealJournalView({ events, vendor = false }: {
         return <li key={row.id} className="flex gap-3">
           <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--rose-deep)] mt-1.5 shrink-0" />
           <div className="flex-1 min-w-0">
-            <p className="text-[12.5px] font-medium">{title}</p>
-            <p className="text-[10.5px] text-[var(--soft2)] mt-0.5">
+            <p className="text-[12.5px] font-medium break-words [overflow-wrap:anywhere]">{title}</p>
+            <p className="text-[11.5px] text-[var(--soft2)] break-words mt-0.5">
               {row.at && <time dateTime={row.at}>{new Date(row.at).toLocaleString(locale, {
                 day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
               })}</time>}

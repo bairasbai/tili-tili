@@ -5,14 +5,14 @@ import { PRICE_COMPONENT_KINDS, PRICE_COMPONENT_LABELS, PRICE_COMPONENT_STATUSES
 
 const statuses = Object.keys(PRICE_COMPONENT_STATUSES) as PriceComponent['status'][]
 const units = Object.keys(PRICE_UNIT_LABELS) as PriceUnit[]
-const field = 'min-h-10 w-full rounded-xl bg-[var(--bg)] px-3 py-2 text-xs'
+const field = 'min-h-11 w-full rounded-xl bg-[var(--bg)] px-3 py-2 text-xs'
 
 export function OfferPriceEditor({ value, onChange }: {
   value: PriceComponentDraft
   onChange: (value: PriceComponentDraft) => void
 }) {
   return <details className="rounded-xl border border-[var(--line)] p-3">
-    <summary className="cursor-pointer text-xs font-semibold">{t('Составляющие цены')}</summary>
+    <summary className="min-h-11 cursor-pointer py-2.5 text-xs font-semibold">{t('Составляющие цены')}</summary>
     <p className="my-2 text-[11px] text-[var(--soft)]">{t('Для отдельной доплаты укажите сумму или расчёт по единицам, если данные известны.')}</p>
     <div className="space-y-3">
       {PRICE_COMPONENT_KINDS.map(kind => {
@@ -103,7 +103,7 @@ export function OfferPriceBreakdownView({ breakdown, historicalWarning = false, 
       </span>}
     </p>}
     <details>
-      <summary className="cursor-pointer font-semibold">{t('Составляющие цены')}</summary>
+      <summary className="min-h-11 cursor-pointer py-2.5 font-semibold">{t('Составляющие цены')}</summary>
       <dl className="mt-1 space-y-1">
         {PRICE_COMPONENT_KINDS.map(kind => {
           const line = byKind.get(kind)

@@ -17,9 +17,9 @@ const labels = {
   accepted: 'Результат принят',
 } as const
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]'
-const fileAction = `press card-s px-3 py-2 disabled:opacity-50 ${focus}`
+const fileAction = `press card-s min-h-11 max-w-full whitespace-normal break-words [overflow-wrap:anywhere] px-3 py-2 disabled:opacity-50 ${focus}`
 const field = `block w-full min-w-0 rounded-xl border p-2 ${focus}`
-const action = `press grad px-4 py-2 rounded-full text-[var(--on-grad)] disabled:opacity-50 aria-disabled:opacity-50 ${focus}`
+const action = `press grad min-h-11 max-w-full whitespace-normal break-words [overflow-wrap:anywhere] px-4 py-2 rounded-full text-[var(--on-grad)] disabled:opacity-50 aria-disabled:opacity-50 ${focus}`
 
 type DeliveryProps = {
   dealId: string
@@ -202,7 +202,7 @@ function OrderDeliveryDetails({ dealId, onChanged, claimPaymentReturn }: Deliver
               {readyFileIds.length > 0 && <p className="text-xs text-[var(--soft)]">{t('Проверенные файлы хранятся в черновике 24 часа.')}</p>}
               {delivery.uploadEnabled && delivery.drafts.length < 5 && <label className="block">
                 {t('Добавить PDF или изображение до 10 МиБ')}
-                <input className={`block w-full ${focus}`} type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp"
+                <input className={`block w-full min-w-0 min-h-11 file:min-h-11 ${focus}`} type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp"
                   onChange={event => {
                     const file = event.currentTarget.files?.[0]
                     event.currentTarget.value = ''

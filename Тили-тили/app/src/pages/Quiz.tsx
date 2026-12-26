@@ -441,11 +441,15 @@ function QuizView({ resetView }: { resetView: () => void }) {
             <MapPin size={15} className="text-[var(--rose-deep)]" />
           </button>
           <div className="flex flex-wrap gap-2 mt-4">
-            {['Уфа', 'Сибай', 'Баймак', 'Стерлитамак', 'Москва', 'Казань'].map(n => (
-              <button key={n} onClick={() => pickCity(n, n === 'Москва' ? 'Москва' : n === 'Казань' ? 'Татарстан' : 'Башкортостан')}
-                className={cn('press px-3.5 py-2 rounded-full text-[11.5px] font-semibold', sel.includes(n) ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)] text-[var(--ink2)]')}
-                style={{ boxShadow: 'var(--shadow)' }}>{t(n)}</button>
-            ))}
+            {['Уфа', 'Сибай', 'Баймак', 'Стерлитамак', 'Москва', 'Казань'].map(n => {
+              const region = n === 'Москва' ? 'Москва' : n === 'Казань' ? 'Татарстан' : 'Башкортостан'
+              const selected = sel.includes(n) && city === n && cityRegion === region
+              return (
+                <button key={n} type="button" onClick={() => pickCity(n, region)} aria-pressed={selected}
+                  className={cn('press min-h-11 px-3.5 py-2 rounded-full text-[11.5px] font-semibold', selected ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)] text-[var(--ink2)]')}
+                  style={{ boxShadow: 'var(--shadow)' }}>{t(n)}</button>
+              )
+            })}
           </div>
           <label htmlFor="quiz-venue" className="block mt-5 text-[12.5px] font-semibold">{t('Название площадки (необязательно)')}</label>
           <input id="quiz-venue" value={venue} onChange={event => updateDraft({ venue: event.target.value })} maxLength={200}
@@ -485,15 +489,16 @@ function QuizView({ resetView }: { resetView: () => void }) {
 
       <div className="px-6 pb-[max(28px,env(safe-area-inset-bottom))] pt-4">
         {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)] text-center mb-3 leading-relaxed">{err}</p>}
+        {last && !online && <p role="status" className="text-[12px] text-[var(--soft)] text-center mb-3 leading-relaxed">{t('Подключитесь к интернету, чтобы создать свадьбу.')}</p>}
         <button
           onClick={next}
           disabled={!canNext || busy || (last && !online)}
-          className={cn('press w-full h-[54px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px] tracking-wide transition-opacity', (!canNext || busy) && 'opacity-40')}
+          className={cn('press w-full h-[54px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px] tracking-wide transition-opacity', (!canNext || busy || (last && !online)) && 'opacity-40')}
           style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}
         >
           {busy ? t('Создаём…') : last ? t('Создать мою свадьбу ✨') : t('Далее')}
         </button>
-        {!last && <button onClick={skip} className="w-full text-center text-[12px] text-[var(--soft)] mt-3 press">{t('Пропустить вопрос')}</button>}
+        {!last && <button type="button" onClick={skip} className="w-full min-h-11 text-center text-[12px] text-[var(--soft)] mt-3 press">{t('Пропустить вопрос')}</button>}
       </div>
 
       {datePicker && (

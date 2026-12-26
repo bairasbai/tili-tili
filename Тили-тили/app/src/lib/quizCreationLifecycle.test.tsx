@@ -197,9 +197,11 @@ describe('Quiz creation action lifecycle', () => {
   it('offline creation is disabled while the draft questions remain usable', async () => {
     online = false; await mount()
     names(); expect(create().disabled).toBe(true)
+    expect(screen.getByText(t('Подключитесь к интернету, чтобы создать свадьбу.'))).toBeTruthy()
     fireEvent.change(own(), { target: { value: 'Offline edit' } })
     fireEvent.click(create()); expect(calls).toHaveLength(0)
     await network(true); expect(create().disabled).toBe(false); expect(own().value).toBe('Offline edit')
+    expect(screen.queryByText(t('Подключитесь к интернету, чтобы создать свадьбу.'))).toBeNull()
     await startPatch(); await patchReply()
     await waitFor(() => expect(state().path).toBe('/home'))
   })

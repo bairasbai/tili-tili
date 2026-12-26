@@ -232,15 +232,15 @@ function PersonRow({ person, canCorrect, onEdit }: { person: EventRsvpCouplePers
     : person.source === 'team_observation' ? t('Наблюдение команды')
     : t('Нет ответа')
   return (
-    <li className="py-3 flex items-start gap-3 text-[13px] min-w-0">
-      <div className="flex-1 min-w-0 space-y-0.5">
+    <li className="py-3 flex flex-wrap items-start gap-3 text-[13px] min-w-0">
+      <div className="flex-[1_1_8rem] min-w-0 space-y-0.5">
         <p className="break-words [overflow-wrap:anywhere] font-medium">{person.name}{partyCaption(person.name, person.partyLabel)}</p>
         <p className="text-[11.5px] text-[var(--soft)]">{sourceLabel}</p>
       </div>
       <span className={cn('shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold', statusClass)}>{statusLabel}</span>
       {canCorrect && (
         <button type="button" title={t('Исправить ответ')} aria-label={`${t('Исправить ответ')}: ${person.name}`} onClick={onEdit}
-          className="press shrink-0 inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--card)]"><Pencil size={15} /></button>
+          className="press shrink-0 inline-flex h-11 w-11 items-center justify-center rounded-lg bg-[var(--card)]"><Pencil size={15} /></button>
       )}
     </li>
   )
@@ -276,7 +276,7 @@ function PersonCorrectionForm({ weddingId, eventId, opened, enabled, stale, refr
       <fieldset disabled={!enabled || busy || blocked || stale} className="flex flex-wrap gap-2">
         {options.map(([value, label]) => (
           <button key={value} type="button" aria-pressed={status === value} onClick={() => { setStatus(value); setError(null) }}
-            className="press h-9 px-3 rounded-full text-[12px] font-semibold disabled:opacity-50"
+            className="press min-h-11 min-w-11 px-3 rounded-full text-[12px] font-semibold disabled:opacity-50"
             style={status === value ? { background: 'var(--rose-soft)', color: 'var(--rose-ink)' } : { background: 'var(--card)' }}>{label}</button>
         ))}
       </fieldset>
@@ -286,10 +286,10 @@ function PersonCorrectionForm({ weddingId, eventId, opened, enabled, stale, refr
           <RefreshCw size={16} />{t('Открыть свежую версию')}
         </button>
       )}
-      <div className="flex justify-end gap-2">
-        <button type="button" disabled={busy} onClick={onCancel} className="press h-9 px-3 rounded-lg text-[12px] disabled:opacity-50">{t('Отмена')}</button>
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" disabled={busy} onClick={onCancel} className="press min-h-11 min-w-11 px-3 rounded-lg text-[12px] disabled:opacity-50">{t('Отмена')}</button>
         <button type="button" disabled={!enabled || !changed || busy || blocked || stale} onClick={() => void submit()}
-          className="press h-9 px-3 rounded-lg bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[12px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50">
+          className="press min-h-11 min-w-11 px-3 rounded-lg bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[12px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50">
           <Save size={14} />{busy ? t('Сохраняем…') : t('Сохранить')}
         </button>
       </div>
@@ -335,10 +335,10 @@ function DeadlineEditor({ weddingId, eventId, opened, enabled, stale, refreshing
           <RefreshCw size={16} />{t('Открыть свежую версию')}
         </button>
       )}
-      <div className="flex justify-end gap-2">
-        <button type="button" disabled={busy} onClick={onCancel} className="press h-9 px-3 rounded-lg text-[12px] disabled:opacity-50">{t('Отмена')}</button>
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" disabled={busy} onClick={onCancel} className="press min-h-11 min-w-11 px-3 rounded-lg text-[12px] disabled:opacity-50">{t('Отмена')}</button>
         <button type="button" disabled={!enabled || !changed || busy || blocked || stale} onClick={() => void submit()}
-          className="press h-9 px-3 rounded-lg bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[12px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50">
+          className="press min-h-11 min-w-11 px-3 rounded-lg bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[12px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50">
           <Save size={14} />{busy ? t('Сохраняем…') : t('Сохранить')}
         </button>
       </div>
@@ -377,9 +377,9 @@ function RequestRow({ request, person, showDecision, canDecide, draft, onDecisio
             placeholder={t('Пояснение (необязательно)')} aria-label={t('Пояснение (необязательно)')}
             className="w-full rounded-lg border border-[var(--line)] bg-[var(--bg)] p-2 text-[12px]" />
           {draft.error && <p role="alert" className="text-[12px] text-[var(--rose-ink)] break-words">{draft.error}</p>}
-          <div className="flex gap-2">
-            <button type="button" aria-disabled={disabled} onClick={() => onDecision('reject')} className="press h-9 px-3 rounded-lg text-[12px] font-semibold aria-disabled:opacity-50">{t('Отклонить')}</button>
-            <button type="button" aria-disabled={disabled} onClick={() => onDecision('accept')} className="press h-9 px-3 rounded-lg bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[12px] font-semibold aria-disabled:opacity-50">
+          <div className="flex flex-wrap gap-2">
+            <button type="button" aria-disabled={disabled} onClick={() => onDecision('reject')} className="press min-h-11 min-w-11 px-3 rounded-lg text-[12px] font-semibold aria-disabled:opacity-50">{t('Отклонить')}</button>
+            <button type="button" aria-disabled={disabled} onClick={() => onDecision('accept')} className="press min-h-11 min-w-11 px-3 rounded-lg bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[12px] font-semibold aria-disabled:opacity-50">
               {t('Принять')}
             </button>
           </div>

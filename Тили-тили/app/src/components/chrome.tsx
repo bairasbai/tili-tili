@@ -243,36 +243,50 @@ export function ShortlistReplaceDialog({ entries, incomingName, busy, error, onC
     close.current?.focus()
     return () => previous?.focus()
   }, [])
+  useEffect(() => {
+    if (busy) dialog.current?.focus()
+    else if (document.activeElement === dialog.current) close.current?.focus()
+  }, [busy])
 
   return (
     <div role="dialog" aria-modal="true" aria-label={t('Заменить кандидата')} className="fixed inset-0 z-[70] bg-black/45 flex items-end justify-center" onClick={onClose} onKeyDown={e => {
       if (e.key === 'Escape' && !busy) { e.preventDefault(); onClose(); return }
       if (e.key !== 'Tab') return
       const controls = Array.from(dialog.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])') ?? [])
-      if (!controls.length) return
+      if (!controls.length) {
+        e.preventDefault()
+        dialog.current?.focus()
+        return
+      }
       const first = controls[0]!
       const last = controls[controls.length - 1]!
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+      if (document.activeElement === dialog.current) {
+        e.preventDefault()
+        ;(e.shiftKey ? last : first).focus()
+      }
+      else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
     }}>
-      <div ref={dialog} className="w-full max-w-[430px] rounded-t-[26px] bg-[var(--bg)] px-5 pt-5 pb-[max(20px,env(safe-area-inset-bottom))]" onClick={e => e.stopPropagation()}>
+      <div ref={dialog} tabIndex={-1} className="w-full max-w-[430px] rounded-t-[26px] bg-[var(--bg)] px-5 pt-5 pb-[max(20px,env(safe-area-inset-bottom))]" onClick={e => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="font-serif-d text-[20px]">{t('Место заполнено')}</h2>
             <p className="text-[12px] text-[var(--soft)] mt-1 leading-relaxed">{t('Выберите, кого заменить, чтобы добавить')} {incomingName}.</p>
           </div>
-          <button ref={close} type="button" onClick={onClose} disabled={busy} className="press w-9 h-9 rounded-full bg-[var(--card)] text-[var(--soft)] disabled:opacity-50" aria-label={t('Закрыть')}>×</button>
+          <button ref={close} type="button" onClick={onClose} disabled={busy} className="press w-11 h-11 shrink-0 rounded-full bg-[var(--card)] text-[var(--soft)] disabled:opacity-50" aria-label={t('Закрыть')}>×</button>
         </div>
         {error && <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] mt-3 leading-relaxed">{error}</p>}
         <div className="space-y-2 mt-4">
           {entries.map(entry => (
-            <button key={entry.id} type="button" disabled={busy} onClick={() => onReplace(entry)} className="press w-full card-s px-4 py-3 flex items-center justify-between gap-3 text-left disabled:opacity-50">
+            <button key={entry.id} type="button" disabled={busy} onClick={() => onReplace(entry)} className="press w-full min-h-11 card-s px-4 py-3 flex items-center justify-between gap-3 text-left disabled:opacity-50">
               <span className="min-w-0"><b className="block text-[12.5px] truncate">{entry.position}. {entry.vendor?.name ?? t('Анкета недоступна')}</b><span className="text-[10px] text-[var(--soft)]">{t('Заменить этого кандидата')}</span></span>
               <span className="text-[11px] font-semibold text-[var(--rose-deep)] shrink-0">{busy ? t('Заменяем…') : t('Заменить')}</span>
             </button>
           ))}
         </div>
         {!entries.length && <p className="text-[12px] text-[var(--soft)] mt-4">{t('Список кандидатов изменился. Обновите страницу и попробуйте снова.')}</p>}
+        <button type="button" onClick={onClose} disabled={busy}
+          className="press w-full min-h-11 mt-3 rounded-full bg-[var(--card)] text-[var(--ink)] text-[12px] font-semibold disabled:opacity-50">{t('Отмена')}</button>
       </div>
     </div>
   )

@@ -395,6 +395,21 @@ describe('карточка подрядчика: «Написать» с оши�
     ? { items: [11, 12, 13].map(review), nextCursor: null }
     : { items: Array.from({ length: 10 }, (_, i) => review(i + 1)), nextCursor: 'r2' }
 
+  it('DES-B3-05: выбранный пакет и оценка отзыва доступны без действий бронирования', async () => {
+    const second = { name: 'Расширенный', price: null, includes: [] }
+    const calls = serve({ ...detailRoutes({ ...DETAIL, packages: [...DETAIL.packages, second] }), '/catalog/vendors/v1/reviews': { items: [review(1)], nextCursor: null } })
+    await open('/vendor/v1', 'Пара 1')
+    const first = screen.getByRole('button', { name: /Базовый/ })
+    const next = screen.getByRole('button', { name: /Расширенный/ })
+    expect(first.getAttribute('aria-pressed')).toBe('true')
+    expect(next.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(next)
+    expect(first.getAttribute('aria-pressed')).toBe('false')
+    expect(next.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('img', { name: 'Рейтинг: 5/5' }).textContent).toBe('★★★★★')
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
+  })
+
   it('«47 отзывов» не обрывается на десяти: «Показать ещё отзывы» дочитывает по курсору', async () => {
     const calls = serve({ ...detailRoutes({ ...DETAIL, rating: 4.9, reviewsCount: 13 }), '/catalog/vendors/v1/reviews': reviewsPaged })
     const r = await open('/vendor/v1', 'Пара 10')

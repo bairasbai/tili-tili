@@ -78,7 +78,7 @@ export function VenueVisitComparison({ disabled, onDraft }: { disabled: boolean;
 
   return (
     <details className="card mt-3 p-4">
-      <summary className="cursor-pointer text-[13px] font-semibold">{t('Осмотр площадок')}</summary>
+      <summary className="min-h-11 cursor-pointer py-2.5 text-[13px] font-semibold">{t('Осмотр площадок')}</summary>
       <div className="mt-3 space-y-3">
         {ranking.length >= 2 && (
           <div className="space-y-1 rounded-xl border border-[var(--line)] p-3 text-[12px]">
