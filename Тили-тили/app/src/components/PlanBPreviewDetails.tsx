@@ -50,7 +50,7 @@ export function PlanBPreviewDetails({ preview, selection, urgent, disabled, upda
           <legend className="font-semibold">{t('Получат уведомление в приложении')} · {selection?.length ?? inAppRecipients.length}</legend>
           {(selection?.length ?? inAppRecipients.length) > 0 && <PlanBPushStatus channel={preview.pushChannel} />}
           {selection !== null && inAppRecipients.length > 0 && (
-            <button type="button" className="press min-h-8 font-semibold underline"
+            <button type="button" className="press min-h-11 font-semibold underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]"
               onClick={() => updateSelection(selection.length === inAppRecipients.length ? [] : inAppRecipients.flatMap(row => row.id ?? []))}>
               {t(selection.length === inAppRecipients.length ? 'Снять выбор' : 'Выбрать всех')}
             </button>
@@ -59,7 +59,7 @@ export function PlanBPreviewDetails({ preview, selection, urgent, disabled, upda
             {inAppRecipients.map(({ id, name, kind }, index) => {
               const label = `${name ?? t('Имя не указано')} · ${t(kind === 'team' ? 'Команда' : 'Подрядчик')}`
               return <li key={id ?? index}>{id && selection !== null
-                ? <label className="flex min-h-9 items-center gap-2">
+                ? <label className="flex min-h-11 items-center gap-2">
                   <Checkbox aria-label={label} checked={selected.has(id)} disabled={disabled} onCheckedChange={checked => {
                     updateSelection(checked === true ? [...selection, id] : selection.filter(value => value !== id))
                   }} />
@@ -70,7 +70,7 @@ export function PlanBPreviewDetails({ preview, selection, urgent, disabled, upda
           </ul>
           {urgentEvent && inAppRecipients.length > 0 && (
             <div className="space-y-1 border-t border-[var(--line)] pt-1">
-              <label className="flex min-h-9 items-center gap-2">
+              <label className="flex min-h-11 items-center gap-2">
                 <Checkbox checked={urgent} disabled={disabled || selection?.length === 0}
                   aria-labelledby={urgencyLabel} aria-describedby={urgencyHint}
                   onCheckedChange={checked => updateUrgent(checked === true)} />
@@ -119,7 +119,7 @@ function GuestMessage({ address, isPreviousVersion }: { address: string | null; 
         {t(isPreviousVersion ? 'Текст для гостей по действующему Плану Б' : 'Текст для гостей')}
       </label>
       <Textarea id={field} ref={textArea} readOnly value={message} className="text-sm" />
-      <button type="button" disabled={copyState === 'copying'} onClick={() => void copyMessage()} className="press min-h-9 font-semibold underline">
+      <button type="button" disabled={copyState === 'copying'} onClick={() => void copyMessage()} className="press min-h-11 font-semibold underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
         {t('Скопировать текст для гостей')}
       </button>
       <p role="status">{copyState === 'copied' ? t('Скопировано')

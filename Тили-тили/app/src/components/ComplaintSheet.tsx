@@ -62,7 +62,7 @@ export function ComplaintSheet({ target, targetId, title, onClose }: {
             <b className="font-serif-d text-[19px] block">{t('Пожаловаться')}</b>
             <p className="text-[10.5px] text-[var(--soft)] truncate">{title}</p>
           </div>
-          <button onClick={onClose} className="press w-9 h-9 rounded-full bg-[var(--card)] flex items-center justify-center" aria-label={t('Закрыть')}><X size={15} /></button>
+          <button type="button" onClick={onClose} className="press w-11 h-11 shrink-0 rounded-full bg-[var(--card)] flex items-center justify-center focus-visible:outline-2 focus-visible:outline-[var(--rose-ink)] focus-visible:outline-offset-2" aria-label={t('Закрыть')}><X size={15} /></button>
         </div>
 
         {sent ? (
@@ -71,7 +71,7 @@ export function ComplaintSheet({ target, targetId, title, onClose }: {
             <p className="text-[11.5px] text-[var(--soft)] leading-relaxed mt-1">
               {t('Модерация её рассмотрит. Переписка и сделка остаются в приложении — им есть на что опереться.')}
             </p>
-            <button onClick={onClose} className="press w-full h-[48px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13px] mt-4">{t('Готово')}</button>
+            <button type="button" onClick={onClose} className="press w-full h-[48px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13px] mt-4">{t('Готово')}</button>
           </div>
         ) : (
           <>
@@ -82,6 +82,7 @@ export function ComplaintSheet({ target, targetId, title, onClose }: {
               {CATEGORIES.map(c => (
                 <button
                   key={c.id}
+                  type="button"
                   role="radio"
                   aria-checked={category === c.id}
                   onClick={() => {
@@ -111,12 +112,14 @@ export function ComplaintSheet({ target, targetId, title, onClose }: {
             <textarea
               value={text}
               onChange={e => setText(e.target.value.slice(0, 4000))}
+              aria-label={t('Что случилось — по желанию')}
               placeholder={t('Что случилось — по желанию')}
-              className="w-full mt-3 rounded-[18px] bg-[var(--card)] px-4 py-3 text-[13px] outline-none min-h-[84px] placeholder:text-[var(--soft2)]"
+              className="w-full mt-3 rounded-[18px] bg-[var(--card)] px-4 py-3 text-[13px] outline-none focus-visible:outline-2 focus-visible:outline-[var(--rose-ink)] focus-visible:outline-offset-2 min-h-[84px] placeholder:text-[var(--soft2)]"
               style={{ boxShadow: 'var(--shadow)' }}
             />
             {err && <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] leading-relaxed mt-2">{err}</p>}
             <button
+              type="button"
               disabled={!category || busy}
               onClick={submit}
               className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px] mt-4 disabled:opacity-50"

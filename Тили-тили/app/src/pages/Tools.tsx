@@ -1090,10 +1090,10 @@ function SeatingEditor({ weddingId, q, live, fallback, captureAction, autoBusy, 
           <div key={tb.id} className={cn('card p-4 min-w-0 text-left fade-up transition-all', fits(tb) && 'ring-2 ring-[var(--sage)]')}>
             {editId === tb.id ? (
               <div className="space-y-1.5">
-                <input ref={editFocus.fieldRef} value={nameDraft} onChange={e => setNameDraft(e.target.value.slice(0, 60))} onKeyDown={e => e.key === 'Enter' && saveTable(tb.id)} aria-label={t('Название стола')} className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg)] text-[12px] font-semibold outline-none" />
+                <input ref={editFocus.fieldRef} value={nameDraft} onChange={e => setNameDraft(e.target.value.slice(0, 60))} onKeyDown={e => e.key === 'Enter' && saveTable(tb.id)} aria-label={t('Название стола')} className="w-full min-h-11 min-w-0 px-2.5 rounded-lg bg-[var(--bg)] text-base font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]" />
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Armchair size={10} className="text-[var(--soft)]" />
-                  <input value={capDraft} onChange={e => setCapDraft(e.target.value.replace(/\D/g, '').slice(0, 3))} onKeyDown={e => e.key === 'Enter' && saveTable(tb.id)} inputMode="numeric" aria-label={t('Мест за столом')} className="w-12 h-7 px-2 rounded-lg bg-[var(--bg)] text-[11px] outline-none tabular" />
+                  <input value={capDraft} onChange={e => setCapDraft(e.target.value.replace(/\D/g, '').slice(0, 3))} onKeyDown={e => e.key === 'Enter' && saveTable(tb.id)} inputMode="numeric" aria-label={t('Мест за столом')} className="w-16 min-h-11 px-2 rounded-lg bg-[var(--bg)] text-base tabular focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]" />
                   <span className="text-xs text-[var(--soft)]">{t('мест')}</span>
                   <div className="flex-1" />
                   <button disabled={busy || !nameDraft.trim() || !parseInt(capDraft, 10)} onClick={() => saveTable(tb.id)} className="press min-h-11 min-w-11 px-2 text-[12px] font-bold text-[var(--sage-deep)] disabled:opacity-50">{t('Сохранить')}</button>

@@ -51,7 +51,7 @@ export function CityPicker({ onPick, onClose }: { onPick: (c: City) => void; onC
       <div className="px-5 pt-6 pb-3 flex items-center gap-3">
         <div className="flex-1 flex items-center gap-2.5 bg-[var(--card)] rounded-full px-4 h-12" style={{ boxShadow: 'var(--shadow)' }}>
           <Search size={15} className="text-[var(--soft2)]" />
-          <input ref={search} value={q} onChange={e => setQ(e.target.value)} aria-label={t('Выбор города')} placeholder={t('Начните вводить: Сибай, Баймак…')} className="min-w-0 flex-1 bg-transparent text-[13.5px] outline-none" />
+          <input ref={search} value={q} onChange={e => setQ(e.target.value)} aria-label={t('Выбор города')} placeholder={t('Начните вводить: Сибай, Баймак…')} className="min-w-0 flex-1 bg-transparent text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]" />
           {q && <button type="button" onClick={() => { setQ(''); search.current?.focus() }} aria-label={t('Очистить поиск города')} className="press text-[var(--soft2)]"><X size={15} /></button>}
         </div>
         <button onClick={onClose} className="press text-[12px] font-bold text-[var(--soft)]">{t('Отмена')}</button>

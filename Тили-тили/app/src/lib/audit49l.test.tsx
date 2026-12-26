@@ -26,7 +26,7 @@
  * отказа, а не то, что нарисовал обработчик — приём harness `serve` из
  * audit32/audit34/audit46.
  */
-import { render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
+import { render, cleanup, waitFor, fireEvent, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { StoreProvider } from './store'
@@ -215,6 +215,24 @@ describe('FL-11 · T2: «Добавить» пакет без цены — сл�
     expect(text(r), 'сообщение об отказе должно исчезнуть после успешного добавления').not.toContain('Укажите название и цену пакета')
     expect(screen.queryByPlaceholderText('Название пакета'), 'форма пакета должна закрыться после добавления').toBeNull()
     expect(calls.length, 'добавление пакета — локальное состояние, запрос уходит только по «Далее»').toBe(before)
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить · Свадебный день' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Удалить?' })
+    expect(within(dialog).getByText('Свадебный день')).toBeTruthy()
+    expect(dialog.className).toContain('bg-[var(--card)]')
+    expect(dialog.className).toContain('text-[var(--ink)]')
+    expect(within(dialog).getByText('Свадебный день').className).toContain('text-[var(--soft)]')
+    expect(within(dialog).getByRole('button', { name: 'Отмена' }).className).toContain('border-[var(--line)]')
+    expect(screen.getAllByText('Свадебный день')).toHaveLength(2)
+    expect(calls.length).toBe(before)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(screen.getByText('Свадебный день')).toBeTruthy()
+    expect(calls.length).toBe(before)
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить · Свадебный день' }))
+    const reopened = await screen.findByRole('alertdialog', { name: 'Удалить?' })
+    fireEvent.click(within(reopened).getByRole('button', { name: 'Удалить' }))
+    await waitFor(() => expect(screen.queryByText('Свадебный день')).toBeNull())
+    expect(calls.length).toBe(before)
   })
 })
 

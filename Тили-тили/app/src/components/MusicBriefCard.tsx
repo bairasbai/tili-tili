@@ -78,7 +78,7 @@ function MusicBriefEditor({ scope, storageKey, weddingId, refreshing }: {
         removeTrack={track => edit(current => ({ ...current, [list]: current[list].filter(item => item !== track) }))} />)}
       <label htmlFor={id} className="block text-[12px] font-semibold">{t('Пожелания ведущему')}</label>
       <textarea id={id} value={brief.notes} onChange={event => edit(current => ({ ...current, notes: event.target.value }))}
-        rows={3} maxLength={hostNoteLength} className="w-full rounded-xl bg-[var(--bg)] px-3 py-2 text-[13px]" />
+        rows={3} maxLength={hostNoteLength} className="w-full min-h-11 min-w-0 rounded-xl bg-[var(--bg)] px-3 py-2 text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]" />
       {!online && <p role="status" className="text-[11px] text-[var(--soft)]">{t('Подключитесь к сети, чтобы скачать PDF.')}</p>}
       <OwnedPdfButton weddingId={weddingId} snapshot={brief} disabled={!hasContent || !online || refreshing}
         label={t('Скачать музыкальный бриф в PDF')} canExport={() => navigator.onLine && snapshotIsCurrent()} requireCurrentSelection={false}
@@ -111,7 +111,7 @@ function TrackList({ list, title, tracks, addTrack, removeTrack }: {
     <form onSubmit={add} className="flex gap-2">
       <input ref={inputRef} value={input} onChange={event => setInput(event.target.value)} maxLength={trackLength}
         aria-label={t(list === 'play' ? 'Трек для списка «Включить»' : 'Трек для списка «Не включать»')}
-        className="min-w-0 flex-1 rounded-xl bg-[var(--bg)] px-3 text-[13px]" />
+        className="min-w-0 min-h-11 flex-1 rounded-xl bg-[var(--bg)] px-3 text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]" />
       <button type="submit" disabled={!input.trim() || tracks.length >= trackLimit}
         className="press min-h-11 min-w-11 rounded-xl card-s inline-flex items-center justify-center disabled:opacity-50"
         aria-label={t('Добавить трек')}><Plus size={16} /></button>

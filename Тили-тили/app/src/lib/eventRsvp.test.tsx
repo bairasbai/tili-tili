@@ -196,6 +196,9 @@ describe('гость: «Ваши мероприятия» — доп. событ
     expect(within(region).queryByRole('button', { name: /Приду$/ })).toBeNull()
 
     fireEvent.click(button('Попросить организатора изменить ответ', region))
+    for (const label of ['Приду', 'Не приду', 'Отмена', 'Отправить просьбу']) {
+      expect(button(label, region).className).toContain('min-h-11')
+    }
     fireEvent.click(button('Приду', region))
     fireEvent.click(button('Отправить просьбу', region))
     await screen.findByRole('alert')

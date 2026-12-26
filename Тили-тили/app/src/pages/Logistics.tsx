@@ -220,6 +220,11 @@ function ScopedLogistics({ scope }: { scope: string }) {
      их записи, а сообщить им нечем. Первое нажатие только предупреждает
      (ревью D3-22); пустая строка удаляется сразу. */
   const [confirmDel, setConfirmDel] = useState<string | null>(null)
+  const [deleteTrigger, setDeleteTrigger] = useState<{ kind: 'bus' | 'hotel'; id: string } | null>(null)
+  const deleteFocus = useInlineFormFocus<HTMLButtonElement>(
+    confirmDel !== null && deleteTrigger !== null,
+    confirmDel !== null && deleteTrigger ? `${deleteTrigger.kind}:${deleteTrigger.id}` : null,
+  )
 
   const showTripForm = busForm || editId !== null
   const eventsQ = useApi(() => weddingId && showTripForm ? getWeddingEvents(weddingId) : Promise.resolve([]), [weddingId, showTripForm])
@@ -463,12 +468,23 @@ function ScopedLogistics({ scope }: { scope: string }) {
               {editId !== b.id && (
                 <button ref={editTriggerId === b.id ? editBusFocus.triggerRef : undefined} disabled={busy} onClick={() => openEdit(b)} className="press text-[10.5px] font-semibold px-3 min-h-11 rounded-full bg-[var(--bg)] text-[var(--ink2)] disabled:opacity-50">{t('Изменить')}</button>
               )}
-              {confirmDel === b.id ? (
-                <button disabled={busy} onClick={() => removeBus(b.id ?? '')} className="press text-[10.5px] font-bold px-3 py-1.5 min-h-11 max-w-full rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight disabled:opacity-50">
-                  {`${t('Удалить маршрут?')} ${b.taken ?? 0} ${plural(b.taken ?? 0, t('гость потеряет место'), t('гостя потеряют место'), t('гостей потеряют место'))}`}
-                </button>
+              {confirmDel === b.id && deleteTrigger?.kind === 'bus' && deleteTrigger.id === b.id ? (
+                <div className="flex min-w-0 flex-wrap items-center gap-2 basis-full">
+                  <button ref={deleteTrigger?.kind === 'bus' && deleteTrigger.id === b.id ? deleteFocus.fieldRef : undefined}
+                    type="button" disabled={busy} onClick={() => setConfirmDel(null)}
+                    className="press min-h-11 text-xs px-3 py-2 rounded-full bg-[var(--bg)] text-[var(--ink)] disabled:opacity-50">{t('Отмена')}</button>
+                  <button type="button" disabled={busy} onClick={() => removeBus(b.id ?? '')} className="press min-h-11 min-w-0 break-words text-xs font-bold px-3 py-2 rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight disabled:opacity-50">
+                    {`${t('Удалить маршрут?')} ${b.taken ?? 0} ${plural(b.taken ?? 0, t('гость потеряет место'), t('гостя потеряют место'), t('гостей потеряют место'))}`}
+                  </button>
+                </div>
               ) : (
-                <button disabled={busy} onClick={() => ((b.taken ?? 0) > 0 ? setConfirmDel(b.id ?? '') : removeBus(b.id ?? ''))} className="press w-11 h-11 shrink-0 rounded-full bg-[var(--bg)] flex items-center justify-center text-[var(--soft)] disabled:opacity-50" aria-label={t('Удалить')}><Trash2 size={13} /></button>
+                <button ref={deleteTrigger?.kind === 'bus' && deleteTrigger.id === b.id ? deleteFocus.triggerRef : undefined}
+                  type="button" disabled={busy} onClick={() => {
+                    if ((b.taken ?? 0) > 0) {
+                      setDeleteTrigger({ kind: 'bus', id: b.id ?? '' })
+                      setConfirmDel(b.id ?? '')
+                    } else removeBus(b.id ?? '')
+                  }} className="press w-11 h-11 shrink-0 rounded-full bg-[var(--bg)] flex items-center justify-center text-[var(--soft)] disabled:opacity-50" aria-label={t('Удалить')}><Trash2 size={13} /></button>
               )}
             </div>
             <div className="mt-3"><Bar pct={pct(b.taken, b.seats)} /></div>
@@ -550,12 +566,23 @@ function ScopedLogistics({ scope }: { scope: string }) {
               </div>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              {confirmDel === h.id ? (
-                <button disabled={busy} onClick={() => removeHotel(h.id ?? '')} className="press text-[10.5px] font-bold px-3 py-1.5 min-h-11 max-w-full rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight disabled:opacity-50">
-                  {`${t('Удалить блок?')} ${h.booked ?? 0} ${plural(h.booked ?? 0, t('гость потеряет номер'), t('гостя потеряют номер'), t('гостей потеряют номер'))}`}
-                </button>
+              {confirmDel === h.id && deleteTrigger?.kind === 'hotel' && deleteTrigger.id === h.id ? (
+                <div className="flex min-w-0 flex-wrap items-center gap-2 basis-full">
+                  <button ref={deleteTrigger?.kind === 'hotel' && deleteTrigger.id === h.id ? deleteFocus.fieldRef : undefined}
+                    type="button" disabled={busy} onClick={() => setConfirmDel(null)}
+                    className="press min-h-11 text-xs px-3 py-2 rounded-full bg-[var(--bg)] text-[var(--ink)] disabled:opacity-50">{t('Отмена')}</button>
+                  <button type="button" disabled={busy} onClick={() => removeHotel(h.id ?? '')} className="press min-h-11 min-w-0 break-words text-xs font-bold px-3 py-2 rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight disabled:opacity-50">
+                    {`${t('Удалить блок?')} ${h.booked ?? 0} ${plural(h.booked ?? 0, t('гость потеряет номер'), t('гостя потеряют номер'), t('гостей потеряют номер'))}`}
+                  </button>
+                </div>
               ) : (
-                <button disabled={busy} onClick={() => ((h.booked ?? 0) > 0 ? setConfirmDel(h.id ?? '') : removeHotel(h.id ?? ''))} className="press w-11 h-11 shrink-0 rounded-full bg-[var(--bg)] flex items-center justify-center text-[var(--soft)] disabled:opacity-50" aria-label={t('Удалить')}><Trash2 size={13} /></button>
+                <button ref={deleteTrigger?.kind === 'hotel' && deleteTrigger.id === h.id ? deleteFocus.triggerRef : undefined}
+                  type="button" disabled={busy} onClick={() => {
+                    if ((h.booked ?? 0) > 0) {
+                      setDeleteTrigger({ kind: 'hotel', id: h.id ?? '' })
+                      setConfirmDel(h.id ?? '')
+                    } else removeHotel(h.id ?? '')
+                  }} className="press w-11 h-11 shrink-0 rounded-full bg-[var(--bg)] flex items-center justify-center text-[var(--soft)] disabled:opacity-50" aria-label={t('Удалить')}><Trash2 size={13} /></button>
               )}
             </div>
             <div className="mt-3 flex items-center gap-3">

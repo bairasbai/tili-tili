@@ -624,7 +624,7 @@ function Row({ label, value, onChange }: { label: string; value: boolean; onChan
   return (
     <div className="flex items-center justify-between py-3.5 border-b border-[var(--track)] last:border-none">
       <span className="text-[13px] font-medium">{label}</span>
-      <button onClick={() => onChange(!value)} className={cn('w-[46px] h-[27px] rounded-full transition-colors relative', value ? 'grad' : 'bg-[var(--track)]')} aria-label={label}>
+      <button type="button" role="switch" aria-checked={value} onClick={() => onChange(!value)} className={cn('w-[46px] h-[27px] rounded-full transition-colors relative', value ? 'grad' : 'bg-[var(--track)]')} aria-label={label}>
         <span className={cn('absolute top-[3px] w-[21px] h-[21px] rounded-full bg-[var(--card)] shadow transition-all', value ? 'left-[22px]' : 'left-[3px]')} />
       </button>
     </div>
@@ -1113,7 +1113,7 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
           </button>
         )}
         <div className="card px-4 py-1.5">
-          <Row label={theme === 'dark' ? t('🌙 Тёмная тема') : t('☀️ Светлая тема')} value={theme === 'dark'} onChange={v => setTheme(v ? 'dark' : 'light')} />
+          <Row label={t('🌙 Тёмная тема')} value={theme === 'dark'} onChange={v => setTheme(v ? 'dark' : 'light')} />
           <div className="flex items-center justify-between py-3.5">
             <span className="text-[13px] font-medium">{t('Язык интерфейса')}</span>
             <div className="flex bg-[var(--track)] rounded-full p-[3px]">
@@ -1179,7 +1179,7 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
             {/* Тумблер — тоже утверждение: «22:00–09:00» из значений по
                 умолчанию при лежащем сервере выдавалось за настройку человека. */}
             {ready(me) && (
-              <button onClick={() => setQuiet(!quiet)} className={cn('w-[46px] h-[27px] rounded-full transition-colors relative', quiet ? 'grad' : 'bg-[var(--track)]')} aria-label={t('Тихие часы')}>
+              <button type="button" role="switch" aria-checked={quiet} onClick={() => setQuiet(!quiet)} className={cn('w-[46px] h-[27px] rounded-full transition-colors relative', quiet ? 'grad' : 'bg-[var(--track)]')} aria-label={t('Тихие часы')}>
                 <span className={cn('absolute top-[3px] w-[21px] h-[21px] rounded-full bg-[var(--card)] shadow transition-all', quiet ? 'left-[22px]' : 'left-[3px]')} />
               </button>
             )}

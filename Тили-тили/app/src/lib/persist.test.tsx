@@ -277,7 +277,19 @@ describe('настройки: тумблеры уходят на сервер, �
     /* Пустое окно `22:00–22:00` сервер считает отсутствием тишины — тумблер
        обязан показывать выключенным именно его, а не отсутствие поля. */
     expect(screen.getByLabelText('Тихие часы').className).not.toContain('grad')
+    expect(screen.getByRole('switch', { name: 'Push: сообщения' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('switch', { name: 'Push: дедлайны задач' }).getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByRole('switch', { name: 'Тихие часы' }).getAttribute('aria-checked')).toBe('false')
     expect(screen.getByText('Тимур Волков')).toBeTruthy()
+  })
+
+  it('uses a stable switch name for both theme states', async () => {
+    wrap(<Settings />)
+    const toggle = await screen.findByRole('switch', { name: '🌙 Тёмная тема' })
+    const before = toggle.getAttribute('aria-checked')
+    expect(['true', 'false']).toContain(before)
+    fireEvent.click(toggle)
+    await waitFor(() => expect(screen.getByRole('switch', { name: '🌙 Тёмная тема' }).getAttribute('aria-checked')).toBe(before === 'true' ? 'false' : 'true'))
   })
 
   it('устройства в списке — настоящие сессии, и «Завершить» гасит чужую', async () => {

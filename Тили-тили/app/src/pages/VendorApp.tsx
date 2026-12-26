@@ -4,6 +4,8 @@ import { Check, ChevronRight, MessageCircle, CalendarDays, Plus, Star } from 'lu
 import { Tile, TopBar } from '@/components/chrome'
 import { AsyncState, CabinetDenied, num, ready } from '@/components/AsyncState'
 import { CityPicker } from '@/components/CityPicker'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { VendorUpdatesCard, type VendorUpdateAcknowledgment } from '@/components/VendorUpdatesCard'
 import { VendorResources } from '@/components/VendorResources'
 import { VendorCalendarFeed } from '@/components/VendorCalendarFeed'
@@ -1037,7 +1039,22 @@ function ScopedVendorProfileWizard() {
                   <b className="text-[13px] min-w-0">{pkg.name}</b>
                   <span className="flex items-center gap-2.5 shrink-0">
                     <span className="font-serif-d text-[15px] text-[var(--rose-deep)] font-semibold tabular">{pkg.price === null ? t('цена не названа') : fmt(pkg.price)}</span>
-                    <button onClick={() => removePkg(pkg.key)} className="press text-[var(--rose-deep)] text-[13px]" aria-label={t('Удалить')}>×</button>
+                    <AlertDialog>
+                      <AlertDialogTrigger asChild>
+                        <button type="button" className="press text-[var(--rose-deep)] text-[13px]"
+                          aria-label={`${t('Удалить')} · ${pkg.name}`}>×</button>
+                      </AlertDialogTrigger>
+                      <AlertDialogContent className="bg-[var(--card)] text-[var(--ink)] border-[var(--line)]">
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>{t('Удалить?')}</AlertDialogTitle>
+                          <AlertDialogDescription className="break-words text-[var(--soft)]">{pkg.name}</AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel className="min-h-11 bg-[var(--card)] text-[var(--ink)] border-[var(--line)] hover:bg-[var(--bg)] hover:text-[var(--ink)] dark:bg-[var(--card)] dark:border-[var(--line)] dark:hover:bg-[var(--bg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">{t('Отмена')}</AlertDialogCancel>
+                          <AlertDialogAction className="min-h-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]" onClick={() => removePkg(pkg.key)}>{t('Удалить')}</AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
                   </span>
                 </div>
                 {/* Состав — то, что пара сравнивает между кандидатами (019, FR-005). */}
