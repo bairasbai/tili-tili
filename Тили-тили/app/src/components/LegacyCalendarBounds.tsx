@@ -1,3 +1,4 @@
+import { CalendarAuditInstant } from './CalendarAuditInstant'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, newIdempotencyKey } from '@/lib/api/client'
 import { key, t } from '@/lib/i18n'
@@ -188,7 +189,7 @@ function SourcePanel({ target, source, index, enabled, canAccessList, onDenied, 
       }} />}
       <button type="button" className={boundsButton} disabled={blocked || !view.readiness.canActivate} onClick={activate}>{t('Активировать границы всей группы')}</button>
       <p className="text-xs">{t('Активация — отдельное действие после всех необходимых согласий. Последнее согласие не запускает её автоматически.')}</p>
-      {view.history.length > 0 && <details><summary className="min-h-11 cursor-pointer py-2 text-sm">{t('История границ')}</summary><ul className="space-y-2">{view.history.map(row => <li key={row.id} className="text-sm break-words">{t('Версия')} {row.version} · {row.createdAt} · {t(row.effective ? 'Действует' : 'Историческая версия')}
+      {view.history.length > 0 && <details><summary className="min-h-11 cursor-pointer py-2 text-sm">{t('История границ')}</summary><ul className="space-y-2">{view.history.map(row => <li key={row.id} className="text-sm break-words">{t('Версия')} {row.version} · <CalendarAuditInstant value={row.createdAt} /> · {t(row.effective ? 'Действует' : 'Историческая версия')}
         {!owner && <button type="button" className={boundsButton} disabled={busy || !!pending || !enabled} onClick={() => void read(row.id)}>{t('Прочитать историческую версию')}</button>}</li>)}</ul></details>}
     </>}
     </div>
@@ -209,7 +210,7 @@ function SourceStatus({ source }: { source: CalendarSourceSummary }) {
     {source.originDate && <p>{t('Исходная дата источника:')} {source.originDate}</p>}
     {source.proposedVersionId && <p>{t('Есть предложение границ')}</p>}{source.effectiveVersionId && <p>{t('Есть активированная версия границ')}</p>}
     {source.conflicted && <p role="alert">{t('Есть пересечение календарных обязательств')}</p>}
-    {source.updatedAt && <p>{t('Обновлено:')} {source.updatedAt}</p>}
+    {source.updatedAt && <p>{t('Обновлено:')} <CalendarAuditInstant value={source.updatedAt} /></p>}
   </div>
 }
 function sourceKind(kind: CalendarSourceSummary['kind']): string {
@@ -226,7 +227,7 @@ function BoundsMaterial({ view }: { view: CalendarBoundsView }) {
     </> : <p className="text-sm">{t('Предложения границ пока нет')}</p>}
     <p className="text-sm">{t('Текущих согласий:')} {view.readiness.acceptedReceipts} / {view.readiness.requiredReceipts}</p>
     {view.readiness.hasStaleReceipts && <p role="alert" className="text-sm">{t('Есть устаревшие согласия. Требуется новое предложение и новое чтение.')}</p>}
-    <ul className="text-xs space-y-1">{view.receipts.map(receipt => <li key={receipt.id}>{t(receipt.party === 'customer' ? 'Согласие пары' : 'Согласие исполнителя')} · {receipt.acceptedAt}</li>)}</ul>
+    <ul className="text-xs space-y-1">{view.receipts.map(receipt => <li key={receipt.id}>{t(receipt.party === 'customer' ? 'Согласие пары' : 'Согласие исполнителя')} · <CalendarAuditInstant value={receipt.acceptedAt} /></li>)}</ul>
   </div>
 }
 function wholeDayDuration(span: CalendarSpan): string {

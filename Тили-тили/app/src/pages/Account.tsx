@@ -678,6 +678,26 @@ function subscribedSince(iso?: string): string {
 
 /** `top` — рисовать ли верхнюю границу: её нет, когда строка в карточке первая. */
 type SettingsOrigin = { assertOrigin: () => void; isOriginCurrent: () => boolean }
+/** Local dismissal of an inline confirmation; never performs the confirmed action. */
+function useInlineConfirmCancel(open: boolean, busy: boolean, close: () => void) {
+  const trigger = useRef<HTMLButtonElement>(null)
+  const cancel = useRef<HTMLButtonElement>(null)
+  const restore = useRef(false)
+  useLayoutEffect(() => {
+    if (open) cancel.current?.focus()
+    else if (restore.current) {
+      restore.current = false
+      trigger.current?.focus()
+    }
+  }, [open])
+  const dismiss = () => {
+    if (busy) return
+    restore.current = true
+    close()
+  }
+  return { trigger, cancel, dismiss }
+}
+
 function DevicePushRow({ top = true, inbox, assertOrigin, isOriginCurrent }: { top?: boolean; inbox: string } & SettingsOrigin) {
   const [state, setState] = useState<DevicePushState | 'loading'>('loading')
   const [busy, setBusy] = useState(false)
@@ -699,6 +719,7 @@ function DevicePushRow({ top = true, inbox, assertOrigin, isOriginCurrent }: { t
    */
   const list = useApi(() => thisDeviceEndpoint().then(endpoint => { assertOrigin(); return getPushSubscriptions(endpoint, { assertCurrent: assertOrigin }) }), [])
   const [confirmAll, setConfirmAll] = useState(false)
+  const cancelAllConfirmation = useInlineConfirmCancel(confirmAll, busy, () => setConfirmAll(false))
   const toggle = () => void (async () => {
     if (!isOriginCurrent() || busy) return
     setBusy(true)
@@ -780,9 +801,14 @@ function DevicePushRow({ top = true, inbox, assertOrigin, isOriginCurrent }: { t
             </div>
           )) : <p className="text-[10.5px] text-[var(--soft)]">{t('Push не включён ни на одном устройстве')}</p>}
           {!!(list.data ?? []).length && (
-            <button disabled={busy} onClick={() => (confirmAll ? removeAll() : setConfirmAll(true))} className="press text-[10.5px] font-bold text-[var(--rose-deep)] mt-1 disabled:opacity-50">
-              {confirmAll ? t('Снять на всех устройствах?') : t('Снять push на всех устройствах')}
-            </button>
+            <>
+              <button ref={cancelAllConfirmation.trigger} type="button" disabled={busy} onClick={() => (confirmAll ? removeAll() : setConfirmAll(true))} className="press min-h-11 text-[10.5px] font-bold text-[var(--rose-deep)] mt-1 disabled:opacity-50">
+                {confirmAll ? t('Снять на всех устройствах?') : t('Снять push на всех устройствах')}
+              </button>
+              {confirmAll && <button ref={cancelAllConfirmation.cancel} type="button" disabled={busy} onClick={cancelAllConfirmation.dismiss}
+                aria-label={`${t('Отмена')} · ${t('Снять push на всех устройствах')}`}
+                className="press block w-full min-h-11 text-[12px] font-semibold text-[var(--ink2)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">{t('Отмена')}</button>}
+            </>
           )}
         </div>
       )}
@@ -1060,6 +1086,9 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
   const partnerAsked = !!requestedBy && !!prof?.id && requestedBy !== prof.id
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [cancelBusy, setCancelBusy] = useState(false)
+  const cancelWeddingConfirmation = useInlineConfirmCancel(confirmCancel, cancelBusy, () => setConfirmCancel(false))
+  const cancelDeleteConfirmation = useInlineConfirmCancel(confirmDelete, removing !== null, () => setConfirmDelete(false))
+  const cancelWithdrawConfirmation = useInlineConfirmCancel(confirmWithdraw, removing !== null, () => setConfirmWithdraw(false))
   const [cancelErr, setCancelErr] = useState<string | null>(null)
   /* Чем кончился запрос: ждём второго партнёра или свадьбы больше нет. */
   const [cancelDone, setCancelDone] = useState<'waiting' | 'cancelled' | null>(null)
@@ -1289,12 +1318,15 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
                     ? t('Срок хранения архива сейчас недоступен.')
                     : t('Срок хранения архива — {days} дн.').replace('{days}', new Intl.NumberFormat(getI18nLang()).format(archiveRetentionDays))}</p>
                 </div>
-                <button aria-describedby={archiveNoticeId} disabled={cancelBusy} onClick={() => void cancelOurWedding()} className="press w-full py-2 text-[12px] font-bold text-[var(--rose-deep)] disabled:opacity-50">
+                <button aria-describedby={archiveNoticeId} disabled={cancelBusy} onClick={() => void cancelOurWedding()} className="press w-full min-h-11 py-2 text-[12px] font-bold text-[var(--rose-deep)] disabled:opacity-50">
                   {t('Подтвердить отмену — брони снимутся, даты уйдут подрядчикам')}
                 </button>
+                <button ref={cancelWeddingConfirmation.cancel} type="button" disabled={cancelBusy} onClick={cancelWeddingConfirmation.dismiss}
+                  aria-label={`${t('Отмена')} · ${t('Отменить свадьбу')}`}
+                  className="press w-full min-h-11 text-[12px] font-semibold text-[var(--ink2)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">{t('Отмена')}</button>
               </>
             ) : (
-              <button disabled={cancelBusy} onClick={() => setConfirmCancel(true)} className="press w-full py-2 text-[12px] font-semibold text-[var(--soft2)] disabled:opacity-50">
+              <button ref={cancelWeddingConfirmation.trigger} type="button" disabled={cancelBusy} onClick={() => setConfirmCancel(true)} className="press w-full min-h-11 py-2 text-[12px] font-semibold text-[var(--soft2)] disabled:opacity-50">
                 {t('Отменить свадьбу')}
               </button>
             )}
@@ -1308,12 +1340,15 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
         {confirmDelete ? (
           <div className="card px-4 py-4 text-center">
             <AccountRemovalNotice id={removalNoticeId} />
-            <button aria-describedby={removalNoticeId} disabled={removing !== null} onClick={() => void deleteAccount()} className="press w-full py-3 text-[12px] font-bold text-[var(--rose-deep)] disabled:opacity-50">
+            <button aria-describedby={removalNoticeId} disabled={removing !== null} onClick={() => void deleteAccount()} className="press w-full min-h-11 py-3 text-[12px] font-bold text-[var(--rose-deep)] disabled:opacity-50">
               {removing === 'delete' ? t('Секунду…') : t('Подтвердить удаление')}
             </button>
+            <button ref={cancelDeleteConfirmation.cancel} type="button" disabled={removing !== null} onClick={cancelDeleteConfirmation.dismiss}
+              aria-label={`${t('Отмена')} · ${t('Удалить аккаунт')}`}
+              className="press w-full min-h-11 text-[12px] font-semibold text-[var(--ink2)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">{t('Отмена')}</button>
           </div>
         ) : (
-          <button disabled={removing !== null} onClick={() => setConfirmDelete(true)} className="press w-full py-3 text-[11.5px] font-semibold text-[var(--soft2)] disabled:opacity-50">{t('Удалить аккаунт')}</button>
+          <button ref={cancelDeleteConfirmation.trigger} type="button" disabled={removing !== null} onClick={() => setConfirmDelete(true)} className="press w-full min-h-11 py-3 text-[11.5px] font-semibold text-[var(--soft2)] disabled:opacity-50">{t('Удалить аккаунт')}</button>
         )}
         {deleteErr && <p role="alert" className="text-[11px] text-center text-[var(--rose-deep)]">{deleteErr}</p>}
         {offerWithdraw && (
@@ -1324,12 +1359,15 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
         {confirmWithdraw ? (
           <div className="card px-4 py-4 text-center">
             <AccountRemovalNotice id={`${removalNoticeId}-withdrawal`} withdrawal />
-            <button aria-describedby={`${removalNoticeId}-withdrawal`} disabled={removing !== null} onClick={() => void withdraw()} className="press w-full py-3 text-[12px] font-bold text-[var(--rose-deep)] disabled:opacity-50">
+            <button aria-describedby={`${removalNoticeId}-withdrawal`} disabled={removing !== null} onClick={() => void withdraw()} className="press w-full min-h-11 py-3 text-[12px] font-bold text-[var(--rose-deep)] disabled:opacity-50">
               {removing === 'withdraw' ? t('Секунду…') : t('Подтвердить отзыв согласия')}
             </button>
+            <button ref={cancelWithdrawConfirmation.cancel} type="button" disabled={removing !== null} onClick={cancelWithdrawConfirmation.dismiss}
+              aria-label={`${t('Отмена')} · ${t('Отозвать согласие на обработку данных')}`}
+              className="press w-full min-h-11 text-[12px] font-semibold text-[var(--ink2)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">{t('Отмена')}</button>
           </div>
         ) : (
-          <button disabled={removing !== null} onClick={() => setConfirmWithdraw(true)} className="press w-full py-3 text-[11.5px] font-semibold text-[var(--soft2)] disabled:opacity-50">{t('Отозвать согласие на обработку данных')}</button>
+          <button ref={cancelWithdrawConfirmation.trigger} type="button" disabled={removing !== null} onClick={() => setConfirmWithdraw(true)} className="press w-full min-h-11 py-3 text-[11.5px] font-semibold text-[var(--soft2)] disabled:opacity-50">{t('Отозвать согласие на обработку данных')}</button>
         )}
         {withdrawErr && <p role="alert" className="text-[11px] text-center text-[var(--rose-deep)]">{withdrawErr}</p>}
         <p className="flex items-center justify-center gap-1.5 text-[10px] text-[var(--soft2)]"><Shield size={11} />{t('Данные защищены по 152-ФЗ · удаление аккаунта — по запросу')}</p>

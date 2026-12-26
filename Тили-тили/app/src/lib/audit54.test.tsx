@@ -248,6 +248,25 @@ describe('F4-F: гейт устаревшего согласия', () => {
     expect(gateHeading()).toBeTruthy()
   })
 
+  it('возвращает из подтверждения отзыва согласия без удаления или нового согласия', async () => {
+    withGate()
+    const calls = serve({ '/legal/policy': POLICY })
+    render(<MemoryRouter initialEntries={['/home']}><App /><LocationProbe /></MemoryRouter>)
+    await waitFor(() => expect(gateHeading()).toBeTruthy())
+
+    const trigger = screen.getByRole('button', { name: t('Не согласен — удалить аккаунт') })
+    fireEvent.click(trigger)
+    const cancel = await screen.findByRole('button', { name: t('Отмена') })
+    expect(document.activeElement).toBe(cancel)
+    expect(screen.getByRole('button', { name: t('Подтвердить отзыв согласия') })).toBeTruthy()
+    fireEvent.click(cancel)
+    const restored = await screen.findByRole('button', { name: t('Не согласен — удалить аккаунт') })
+    expect(document.activeElement).toBe(restored)
+    expect(screen.queryByRole('button', { name: t('Подтвердить отзыв согласия') })).toBeNull()
+    expect(calls.filter(c => c.method !== 'GET' && c.path === '/users/me/consent')).toHaveLength(0)
+    expect(gateHeading()).toBeTruthy()
+  })
+
   it('F-T8: «Не согласен — удалить аккаунт» — второй шаг отзывает согласие; 500 — текст, токены на месте, шаг снят', async () => {
     withGate()
     const state = { fail: true }

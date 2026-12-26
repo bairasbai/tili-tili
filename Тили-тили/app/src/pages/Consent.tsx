@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useId, useRef, useState } from 'react'
+import { startTransition, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Check } from 'lucide-react'
 import { AccountRemovalNotice } from '@/components/AccountRemovalNotice'
@@ -39,6 +39,24 @@ export function ConsentGate({ onDone }: { onDone: () => void }) {
   const [signOutErr, setSignOutErr] = useState<string | null>(null)
   const [confirmWithdraw, setConfirmWithdraw] = useState(false)
   const [withdrawErr, setWithdrawErr] = useState<string | null>(null)
+  const withdrawTrigger = useRef<HTMLButtonElement>(null)
+  const cancelWithdrawal = useRef<HTMLButtonElement>(null)
+  const restoreWithdrawFocus = useRef(false)
+  useLayoutEffect(() => {
+    if (confirmWithdraw) {
+      cancelWithdrawal.current?.focus()
+    } else if (restoreWithdrawFocus.current) {
+      restoreWithdrawFocus.current = false
+      withdrawTrigger.current?.focus()
+    }
+  }, [confirmWithdraw])
+
+  const cancelWithdraw = () => {
+    if (busy) return
+    restoreWithdrawFocus.current = true
+    setConfirmWithdraw(false)
+  }
+
 
   /*
    * Действующая редакция — с сервера, сверяется с той, что лежит в сборке
@@ -170,7 +188,7 @@ export function ConsentGate({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <div className="min-h-dvh flex flex-col px-7 pt-10 fade-up">
+    <div className="min-h-dvh flex flex-col px-7 pt-10 pb-[max(24px,env(safe-area-inset-bottom))] fade-up">
       <h1 className="font-serif-d text-[32px]">{t('Мы обновили документы')}</h1>
       <p className="text-[13.5px] text-[var(--soft)] mt-2 font-light">
         {t('Чтобы продолжить, прочитайте новую редакцию и подтвердите согласие')}
@@ -226,7 +244,7 @@ export function ConsentGate({ onDone }: { onDone: () => void }) {
       {signOutErr && (
         <p role="alert" className="text-[12px] text-[var(--rose-ink)] text-center mt-3 leading-relaxed">{signOutErr}</p>
       )}
-      <button onClick={() => void signOut()} disabled={busy} className="press w-full text-center text-[12.5px] font-semibold text-[var(--ink2)] mt-3 disabled:opacity-60">
+      <button onClick={() => void signOut()} disabled={busy} className="press w-full min-h-11 text-center text-[12.5px] font-semibold text-[var(--ink2)] mt-3 disabled:opacity-60">
         {busy ? t('Секунду…') : t('Выйти')}
       </button>
 
@@ -234,14 +252,18 @@ export function ConsentGate({ onDone }: { onDone: () => void }) {
         <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] text-center mt-3 leading-relaxed">{withdrawErr}</p>
       )}
       {!confirmWithdraw ? (
-        <button onClick={() => setConfirmWithdraw(true)} disabled={busy} className="press w-full text-center text-[11.5px] text-[var(--soft2)] mt-4 mb-6 disabled:opacity-60">
+        <button ref={withdrawTrigger} type="button" onClick={() => setConfirmWithdraw(true)} disabled={busy} className="press w-full min-h-11 text-center text-[11.5px] text-[var(--soft2)] mt-4 disabled:opacity-60">
           {t('Не согласен — удалить аккаунт')}
         </button>
       ) : (
-        <div className="card p-4 mt-4 mb-6">
+        <div className="card p-4 mt-4">
           <AccountRemovalNotice id={removalNoticeId} withdrawal />
           <button aria-describedby={removalNoticeId} onClick={() => void confirmWithdrawConsent()} disabled={busy} className="press w-full h-[44px] rounded-full bg-[var(--rose-soft)] text-[var(--rose-ink)] font-semibold text-[13px] mt-3 disabled:opacity-60">
             {busy ? t('Секунду…') : t('Подтвердить отзыв согласия')}
+          </button>
+          <button ref={cancelWithdrawal} type="button" onClick={cancelWithdraw} disabled={busy}
+            className="press w-full min-h-11 mt-2 font-semibold text-[13px] text-[var(--ink2)] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
+            {t('Отмена')}
           </button>
         </div>
       )}

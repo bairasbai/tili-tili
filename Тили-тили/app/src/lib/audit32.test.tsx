@@ -1327,6 +1327,21 @@ describe('T8: настройки — список push-подписок из GET
     { id: 's2', endpointHost: 'web.push.apple.com', createdAt: '2026-08-20T08:00:00.000Z', mine: false },
   ]
 
+  it('отменяет предварительный шаг снятия push без запроса и сохраняет список', async () => {
+    couple()
+    const calls = serve(base({ '/users/me/sessions': [], [PUSH]: SUBS }))
+    const r = renderAt('/settings', <Route path="/settings" element={<Settings />} />)
+    await waitFor(() => expect(text(r)).toContain('fcm.googleapis.com'), { timeout: 4000 })
+    fireEvent.click(screen.getByRole('button', { name: 'Снять push на всех устройствах' }))
+    const cancel = await screen.findByRole('button', { name: 'Отмена · Снять push на всех устройствах' })
+    expect(document.activeElement).toBe(cancel)
+    fireEvent.click(cancel)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Снять push на всех устройствах' }))
+    expect(screen.queryByRole('button', { name: 'Снять на всех устройствах?' })).toBeNull()
+    expect(deletes(calls, PUSH)).toHaveLength(0)
+    expect(text(r)).toContain('fcm.googleapis.com')
+  })
+
   it('список: хост и «это устройство»; «Снять на всех» → после подтверждения DELETE без endpoint, список перечитан', async () => {
     couple()
     let subs: unknown[] = SUBS

@@ -154,6 +154,18 @@ describe('отмена свадьбы: кнопка только у пары', (
     await neverShows('Отменить свадьбу')
   })
 
+  it('паре доступна явная отмена предварительного предупреждения без запроса', async () => {
+    const calls = serve(settingsRoutes(wedding({ archiveRetentionDays: 173 })))
+    await open('/settings', 'Отменить свадьбу')
+    fireEvent.click(screen.getByRole('button', { name: 'Отменить свадьбу' }))
+    const cancel = await screen.findByRole('button', { name: 'Отмена · Отменить свадьбу' })
+    expect(document.activeElement).toBe(cancel)
+    fireEvent.click(cancel)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Отменить свадьбу' }))
+    expect(screen.queryByRole('button', { name: 'Подтвердить отмену — брони снимутся, даты уйдут подрядчикам' })).toBeNull()
+    expect(calls.some(c => c.method === 'POST' && c.path === '/weddings/w1/cancel')).toBe(false)
+  })
+
   it('паре кнопка есть, и первое нажатие ничего не отправляет', async () => {
     const calls = serve({
       ...settingsRoutes(wedding({ archiveRetentionDays: 173 })),

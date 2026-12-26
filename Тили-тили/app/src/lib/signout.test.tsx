@@ -115,6 +115,20 @@ describe('удаление аккаунта', () => {
    */
   afterEach(() => { flags.deleteAccountRefusal = null; flags.beforeDeleteReply = null })
 
+  it.each([
+    ['Удалить аккаунт', 'Подтвердить удаление'],
+    ['Отозвать согласие на обработку данных', 'Подтвердить отзыв согласия'],
+  ])('закрывает предупреждение %s без отправки удаления', async (label, confirmation) => {
+    render(<MemoryRouter><StoreProvider><Settings /></StoreProvider></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: label }))
+    const cancel = await screen.findByRole('button', { name: 'Отмена · ' + label })
+    expect(document.activeElement).toBe(cancel)
+    fireEvent.click(cancel)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: label }))
+    expect(screen.queryByRole('button', { name: confirmation })).toBeNull()
+    expect(calls.filter(call => call === 'DELETE /users/me' || call === 'DELETE /users/me/consent')).toHaveLength(0)
+  })
+
   it.each(['delete', 'withdraw'] as const)('%s не запускает второе удаление с той же формы до ответа сервера', async action => {
     let finish!: () => void
     flags.beforeDeleteReply = new Promise(resolve => { finish = resolve })

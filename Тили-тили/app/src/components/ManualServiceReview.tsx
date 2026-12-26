@@ -1,3 +1,4 @@
+import { ReceiptCopyLink } from '@/components/ReceiptCopyLink'
 import { useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { AsyncState, ready } from '@/components/AsyncState'
@@ -166,8 +167,7 @@ function ReviewCard({ review, focused, assertOrigin, onConfirmed }: {
           }), { noTransferReceived: true }, { assertCurrent: assertOrigin }))}>{t('Закрыть заказ')}</button>
       </details>}
       {error && <p role="alert">{error}</p>}
-      {order.manual?.receiptUrl && <a href={order.manual.receiptUrl} target="_blank" rel="noopener noreferrer"
-        className="font-semibold underline">{t('Открыть чек')}</a>}
+      <ReceiptCopyLink value={order.manual?.receiptUrl} />
     </div>
   </details>
 }

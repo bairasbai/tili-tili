@@ -555,7 +555,7 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
   /* Для обработчика канала: он создаётся один раз на чат, а свой идентификатор
      приходит позже. */
   const myIdRef = useRef<string | undefined>(undefined)
-  myIdRef.current = myId
+  useLayoutEffect(() => { myIdRef.current = myId }, [myId])
 
   /* Живой канал и опрос — один механизм: оба просто просят перечитать хвост.
      Опрос не выключается при живом канале нарочно: обрыв соединения проходит

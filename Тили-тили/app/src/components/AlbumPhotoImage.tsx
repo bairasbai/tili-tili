@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AlbumPhoto } from '@/lib/api/album'
 import { t } from '@/lib/i18n'
+import { legacyAlbumImageUrl } from '@/lib/legacyAlbumImageUrl'
 
 type LoadImage = (id: string, signal: AbortSignal) => Promise<Blob>
 
@@ -41,6 +42,10 @@ function CheckedImage({ id, load, alt }: { id: string; load: LoadImage; alt: str
 }
 
 export function AlbumPhotoImage({ photo, load, alt }: { photo: AlbumPhoto; load: LoadImage; alt: string }) {
-  return photo.managed ? <CheckedImage id={photo.id} load={load} alt={alt} />
-    : <img src={photo.url} alt={alt} referrerPolicy="no-referrer" loading="lazy" className="w-full h-full object-cover" />
+  if (photo.managed) return <CheckedImage id={photo.id} load={load} alt={alt} />
+  const src = legacyAlbumImageUrl(photo.url)
+  if (!src) return <span className="block aspect-square w-full bg-[var(--track)]">
+    <span className="grid h-full place-items-center px-1 text-[10px]">{t('Кадр недоступен')}</span>
+  </span>
+  return <img src={src} alt={alt} referrerPolicy="no-referrer" loading="lazy" className="w-full h-full object-cover" />
 }

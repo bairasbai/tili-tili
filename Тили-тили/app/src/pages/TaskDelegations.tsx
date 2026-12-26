@@ -61,6 +61,45 @@ export function WeddingTaskDelegations() {
   return <WeddingBoard key={scope} scope={scope} weddingId={weddingId} onSelectWedding={setWeddingId} />
 }
 
+// Only reports the result of the existing guarded clipboard action.
+function InvitationCopyButton({ copy }: { copy: () => Promise<boolean> | null }) {
+  const attempt = useRef(0)
+  const pending = useRef(false)
+  const [status, setStatus] = useState<'idle' | 'pending' | 'copied' | 'failed'>('idle')
+  useLayoutEffect(() => () => {
+    attempt.current += 1
+    pending.current = false
+  }, [])
+
+  async function handleCopy() {
+    if (pending.current) return
+    const current = ++attempt.current
+    pending.current = true
+    setStatus('pending')
+    let ok = false
+    try {
+      const result = copy()
+      if (result === null) {
+        if (current === attempt.current) setStatus('idle')
+        return
+      }
+      ok = await result
+    } catch {
+      // The clipboard operation may fail; let the user retry.
+    } finally {
+      if (current === attempt.current) pending.current = false
+    }
+    if (current === attempt.current) setStatus(ok ? 'copied' : 'failed')
+  }
+
+  return <>
+    <button type="button" className={button} aria-disabled={status === 'pending'} aria-busy={status === 'pending'}
+      onClick={() => void handleCopy()}>{t('Скопировать ссылку')}</button>
+    <p role="status" className="text-sm">{status === 'copied' ? t('Скопировано')
+      : status === 'failed' ? t('Копирование недоступно. Выделите текст и скопируйте вручную.') : ''}</p>
+  </>
+}
+
 function WeddingBoard({ scope, weddingId, onSelectWedding }: { scope: string; weddingId: string | null; onSelectWedding: (id: string) => void }) {
   const capture = useLegacyActionScope(scope, weddingId)
   const memberships = useApi(() => listMyWeddings(capture()), [capture])
@@ -74,10 +113,12 @@ function WeddingBoard({ scope, weddingId, onSelectWedding }: { scope: string; we
   const invitationPanel = useRef<HTMLDivElement>(null)
   const pageInHistory = useRef(false)
   const canCopy = useRef(false)
+  const [copyEpoch, setCopyEpoch] = useState(0)
   const [invitationSuspended, setInvitationSuspended] = useState(() => document.visibilityState === 'hidden')
   const { reload } = q
   const stopCopying = useCallback(() => {
     canCopy.current = false
+    setCopyEpoch(value => value + 1)
     if (invitationPanel.current?.contains(document.activeElement)) createButton.current?.focus()
   }, [])
   const recheckInvitation = useCallback(() => {
@@ -184,11 +225,11 @@ function WeddingBoard({ scope, weddingId, onSelectWedding }: { scope: string; we
             <p className="text-sm">{t(data.requiresEmployeeCode
               ? 'Ссылку может принять только указанный сотрудник в течение семи дней.'
               : 'Отправьте ссылку только выбранному помощнику. Принять её можно один раз в течение семи дней.')}</p>
-            <button type="button" className={button} onClick={() => {
-              if (!canCopy.current) return
+            <InvitationCopyButton key={JSON.stringify([copyEpoch, pendingInvitation?.id])} copy={() => {
+              if (!canCopy.current) return null
               const origin = capture()
-              void copyText(link, () => origin.isCurrent() && canCopy.current && invitationField.current?.value === link)
-            }}>{t('Скопировать ссылку')}</button>
+              return copyText(link, () => origin.isCurrent() && canCopy.current && invitationField.current?.value === link)
+            }} />
           </div>}
         </>}
         {!data.readOnly && reassign.length > 0 && <section className="card space-y-2 p-4">

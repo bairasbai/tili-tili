@@ -256,12 +256,25 @@ describe('ревью 015: очередь консьержа в панели (V5)
     }))
     const r = await open('/admin/concierge', 'Пиротехника')
     expect(text(r)).toContain('+79170001122')
+    expect(screen.getByRole('link', { name: 'Позвонить' }).getAttribute('href')).toBe('tel:+79170001122')
     expect(text(r)).toContain('Алина')
     expect(text(r)).toContain('Салют на 5 минут')
     fireEvent.click(screen.getByText('Подобрано'))
     await waitFor(() => expect(posts(calls, '/admin/concierge/c1')).toHaveLength(1), { timeout: 4000 })
     expect(posts(calls, '/admin/concierge/c1')[0]!.body).toEqual({ status: 'done' })
     await waitFor(() => expect(text(r)).toContain('Открытых заявок нет'), { timeout: 4000 })
+  })
+
+  it('не превращает некорректный исторический контакт в ссылку вызова', async () => {
+    const request = { id: 'c1', status: 'new', categoryId: 'synthetic', categoryName: 'Тестовая категория', phone: '+12345678 ext 2', name: 'Тест', createdAt: '2026-09-17T10:00:00.000Z' }
+    serve(base({
+      '/users/me': { ...ME, isStaff: true },
+      '/admin/metrics': { users: 1, weddings: 1, vendorsPublished: 0, moderationQueue: 0, verificationQueue: 0, complaintsOpen: 0, complaintsOverdue: 0, deals: 0, gmv: { amount: 0, currency: 'RUB' }, cities: [] },
+      '/admin/concierge': { items: [request], nextCursor: null },
+    }))
+    const r = await open('/admin/concierge', 'Тестовая категория')
+    expect(text(r)).toContain(request.phone)
+    expect(screen.queryByRole('link', { name: 'Позвонить' })).toBeNull()
   })
 })
 

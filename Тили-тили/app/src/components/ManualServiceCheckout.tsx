@@ -1,3 +1,4 @@
+import { ReceiptCopyLink } from '@/components/ReceiptCopyLink'
 import { useRef, useState, type FormEvent } from 'react'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { api, url } from '@/lib/api/client'
@@ -123,10 +124,7 @@ export function ManualServiceCheckout({ plan, targetId, available, assertOrigin 
         {history.map(item => <li key={item.id}>
           <p>{fmt(item.amount)} · {t(item.state === 'paid' ? 'Оплата подтверждена'
             : item.state === 'refunded' ? 'Возврат подтверждён' : 'Оплата отменена')}</p>
-          {item.manual?.receiptUrl && (
-            <a href={item.manual.receiptUrl} target="_blank" rel="noopener noreferrer"
-              className="font-semibold underline">{t('Открыть чек')}</a>
-          )}
+          <ReceiptCopyLink value={item.manual?.receiptUrl} />
         </li>)}
       </ul>
     </details>}

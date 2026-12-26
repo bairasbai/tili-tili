@@ -10,6 +10,7 @@ import { t } from '@/lib/i18n'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { formatWeddingDate } from '@/lib/weddingDate'
+import { deliveryMaterialHref } from '@/lib/deliveryMaterialHref'
 
 const labels = {
   submitted: 'Результат сдан',
@@ -20,6 +21,12 @@ const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visi
 const fileAction = `press card-s min-h-11 max-w-full whitespace-normal break-words [overflow-wrap:anywhere] px-3 py-2 disabled:opacity-50 ${focus}`
 const field = `block w-full min-w-0 rounded-xl border p-2 ${focus}`
 const action = `press grad min-h-11 max-w-full whitespace-normal break-words [overflow-wrap:anywhere] px-4 py-2 rounded-full text-[var(--on-grad)] disabled:opacity-50 aria-disabled:opacity-50 ${focus}`
+
+function DeliveryMaterialLink({ value }: { value: string | null | undefined }) {
+  const href = deliveryMaterialHref(value)
+  return href ? <a className={`underline ${focus}`} href={href} target="_blank" rel="noreferrer noopener">
+    {t('Открыть материалы')}</a> : null
+}
 
 type DeliveryProps = {
   dealId: string
@@ -147,8 +154,7 @@ function OrderDeliveryDetails({ dealId, onChanged, claimPaymentReturn }: Deliver
             <p className="font-semibold">{t(labels[step.kind])}</p>
             {step.summary && <p className="break-words whitespace-pre-wrap">{step.summary}</p>}
             {step.dueOn && <p>{t('Срок сдачи')} · {formatWeddingDate(step.dueOn)}</p>}
-            {step.materialUrl && <a className={`underline ${focus}`} href={step.materialUrl} target="_blank" rel="noreferrer noopener">
-              {t('Открыть материалы')}</a>}
+            <DeliveryMaterialLink value={step.materialUrl} />
             {step.files.length > 0 && <ul className="mt-2 flex flex-wrap gap-2">
               {step.files.map((file, index) => <li key={file.uploadId}>
                 <button type="button" className={fileAction} disabled={disabled}

@@ -9,6 +9,7 @@ import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyAction
 import { fmt } from '@/lib/money'
 import { t } from '@/lib/i18n'
 import { formatWeddingDate } from '@/lib/weddingDate'
+import { CalendarAuditInstant } from './CalendarAuditInstant'
 import { eventMoveStatus } from '@/lib/eventMoveStatus'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 export function EventMoveContext({ value }: { value: { date: string | null; timeZone: string; location: string | null } }) {
@@ -117,7 +118,7 @@ function RootMoveForm({ dealId, proposalId, view, materialKey, attempt, submitti
         : <p className="text-sm">{t('Основная позиция заказа')}</p>}
     </div>
     <p className="text-sm">{t('Цена, оплаты, сроки платежей и остальные мероприятия сохраняются. Часы программы не сдвигаются.')}</p>
-    <ul className="space-y-1 text-xs">{view.receipts.map(row => <li key={row.id}>{t(row.party === 'customer' ? 'Согласие пары' : 'Согласие исполнителя')}: <time dateTime={row.acceptedAt}>{row.acceptedAt}</time></li>)}</ul>
+    <ul className="space-y-1 text-xs">{view.receipts.map(row => <li key={row.id}>{t(row.party === 'customer' ? 'Согласие пары' : 'Согласие исполнителя')}: <CalendarAuditInstant value={row.acceptedAt} /></li>)}</ul>
     {view.status === 'pending' && view.readToken && !accepted && <>
       <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={read} disabled={busy || !enabled} onChange={e => setRead(e.target.checked)} />{t('Я прочитал все условия переноса этого заказа и согласен с ними')}</label>
       <button type="button" disabled={!read || busy || !enabled} onClick={() => void accept()} className="press rounded-xl grad p-3 text-sm text-[var(--on-grad)] disabled:opacity-50">{t('Подтвердить перенос своего заказа')}</button>

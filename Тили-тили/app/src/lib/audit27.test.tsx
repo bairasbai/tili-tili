@@ -983,6 +983,14 @@ describe('D4-08: «печатает» — только про собеседни
   beforeEach(() => { signedIn(); localStorage.setItem('tt_wedding_id', JSON.stringify('w1')); socketEvents.length = 0 })
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+  it('не показывает индикатор до получения собственного идентификатора', async () => {
+    const { container } = await openChat(chatRoutes('team', { '/users/me': PENDING }))
+    await waitFor(() => expect(screen.getByText('реплика 1')).toBeTruthy())
+    await waitFor(() => expect(socketEvents.length).toBeGreaterThan(0))
+    await act(async () => { socketEvents.forEach(h => h({ type: 'typing', chatId: 'ch1', actorId: 'u2' })) })
+    expect(container.querySelector('.animate-bounce')).toBeNull()
+  })
+
   it('своё событие typing индикатор не показывает, чужое — показывает', async () => {
     const { container } = await openChat(chatRoutes('team'))
     await waitFor(() => expect(screen.getByText('реплика 1')).toBeTruthy())

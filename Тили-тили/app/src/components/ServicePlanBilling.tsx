@@ -1,3 +1,4 @@
+import { ReceiptCopyLink } from '@/components/ReceiptCopyLink'
 import { useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { AsyncState, ready } from '@/components/AsyncState'
@@ -115,8 +116,7 @@ function OrderStatus({ orderId, assertOrigin }: { orderId: string; assertOrigin:
       {ready(q) && q.data && <>
         <p role="status">{t(q.data.state === 'pending' && q.data.manual?.submittedAt
           ? 'Проверяем перевод' : orderState[q.data.state])} · {fmt(q.data.amount)}</p>
-        {q.data.manual?.receiptUrl && <a href={q.data.manual.receiptUrl} target="_blank"
-          rel="noopener noreferrer" className="inline-flex min-h-11 min-w-11 items-center font-semibold underline">{t('Открыть чек')}</a>}
+        <ReceiptCopyLink value={q.data.manual?.receiptUrl} className="inline-flex min-h-11 min-w-11 items-center font-semibold underline" />
         {q.data.refundedAmount > 0 && <p>{t('Возвращено')} · {fmt(q.data.refundedAmount)}</p>}
         {q.data.state === 'pending' && <button type="button" onClick={q.reload} disabled={q.refreshing}
           className="press min-h-11 min-w-11 py-2 font-semibold">{t('Проверить оплату')}</button>}

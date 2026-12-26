@@ -141,6 +141,48 @@ async function openCoordinator() {
   return screen.getByRole('button', { name: 'Скопировать ссылку' })
 }
 
+it('показывает результат копирования ссылки только после ответа и разрешает повтор после ошибки', async () => {
+  let finish!: (ok: boolean) => void
+  const copyAction = vi.spyOn(clipboard, 'copyText')
+    .mockReturnValueOnce(new Promise<boolean>(resolve => { finish = resolve }))
+    .mockResolvedValueOnce(true)
+  vi.mocked(getWeddingTaskDelegations).mockResolvedValueOnce(empty).mockResolvedValueOnce(active)
+  const copy = await openCoordinator()
+  fireEvent.click(copy)
+  fireEvent.click(copy)
+  expect(copyAction).toHaveBeenCalledTimes(1)
+  expect(copy.getAttribute('aria-disabled')).toBe('true')
+  expect(screen.queryByText('Скопировано')).toBeNull()
+  await act(async () => finish(false))
+  expect(await screen.findByText('Копирование недоступно. Выделите текст и скопируйте вручную.')).toBeTruthy()
+  expect(copy.getAttribute('aria-disabled')).toBe('false')
+  fireEvent.click(copy)
+  expect(await screen.findByText('Скопировано')).toBeTruthy()
+  expect(copyAction).toHaveBeenCalledTimes(2)
+})
+
+it('не показывает результат старого копирования после повторного чтения поручения', async () => {
+  let finishOld!: (ok: boolean) => void
+  let finishNew!: (ok: boolean) => void
+  const copyAction = vi.spyOn(clipboard, 'copyText')
+    .mockReturnValueOnce(new Promise<boolean>(resolve => { finishOld = resolve }))
+    .mockReturnValueOnce(new Promise<boolean>(resolve => { finishNew = resolve }))
+  vi.mocked(getWeddingTaskDelegations).mockResolvedValueOnce(empty).mockResolvedValueOnce(active).mockResolvedValueOnce(active)
+  const copy = await openCoordinator()
+  fireEvent.click(copy)
+  fireEvent(window, new Event('focus'))
+  await waitFor(() => expect(getWeddingTaskDelegations).toHaveBeenCalledTimes(3))
+  const returned = await screen.findByRole('button', { name: 'Скопировать ссылку' })
+  fireEvent.click(returned)
+  expect(copyAction).toHaveBeenCalledTimes(2)
+  await act(async () => finishOld(true))
+  expect(screen.queryByText('Скопировано')).toBeNull()
+  expect(returned.getAttribute('aria-disabled')).toBe('true')
+  await act(async () => finishNew(false))
+  expect(await screen.findByText('Копирование недоступно. Выделите текст и скопируйте вручную.')).toBeTruthy()
+  expect(returned.getAttribute('aria-disabled')).toBe('false')
+})
+
 it('не копирует ссылку поручения из старого кадра и убирает её после отзыва', async () => {
   const copyAction = vi.spyOn(clipboard, 'copyText').mockResolvedValue(true)
   let finish!: (board: CoordinatorBoard) => void
