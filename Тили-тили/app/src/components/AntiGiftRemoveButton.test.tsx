@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AntiGiftRemoveButton, canConfirmAntiGiftRemoval } from './AntiGiftRemoveButton'
+import { AntiGiftRemoveButton } from './AntiGiftRemoveButton'
 
 afterEach(cleanup)
 
@@ -21,24 +21,21 @@ describe('anti-list removal confirmation', () => {
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Удалить' }))
     expect(p.onConfirm).toHaveBeenCalledTimes(1)
   })
-  it('invalidates the open confirmation when a refreshed list replaces the viewed snapshot', () => {
+  it.each([
+    ['unavailable wedding', { weddingId: null }],
+    ['different wedding', { weddingId: 'other' }],
+    ['different item', { label: 'B' }],
+    ['replaced base list', { base: [...base] }],
+    ['replaced shown snapshot', { shown: {} }],
+    ['locked list', { locked: true }],
+  ])('cannot confirm after a change to the %s', (_, changes) => {
     const p = props()
     const view = render(<AntiGiftRemoveButton {...p} />)
     fireEvent.click(screen.getByRole('button', { name: 'Удалить: A' }))
-    view.rerender(<AntiGiftRemoveButton {...p} base={['A', 'B', 'C']} shown={{}} />)
+    view.rerender(<AntiGiftRemoveButton {...p} {...changes} />)
     expect((within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Удалить' }) as HTMLButtonElement).disabled).toBe(true)
     expect(p.onConfirm).not.toHaveBeenCalled()
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Отмена' }))
     expect(p.onConfirm).not.toHaveBeenCalled()
-  })
-  it('uses current scope, item, reference and lock conditions', () => {
-    expect(canConfirmAntiGiftRemoval(defaults, defaults)).toBe(true)
-    expect(canConfirmAntiGiftRemoval(null, defaults)).toBe(false)
-    expect(canConfirmAntiGiftRemoval(defaults, { ...defaults, weddingId: null })).toBe(false)
-    expect(canConfirmAntiGiftRemoval(defaults, { ...defaults, weddingId: 'other' })).toBe(false)
-    expect(canConfirmAntiGiftRemoval(defaults, { ...defaults, label: 'B' })).toBe(false)
-    expect(canConfirmAntiGiftRemoval(defaults, { ...defaults, base: [...base] })).toBe(false)
-    expect(canConfirmAntiGiftRemoval(defaults, { ...defaults, shown: {} })).toBe(false)
-    expect(canConfirmAntiGiftRemoval(defaults, { ...defaults, locked: true })).toBe(false)
   })
 })

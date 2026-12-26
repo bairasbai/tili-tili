@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useNavigate } from 'react-router'
-import { MessageSquareHeart, Plus, ShieldCheck, Star, Trash2, Users, X } from 'lucide-react'
+import { MessageSquareHeart, Plus, ShieldCheck, Star, Trash2, Users } from 'lucide-react'
 import { fmt } from '@/lib/money'
 import { rub } from '@/lib/money'
 import { Bar, SectionHead, Tile, TopBar } from '@/components/chrome'

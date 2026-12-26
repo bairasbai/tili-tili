@@ -4,7 +4,7 @@ import { t } from '@/lib/i18n'
 
 type Snapshot = { source: string; version: string; brief: object }
 type Props = Snapshot & { disabled: boolean; className: string; onConfirm: () => void; focusFallback: () => void }
-export function canConfirmClearBrief(snapshot: Snapshot | null, current: Snapshot & { disabled: boolean }): boolean {
+function canConfirmClearBrief(snapshot: Snapshot | null, current: Snapshot & { disabled: boolean }): boolean {
   return !!snapshot && !current.disabled && snapshot.source === current.source &&
     snapshot.version === current.version && snapshot.brief === current.brief
 }

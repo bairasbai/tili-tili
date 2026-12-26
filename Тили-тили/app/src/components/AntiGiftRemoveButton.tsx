@@ -15,7 +15,7 @@ type Props = {
 type Snapshot = Pick<Props, 'label' | 'weddingId' | 'base' | 'shown'>
 
 // Confirm only the list revision and item the user actually saw.
-export function canConfirmAntiGiftRemoval(snapshot: Snapshot | null, current: Snapshot & { locked: boolean }): boolean {
+function canConfirmAntiGiftRemoval(snapshot: Snapshot | null, current: Snapshot & { locked: boolean }): boolean {
   return !!snapshot && !current.locked && current.weddingId !== null &&
     snapshot.weddingId === current.weddingId && snapshot.label === current.label &&
     snapshot.base === current.base && snapshot.shown === current.shown && current.base.includes(current.label)

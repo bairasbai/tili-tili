@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ConfirmClearBrief, canConfirmClearBrief } from './ConfirmClearBrief'
+import { ConfirmClearBrief } from './ConfirmClearBrief'
 
 afterEach(cleanup)
 const brief = Object.freeze({ a: 'A' })
@@ -22,11 +22,16 @@ describe('clear saved preferences confirmation', () => {
     fireEvent.click(confirm())
     expect(p.onConfirm).toHaveBeenCalledTimes(1)
   })
-  it('does not confirm stale versions after an ordinary refresh', () => {
+  it.each([
+    ['version', { version: '2' }],
+    ['source', { source: 'other' }],
+    ['brief identity', { brief: { ...brief } }],
+    ['enabled state', { disabled: true }],
+  ])('cannot confirm after a change to the %s', (_, changes) => {
     const p = props()
     const view = render(<ConfirmClearBrief {...p} />)
     fireEvent.click(trigger())
-    view.rerender(<ConfirmClearBrief {...p} version="2" />)
+    view.rerender(<ConfirmClearBrief {...p} {...changes} />)
     expect(confirm().disabled).toBe(true)
     expect(p.onConfirm).not.toHaveBeenCalled()
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Отмена' }))
@@ -40,13 +45,5 @@ describe('clear saved preferences confirmation', () => {
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Отмена' }))
     await waitFor(() => expect(p.focusFallback).toHaveBeenCalledTimes(1))
     expect(p.onConfirm).not.toHaveBeenCalled()
-  })
-  it('requires the same source, version, brief identity and current enabled state', () => {
-    expect(canConfirmClearBrief(defaults, defaults)).toBe(true)
-    expect(canConfirmClearBrief(null, defaults)).toBe(false)
-    expect(canConfirmClearBrief(defaults, { ...defaults, version: '2' })).toBe(false)
-    expect(canConfirmClearBrief(defaults, { ...defaults, source: 'other' })).toBe(false)
-    expect(canConfirmClearBrief(defaults, { ...defaults, brief: { ...brief } })).toBe(false)
-    expect(canConfirmClearBrief(defaults, { ...defaults, disabled: true })).toBe(false)
   })
 })
