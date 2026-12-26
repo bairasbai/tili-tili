@@ -18,6 +18,7 @@ import { addBus, addHotel, deleteBus, deleteHotel, notifyPickup, patchBus, type 
 import { broadcastSummary } from '@/lib/broadcastSummary'
 import { shortWeddingDate } from '@/lib/weddingDate'
 import { parseWholeRubles } from '@/lib/paymentAmount'
+import { parseBusSeats } from '@/lib/busSeats'
 import { type ApiError } from '@/lib/api/client'
 import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
 import { usePrivateRead } from '@/lib/usePrivateRead'
@@ -269,8 +270,8 @@ function ScopedLogistics({ scope }: { scope: string }) {
      и гости записывались в автобус, которого таких размеров нет (ревью 015). */
   const addBusRoute = () => {
     if (!draft.name.trim()) return
-    const seats = parseInt(draft.seats, 10)
-    if (!(seats >= 1)) { setErr(t('Укажите число мест в автобусе')); return }
+    const seats = parseBusSeats(draft.seats)
+    if (seats === null) { setErr(t('Укажите число мест в автобусе')); return }
     writeTrip(async action => {
       await addBus(weddingId!, draft.name.trim(), draft.from.trim(), draft.time.trim(), seats, draft.dealId || null, tripChanges(draft), action)
       action.assertCurrent()
@@ -332,7 +333,8 @@ function ScopedLogistics({ scope }: { scope: string }) {
     if (!name || !b.id || !editBase || editConflict(b)) return
     const from = editDraft.from.trim()
     const time = editDraft.time
-    const seats = parseInt(editDraft.seats, 10) || (b.seats ?? 1)
+    const seats = parseBusSeats(editDraft.seats)
+    if (seats === null) { setEditErr(t('Укажите число мест в автобусе')); return }
     setEditErr(null)
     writeTrip(async action => {
       try {
