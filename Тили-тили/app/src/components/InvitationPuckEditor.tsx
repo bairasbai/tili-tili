@@ -9,8 +9,9 @@ import { InvitationBlock } from './InvitationBlocks'
 
 type Block = InvitationDesign['content'][number]
 type Props = { [K in Block['type']]: Omit<Extract<Block, { type: K }>['props'], 'id'> }
-function PhotoField({ value, onChange, disabled, onPending }: { value: string; onChange: (value: string) => void; disabled: boolean; onPending: (id: string, pending: boolean) => void }) {
+export function PhotoField({ value, onChange, disabled, onPending }: { value: string; onChange: (value: string) => void; disabled: boolean; onPending: (id: string, pending: boolean) => void }) {
   const [error, setError] = useState(false), [busy, setBusy] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
   const id = useId(), notify = useRef(onPending); notify.current = onPending
   const active = useRef({ mounted: true, disabled, sequence: 0, pending: new Set<string>() })
   if (active.current.disabled !== disabled) { active.current.disabled = disabled; active.current.sequence++ }
@@ -26,8 +27,21 @@ function PhotoField({ value, onChange, disabled, onPending }: { value: string; o
     catch { if (current()) setError(true) }
     finally { active.current.pending.delete(pendingId); notify.current(pendingId, false); if (active.current.mounted && active.current.sequence === sequence) setBusy(false) }
   }
-  return <div className="space-y-2"><label className="block text-sm">{t('Выбрать фото')}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={disabled || busy} onChange={event => void load(event.target.files?.[0])} className="mt-2 block w-full" /></label>
-    {busy && <p role="status">{t('Готовим фото…')}</p>}{value && <img src={value} alt="" className="max-h-32 max-w-full" />}
+  const clearPhoto = () => {
+    if (disabled || busy) return
+    setError(false)
+    if (inputRef.current) {
+      inputRef.current.value = ''
+      inputRef.current.focus()
+    }
+    onChange('')
+  }
+  return <div className="space-y-2"><label className="block text-sm">{t('Выбрать фото')}<input ref={inputRef} type="file" accept="image/png,image/jpeg,image/webp" disabled={disabled || busy} onChange={event => void load(event.target.files?.[0])} className="mt-2 block w-full" /></label>
+    {busy && <p role="status">{t('Готовим фото…')}</p>}{value && <div className="space-y-2">
+      <img src={value} alt="" className="max-h-32 max-w-full" />
+      <button type="button" disabled={disabled || busy} onClick={clearPhoto}
+        className="min-h-11 px-3 py-2 rounded-xl border border-[var(--line)] text-sm font-semibold text-[var(--ink)] disabled:opacity-50">{t('Убрать фото из приглашения')}</button>
+    </div>}
     {error && <p role="alert">{t('Фото не подходит. Выбери PNG, JPEG или WebP поменьше.')}</p>}
   </div>
 }

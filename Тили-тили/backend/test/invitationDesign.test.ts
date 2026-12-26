@@ -19,6 +19,11 @@ function paddedPng(base:Buffer,size:number){
 }
 describe('closed invitation vocabulary',()=>{
   it('preserves plain text without executing or interpreting markup',async()=>expect(await parseInvitationDesign(draft)).toEqual(draft))
+  it('accepts a cleared photo field without losing its block or caption', async () => {
+    const cleared = { schemaVersion: 1, content: [{ type: 'Photo', props: { id: 'a', image: '', caption: 'Photo A' } }, block] }
+    expect(await parseInvitationDesign(cleared)).toEqual(cleared)
+    await expect(normalizeInvitationPhoto('')).rejects.toMatchObject({ statusCode: 422 })
+  })
   it.each([
     null,{}, {...draft,root:{props:{}}}, {...draft,schemaVersion:2}, {...draft,content:Array.from({length:17},()=>block)},
     {...draft,content:[block,block]}, {...draft,content:[{...block,type:'HTML'}]},
@@ -116,6 +121,33 @@ describe.skipIf(!DB)('draft publication and versions on live PostgreSQL',()=>{
     expect(exchange.json().wedding.invitationDesign).toEqual(draft);expect(exchange.body).not.toContain('PRIVATE_DRAFT')
     const rsvp=await app.inject({method:'GET',url:`/rsvp/${exchange.json().guestToken}`});expect(rsvp.statusCode,rsvp.body).toBe(200)
     expect(rsvp.json().wedding.invitationDesign).toEqual(draft);expect(rsvp.body).not.toContain('PRIVATE_DRAFT')
+  })
+  it('preserves both draft blocks after a photo is cleared and keeps the previous publication', async () => {
+    const w = await setup()
+    const headers = { authorization: w.authorization }
+    const first = { type: 'Photo', props: { id: 'a', image: photoUri(await png()), caption: 'Photo A' } }
+    const side = 32
+    const pixels = Buffer.from(Array.from({ length: side * side * 3 }, (_, i) => (i * 73 + Math.floor(i / 11) * 31 + (i % 9) * 13) % 256))
+    const detailedPng = await sharp(pixels, { raw: { width: side, height: side, channels: 3 } }).png().toBuffer()
+    const second = { type: 'Photo', props: { id: 'b', image: photoUri(detailedPng), caption: 'Photo B' } }
+    const original = { schemaVersion: 1, content: [first, second] }
+    const seeded = await app.inject({ method: 'PUT', url: w.path, headers: { ...headers, 'if-match': '"invitation-0"' }, payload: original })
+    expect(seeded.statusCode, seeded.body).toBe(200)
+    const published = await app.inject({ method: 'POST', url: w.path + '/publish', headers: { ...headers, 'if-match': seeded.headers.etag! }, payload: {} })
+    expect(published.statusCode, published.body).toBe(200)
+    const before = await app.inject({ method: 'GET', url: w.path, headers })
+    expect(before.statusCode, before.body).toBe(200)
+    const [, storedSecond] = before.json().draft.content
+    const cleared = { schemaVersion: 1, content: [{ ...first, props: { ...first.props, image: '' } }, storedSecond] }
+    const saved = await app.inject({ method: 'PUT', url: w.path, headers: { ...headers, 'if-match': before.headers.etag! }, payload: cleared })
+    expect(saved.statusCode, saved.body).toBe(200)
+    const reopened = await app.inject({ method: 'GET', url: w.path, headers })
+    expect(reopened.json().draft).toEqual(cleared)
+    const rejected = await app.inject({ method: 'POST', url: w.path + '/publish', headers: { ...headers, 'if-match': saved.headers.etag! }, payload: {} })
+    expect(rejected.statusCode, rejected.body).toBe(422)
+    const current = await app.inject({ method: 'GET', url: w.path, headers })
+    expect(current.json().published).toEqual(published.json().published)
+    expect(current.headers.etag).toBe(saved.headers.etag)
   })
   it('serializes two devices so one wins and the other receives 409',async()=>{
     const w=await setup(), headers={authorization:w.authorization,'if-match':'"invitation-0"'}

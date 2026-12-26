@@ -5,11 +5,13 @@ const id = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/)
 const plain = (max: number) => z.string().max(max).refine(value => !Array.from(value).some(char => char.charCodeAt(0) < 32 && ![9, 10, 13].includes(char.charCodeAt(0))))
 const shape = z.strictObject({ schemaVersion: z.literal(1), content: z.array(z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('Text'), props: z.strictObject({ id, heading: plain(120), body: plain(4000) }) }),
-  z.strictObject({ type: z.literal('Photo'), props: z.strictObject({ id, image: z.string().max(180000).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/), caption: plain(240) }) }),
+  z.strictObject({ type: z.literal('Photo'), props: z.strictObject({ id, image: z.union([z.literal(''), z.string().max(180000).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/)]), caption: plain(240) }) }),
   z.strictObject({ type: z.literal('Program'), props: z.strictObject({ id, items: z.array(z.strictObject({ time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), label: plain(240) })).max(24) }) }),
   z.strictObject({ type: z.literal('Place'), props: z.strictObject({ id, name: plain(240), address: plain(500) }) }),
 ])).max(16) }).refine(data => new Set(data.content.map(b => b.props.id)).size === data.content.length && data.content.filter(b => b.type === 'Photo').length <= 3)
-export function parseInvitationDesign(value: unknown): InvitationDesign { return shape.parse(value) }
+const publishedShape = shape.refine(design => design.content.every(block => block.type !== 'Photo' || block.props.image !== ''))
+export function parseInvitationDraft(value: unknown): InvitationDesign { return shape.parse(value) }
+export function parseInvitationDesign(value: unknown): InvitationDesign { return publishedShape.parse(value) }
 
 /** Raster decode stays in this browser; no uploads or external URL lookup. Server validates again. */
 export async function invitationPhoto(file: File): Promise<string> {
