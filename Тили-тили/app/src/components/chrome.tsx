@@ -1,5 +1,5 @@
 import { createElement, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Briefcase, Heart, Home, MessageCircle, Search, Settings as SettingsIcon, Store, User, Sparkles } from 'lucide-react'
+import { ArrowLeft, Briefcase, Heart, Home, MessageCircle, Search, Settings as SettingsIcon, Store, User } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router'
 import { useStore } from '@/lib/store'
 import { t, key } from '@/lib/i18n'
@@ -30,7 +30,7 @@ export function TopBar({ title, sub, back, right, fallback, wrapTitle = false }:
     <div className="px-5 pt-6 pb-2 flex items-start justify-between gap-3 fade-in">
       <div className="flex items-center gap-3 min-w-0">
         {back && (
-          <button onClick={back2} className="press w-10 h-10 rounded-full bg-[var(--card)] flex items-center justify-center shrink-0" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
+          <button onClick={back2} className="press w-11 h-11 rounded-full bg-[var(--card)] flex items-center justify-center shrink-0" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
             <ArrowLeft size={18} />
           </button>
         )}
@@ -53,7 +53,7 @@ const tabs = [
   { to: '/home', label: key('Главная'), icon: Home },
   { to: '/search', label: key('Поиск'), icon: Search },
   { to: '/wedding', label: '', icon: null }, // центральная кнопка
-  { to: '/us/chats', label: key('Чаты'), icon: Sparkles },
+  { to: '/us/chats', label: key('Чаты'), icon: MessageCircle },
   { to: '/us', label: key('Мы'), icon: User },
 ]
 
@@ -69,16 +69,19 @@ export function TabBar() {
           if (tb.icon === null)
             return (
               <button key="w" onClick={() => nav('/wedding')} aria-current={activeTo === tb.to ? 'page' : undefined} className="press halo relative -mt-8 w-[58px] h-[58px] shrink-0 rounded-full grad flex items-center justify-center text-[var(--on-grad)] text-[22px] border-4 border-[var(--bg)]" style={{ boxShadow: '0 12px 28px -8px rgba(201,138,138,.7)' }} aria-label={t('Свадьба')}>
-                💍
+                <svg aria-hidden="true" width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  <circle cx="11.5" cy="18" r="8" /><circle cx="20.5" cy="18" r="8" />
+                  <path d="M16 2l2.5 3L16 8l-2.5-3z" fill="currentColor" stroke="none" />
+                </svg>
                 <span className="halo-label">{t('Свадьба')}</span>
               </button>
             )
           const Icon = tb.icon
           const on = tb.to === activeTo
           return (
-            <button key={tb.to} onClick={() => nav(tb.to)} aria-current={on ? 'page' : undefined} className={cn('press flex min-h-11 min-w-11 w-16 flex-col items-center justify-center gap-1 py-1', on ? 'text-[var(--rose-deep)]' : 'text-[var(--soft)]')}>
+            <button key={tb.to} onClick={() => nav(tb.to)} aria-current={on ? 'page' : undefined} className={cn('press flex min-h-11 min-w-11 flex-1 flex-col items-center justify-center gap-1 py-1', on ? 'text-[var(--rose-deep)]' : 'text-[var(--soft)]')}>
               <Icon size={21} strokeWidth={on ? 2.4 : 1.8} />
-              <span className="text-[9.5px] font-medium tracking-wide">{tt(tb.label)}</span>
+              <span className="text-[11px] font-medium leading-tight">{tt(tb.label)}</span>
               {on && <span className="tab-dot" />}
             </button>
           )
@@ -142,14 +145,14 @@ export function VendorTabBar() {
           const Icon = tb.icon
           const on = tb.to === activeTo
           return (
-            <button key={tb.to} onClick={() => nav(tb.to)} aria-current={on ? 'page' : undefined} className={cn('press flex min-h-11 min-w-11 w-16 flex-col items-center justify-center gap-1 py-1', on ? 'text-[var(--rose-deep)]' : 'text-[var(--soft)]')}>
+            <button key={tb.to} onClick={() => nav(tb.to)} aria-current={on ? 'page' : undefined} className={cn('press flex min-h-11 min-w-11 flex-1 flex-col items-center justify-center gap-1 py-1', on ? 'text-[var(--rose-deep)]' : 'text-[var(--soft)]')}>
               <span className="relative">
                 <Icon size={21} strokeWidth={on ? 2.4 : 1.8} />
                 {tb.to === '/vendor-app/chats' && unread > 0 && (
                   <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full grad text-[var(--on-grad)] text-[9px] font-bold flex items-center justify-center tabular">{unread}</span>
                 )}
               </span>
-              <span className="text-[9.5px] font-medium tracking-wide">{tt(tb.label)}</span>
+              <span className="text-[11px] font-medium leading-tight">{tt(tb.label)}</span>
               {on && <span className="tab-dot" />}
             </button>
           )

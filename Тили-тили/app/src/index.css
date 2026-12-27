@@ -390,14 +390,27 @@ input[type="range"] { accent-color: var(--rose-deep); }
 
 .tabular { font-variant-numeric: tabular-nums; }
 
-/* Scroll-reveal для приглашений (2026 scroll narrative) */
-.rv { opacity: 0; transform: translateY(34px); transition: opacity 1s var(--ease), transform 1s var(--ease); }
-.rv.rv-in { opacity: 1; transform: none; }
-.rv-scale { transform: translateY(34px) scale(.94); }
-.rv-scale.rv-in { transform: none; }
-.rv-left { transform: translateX(-40px); }
-.rv-right { transform: translateX(40px); }
-.rv-left.rv-in, .rv-right.rv-in { transform: none; }
+/* Приглашение читабельно сразу, в том числе при запоздавшем ответе данных. */
+.invite-story button[aria-pressed].rounded-full { min-height: 44px; overflow-wrap: anywhere; }
+.invite-story button[aria-pressed="true"].rounded-full:not(:has(svg))::before {
+  content: '';
+  display: inline-block;
+  width: .45em;
+  height: .8em;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  margin-right: .65em;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rv.rv-in { animation: guest-reveal .42s var(--ease); }
+  .rv-scale { --arrival: scale(.98); }
+  .rv-left { --arrival: translateX(-8px); }
+  .rv-right { --arrival: translateX(8px); }
+}
+@keyframes guest-reveal {
+  from { opacity: .65; transform: var(--arrival, translateY(10px)); }
+}
 
 @keyframes floaty {
   0%, 100% { transform: translateY(0) rotate(-4deg); }
@@ -435,7 +448,6 @@ input[type="range"] { accent-color: var(--rose-deep); }
   .invite-depth { transform: none !important; }
   .press { transition: none; }
   .press:active, .press.onboarding-press:active { transform: none; }
-  .rv, .rv-scale, .rv-left, .rv-right { opacity: 1; transform: none; transition: none; }
   .floaty, .floaty-slow, .shimmer-text, .grad-anim, .sheen::after, .halo::before, .skeleton,
   .fade-up, .fade-in, .pop, .tab-dot { animation: none; }
   .sheen::after, .halo::before { display: none; }
@@ -495,8 +507,28 @@ input[type="range"] { accent-color: var(--rose-deep); }
    Здесь стоял @media (prefers-color-scheme: dark) для экранов от 900px: приложение
    оставалось светлым, а системные контролы — инпуты, скроллбары — темнели. */
 
-/* Подпись центральной кнопки: скрыта на мобильной нижней панели, видна в десктоп-сайдбаре */
-.halo-label { display: none; }
+/* Подпись центральной кнопки входит в общий ряд вкладок. */
+@media (max-width: 899px) {
+  nav.glass-tab > div > button { position: relative; }
+  nav.glass-tab .tab-dot { position: absolute; bottom: -4px; }
+  nav.glass-tab > div > button.halo {
+    width: 46px;
+    height: 46px;
+    margin-bottom: 23px;
+    margin-top: -22px;
+    border-width: 2px;
+  }
+  .halo-label {
+    position: absolute;
+    top: calc(100% + 7px);
+    color: var(--ink2);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.25;
+    white-space: nowrap;
+  }
+}
+nav.glass-tab [aria-current] .halo-label { color: var(--rose-ink); font-weight: 700; }
 @media (min-width: 900px) {
   .halo-label { display: block; position: absolute; top: calc(100% + 5px); left: 50%; transform: translateX(-50%); font-size: 10px; font-weight: 600; color: var(--soft); white-space: nowrap; }
   nav.glass-tab > div > button.halo { margin-bottom: 26px !important; }

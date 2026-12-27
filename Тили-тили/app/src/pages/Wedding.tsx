@@ -1,6 +1,6 @@
 import { createElement, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
-import { Wallet, ListChecks, Clock3, Users, FileText, Plus, Send, Download, Armchair, Heart, NotebookPen, Wine, Gift, Camera, Bus, UtensilsCrossed, ShieldCheck, ListPlus, RefreshCw, Pencil, LockKeyhole } from 'lucide-react'
+import { Clapperboard, Wallet, ListChecks, Clock3, Users, FileText, Plus, Send, Download, Armchair, Heart, NotebookPen, Wine, Gift, Camera, Bus, UtensilsCrossed, ShieldCheck, ListPlus, RefreshCw, Pencil, LockKeyhole } from 'lucide-react'
 import { contractTemplates } from '@/lib/contractTemplates'
 import { fmt } from '@/lib/money'
 import type { Slot } from '@/lib/types'
@@ -58,7 +58,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 function WeddingNav({ canSeeBudget, canDelegate }: { canSeeBudget: boolean; canDelegate: boolean }) {
   const nav = useNavigate()
   const items = [
-    { to: '/wedding/budget', icon: Wallet, label: t('Бюджет'), tile: 'bg-[var(--rose-soft)]' },
+    { to: '/wedding/budget', icon: canSeeBudget ? Wallet : LockKeyhole, label: t('Бюджет'), tile: canSeeBudget ? 'bg-[var(--rose-soft)]' : 'bg-[var(--track)]' },
     { to: '/wedding/checklist', icon: ListChecks, label: t('Чек-лист'), tile: 'bg-[var(--sage-soft)]' },
     ...(canSeeBudget ? [{ to: '/wedding/decisions', icon: ShieldCheck, label: t('Согласования'), tile: 'bg-[var(--lav)]' }] : []),
     ...(canSeeBudget ? [{ to: '/wedding/pre-party', icon: LockKeyhole, label: t('Личная вечеринка'), tile: 'bg-[var(--peach)]' }] : []),
@@ -77,13 +77,15 @@ function WeddingNav({ canSeeBudget, canDelegate }: { canSeeBudget: boolean; canD
     { to: '/tools/alcohol', icon: Wine, label: t('Алко-кальк.'), tile: 'bg-[var(--sage-soft)]' },
   ]
   return (
-    <div className="grid grid-cols-4 md:grid-cols-7 gap-2 px-5 mt-3">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,96px),1fr))] gap-x-2 gap-y-4 px-4 mt-3">
       {items.map(it => (
-        <button key={it.to} disabled={it.to === '/wedding/budget' && !canSeeBudget} onClick={() => nav(it.to)} className="press flex flex-col items-center gap-1.5">
+        <button key={it.to} disabled={it.to === '/wedding/budget' && !canSeeBudget}
+          aria-description={it.to === '/wedding/budget' && !canSeeBudget ? t('Бюджет доступен только паре') : undefined}
+          onClick={() => nav(it.to)} className="press flex flex-col items-center gap-1.5">
           <div className={cn('w-[52px] h-[52px] rounded-[18px] flex items-center justify-center', it.tile)} style={{ boxShadow: 'var(--shadow)' }}>
             <it.icon size={20} className="text-[var(--ink2)]" />
           </div>
-          <span className="text-[9px] text-[var(--soft)] font-medium">{it.label}</span>
+          <span className="max-w-full text-center text-xs text-[var(--ink2)] font-medium [overflow-wrap:anywhere]">{it.label}</span>
         </button>
       ))}
     </div>
@@ -144,13 +146,13 @@ export function WeddingTeam() {
         {/* Контрастная карточка токенами: в тёмной теме «чернила» светлеют,
             а фон темнеет — читается в обеих (R-01). */}
         <button onClick={() => nav('/dayx')} className="press w-full rounded-[22px] p-4 flex items-center gap-3 text-left bg-[var(--ink)] text-[var(--bg)]" style={{ boxShadow: 'var(--shadow)' }}>
-          <span className="text-[22px]">🎬</span>
+          <Clapperboard size={22} aria-hidden="true" className="shrink-0" />
           <span className="flex-1">
             <b className="text-[13px] block">{t('Режим дня X')}</b>
             {/* Ни «демо», ни SOS здесь больше нет: экран дня X работает на
                 серверном тайминге, а отдельной кнопки «позвать координатора»
                 контракт не знает — вместо неё командный чат (R-163). */}
-            <span className="text-[10px] opacity-70">{t('Тайминг, сдвиг всей программы, план Б и чат команды')}</span>
+            <span className="text-xs opacity-90">{t('Тайминг, сдвиг всей программы, план Б и чат команды')}</span>
           </span>
         </button>
       </div>

@@ -302,9 +302,9 @@ export function Auth() {
   const primaryLocked = busy || (signedIn ? false : !canConsent || (step === 0 ? !consent || !adult || phone.length !== 10 || sec > 0 : code.join('').length !== 4))
 
   return (
-    <div className="min-h-dvh flex flex-col">
+    <div className="min-h-dvh flex flex-col mx-auto w-full max-w-md">
       <div className="flex items-center px-5 pt-7">
-        <button onClick={back} className="press w-10 h-10 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
+        <button onClick={back} className="press w-11 h-11 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
           <ChevronLeft size={18} />
         </button>
       </div>
@@ -313,12 +313,13 @@ export function Auth() {
         <div className="flex-1 px-7 pt-10 fade-up">
           <div className="w-[72px] h-[72px] rounded-[24px] grad flex items-center justify-center text-[var(--on-grad)] text-[28px] font-serif-d" style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>{t('Тт')}</div>
           <h1 className="font-serif-d text-[32px] mt-7">{t('С возвращением')}</h1>
-          <p className="text-[13.5px] text-[var(--soft)] mt-2 font-light">{t('Введите номер телефона — пришлём код из SMS')}</p>
+          <p className="text-[15px] text-[var(--ink2)] mt-2">{t('Введите номер телефона — пришлём код из SMS')}</p>
+          <p className="text-sm text-[var(--ink2)] mt-2">{t('Вы гость? Откройте ссылку от пары. Вход по SMS не нужен.')}</p>
           <div className="card-s flex items-center gap-3 px-5 py-4 mt-8">
             <Smartphone size={18} className="text-[var(--rose-deep)]" />
             <span className="text-[15px] font-semibold">+7</span>
-            <input type="tel" autoComplete="tel" value={phone} onChange={e => changePhone(e.target.value)}
-              inputMode="tel" placeholder="917 123-45-67" className="bg-transparent outline-none text-[15px] w-full placeholder:text-[var(--soft2)]" />
+            <input type="tel" aria-label={t('Телефон')} autoComplete="tel" value={phone} onChange={e => changePhone(e.target.value)}
+              inputMode="tel" placeholder="917 123-45-67" className="bg-transparent text-base min-w-0 w-full placeholder:text-[var(--soft2)]" />
           </div>
           <div className="mt-5">
             <ConsentDocuments checked={consent} disabled={!canConsent}
@@ -328,7 +329,7 @@ export function Auth() {
           <button
             onClick={() => consentIsCurrent() && setAdult(!adult)}
             disabled={!canConsent}
-            className="press w-full flex items-start gap-3 mt-3 text-left disabled:opacity-60"
+            className="press w-full flex items-start gap-3 mt-3 min-h-11 text-left disabled:opacity-60"
             role="checkbox"
             aria-checked={adult}
             aria-label={t('Мне есть 18 лет')}
@@ -336,7 +337,7 @@ export function Auth() {
             <span className={cn('w-[22px] h-[22px] rounded-[7px] shrink-0 flex items-center justify-center mt-0.5 border-[1.5px]', adult ? 'grad border-transparent' : 'border-[var(--line)] bg-[var(--card)]')}>
               {adult && <Check size={13} className="text-[var(--on-grad)]" />}
             </span>
-            <span className="text-[11px] text-[var(--ink2)] leading-relaxed">{t('Мне есть 18 лет')}</span>
+            <span className="text-sm text-[var(--ink2)] leading-relaxed">{t('Мне есть 18 лет')}</span>
           </button>
           {versionMismatch && (
             <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] leading-relaxed mt-2.5">
@@ -361,13 +362,13 @@ export function Auth() {
           <div className="flex gap-3 mt-8">
             {code.map((c, k) => (
               <input key={k} value={c} inputMode="numeric" maxLength={1}
-                id={`otp-${k}`}
+                id={`otp-${k}`} aria-label={`${t('Код из SMS')} · ${k + 1}`}
                 onChange={e => {
                   const v = e.target.value.replace(/\D/g, '')
                   setCode(cc => cc.map((x, i) => (i === k ? v : x)))
                   if (v && k < 3) document.getElementById(`otp-${k + 1}`)?.focus()
                 }}
-                className="card-s w-full aspect-square text-center text-[22px] font-bold outline-none focus:ring-2 focus:ring-[var(--rose)]" />
+                className="card-s w-full min-w-0 aspect-square text-center text-[22px] font-bold focus:ring-2 focus:ring-[var(--rose)]" />
             ))}
           </div>
           <button onClick={() => { if (sec === 0) void requestCode() }} className={cn('text-[12px] font-semibold mt-6 press', sec > 0 ? 'text-[var(--soft2)]' : 'text-[var(--rose-ink)]')}>

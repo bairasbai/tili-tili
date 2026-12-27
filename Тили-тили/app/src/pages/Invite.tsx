@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
-import { MapPin, Heart, CalendarPlus, UtensilsCrossed, Bus, Hotel, Clock3, Armchair, Phone, MessageCircle, Gift, Camera } from 'lucide-react'
+import { MapPin, Heart, Check, CalendarPlus, UtensilsCrossed, Bus, Hotel, Clock3, Armchair, Phone, MessageCircle, Gift, Camera } from 'lucide-react'
 import { inviteActionStyle, inviteOpeningBackground, inviteOpeningButtonStyle, inviteThemes } from '@/lib/inviteThemes'
 import { InvitationBlocks } from '@/components/InvitationBlocks'
 import { InvitationAudio, InvitationCountdown, InvitationMonogram } from '@/components/InvitationAtmosphere'
@@ -22,7 +22,7 @@ import { giveUpShuttleSeat, requestShuttleChange } from '@/lib/api/shuttleChange
 import { formatTime, formatWeddingDate, shortWeddingDate, todayIn, zoneLabel } from '@/lib/weddingDate'
 import { lodgingSourceLabel } from '@/lib/lodging'
 import { fmt } from '@/lib/money'
-import { cn, plural } from '@/lib/utils'
+import { cn, goBack, plural } from '@/lib/utils'
 import { getI18nLang, t } from '@/lib/i18n'
 import { useLiveAccess, useProgramOnline } from '@/lib/offlineProgramHooks'
 import { escapeContentText, foldContentLine } from '@/lib/contentLine'
@@ -250,20 +250,22 @@ function MainInvite() {
 
   /* scroll-reveal */
   useEffect(() => {
-    if (!opened || !root.current) return
+    if (!opened || !root.current || typeof IntersectionObserver !== 'function') return
     const els = root.current.querySelectorAll('.rv')
-    const io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && e.target.classList.add('rv-in')), { threshold: 0.18 })
+    const io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && e.target.classList.add('rv-in')), { threshold: 0 })
     els.forEach(el => io.observe(el))
     return () => io.disconnect()
   }, [opened, page, day.data])
 
   if (!token) return (
-    <div className="min-h-dvh flex flex-col items-center justify-center px-8 text-center">
-      <p className="font-serif-d text-[22px]">{t('Нужна ссылка из приглашения')}</p>
-      <p className="text-[12.5px] text-[var(--soft)] mt-3 leading-relaxed">
+    <main className="min-h-dvh flex flex-col items-center justify-center px-8 text-center">
+      <h1 className="font-serif-d text-[26px]">{t('Нужна ссылка из приглашения')}</h1>
+      <p className="max-w-sm text-sm text-[var(--ink2)] mt-3 leading-relaxed">
         {t('Эта страница открывается по личной ссылке, которую присылает пара: по ней приложение узнаёт, кто вы.')}
       </p>
-    </div>
+      <button type="button" onClick={() => goBack(n => nav(n), (to, options) => nav(to, options), '/')}
+        className="press min-h-11 mt-6 px-7 rounded-full card-s text-sm font-semibold">{t('Назад')}</button>
+    </main>
   )
 
   // A copy bypasses only the unavailable RSVP screen. It grants no RSVP/chat access.
@@ -1366,7 +1368,8 @@ function GuestMenu({
   const members = memberIds ? allMembers.filter((member) => memberIds.includes(member.guestId ?? '')) : allMembers
   const unavailable = actionsBlocked || busy || q.refreshing
   if (q.error) return <GuestBlockError title={t('Что на горячее?')} error={q.error} onRetry={q.reload} T={T} shadow={shadow} />
-  if (!options.length) return null
+  if (!options.length || (memberIds && allMembers.length > 0 && members.length === 0)) return null
+  const question = q.data?.question || t('Что на горячее?')
 
   const pick = (optionId: string, guestId?: string) => void (async () => {
     if (unavailable) return
@@ -1387,44 +1390,33 @@ function GuestMenu({
       <div className="rounded-[24px] p-5" style={{ background: T.card, boxShadow: shadow }}>
         <p className="text-[11px] font-semibold flex items-center gap-1.5">
           <UtensilsCrossed size={12} style={{ color: T.accent }} />
-          {q.data?.question || t('Что на горячее?')}
+          {question}
         </p>
-        {members.length > 1 ? (
-          <div className="space-y-4 mt-3">
-            {members.map((member) => (
-              <div key={member.guestId}>
-                <b className="text-[11.5px]">{member.name}</b>
-                <div className="flex flex-wrap gap-2 mt-2">
-                  {options.map((option) => (
-                    <button
-                      key={option.id}
-                      disabled={unavailable}
-                      onClick={() => pick(option.id ?? '', member.guestId ?? undefined)}
-                      className="press px-4 h-[36px] rounded-full text-[11px] font-medium disabled:opacity-50"
-                      style={member.chosenOptionId === option.id
-                        ? inviteActionStyle(T)
-                        : { background: T.bg, color: T.ink }}
-                    >{option.name}</button>
-                  ))}
+        <div className="space-y-4 mt-3">
+          {(members.length ? members : [null]).map(member => {
+            const name = allMembers.length > 1 ? member?.name : null
+            const chosen = member ? member.chosenOptionId : q.data?.chosenOptionId
+            return (
+              <div key={member?.guestId ?? 'guest'} role="group" aria-label={name ? question + ' · ' + name : question}>
+                {name && <b className="block mb-2 text-sm [overflow-wrap:anywhere]">{name}</b>}
+                <div className="flex flex-wrap gap-2">
+                  {options.map(option => {
+                    const selected = !!option.id && chosen === option.id
+                    return (
+                      <button key={option.id} type="button" aria-pressed={selected}
+                        disabled={unavailable || !option.id} onClick={() => pick(option.id ?? '', member?.guestId ?? undefined)}
+                        className={cn('press min-h-11 max-w-full inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium disabled:opacity-50', guestChoiceFocus)}
+                        style={selected ? inviteActionStyle(T) : { background: T.bg, color: T.ink }}>
+                        {selected && <Check size={16} className="shrink-0" aria-hidden="true" />}
+                        <span className="min-w-0 [overflow-wrap:anywhere]">{option.name}</span>
+                      </button>
+                    )
+                  })}
                 </div>
               </div>
-            ))}
-          </div>
-        ) : (
-          <div className="flex flex-wrap gap-2 mt-3">
-            {options.map((option) => (
-              <button
-                key={option.id}
-                disabled={unavailable}
-                onClick={() => pick(option.id ?? '', members[0]?.guestId ?? undefined)}
-                className="press px-4 h-[38px] rounded-full text-[11.5px] font-medium disabled:opacity-50"
-                style={(members[0]?.chosenOptionId ?? q.data?.chosenOptionId) === option.id
-                  ? inviteActionStyle(T)
-                  : { background: T.bg, color: T.ink }}
-              >{option.name}</button>
-            ))}
-          </div>
-        )}
+            )
+          })}
+        </div>
         {err && <p role="alert" className="text-[11.5px] mt-2" style={{ color: T.accentInk }}>{err}</p>}
       </div>
     </div>

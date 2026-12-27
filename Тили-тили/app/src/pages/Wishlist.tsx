@@ -241,15 +241,15 @@ function AntiManage({ weddingId, anti, shown, busy, write }: {
         <div className="card p-4">
           <div className="flex flex-wrap gap-2">
             {anti.map(a => (
-              <span key={a} className="flex items-center gap-1.5 text-[11.5px] font-medium px-3 py-1.5 rounded-full bg-[var(--track)] text-[var(--track-ink)]">
-                {a}
+              <span key={a} className="flex max-w-full items-center gap-1.5 text-xs font-medium pl-3 rounded-full bg-[var(--track)] text-[var(--track-ink)]">
+                <span className="min-w-0 [overflow-wrap:anywhere]">{a}</span>
                 <AntiGiftRemoveButton key={weddingId} label={a} weddingId={weddingId} base={base} shown={shown} locked={locked} onConfirm={() => save(base.filter(y => y !== a))} focusFallback={() => antiInput.current?.focus()} />
               </span>
             ))}
           </div>
-          <div className="flex gap-2 mt-3">
-            <input ref={antiInput} value={val} onChange={e => setVal(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()} placeholder={t('Например: сервизы')} className="flex-1 bg-[var(--track)] rounded-[12px] px-3.5 py-2.5 text-[12.5px] outline-none" />
-            <button disabled={locked} onClick={add} className="press px-4 py-2.5 rounded-[12px] card-s text-[12px] font-bold disabled:opacity-50">{t('Добавить')}</button>
+          <div className="flex flex-wrap gap-2 mt-3">
+            <input ref={antiInput} aria-label={t('Просим не дарить')} value={val} onChange={e => setVal(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()} placeholder={t('Например: сервизы')} className="min-w-0 flex-[1_1_10rem] min-h-11 bg-[var(--track)] rounded-[12px] px-3.5 text-base" />
+            <button disabled={locked} onClick={add} className="press flex-auto min-h-11 px-4 py-2.5 rounded-[12px] card-s text-xs font-bold disabled:opacity-50">{t('Добавить')}</button>
           </div>
         </div>
       </div>
