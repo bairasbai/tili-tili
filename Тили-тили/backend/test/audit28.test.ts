@@ -767,10 +767,14 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
     expect(trail.rows).toEqual([])
   })
 
-  it('COUPLE-01: изменение прав партнёра и удаление оставляют по одной личной записи даже при повторе', async () => {
+  it('COUPLE-01: понижение и удаление сохраняют по одной записи с поясом свадьбы при повторе', async () => {
     const owner = await newUser()
     const weddingId = await newWedding(owner.token)
     const partner = await join(owner, weddingId, 'couple')
+    const weddingTz = 'Asia/Vladivostok'
+    const db = app.db!
+    await db.query('update weddings set tz=$2 where id=$1', [weddingId, weddingTz])
+    await db.query('update users set tz=null where id=any($1::uuid[])', [[owner.userId, partner.userId]])
     const headers = auth(owner.token)
     const url = `/weddings/${weddingId}/members/${partner.userId}`
     const change = () => app.inject({ method: 'PATCH', url, headers, payload: { role: 'helper' } })
@@ -781,7 +785,7 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
     expect((await app.inject({ method: 'DELETE', url, headers })).statusCode).toBe(404)
     expect(await memberRole(weddingId, partner.userId)).toBeNull()
 
-    const { rows: trail } = await app.db!.query(
+    const { rows: trail } = await db.query(
       `select actor_id, action, diff from audit_log
        where entity_id=$1 and entity='wedding_member' order by id`, [partner.userId],
     )
@@ -799,6 +803,49 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
       expect.objectContaining({ title: 'Доступ к свадьбе закрыт', link: null }),
       expect.objectContaining({ title: 'Роль в команде изменена', link: null }),
     ])
+    const { rows: scheduled } = await db.query(
+      'select title, delivery_time_zone from notifications where user_id=$1 and title=any($2::text[])',
+      [partner.userId, ['Роль в команде изменена', 'Доступ к свадьбе закрыт']],
+    )
+    expect(scheduled).toHaveLength(2)
+    expect(scheduled).toEqual(expect.arrayContaining([
+      { title: 'Доступ к свадьбе закрыт', delivery_time_zone: weddingTz },
+      { title: 'Роль в команде изменена', delivery_time_zone: weddingTz },
+    ]))
+  })
+
+  it.each(['PATCH', 'DELETE'] as const)('COUPLE-01: %s откатывает членство и аудит при отказе записи уведомления', async (method) => {
+    const owner = await newUser()
+    const weddingId = await newWedding(owner.token)
+    const partner = await join(owner, weddingId, 'couple')
+    const db = app.db!
+    const tx = db.tx.bind(db)
+    const failNotice = vi.fn(() => { throw new Error('Controlled team notification failure') })
+    const probe = vi.spyOn(db, 'tx').mockImplementation(action => tx(client => action({
+      query: async (sql, values) => {
+        if (sql.includes('insert into notifications') && values?.[1] === partner.userId) failNotice()
+        return client.query(sql, values)
+      },
+    })))
+
+    try {
+      const result = await app.inject({
+        method,
+        url: `/weddings/${weddingId}/members/${partner.userId}`,
+        headers: auth(owner.token),
+        payload: method === 'PATCH' ? { role: 'helper' } : undefined,
+      })
+      expect(result.statusCode).toBe(500)
+      expect(failNotice).toHaveBeenCalledTimes(1)
+    } finally {
+      probe.mockRestore()
+    }
+
+    expect(await memberRole(weddingId, partner.userId)).toBe('couple')
+    const { rows: trail } = await db.query(
+      "select action from audit_log where entity_id=$1 and entity='wedding_member'", [partner.userId],
+    )
+    expect(trail).toHaveLength(0)
   })
 
   it('D1-09: понижение себя до helper при мягко удалённом партнёре — 409 last_couple', async () => {

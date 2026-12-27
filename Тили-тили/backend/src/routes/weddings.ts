@@ -622,7 +622,8 @@ export async function weddingRoutes(app: FastifyInstance): Promise<void> {
         if (result.rowCount && before?.role && before.role !== role) {
           if (before.role === 'couple' || role === 'couple') await revokePendingTeamInvites(client, userId, weddingId)
           await recordTeamMemberChange(client, {
-            weddingId, weddingTitle: before.title, actorId, userId, previousRole: before.role, nextRole: role,
+            weddingId, weddingTitle: before.title, weddingTz: before.tz,
+            actorId, userId, previousRole: before.role, nextRole: role,
           })
         }
         await calendar.assertCurrent(); await assertSeatingToken(request)
@@ -662,7 +663,8 @@ export async function weddingRoutes(app: FastifyInstance): Promise<void> {
         if (result.rowCount && before?.role) {
           await revokePendingTeamInvites(client, userId, weddingId)
           await recordTeamMemberChange(client, {
-            weddingId, weddingTitle: before.title, actorId, userId, previousRole: before.role, nextRole: null,
+            weddingId, weddingTitle: before.title, weddingTz: before.tz,
+            actorId, userId, previousRole: before.role, nextRole: null,
           })
         }
         await calendar.assertCurrent(); await assertSeatingToken(request)

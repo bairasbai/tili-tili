@@ -6,12 +6,13 @@ import type { Role } from './access.js'
 interface LockedMember {
   owner_id: string | null
   title: string
+  tz: string | null
   role: Role | null
 }
 
 export async function lockTeamMember(client: Queryable, weddingId: string, userId: string) {
   const { rows: [member] } = await client.query<LockedMember>(
-    `select w.owner_id, w.title, m.role
+    `select w.owner_id, w.title, w.tz, m.role
        from weddings w
        left join wedding_members m on m.wedding_id = w.id and m.user_id = $2
       where w.id = $1 for update of w`, [weddingId, userId],
@@ -28,6 +29,7 @@ export function protectWeddingOwner(member: LockedMember | undefined, actorId: s
 interface TeamMemberChange {
   weddingId: string
   weddingTitle: string
+  weddingTz: string | null
   actorId: string
   userId: string
   previousRole: Role
@@ -35,7 +37,7 @@ interface TeamMemberChange {
 }
 
 export async function recordTeamMemberChange(client: Queryable, change: TeamMemberChange) {
-  const { weddingId, weddingTitle, actorId, userId, previousRole, nextRole } = change
+  const { weddingId, weddingTitle, weddingTz, actorId, userId, previousRole, nextRole } = change
   await client.query(
     `insert into audit_log (actor_id, action, entity, entity_id, diff)
      values ($1, $2, 'wedding_member', $3, $4::jsonb)`,
@@ -50,5 +52,5 @@ export async function recordTeamMemberChange(client: Queryable, change: TeamMemb
     body: nextRole === null
       ? `Ваше участие в свадьбе «${weddingTitle}» завершилось.`
       : `В свадьбе «${weddingTitle}» у вас больше нет роли «Пара».`,
-  })
+  }, undefined, weddingTz)
 }
