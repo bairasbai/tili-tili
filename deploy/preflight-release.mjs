@@ -48,7 +48,8 @@ function isCurrentLegalShell(html, policyVersion) {
   // Match complete tags so text inside a quoted attribute cannot open a head or a meta element.
   const tags = /<(script|style|title|noscript)\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/\1\s*>|<(\/?)([a-z][\w:-]*)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi
   for (const [full, rawTag, closing, tagName, attributes] of markup.matchAll(tags)) {
-    if (!templateDepth && rawTag?.toLowerCase() === 'script' &&
+    // The build requires a classic inline script without attributes.
+    if (!templateDepth && rawTag?.toLowerCase() === 'script' && /^<script\s*>/i.test(full) &&
         full.includes('/* SHELL_ENTRY_ASSETS: parser-inserted v1 */')) hasEntry = true
     if (!tagName) continue
     const tag = tagName.toLowerCase()

@@ -191,3 +191,16 @@ test('отклоняет оболочку, когда точка монтиро�
     return true
   })
 })
+
+test('не принимает маркер в блоке данных или внешнем скрипте', async (t) => {
+  const replaceEntry = (tag) => appShell[2].replace('<script>', tag)
+  await assert.rejects(runAgainst(t, {
+    '/legal/privacy': [200, 'text/html', replaceEntry('<script type="application/json">')],
+    '/legal/offer': [200, 'text/html', replaceEntry('<script src="/other.js">')],
+  }), (error) => {
+    assert.equal(error.code, 1)
+    assert.match(error.stderr, /\[FAIL\] \/legal\/privacy/)
+    assert.match(error.stderr, /\[FAIL\] \/legal\/offer/)
+    return true
+  })
+})
