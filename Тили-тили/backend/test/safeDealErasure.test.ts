@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
 import { randomInt, randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
+import { runner as runMigrations } from 'node-pg-migrate'
+import pg from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { hashCode } from '../src/auth/otp.js'
 import { signAccessToken } from '../src/auth/tokens.js'
 import { eraseDeletedUsers, eraseUser, purgeArchivedWeddings } from '../src/jobs/index.js'
+import type { Queryable } from '../src/plugins/db.js'
 import { disposablePgPort } from './disposablePgPort.js'
 
 const databaseUrl = process.env.TEST_DATABASE_URL
@@ -15,8 +18,39 @@ const policyVersion = '2026-09-02'
 
 describe.skipIf(!databaseUrl)('Safe deal retention during account and archive erasure', () => {
   let app: FastifyInstance
+  let admin: pg.Client | undefined
+  let ownedDatabase: { name: string; oid: string } | undefined
+  let verifiedDb: Queryable | undefined
+  let setup: Promise<void> | undefined
+  const setupAbort = new AbortController()
   const users: string[] = [], weddings: string[] = [], codes: string[] = []
-  beforeAll(async () => {
+
+  async function checkDatabase(db: Queryable, name: string) {
+    const { rows: [live] } = await db.query<{ address: string; port: number; name: string; role: string; owner: string; oid: string; started: string }>(`
+      select host(inet_server_addr()) address, inet_server_port() port, d.datname name,
+             current_user as role, pg_get_userbyid(d.datdba) as owner, d.oid::text as oid,
+             extract(epoch from pg_postmaster_start_time())::text as started
+        from pg_database d where d.datname=current_database()`)
+    assert(live)
+    assert(['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(live.address))
+    assert.equal(live.port, Number(disposablePgPort()))
+    assert.equal(live.name, name)
+    assert.equal(live.role, 'codex_test')
+    assert.equal(live.owner, 'codex_test')
+    return live
+  }
+
+  const readCatalog = async (client: pg.Client, name: string) => (await client.query<{ oid: string; owner: string }>(
+    'select oid::text as oid, pg_get_userbyid(datdba) as owner from pg_database where datname=$1', [name],
+  )).rows[0]
+
+  function testClient(connectionString: string) {
+    const client = new pg.Client({ connectionString, connectionTimeoutMillis: 5000, statement_timeout: 15000 })
+    client.on('error', error => console.error('Safe deal erasure test database connection error', error.message))
+    return client
+  }
+
+  async function prepareSuite() {
     assert(databaseUrl && process.env.DATABASE_URL === databaseUrl)
     const target = new URL(databaseUrl)
     assert(['postgres:', 'postgresql:'].includes(target.protocol))
@@ -25,20 +59,89 @@ describe.skipIf(!databaseUrl)('Safe deal retention during account and archive er
     assert.equal(target.username, 'codex_test')
     assert(['/tili_ecosystem_full_20260930_test', '/tili_safe_deal_pilot_test'].includes(target.pathname))
     assert.equal(target.search, ''); assert.equal(target.hash, '')
-    app = await buildApp({ env: 'test', databaseUrl, redisUrl: null, corsOrigins: [], policyVersion,
+
+    // The sweeps operate globally. Run them in an empty database so they cannot
+    // consume aged rows left by other suites that use the same test cluster.
+    admin = testClient(databaseUrl)
+    await admin.connect()
+    const parent = await checkDatabase(admin, target.pathname.slice(1))
+    const name = `tili_safe_deal_erasure_${randomUUID().replaceAll('-', '')}_test`
+    assert.equal(await readCatalog(admin, name), undefined)
+    setupAbort.signal.throwIfAborted()
+    process.stdout.write(`SAFE_DEAL_ERASURE_DATABASE_PLANNED ${JSON.stringify({ name, port: parent.port, pid: process.pid })}\n`)
+    await admin.query(`create database "${name}" template template0 owner codex_test`)
+    const entry = await readCatalog(admin, name)
+    assert(entry)
+    assert.equal(entry.owner, 'codex_test')
+    ownedDatabase = { name, oid: entry.oid }
+    process.stdout.write(`SAFE_DEAL_ERASURE_DATABASE_CREATED ${JSON.stringify(ownedDatabase)}\n`)
+    setupAbort.signal.throwIfAborted()
+
+    target.pathname = `/${name}`
+    const databaseUrlForSuite = target.href
+    const migrationClient = testClient(databaseUrlForSuite)
+    let migrationClose: Promise<void> | undefined
+    const closeMigration = () => migrationClose ??= migrationClient.end()
+    const cancelMigration = () => { void closeMigration().catch(error => console.error('Failed to close test migration connection', error)) }
+    try {
+      await migrationClient.connect()
+      setupAbort.signal.throwIfAborted()
+      setupAbort.signal.addEventListener('abort', cancelMigration, { once: true })
+      const child = await checkDatabase(migrationClient, name)
+      assert.equal(child.oid, entry.oid)
+      assert.equal(child.started, parent.started)
+      setupAbort.signal.throwIfAborted()
+      await runMigrations({ dbClient: migrationClient, dir: 'migrations', migrationsTable: 'pgmigrations',
+        schema: 'public', direction: 'up', checkOrder: true, singleTransaction: true, verbose: false })
+    } finally {
+      setupAbort.signal.removeEventListener('abort', cancelMigration)
+      await closeMigration()
+    }
+
+    setupAbort.signal.throwIfAborted()
+    app = await buildApp({ env: 'test', databaseUrl: databaseUrlForSuite, redisUrl: null, corsOrigins: [], policyVersion,
       jwtAccessSecret: access, jwtRefreshSecret: refresh, weddingArchiveDays: 30 }, [], { tillyModel: null })
+    setupAbort.signal.throwIfAborted()
     await app.ready()
-    const live = (await app.db!.query('select host(inet_server_addr()) address,inet_server_port() port,current_database() name')).rows[0]!
-    assert(['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(live.address as string))
-    assert.equal(live.port, Number(disposablePgPort())); assert.equal(live.name, target.pathname.slice(1))
+    const db = app.db!
+    const live = await checkDatabase(db, name)
+    assert.equal(live.oid, entry.oid)
+    assert.equal(live.started, parent.started)
+    setupAbort.signal.throwIfAborted()
+    verifiedDb = db
+  }
+
+  beforeAll(() => {
+    setup = prepareSuite()
+    return setup
   })
   afterEach(async () => {
-    await app.db!.query('delete from otp_codes where id=any($1::uuid[])', [codes])
-    await app.db!.query('delete from weddings where id=any($1::uuid[])', [weddings])
-    await app.db!.query('delete from users where id=any($1::uuid[])', [users])
+    if (!verifiedDb) return
+    await verifiedDb.query('delete from otp_codes where id=any($1::uuid[])', [codes])
+    await verifiedDb.query('delete from weddings where id=any($1::uuid[])', [weddings])
+    await verifiedDb.query('delete from users where id=any($1::uuid[])', [users])
     users.length = weddings.length = codes.length = 0
   })
-  afterAll(async () => { await app?.close() })
+  afterAll(async () => {
+    // Vitest can fail a timed-out hook while its callback is still running.
+    setupAbort.abort()
+    await setup?.catch(() => undefined)
+    try {
+      await app?.close()
+      if (!admin || !ownedDatabase) return
+      const client = admin
+      const { name, oid } = ownedDatabase
+      await vi.waitFor(async () => {
+        assert.equal((await client.query('select 1 from pg_stat_activity where datid=$1::oid limit 1', [oid])).rowCount, 0)
+      }, { interval: 100, timeout: 15000 })
+      assert.deepEqual(await readCatalog(client, name), { oid, owner: 'codex_test' })
+      await client.query(`drop database "${name}"`)
+      assert.equal(await readCatalog(client, name), undefined)
+      process.stdout.write(`SAFE_DEAL_ERASURE_DATABASE_REMOVED ${JSON.stringify(ownedDatabase)}\n`)
+    } finally {
+      await admin?.end()
+    }
+  })
 
   async function runSweep(job: typeof eraseDeletedUsers | typeof purgeArchivedWeddings) {
     const errors = vi.spyOn(app.log, 'error')
