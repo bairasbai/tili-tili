@@ -204,3 +204,17 @@ test('не принимает маркер в блоке данных или в�
     return true
   })
 })
+
+test('отклоняет несовпадающий ID контейнера и маркер внутри текстового поля', async (t) => {
+  const wrongRoot = appShell[2].replace('id="root"', 'id="ROOT"')
+  const textarea = appShell[2].replace(shellScript, '').replace('</body>', `<textarea>${shellScript}</textarea></body>`)
+  await assert.rejects(runAgainst(t, {
+    '/legal/privacy': [200, 'text/html', wrongRoot],
+    '/legal/offer': [200, 'text/html', textarea],
+  }), (error) => {
+    assert.equal(error.code, 1)
+    assert.match(error.stderr, /\[FAIL\] \/legal\/privacy/)
+    assert.match(error.stderr, /\[FAIL\] \/legal\/offer/)
+    return true
+  })
+})
