@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Check, ChevronRight, MessageCircle, CalendarDays, Plus, Star } from 'lucide-react'
 import { Tile, TopBar } from '@/components/chrome'
+import { catIcon } from '@/lib/icons'
 import { AsyncState, CabinetDenied, num, ready } from '@/components/AsyncState'
 import { CityPicker } from '@/components/CityPicker'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -664,6 +665,14 @@ function ScopedVendorProfileWizard() {
   }, [])
   const nav = useNavigate()
   const [step, setStep] = useState(0)
+  const stepHeader = useRef<HTMLDivElement>(null)
+  const previousStep = useRef(step)
+  useLayoutEffect(() => {
+    if (step === previousStep.current) return
+    previousStep.current = step
+    stepHeader.current?.focus({ preventScroll: true })
+    stepHeader.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' })
+  }, [step])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [needsReload, setNeedsReload] = useState(false)
@@ -719,6 +728,7 @@ function ScopedVendorProfileWizard() {
   const [pkgIncludes, setPkgIncludes] = useState('')
 
   const steps = [t('Категория'), t('О себе'), t('Услуги и цены'), t('Портфолио'), t('Публикация')]
+  const stepTitle = `${t('Шаг ')}${step + 1}${t(' из 5 · ')}${steps[step]}`
   const set = (patch: Partial<WizardDraft>) => setForm(f => (f ? { ...f, ...patch } : f))
 
   /* После заполнения основных полей сохраняем данные при каждом переходе,
@@ -932,7 +942,9 @@ function ScopedVendorProfileWizard() {
        телефоне оказывалась под ним — нажатие перехватывала навигация
        (живая проверка 2026-09-18, 390px). */
     <div className="min-h-dvh flex flex-col pb-28">
-      <TopBar back title={t('Моя анкета')} sub={`${t('Шаг ')}${step + 1}${t(' из 5 · ')}${steps[step]}`} />
+      <div ref={stepHeader} role="group" aria-label={stepTitle} tabIndex={-1} className="focus-visible:outline-offset-[-2px]">
+        <TopBar back title={t('Моя анкета')} sub={stepTitle} />
+      </div>
       <AsyncState q={profile} />
       {p?.moderationReason && !p.published && !p.blocked && (
         <section className="mx-5 mt-3 card-s p-4 text-sm" aria-label={t('Анкета снята с публикации')}>
@@ -956,12 +968,23 @@ function ScopedVendorProfileWizard() {
                 <p role="status" className="mb-3 text-xs text-[var(--soft)]">{t('При сохранении другой категории сведения о выступлении будут удалены.')}</p>
             )}
             <div className="grid grid-cols-2 gap-2.5">
-              {(cats.data ?? []).map(c => (
-                <button key={c.id} onClick={() => set({ categoryId: c.id ?? '' })}
-                  className={cn('press card-s p-4 text-[12.5px] font-semibold text-left', form?.categoryId === c.id && 'ring-2 ring-[var(--rose)]')}>
-                  {c.icon} {c.title}
-                </button>
-              ))}
+              {(cats.data ?? []).map(c => {
+                const selected = !!c.id && form?.categoryId === c.id
+                const Icon = catIcon(c.id ?? '')
+                return (
+                  <button key={c.id} type="button" aria-pressed={selected}
+                    onClick={event => {
+                      set({ categoryId: c.id ?? '' })
+                      if (!p && !form?.categoryId) event.currentTarget.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
+                    }}
+                    className={cn('press card-s scroll-mb-48 flex items-center gap-2 min-h-14 px-3 py-3 text-[13px] font-semibold text-left', selected && '!border-[var(--rose-deep)] !bg-[var(--rose-soft)]')}>
+                    <span aria-hidden="true" className="grid w-5 shrink-0 place-items-center">
+                      {selected ? <Check size={18} strokeWidth={3} className="text-[var(--rose-ink)]" /> : <Icon size={18} className="text-[var(--ink2)]" />}
+                    </span>
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{c.title}</span>
+                  </button>
+                )
+              })}
             </div>
           </>
         )}
@@ -1144,7 +1167,7 @@ function ScopedVendorProfileWizard() {
 
       {err && <p role="alert" className="px-5 text-[12px] text-[var(--rose-ink)]">{err}</p>}
       {needsReload && <p role="alert" className="px-5 text-[12px] text-[var(--rose-ink)]">{t('Анкета изменилась. При загрузке сохранённой версии несохранённые правки будут сброшены.')}</p>}
-      <div className="px-5 pt-5 space-y-2">
+      <div className={cn('px-5 pt-5 space-y-2', step === 0 && !p && form?.categoryId && !needsReload && 'sticky action-bar glass-tab z-20')}>
         <button disabled={busy || !form} onClick={() => needsReload ? reloadSavedProfile() : step === 4 ? (p?.blocked ? saveAnd(() => setPublishedNow(true)) : publish()) : saveAnd(() => setStep(Math.min(4, step + 1)))}
           className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px] flex items-center justify-center gap-2 disabled:opacity-50"
           style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>

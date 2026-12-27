@@ -78,7 +78,10 @@ function GuestVendorSession({ token }: { token: string }) {
 
   if (refusal?.status === 410) return (
     <div className="min-h-dvh flex flex-col items-center justify-center px-8 text-center">
-      <p role="alert" className="font-serif-d text-[20px]">{t('Ссылка истекла или отозвана')}</p>
+      <div role="alert">
+        <h1 className="font-serif-d text-[26px]">{t('Ссылка истекла или отозвана')}</h1>
+        <p className="text-sm mt-3 text-[var(--ink2)]">{t('Попросите пару прислать новую ссылку.')}</p>
+      </div>
     </div>
   )
   if (scope.pending) return <p className="px-5 py-8 text-sm">{t('Загружаем…')}</p>

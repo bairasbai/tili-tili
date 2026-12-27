@@ -24,15 +24,15 @@ export function ConsentDocuments({ checked, disabled, onToggle, policyVersion }:
       <span aria-hidden="true" className={cn('w-[22px] h-[22px] rounded-[7px] shrink-0 flex items-center justify-center mt-0.5 border-[1.5px]', checked ? 'grad border-transparent' : 'border-[var(--line)] bg-[var(--card)]')}>
         {checked && <Check size={13} className="text-[var(--on-grad)]" />}
       </span>
-      <span className="text-[11px] text-[var(--ink2)] leading-relaxed">
+      <span className="text-sm text-[var(--ink2)] leading-relaxed">
         {label}{' '}<span id={termsId}>{t('и принимаю оферту и политику конфиденциальности.')}</span>
       </span>
     </button>
-    <div className="flex flex-wrap gap-x-4 pl-[34px] text-[11px] font-semibold">
+    <div className="flex flex-wrap gap-x-4 pl-[34px] text-[13px] font-semibold">
       <Link to="/legal/offer" className={linkClass}>{t('Оферта')}</Link>
       <Link to="/legal/privacy" className={linkClass}>{t('Политика конфиденциальности')}</Link>
     </div>
-    {policyVersion && <p id={versionId} className="pl-[34px] text-[10px] text-[var(--soft2)]">
+    {policyVersion && <p id={versionId} className="pl-[34px] text-xs text-[var(--soft2)]">
       {t('редакция от')} {formatRedaction(policyVersion, getI18nLang())}
     </p>}
   </div>

@@ -385,7 +385,7 @@ export default function Home() {
 
       {/* Быстрые действия */}
       <section ref={quickActions} tabIndex={-1} aria-label={tr('Быстрые действия')}
-        className="px-5 mt-4 grid grid-cols-3 md:grid-cols-6 gap-2.5 fade-up" style={{ animationDelay: '.18s' }}>
+        className="px-5 mt-4 grid grid-cols-3 min-[900px]:grid-cols-6 gap-2.5 fade-up" style={{ animationDelay: '.18s' }}>
         {([
           { Ico: Sparkles, tile: 'bg-[var(--rose-soft)]', l: tr('Спросить'), to: '/assistant' },
           { Ico: CalendarDays, tile: 'bg-[var(--honey)]', l: tr('Тайминг'), to: '/wedding/timeline' },
@@ -396,7 +396,7 @@ export default function Home() {
         ]).map(({ Ico, tile, l, to }) => (
           <button key={l} onClick={() => nav(to)} className="press card-s py-3 flex flex-col items-center gap-1.5">
             <span className={`w-9 h-9 rounded-[12px] ${tile} flex items-center justify-center`}><Ico size={16} className="text-[var(--ink2)]" /></span>
-            <span className="text-[9.5px] font-semibold text-[var(--ink2)]">{l}</span>
+            <span className="text-xs font-semibold text-[var(--ink2)] max-w-full [overflow-wrap:anywhere]">{l}</span>
           </button>
         ))}
       </section>

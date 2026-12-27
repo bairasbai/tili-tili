@@ -456,8 +456,11 @@ function QuizView({ resetView }: { resetView: () => void }) {
               const selected = sel.includes(n) && city === n && cityRegion === region
               return (
                 <button key={n} type="button" onClick={() => pickCity(n, region)} aria-pressed={selected}
-                  className={cn('press min-h-11 px-3.5 py-2 rounded-full text-[11.5px] font-semibold', selected ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)] text-[var(--ink2)]')}
-                  style={{ boxShadow: 'var(--shadow)' }}>{t(n)}</button>
+                  className={cn('press inline-flex items-center gap-1.5 min-h-11 px-3.5 py-2 rounded-full text-xs font-semibold', selected ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)] text-[var(--ink2)]')}
+                  style={{ boxShadow: 'var(--shadow)' }}>
+                  {selected && <Check aria-hidden="true" className="shrink-0" size={14} strokeWidth={3} />}
+                  {t(n)}
+                </button>
               )
             })}
           </div>

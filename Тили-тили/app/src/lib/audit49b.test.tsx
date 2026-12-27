@@ -387,6 +387,7 @@ describe('FL-02 · /guest-vendor/:token — кабинет гостя-подря
   it('T3 ссылка истекла: полноэкранное сообщение и ничего больше', async () => {
     serve({ '/guest-vendor/tok2': withStatus(410, 'gone', 'Ссылка истекла или отозвана') })
     const r = await open('/guest-vendor/tok2', 'Ссылка истекла')
+    expect(text(r)).toContain('Попросите пару прислать новую ссылку.')
     expect(text(r)).not.toContain('Церемония')
     expect(r.container.querySelector('input')).toBeNull()
     expect(r.container.querySelector('button[aria-label="Отправить"]')).toBeNull()
