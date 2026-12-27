@@ -11,7 +11,7 @@ export const EN: Record<string, string> = {
   'Выбирайте фотографов, ведущих и других специалистов для свадьбы. В каталоге 35 категорий.': 'Find photographers, hosts and other wedding professionals across 35 categories.',
   'Составьте расписание свадьбы и запасной план на случай дождя. Сообщите команде, если время изменится.': 'Plan your wedding day and have a backup for rain. Let your team know if the schedule changes.',
   'Отправьте приглашения по личным ссылкам. Узнайте, кто придёт, и распределите гостей по столам.': 'Send personal invitation links, see who’s coming and plan where everyone will sit.',
-  'Паре доступны бюджет и список дел. У подрядчиков есть свой кабинет с заявками и календарём.': 'Couples can track spending and tasks. Vendors have their own workspace for enquiries and bookings.',
+  'Паре доступны бюджет и список дел. У подрядчиков есть свой кабинет с заявками и календарём.': 'Couples can track their budget and tasks. Vendors can manage enquiries and their calendar in a dedicated workspace.',
   'Вы гость? Откройте ссылку от пары. Вход по SMS не нужен.': 'Here as a guest? Open the couple’s link. No text message code needed.',
   'Папка Дня X': 'Wedding day brief',
   'Скачать PDF Дня X': 'Download wedding day PDF',

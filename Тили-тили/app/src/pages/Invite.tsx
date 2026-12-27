@@ -1406,7 +1406,7 @@ function GuestMenu({
                       <button key={option.id} type="button" aria-pressed={selected}
                         disabled={unavailable || !option.id} onClick={() => pick(option.id ?? '', member?.guestId ?? undefined)}
                         className={cn('press min-h-11 max-w-full inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium disabled:opacity-50', guestChoiceFocus)}
-                        style={selected ? inviteActionStyle(T) : { background: T.bg, color: T.ink }}>
+                        style={{ ...(selected ? inviteActionStyle(T) : { background: T.bg, color: T.ink }), outlineColor: T.ink }}>
                         {selected && <Check size={16} className="shrink-0" aria-hidden="true" />}
                         <span className="min-w-0 [overflow-wrap:anywhere]">{option.name}</span>
                       </button>

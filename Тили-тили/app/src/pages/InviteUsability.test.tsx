@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { saveGuestToken } from '@/lib/api/guest'
 import { setI18nLang } from '@/lib/i18n'
+import { inviteThemes } from '@/lib/inviteThemes'
 import Invite from './Invite'
 
 beforeEach(() => {
@@ -40,13 +41,13 @@ const members = [
 ]
 const options = [{ id: 'fish', name: 'Рыба' }, { id: 'rice', name: 'Рис' }]
 
-function serve(menu: Promise<Response>, rsvpMembers?: Array<Omit<typeof members[number], 'status'> & { status: 'yes' | 'no' }>) {
+function serve(menu: Promise<Response>, rsvpMembers?: Array<Omit<typeof members[number], 'status'> & { status: 'yes' | 'no' }>, inviteThemeId?: number) {
   saveGuestToken('invitation')
   const votes: unknown[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).split('?')[0]
     if (path.endsWith('/rsvp/invitation')) return json({
-      wedding: { title: 'Алёна и Денис' }, status: 'yes', members: rsvpMembers,
+      wedding: { title: 'Алёна и Денис', inviteThemeId }, status: 'yes', members: rsvpMembers,
     })
     if (path.endsWith('/menu-vote')) {
       if (init?.method !== 'POST') return (await menu).clone()
@@ -97,4 +98,35 @@ it('не переносит общий ответ на единственног�
   expect(within(group).getByRole('button', { name: 'Рыба' }).getAttribute('aria-pressed')).toBe('false')
   fireEvent.click(within(group).getByRole('button', { name: 'Рис' }))
   await waitFor(() => expect(votes).toEqual([{ optionId: 'rice', guestId: 'second' }]))
+})
+
+function luminance(rgb: string) {
+  const channels = rgb.match(/\d+/g)
+  if (!channels || channels.length !== 3) throw new Error('Ожидался цвет RGB, получено: ' + rgb)
+  const [red, green, blue] = channels.map(value => {
+    const channel = Number(value) / 255
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+}
+
+it.each(['editorial', 'garden', 'nautical'])('рамка фокуса обоих блюд читается на белой карточке %s', async id => {
+  const themeId = inviteThemes.findIndex(theme => theme.id === id)
+  expect(themeId).toBeGreaterThanOrEqual(0)
+  serve(Promise.resolve(json({ question: 'На горячее', options, chosenOptionId: 'fish' })), undefined, themeId)
+  visit()
+  fireEvent.click(await screen.findByRole('button', { name: 'Открыть приглашение' }))
+  const group = await screen.findByRole('group', { name: 'На горячее' })
+  const card = screen.getByText('На горячее').parentElement!
+  expect(getComputedStyle(card).backgroundColor).toBe('rgb(255, 255, 255)')
+  for (const button of [
+    within(group).getByRole('button', { name: 'Рыба', pressed: true }),
+    within(group).getByRole('button', { name: 'Рис', pressed: false }),
+  ]) {
+    button.focus()
+    expect(document.activeElement).toBe(button)
+    const outline = getComputedStyle(button).outlineColor
+    expect(outline).toMatch(/^rgb\(/)
+    expect(1.05 / (luminance(outline) + 0.05)).toBeGreaterThanOrEqual(3)
+  }
 })

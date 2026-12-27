@@ -34,6 +34,7 @@ it('сохраняет быстрый вход и перевод всех сце
     click('Slide ' + i)
     expect(screen.getByRole('main').textContent).not.toMatch(/[а-яё]/i)
   }
+  expect(screen.getByText('Couples can track their budget and tasks. Vendors can manage enquiries and their calendar in a dedicated workspace.').tagName).toBe('P')
   click('Skip')
   expect(screen.getByText('Auth')).toBeTruthy()
 })
