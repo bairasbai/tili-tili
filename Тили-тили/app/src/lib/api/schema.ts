@@ -2070,7 +2070,7 @@ export interface paths {
         post?: never;
         /**
          * Удалить участника
-         * @description Последнюю пару из свадьбы убрать нельзя (`last_couple`, 409).
+         * @description Последнюю пару из свадьбы убрать нельзя (`last_couple`, 409). Другой участник пары не может удалить владельца (`wedding_owner_protected`, 403).
          */
         delete: {
             parameters: {
@@ -2091,6 +2091,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                403: components["responses"]["Forbidden"];
                 /** @description `last_couple` — последнюю пару из свадьбы убрать нельзя */
                 409: {
                     headers: {
@@ -2106,7 +2107,7 @@ export interface paths {
         head?: never;
         /**
          * Сменить роль участника (только couple)
-         * @description Последнюю пару из свадьбы убрать нельзя (`last_couple`, 409) — у свадьбы должен остаться хотя бы один couple.
+         * @description Последнюю пару из свадьбы убрать нельзя (`last_couple`, 409). Другой участник пары не может понизить владельца (`wedding_owner_protected`, 403).
          */
         patch: {
             parameters: {
@@ -2134,6 +2135,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                403: components["responses"]["Forbidden"];
                 /** @description `last_couple` — последнюю пару из свадьбы убрать нельзя */
                 409: {
                     headers: {
@@ -24730,6 +24732,8 @@ export interface components {
             user?: components["schemas"]["User"];
             /** @enum {string} */
             role?: "couple" | "helper" | "coordinator" | "vendor";
+            /** @description Текущий владелец свадьбы. Поле возвращает список участников команды. */
+            isOwner?: boolean;
             /** Format: date-time */
             joinedAt?: string;
         };

@@ -1397,7 +1397,9 @@ paths:
       tags:
         - weddings
       summary: Сменить роль участника (только couple)
-      description: Последнюю пару из свадьбы убрать нельзя (`last_couple`, 409) — у свадьбы должен остаться хотя бы один couple.
+      description: >
+        Последнюю пару из свадьбы убрать нельзя (`last_couple`, 409).
+        Другой участник пары не может понизить владельца (`wedding_owner_protected`, 403).
       security:
         - bearerAuth: []
       parameters:
@@ -1424,6 +1426,8 @@ paths:
       responses:
         '200':
           description: OK
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           description: '`last_couple` — последнюю пару из свадьбы убрать нельзя'
           content:
@@ -1434,7 +1438,9 @@ paths:
       tags:
         - weddings
       summary: Удалить участника
-      description: Последнюю пару из свадьбы убрать нельзя (`last_couple`, 409).
+      description: >
+        Последнюю пару из свадьбы убрать нельзя (`last_couple`, 409).
+        Другой участник пары не может удалить владельца (`wedding_owner_protected`, 403).
       security:
         - bearerAuth: []
       parameters:
@@ -1447,6 +1453,8 @@ paths:
       responses:
         '204':
           description: Удалён
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           description: '`last_couple` — последнюю пару из свадьбы убрать нельзя'
           content:
@@ -20188,6 +20196,9 @@ components:
             - helper
             - coordinator
             - vendor
+        isOwner:
+          type: boolean
+          description: Текущий владелец свадьбы. Поле возвращает список участников команды.
         joinedAt:
           type: string
           format: date-time

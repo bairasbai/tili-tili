@@ -6274,6 +6274,10 @@ export const CONTRACT_SCHEMAS = {
                       "vendor"
                   ]
               },
+              "isOwner": {
+                  "type": "boolean",
+                  "description": "Текущий владелец свадьбы. Поле возвращает список участников команды."
+              },
               "joinedAt": {
                   "type": "string",
                   "format": "date-time"

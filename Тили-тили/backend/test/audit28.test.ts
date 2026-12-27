@@ -741,6 +741,66 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
     expect(await memberRole(weddingId, owner.userId)).toBe('couple')
   })
 
+  it('COUPLE-01: другой партнёр не может изменить роль владельца или убрать его из команды', async () => {
+    const owner = await newUser()
+    const weddingId = await newWedding(owner.token)
+    const partner = await join(owner, weddingId, 'couple')
+    const headers = auth(partner.token)
+    for (const memberId of [owner.userId, owner.userId.toUpperCase()]) {
+      const url = `/weddings/${weddingId}/members/${memberId}`
+      const demotion = await app.inject({ method: 'PATCH', url, headers, payload: { role: 'helper' } })
+      const removal = await app.inject({ method: 'DELETE', url, headers })
+      expect([demotion.statusCode, removal.statusCode]).toEqual([403, 403])
+      expect([demotion.json().error.code, removal.json().error.code]).toEqual([
+        'wedding_owner_protected', 'wedding_owner_protected',
+      ])
+    }
+    expect(await memberRole(weddingId, owner.userId)).toBe('couple')
+    const team = await app.inject({ method: 'GET', url: `/weddings/${weddingId}/members`, headers })
+    expect(team.json()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ user: expect.objectContaining({ id: owner.userId }), isOwner: true }),
+      expect.objectContaining({ user: expect.objectContaining({ id: partner.userId }), isOwner: false }),
+    ]))
+    const trail = await app.db!.query(
+      "select action from audit_log where entity_id=$1 and entity='wedding_member'", [owner.userId],
+    )
+    expect(trail.rows).toEqual([])
+  })
+
+  it('COUPLE-01: изменение прав партнёра и удаление оставляют по одной личной записи даже при повторе', async () => {
+    const owner = await newUser()
+    const weddingId = await newWedding(owner.token)
+    const partner = await join(owner, weddingId, 'couple')
+    const headers = auth(owner.token)
+    const url = `/weddings/${weddingId}/members/${partner.userId}`
+    const change = () => app.inject({ method: 'PATCH', url, headers, payload: { role: 'helper' } })
+    expect((await change()).statusCode).toBe(200)
+    expect((await change()).statusCode).toBe(200)
+    expect(await memberRole(weddingId, partner.userId)).toBe('helper')
+    expect((await app.inject({ method: 'DELETE', url, headers })).statusCode).toBe(204)
+    expect((await app.inject({ method: 'DELETE', url, headers })).statusCode).toBe(404)
+    expect(await memberRole(weddingId, partner.userId)).toBeNull()
+
+    const { rows: trail } = await app.db!.query(
+      `select actor_id, action, diff from audit_log
+       where entity_id=$1 and entity='wedding_member' order by id`, [partner.userId],
+    )
+    expect(trail).toEqual([
+      { actor_id: owner.userId, action: 'wedding.team_role_changed', diff: { weddingId, previousRole: 'couple', nextRole: 'helper' } },
+      { actor_id: owner.userId, action: 'wedding.team_member_removed', diff: { weddingId, previousRole: 'helper', nextRole: null } },
+    ])
+    const partnerHeaders = auth(partner.token)
+    expect((await app.inject({ method: 'GET', url: `/weddings/${weddingId}`, headers: partnerHeaders })).statusCode).toBe(404)
+    const inbox = await app.inject({ method: 'GET', url: '/notifications', headers: partnerHeaders })
+    expect(inbox.statusCode).toBe(200)
+    const notices = (inbox.json() as { title: string; link: string | null }[])
+      .filter(row => ['Роль в команде изменена', 'Доступ к свадьбе закрыт'].includes(row.title))
+    expect(notices).toEqual([
+      expect.objectContaining({ title: 'Доступ к свадьбе закрыт', link: null }),
+      expect.objectContaining({ title: 'Роль в команде изменена', link: null }),
+    ])
+  })
+
   it('D1-09: понижение себя до helper при мягко удалённом партнёре — 409 last_couple', async () => {
     const owner = await newUser()
     const weddingId = await newWedding(owner.token)
