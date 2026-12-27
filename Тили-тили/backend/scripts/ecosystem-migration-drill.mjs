@@ -27,7 +27,7 @@ import { OFFER_RESOURCE_AGREEMENT_MIGRATION,
   runOfferResourceAgreementCycle } from '../test-support/offer-resource-agreement-migration-drill.mjs'
 import { RESOURCE_VENDOR_REPLACEMENT_MIGRATION,
   runResourceVendorReplacementCycle } from '../test-support/resource-vendor-replacement-migration-drill.mjs'
-import { CHAT_MESSAGE_REVISIONS_LATEST, CHAT_MESSAGE_REVISIONS_MIGRATION,
+import { CHAT_MESSAGE_REVISIONS_MIGRATION,
   runChatMessageRevisionsCycle } from '../test-support/chat-message-revisions-migration-drill.mjs'
 import { runComplaintAppealCycle } from '../test-support/complaint-appeals-migration-drill.mjs'
 import { HOME_TIP_DECISIONS_MIGRATION, runHomeTipDecisionsCycle } from '../test-support/home-tip-decisions-migration-drill.mjs'
@@ -149,6 +149,8 @@ const FAMILY_SIDE_LATEST = 1765670000000
 const FAMILY_SIDE_MIGRATION = '1765670000000_budget_family_contribution_sides'
 const TELEGRAM_GUEST_LATEST = 1765680000000
 const TELEGRAM_GUEST_MIGRATION = '1765680000000_telegram_guest_notices'
+const RESCHEDULE_DATE_PREVIEW_LATEST = 1765910000000
+const RESCHEDULE_DATE_PREVIEW_MIGRATION = '1765910000000_wedding_reschedule_date_preview'
 
 async function runServicePlanManualCycle(fixture) {
   const before = await snapshot()
@@ -935,6 +937,7 @@ const expectedOwn = [
   OFFER_RESOURCE_AGREEMENT_MIGRATION,
   RESOURCE_VENDOR_REPLACEMENT_MIGRATION,
   CHAT_MESSAGE_REVISIONS_MIGRATION,
+  RESCHEDULE_DATE_PREVIEW_MIGRATION,
 ]
 function validateUrl(raw) {
   assert(raw, 'Both explicit database URLs are required')
@@ -1510,6 +1513,7 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765880000000_offer_resource_agreement.cjs","kind":"migration","sha256":"948193820b63865f644d225f431fc6a5eaa2ac8fb5e4c15b1e483b99149a2322"},
   {"name":"1765890000000_resource_vendor_replacement.cjs","kind":"migration","sha256":"52d0336cecf39eb710a23f3a5f7909bacc3b7c9fc6f956c168c234a7371de2e5"},
   {"name":"1765900000000_chat_message_revisions.cjs","kind":"migration","sha256":"d7105b0d5a559f26425c688e616e4d3d720d9e4a0dea9c545af088cf8bb93dd3"},
+  {"name":"1765910000000_wedding_reschedule_date_preview.cjs","kind":"migration","sha256":"5af3328a22779f2d822438b9b05761e4978a4f203e99e037845896e9d8776a87"},
   {
     "name": "data/categories.json",
     "kind": "data",
@@ -1522,12 +1526,12 @@ const APPROVED_MIGRATION_INPUTS = [
   }
 ]
 function assertMigrationInventory(entries, approved) {
-  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 164 regular CJS files and data/ with exactly two pinned regular JSON inputs')
-  assert.equal(entries.filter(row => row.kind === 'migration').length, 164)
+  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 165 regular CJS files and data/ with exactly two pinned regular JSON inputs')
+  assert.equal(entries.filter(row => row.kind === 'migration').length, 165)
   assert.equal(entries.filter(row => row.kind === 'data').length, 2)
   const files = entries.filter(row => row.kind === 'migration')
-  assert.equal(files.at(-1).name, `${CHAT_MESSAGE_REVISIONS_MIGRATION}.cjs`)
-  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= CHAT_MESSAGE_REVISIONS_LATEST))
+  assert.equal(files.at(-1).name, `${RESCHEDULE_DATE_PREVIEW_MIGRATION}.cjs`)
+  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= RESCHEDULE_DATE_PREVIEW_LATEST))
 }
 function migrationManifest() {
   assert(lstatSync(migrationsDir).isDirectory() && !lstatSync(migrationsDir).isSymbolicLink())
@@ -4514,6 +4518,14 @@ try {
   await runOfferResourceAgreementCycle({ write, migrate, snapshot, expectAtomicRefusal }, f)
   await runResourceVendorReplacementCycle({ write, migrate, snapshot, expectAtomicRefusal }, f)
   await runChatMessageRevisionsCycle({ migrate, snapshot, write, expectAtomicRefusal })
+  const { pgmigrations: beforeReschedulePreviewJournal, ...beforeReschedulePreviewRows } = (await snapshot()).data
+  await migrate('up', RESCHEDULE_DATE_PREVIEW_LATEST)
+  const reschedulePreview = await snapshot()
+  const { pgmigrations: reschedulePreviewJournal, ...reschedulePreviewRows } = reschedulePreview.data
+  assert.deepEqual(reschedulePreviewRows, beforeReschedulePreviewRows)
+  assert.deepEqual(reschedulePreviewJournal.filter(row => row.name !== RESCHEDULE_DATE_PREVIEW_MIGRATION), beforeReschedulePreviewJournal)
+  await migrate('up', RESCHEDULE_DATE_PREVIEW_LATEST)
+  assert.deepEqual(await snapshot(), reschedulePreview)
   // Current application erasure requires the complete schema.
   await eraseCurrentVendorFixture()
   assert.equal((await db.query(`${totalSql} and deal_id=$1`, [f.deal])).rows[0].paid, '24000000', 'Original 20m + 7m - 3m remains intact after the additional erasure fixture')
@@ -4526,7 +4538,7 @@ try {
   console.log(`Resource-plan checks passed: ${planNegativeCount} actual SQL refusals including deferred orphan COMMIT; immutable bytes, safe projection, scoped heads/schema2 terms, no inferred/reserved capacity and rollback-contained whole-wedding cascade`)
   console.log(`Resource-commitment checks passed: ${commitmentNegativeCount} actual SQL refusals; distinct synthetic historical proof, immutable origin/replacement/member/allocation facts, inherited baseline/shared whole-window counters, one-way matching release, foreign conflict and rollback-contained complete wedding cascade; no real human or public booking acceptance claim`)
   console.log(`Guarded-down checks passed: ${atomicDownCount} actual CLI failures with exact guard messages and complete row/journal/schema preservation`)
-  console.log(`Verified ${expectedOwn.length} own migrations through ${CHAT_MESSAGE_REVISIONS_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
+  console.log(`Verified ${expectedOwn.length} own migrations through ${RESCHEDULE_DATE_PREVIEW_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
   console.log(`Evidence source SHA-256: ${createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex')}; migration manifest SHA-256: ${createHash('sha256').update(JSON.stringify(manifest)).digest('hex')}`)
   console.log('Snapshot covers public rows/journal and relation/column/type/constraint/index/trigger/function/sequence-definition metadata, extension ownership/members/operator classes/families/operators, ACLs and comments; runtime sequence counters are nontransactional and excluded')
   console.log('ECOSYSTEM_MIGRATION_DRILL_PASSED')
