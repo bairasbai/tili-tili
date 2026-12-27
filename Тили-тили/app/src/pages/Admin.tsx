@@ -35,6 +35,7 @@ import {
   type SupportDeal, type WeddingSupportCard,
 } from '@/lib/api/admin'
 import { downloadVerificationDocument } from '@/lib/api/adminVerificationDocument'
+import { storedPhoneHref } from '@/lib/storedPhoneHref'
 
 /*
  * Панель сотрудника платформы (План §19.10, экраны 63–67).
@@ -1179,6 +1180,7 @@ export function AdminConcierge() {
         {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{err}</p>}
         {ready(q) && items.map(r => {
           const id = r.id ?? ''
+          const phoneHref = storedPhoneHref(r.phone)
           return (
             <div key={id} className="card p-4">
               <div className="flex items-start gap-2">
@@ -1197,8 +1199,8 @@ export function AdminConcierge() {
                   и чтение очереди сервер пишет в журнал. */}
               <div className="flex items-center gap-3 mt-2.5">
                 <p className="text-[12.5px] flex-1 min-w-0 truncate">{r.name ? `${r.name} · ` : ''}<b className="tabular">{r.phone}</b></p>
-                {r.phone && (
-                  <a href={`tel:${r.phone}`} className="press shrink-0 px-4 h-[34px] rounded-full grad text-[var(--on-grad)] text-[11px] font-semibold flex items-center">{t('Позвонить')}</a>
+                {phoneHref && (
+                  <a href={phoneHref} className="press shrink-0 px-4 h-[34px] rounded-full grad text-[var(--on-grad)] text-[11px] font-semibold flex items-center">{t('Позвонить')}</a>
                 )}
               </div>
 

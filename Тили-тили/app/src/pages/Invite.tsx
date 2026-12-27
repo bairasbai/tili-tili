@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { MapPin, Heart, CalendarPlus, UtensilsCrossed, Bus, Hotel, Clock3, Armchair, Phone, MessageCircle, Gift, Camera } from 'lucide-react'
-import { inviteThemes } from '@/lib/inviteThemes'
+import { inviteActionStyle, inviteOpeningBackground, inviteOpeningButtonStyle, inviteThemes } from '@/lib/inviteThemes'
 import { InvitationBlocks } from '@/components/InvitationBlocks'
 import { InvitationAudio, InvitationCountdown, InvitationMonogram } from '@/components/InvitationAtmosphere'
 import { useApi, explainError, type AsyncData } from '@/lib/api/useApi'
@@ -472,7 +472,7 @@ function RsvpNotesFields({ notes, change, disabled, T }: {
   ] as const
   return (
     <div className="mt-3 space-y-2">
-      <p className="text-[10.5px]" style={{ color: T.soft }}>
+      <p className="text-[10.5px]" style={{ color: T.softInk }}>
         {t('Эти заметки видят пара и участники вашего приглашения.')}
       </p>
       {fields.map(({ key, label, placeholder }) => (
@@ -600,17 +600,17 @@ function InviteView({
                 Tailwind такой класс считал неоднозначным, не собирал и
                 предупреждал на каждой сборке — даже встретив его в комментарии. */}
             <div className={cn('absolute inset-y-0 left-0 w-1/2 transition-transform', opened && '-translate-x-full')}
-              style={{ background: T.overlay, transitionDuration: '1500ms', transitionTimingFunction: 'cubic-bezier(.22,1,.36,1)', boxShadow: 'inset -40px 0 80px -40px rgba(0,0,0,.55)' }} />
+              style={{ background: inviteOpeningBackground(T), transitionDuration: '1500ms', transitionTimingFunction: 'cubic-bezier(.22,1,.36,1)', boxShadow: 'inset -40px 0 80px -40px rgba(0,0,0,.55)' }} />
             <div className={cn('absolute inset-y-0 right-0 w-1/2 transition-transform', opened && 'translate-x-full')}
-              style={{ background: T.overlay, transitionDuration: '1500ms', transitionTimingFunction: 'cubic-bezier(.22,1,.36,1)', boxShadow: 'inset 40px 0 80px -40px rgba(0,0,0,.55)' }} />
+              style={{ background: inviteOpeningBackground(T), transitionDuration: '1500ms', transitionTimingFunction: 'cubic-bezier(.22,1,.36,1)', boxShadow: 'inset 40px 0 80px -40px rgba(0,0,0,.55)' }} />
           </>
         )}
         {T.opening === 'lift' && (
           <div className={cn('absolute inset-0 transition-transform', opened && '-translate-y-full')}
-            style={{ background: T.overlay, transitionDuration: '1300ms', transitionTimingFunction: 'cubic-bezier(.22,1,.36,1)' }} />
+            style={{ background: inviteOpeningBackground(T), transitionDuration: '1300ms', transitionTimingFunction: 'cubic-bezier(.22,1,.36,1)' }} />
         )}
         {T.opening === 'fade' && (
-          <div className={cn('absolute inset-0 transition-opacity duration-1000', opened && 'opacity-0')} style={{ background: T.overlay }} />
+          <div className={cn('absolute inset-0 transition-opacity duration-1000', opened && 'opacity-0')} style={{ background: inviteOpeningBackground(T) }} />
         )}
         {!opened && (
           <div className="absolute inset-0 overflow-y-auto px-5 py-4 text-center" style={{ color: T.overlayInk }}>
@@ -623,7 +623,7 @@ function InviteView({
                 focusAfterOpening.current = true
                 setOpened(true)
               }} className="press min-h-[52px] rounded-full px-7 text-[13px] font-semibold"
-                style={{ background: T.overlayInk, color: T.ink === T.overlayInk ? T.accent : T.ink }}>
+                style={inviteOpeningButtonStyle(T)}>
                 {t('Открыть приглашение')}
               </button>
             </div>
@@ -641,13 +641,13 @@ function InviteView({
         {/* Hero */}
         <div className="pt-24 pb-14 px-8 text-center relative z-10">
           <div className="rv rv-scale">
-            {page.guestName && <p className="italic text-[15px] font-serif-d" style={{ color: T.soft }}>{page.guestName}!</p>}
-            <p className="text-[10px] tracking-[.3em] uppercase font-semibold mt-9" style={{ color: T.accent }}>{t('Мы женимся')}</p>
+            {page.guestName && <p className="italic text-[15px] font-serif-d" style={{ color: T.softInk }}>{page.guestName}!</p>}
+            <p className="text-[10px] tracking-[.3em] uppercase font-semibold mt-9" style={{ color: T.accentInk }}>{t('Мы женимся')}</p>
             <h1 ref={invitationHeading} tabIndex={-1} className={cn('mt-4 break-words text-[clamp(2rem,9vw,3rem)] font-normal leading-[1.1] [overflow-wrap:anywhere]', disp)}>{w.title}</h1>
             {(w.date || place) && (
               <div className="flex items-center justify-center gap-3 mt-6">
                 <span className="w-10 h-[1px]" style={{ background: T.soft }} />
-                <p className="text-[11px] tracking-[.26em] uppercase font-semibold" style={{ color: T.soft }}>
+                <p className="text-[11px] tracking-[.26em] uppercase font-semibold" style={{ color: T.softInk }}>
                   {[w.date ? formatWeddingDate(w.date) : '', place].filter(Boolean).join(' · ')}
                 </p>
                 <span className="w-10 h-[1px]" style={{ background: T.soft }} />
@@ -677,7 +677,7 @@ function InviteView({
               <MapPin size={20} style={{ color: T.accent }} />
               <div className="flex-1 text-left">
                 <b className="text-[13px]">{venue ?? w.city?.name}</b>
-                <p className="text-[10.5px]" style={{ color: T.soft }}>{t('Открыть на карте')}</p>
+                <p className="text-[10.5px]" style={{ color: T.softInk }}>{t('Открыть на карте')}</p>
               </div>
               <span style={{ color: T.accent }}>→</span>
             </a>
@@ -700,12 +700,12 @@ function InviteView({
             {page.events.filter(event => event.isMain).map(event => (
               <div key={event.id} className="rounded-[24px] p-5 space-y-2 text-[13px] break-words [overflow-wrap:anywhere]" style={{ background: T.card, boxShadow: shadow }}>
                 <h3 className="text-[16px] font-semibold">{event.name}</h3>
-                <p style={{ color: T.soft }}>{event.date ? formatWeddingDate(event.date) : t('Дата не задана')}</p>
-                {showMainPlace && (!planB || place) && <p style={{ color: T.soft }}>{planB ? place : event.location ?? t('Место не задано')}</p>}
+                <p style={{ color: T.softInk }}>{event.date ? formatWeddingDate(event.date) : t('Дата не задана')}</p>
+                {showMainPlace && (!planB || place) && <p style={{ color: T.softInk }}>{planB ? place : event.location ?? t('Место не задано')}</p>}
                 {showMainPlace && !planB && <ArrivalDetails arrival={event.arrival} />}
-                <p style={{ color: T.soft }}>{event.timeZone ? zoneLabel(event.timeZone, event.date) : t('Часовой пояс не задан')}</p>
-                <p style={{ color: T.soft }}>{familyMembers.filter(person => event.guestIds.includes(person.guestId)).map(person => person.name).join(', ')}</p>
-                <a href="#main-rsvp" className="inline-block font-semibold underline" style={{ color: T.accent }}>{t('Ответ на основную программу')} ↓</a>
+                <p style={{ color: T.softInk }}>{event.timeZone ? zoneLabel(event.timeZone, event.date) : t('Часовой пояс не задан')}</p>
+                <p style={{ color: T.softInk }}>{familyMembers.filter(person => event.guestIds.includes(person.guestId)).map(person => person.name).join(', ')}</p>
+                <a href="#main-rsvp" className="inline-block font-semibold underline" style={{ color: T.accentInk }}>{t('Ответ на основную программу')} ↓</a>
               </div>
             ))}
             <AdditionalEventsList token={token} onAnswersSaved={() => setShuttleRevision(value => value + 1)} T={T} shadow={shadow} />
@@ -739,7 +739,7 @@ function InviteView({
                   <div className="flex gap-2 mt-2">
                     {[t('Один/одна'), t('С +1')].map((o, k) => (
                       <button key={o} aria-pressed={plus === (k === 1)} onClick={() => setPlus(k === 1)} className="press flex-1 h-[42px] rounded-full text-[12px] font-medium"
-                        style={plus === (k === 1) ? { background: T.accentGrad, color: '#FFF7F0' } : { background: T.bg, color: T.ink }}>{o}</button>
+                        style={plus === (k === 1) ? inviteActionStyle(T) : { background: T.bg, color: T.ink }}>{o}</button>
                     ))}
                   </div>
                 </div>
@@ -750,7 +750,7 @@ function InviteView({
                   <div className="flex flex-wrap gap-2 mt-2">
                     {DIETS.map(([id, label]) => (
                       <button key={id ?? 'none'} aria-pressed={diet === id} onClick={() => setDiet(id)} className="press px-3.5 h-[36px] rounded-full text-[11.5px] font-medium"
-                        style={diet === id ? { background: T.accentGrad, color: '#FFF7F0' } : { background: T.bg, color: T.ink }}>{t(label)}</button>
+                        style={diet === id ? inviteActionStyle(T) : { background: T.bg, color: T.ink }}>{t(label)}</button>
                     ))}
                   </div>
                   <RsvpNotesFields notes={notes} change={(change) => setEditedNotes((current) => ({ ...current, ...change }))} disabled={busy} T={T} />
@@ -760,23 +760,23 @@ function InviteView({
                   <div className="flex gap-2 mt-2">
                     {([['need', t('Нужен трансфер')], ['own', t('Доберусь сам(а)')]] as const).map(([id, label]) => (
                       <button key={id} aria-pressed={transfer === id} onClick={() => setTransfer(id)} className="press flex-1 h-[42px] rounded-full text-[12px] font-medium"
-                        style={transfer === id ? { background: T.accentGrad, color: '#FFF7F0' } : { background: T.bg, color: T.ink }}>{label}</button>
+                        style={transfer === id ? inviteActionStyle(T) : { background: T.bg, color: T.ink }}>{label}</button>
                     ))}
                   </div>
                 </div>
                 <div className="flex gap-2.5 mt-5">
                   <button disabled={busy} onClick={() => answer('yes')} className="press flex-1 h-[50px] rounded-full text-[13px] font-semibold transition-all disabled:opacity-50"
-                    style={{ background: T.accentGrad, color: '#FFF7F0' }}>{sending ? t('Отправляем…') : t('Приду с радостью')}</button>
+                    style={inviteActionStyle(T)}>{sending ? t('Отправляем…') : t('Приду с радостью')}</button>
                   <button disabled={busy} onClick={() => answer('no')} className="press flex-1 h-[50px] rounded-full text-[13px] font-semibold transition-all disabled:opacity-50"
-                    style={{ background: T.bg, color: T.soft }}>{t('Не смогу')}</button>
+                    style={{ background: T.bg, color: T.softInk }}>{t('Не смогу')}</button>
                 </div>
-                {err && <p role="alert" className="text-[12px] mt-3 text-center" style={{ color: T.accent }}>{err}</p>}
+                {err && <p role="alert" className="text-[12px] mt-3 text-center" style={{ color: T.accentInk }}>{err}</p>}
               </>
             ) : (
               <div className="text-center py-6 pop">
-                <div className="w-[72px] h-[72px] rounded-full mx-auto flex items-center justify-center text-[26px]" style={{ background: T.accentGrad, color: '#FFF7F0' }}>✓</div>
+                <div className="w-[72px] h-[72px] rounded-full mx-auto flex items-center justify-center text-[26px]" style={inviteActionStyle(T)}>✓</div>
                 <b className={cn('text-[20px] block mt-4', disp)}>{page.status === 'yes' ? t('Ждём вас!') : t('Спасибо за честный ответ')}</b>
-                <p className="text-[11.5px] mt-2" style={{ color: T.soft }}>
+                <p className="text-[11.5px] mt-2" style={{ color: T.softInk }}>
                   {page.status === 'yes' ? t('Ваш ответ уже виден паре в списке гостей.') : t('Пара получила ваш ответ. ♥')}
                 </p>
                 {/* Что именно сказал гость — с сервера, а не из памяти вкладки:
@@ -790,12 +790,12 @@ function InviteView({
                   </div>
                 )}
                 {page.status === 'yes' && (
-                  <button disabled={busy} onClick={() => setEditing(true)} className="press mt-3 text-[11.5px] font-semibold underline disabled:opacity-50" style={{ color: T.soft }}>{t('Изменить ответ')}</button>
+                  <button disabled={busy} onClick={() => setEditing(true)} className="press mt-3 text-[11.5px] font-semibold underline disabled:opacity-50" style={{ color: T.softInk }}>{t('Изменить ответ')}</button>
                 )}
                 {/* Планы меняются, и сервер принимает новый ответ поверх
                     старого. Экран, который этого не позволял, заставлял бы
                     гостя звонить паре, чтобы его переписали руками. */}
-                <button disabled={busy} onClick={() => answer(page.status === 'yes' ? 'no' : 'yes')} className="press mt-4 text-[11.5px] font-semibold underline disabled:opacity-50" style={{ color: T.soft }}>
+                <button disabled={busy} onClick={() => answer(page.status === 'yes' ? 'no' : 'yes')} className="press mt-4 text-[11.5px] font-semibold underline disabled:opacity-50" style={{ color: T.softInk }}>
                   {sending ? t('Отправляем…') : page.status === 'yes' ? t('Не смогу прийти') : t('Всё-таки приду')}
                 </button>
               </div>
@@ -812,13 +812,13 @@ function InviteView({
           return (
             <div className="px-6 mt-12 text-center relative z-10 rv">
               <h2 className={cn('text-[24px]', disp)}>{t('Дресс-код')}</h2>
-              <p className="text-[11px] mt-1.5" style={{ color: T.soft }}>{t(palette.name)}</p>
+              <p className="text-[11px] mt-1.5" style={{ color: T.softInk }}>{t(palette.name)}</p>
               <div className="flex justify-center gap-3 mt-4">
                 {palette.colors.map((c, k) => (
                   <span key={c} className={cn('w-10 h-10 rounded-full border-[3px]', k % 2 ? 'floaty' : 'floaty-slow')} style={{ background: c, borderColor: T.card, boxShadow: '0 8px 20px -8px rgba(0,0,0,.3)' }} />
                 ))}
               </div>
-              {w.dressNote && <p className="text-[11.5px] mt-4 font-light leading-relaxed" style={{ color: T.soft }}>{w.dressNote}</p>}
+              {w.dressNote && <p className="text-[11.5px] mt-4 font-light leading-relaxed" style={{ color: T.softInk }}>{w.dressNote}</p>}
             </div>
           )
         })()}
@@ -885,7 +885,7 @@ function InviteView({
           </div>
         )}
 
-        <p className="text-center text-[10px] mt-12 tracking-[.2em] uppercase relative z-10" style={{ color: T.soft }}>{t('Сделано в Тили-тили 💍')}</p>
+        <p className="text-center text-[10px] mt-12 tracking-[.2em] uppercase relative z-10" style={{ color: T.softInk }}>{t('Сделано в Тили-тили 💍')}</p>
       </div>
     </div>
   )
@@ -959,14 +959,14 @@ function FamilyRsvpForm({
 
   return (
     <div className="mt-5 space-y-4">
-      <p className="text-[11.5px] text-center" style={{ color: T.soft }}>
+      <p className="text-[11.5px] text-center" style={{ color: T.softInk }}>
         {t('Ответьте за каждого человека в приглашении отдельно')}
       </p>
       {draft.map((member) => (
         <div key={member.guestId} role="group" aria-labelledby={`${groupId}-${member.guestId}`} className="rounded-[18px] p-4" style={{ background: T.bg }}>
           <div className="flex items-center justify-between gap-3">
             <b id={`${groupId}-${member.guestId}`} className="text-[13px] break-words min-w-0">{member.name}</b>
-            {member.isPlaceholder && <span className="text-[9px]" style={{ color: T.soft }}>{t('имя можно уточнить у пары')}</span>}
+            {member.isPlaceholder && <span className="text-[9px]" style={{ color: T.softInk }}>{t('имя можно уточнить у пары')}</span>}
           </div>
           <div className="grid grid-cols-2 gap-2 mt-3">
             <button
@@ -974,14 +974,14 @@ function FamilyRsvpForm({
               aria-pressed={member.status === 'yes'}
               onClick={() => patch(member.guestId, { status: 'yes' })}
               className={`press min-h-11 rounded-full text-[11.5px] font-semibold disabled:opacity-50 ${guestChoiceFocus}`}
-              style={member.status === 'yes' ? { background: T.accentGrad, color: '#FFF7F0' } : { background: T.card, color: T.ink }}
+              style={member.status === 'yes' ? inviteActionStyle(T) : { background: T.card, color: T.ink }}
             >{t('Приду')}</button>
             <button
               disabled={busy || sending}
               aria-pressed={member.status === 'no'}
               onClick={() => patch(member.guestId, { status: 'no' })}
               className={`press min-h-11 rounded-full text-[11.5px] font-semibold disabled:opacity-50 ${guestChoiceFocus}`}
-              style={member.status === 'no' ? { background: T.accentGrad, color: '#FFF7F0' } : { background: T.card, color: T.ink }}
+              style={member.status === 'no' ? inviteActionStyle(T) : { background: T.card, color: T.ink }}
             >{t('Не смогу')}</button>
           </div>
           {member.status === 'yes' && (
@@ -995,7 +995,7 @@ function FamilyRsvpForm({
                     aria-pressed={(member.diet ?? null) === id}
                     onClick={() => patch(member.guestId, { diet: id })}
                     className={`press px-3 min-h-9 rounded-full text-[10.5px] disabled:opacity-50 ${guestChoiceFocus}`}
-                    style={(member.diet ?? null) === id ? { background: T.accentGrad, color: '#FFF7F0' } : { background: T.card, color: T.ink }}
+                    style={(member.diet ?? null) === id ? inviteActionStyle(T) : { background: T.card, color: T.ink }}
                   >{t(label)}</button>
                 ))}
               </div>
@@ -1009,7 +1009,7 @@ function FamilyRsvpForm({
                     aria-pressed={member.transfer === id}
                     onClick={() => patch(member.guestId, { transfer: id })}
                     className={`press min-h-11 rounded-full text-[10.5px] disabled:opacity-50 ${guestChoiceFocus}`}
-                    style={member.transfer === id ? { background: T.accentGrad, color: '#FFF7F0' } : { background: T.card, color: T.ink }}
+                    style={member.transfer === id ? inviteActionStyle(T) : { background: T.card, color: T.ink }}
                   >{label}</button>
                 ))}
               </div>
@@ -1028,7 +1028,7 @@ function FamilyRsvpForm({
         }}
         onClick={save}
         className={`press w-full min-h-12 rounded-full text-[12.5px] font-semibold disabled:opacity-50 aria-disabled:opacity-50 ${guestChoiceFocus}`}
-        style={{ background: T.accentGrad, color: '#FFF7F0' }}
+        style={inviteActionStyle(T)}
       >
         {sending ? t('Отправляем…') : t('Сохранить ответы семьи')}
       </button>
@@ -1036,9 +1036,9 @@ function FamilyRsvpForm({
         {sending ? t('Отправляем…') : saved ? t('Ответы семьи сохранены') : ''}
       </p>
       {needsInitialAnswers && (
-        <p className="text-[10.5px] text-center" style={{ color: T.soft }}>{t('Выберите ответ для каждого человека')}</p>
+        <p className="text-[10.5px] text-center" style={{ color: T.softInk }}>{t('Выберите ответ для каждого человека')}</p>
       )}
-      {error && <p role="alert" className="text-[11.5px] text-center" style={{ color: T.accent }}>{error}</p>}
+      {error && <p role="alert" className="text-[11.5px] text-center" style={{ color: T.accentInk }}>{error}</p>}
     </div>
   )
 }
@@ -1058,7 +1058,7 @@ function GuestBlockError({ title, error, onRetry, T, shadow, headingRef }: { tit
       <div className="rounded-[24px] p-5" style={{ background: T.card, boxShadow: shadow }}>
         {headingRef ? <h2 ref={headingRef} tabIndex={-1} className={`text-[11px] font-semibold ${guestChoiceFocus}`}>{title}</h2>
           : <p className="text-[11px] font-semibold">{title}</p>}
-        <p role="alert" className="text-[11.5px] mt-2" style={{ color: T.accent }}>{error}</p>
+        <p role="alert" className="text-[11.5px] mt-2" style={{ color: T.accentInk }}>{error}</p>
         <button onClick={onRetry} className="press mt-3 px-4 h-[36px] rounded-full text-[11.5px] font-semibold" style={{ background: T.bg, color: T.ink }}>{t('Повторить')}</button>
       </div>
     </div>
@@ -1080,7 +1080,7 @@ function AdditionalEventsList({ token, onAnswersSaved, T, shadow }: {
 }) {
   const q = useApi(() => getGuestEventRsvp(token), [token])
   const online = useLiveAccess(q.reload, true)
-  if (q.loading) return <p role="status" className="text-[11.5px] text-center" style={{ color: T.soft }}>{t('Загружаем…')}</p>
+  if (q.loading) return <p role="status" className="text-[11.5px] text-center" style={{ color: T.softInk }}>{t('Загружаем…')}</p>
   /* Не `GuestBlockError` целиком: та несёт собственный `px-6` для места
      верхнего уровня, а здесь карточка уже стоит внутри таких же отступов
      общего блока «Ваши мероприятия» — двойной отступ съедал бы половину
@@ -1088,7 +1088,7 @@ function AdditionalEventsList({ token, onAnswersSaved, T, shadow }: {
   if (q.error) return (
     <div className="rounded-[24px] p-5" style={{ background: T.card, boxShadow: shadow }}>
       <p className="text-[11px] font-semibold">{t('Дополнительные мероприятия')}</p>
-      <p role="alert" className="text-[11.5px] mt-2" style={{ color: T.accent }}>{q.error}</p>
+      <p role="alert" className="text-[11.5px] mt-2" style={{ color: T.accentInk }}>{q.error}</p>
       <button onClick={q.reload} className="press mt-3 px-4 h-[36px] rounded-full text-[11.5px] font-semibold" style={{ background: T.bg, color: T.ink }}>{t('Повторить')}</button>
     </div>
   )
@@ -1175,11 +1175,11 @@ function GuestEventRsvpCardInner({ token, ev, online, refreshing, onChanged, onA
     <section aria-labelledby={titleId} className="rounded-[24px] p-5 space-y-3 text-[13px]" style={{ background: T.card, boxShadow: shadow }}>
       <div>
         <h3 id={titleId} className="text-[15px] font-semibold break-words [overflow-wrap:anywhere]">{ev.event.name}</h3>
-        <p style={{ color: T.soft }}>{ev.event.date ? formatWeddingDate(ev.event.date) : t('Дата не задана')}</p>
-        <p style={{ color: T.soft }}>{ev.event.location ?? t('Место не задано')}</p>
+        <p style={{ color: T.softInk }}>{ev.event.date ? formatWeddingDate(ev.event.date) : t('Дата не задана')}</p>
+        <p style={{ color: T.softInk }}>{ev.event.location ?? t('Место не задано')}</p>
         <ArrivalDetails arrival={ev.event.arrival} />
-        <p style={{ color: T.soft }}>{ev.event.timeZone ? zoneLabel(ev.event.timeZone, ev.event.date) : t('Часовой пояс не задан')}</p>
-        <p className="font-medium mt-1" style={{ color: closed ? T.accent : T.ink }}>{deadlineLine}</p>
+        <p style={{ color: T.softInk }}>{ev.event.timeZone ? zoneLabel(ev.event.timeZone, ev.event.date) : t('Часовой пояс не задан')}</p>
+        <p className="font-medium mt-1" style={{ color: closed ? T.accentInk : T.ink }}>{deadlineLine}</p>
       </div>
       <div className="space-y-2">
         {ev.people.map(person => <button key={person.guestId} type="button"
@@ -1200,13 +1200,13 @@ function GuestEventRsvpCardInner({ token, ev, online, refreshing, onChanged, onA
                   <button type="button" aria-label={`${person.name} — ${t('Приду')}`} aria-pressed={draft[person.guestId] === 'attending'}
                     onClick={() => { setSaved(false); setDraft(d => ({ ...d, [person.guestId]: 'attending' })) }}
                     className={`press min-h-11 px-3 rounded-full text-[11.5px] font-semibold disabled:opacity-50 ${guestChoiceFocus}`}
-                    style={draft[person.guestId] === 'attending' ? { background: T.accentGrad, color: '#FFF7F0' } : { background: T.bg, color: T.ink }}>
+                    style={draft[person.guestId] === 'attending' ? inviteActionStyle(T) : { background: T.bg, color: T.ink }}>
                     {t('Приду')}
                   </button>
                   <button type="button" aria-label={`${person.name} — ${t('Не приду')}`} aria-pressed={draft[person.guestId] === 'declined'}
                     onClick={() => { setSaved(false); setDraft(d => ({ ...d, [person.guestId]: 'declined' })) }}
                     className={`press min-h-11 px-3 rounded-full text-[11.5px] font-semibold disabled:opacity-50 ${guestChoiceFocus}`}
-                    style={draft[person.guestId] === 'declined' ? { background: T.accentGrad, color: '#FFF7F0' } : { background: T.bg, color: T.ink }}>
+                    style={draft[person.guestId] === 'declined' ? inviteActionStyle(T) : { background: T.bg, color: T.ink }}>
                     {t('Не приду')}
                   </button>
                 </div>
@@ -1214,13 +1214,13 @@ function GuestEventRsvpCardInner({ token, ev, online, refreshing, onChanged, onA
             ))}
           </fieldset>
           <button type="button" aria-disabled={!online || !changed || sending || blocked || refreshing} onClick={save}
-            className={`press w-full min-h-11 rounded-full text-[12.5px] font-semibold aria-disabled:opacity-50 ${guestChoiceFocus}`} style={{ background: T.accentGrad, color: '#FFF7F0' }}>
+            className={`press w-full min-h-11 rounded-full text-[12.5px] font-semibold aria-disabled:opacity-50 ${guestChoiceFocus}`} style={inviteActionStyle(T)}>
             {t('Сохранить')}
           </button>
           <p role="status" className="text-[11.5px]" style={{ color: T.ink }}>{sending ? t('Отправляем…') : saved ? t('Ответ на мероприятие сохранён') : ''}</p>
-          {error && <p role="alert" className="text-[11.5px]" style={{ color: T.accent }}>{error}</p>}
+          {error && <p role="alert" className="text-[11.5px]" style={{ color: T.accentInk }}>{error}</p>}
           {blocked && (
-            <button type="button" disabled={refreshing} onClick={onReopen} className="press text-[11.5px] font-semibold underline disabled:opacity-50" style={{ color: T.soft }}>
+            <button type="button" disabled={refreshing} onClick={onReopen} className="press text-[11.5px] font-semibold underline disabled:opacity-50" style={{ color: T.softInk }}>
               {t('Открыть свежую версию')}
             </button>
           )}
@@ -1256,9 +1256,9 @@ function GuestEventClosedPerson({ token, eventId, person, online, T }: {
     <div className="pt-3 border-t" style={{ borderColor: T.soft }}>
       <div className="flex items-center justify-between gap-3">
         <span className="min-w-0 break-words [overflow-wrap:anywhere] font-medium">{person.name}</span>
-        <span className="text-[11px] shrink-0" style={{ color: T.soft }}>{statusLabel}</span>
+        <span className="text-[11px] shrink-0" style={{ color: T.softInk }}>{statusLabel}</span>
       </div>
-      <p className="text-[10.5px]" style={{ color: T.soft }}>{sourceLabel}</p>
+      <p className="text-[10.5px]" style={{ color: T.softInk }}>{sourceLabel}</p>
       {request && (
         <p role="status" className="text-[11px] mt-1">
           {(justSent ? t('Просьба отправлена организатору')
@@ -1269,7 +1269,7 @@ function GuestEventClosedPerson({ token, eventId, person, online, T }: {
       )}
       {canAsk && !open && (
         <button type="button" disabled={!online} onClick={() => setOpen(true)}
-          className="press mt-2 text-[11.5px] font-semibold underline disabled:opacity-50" style={{ color: T.accent }}>
+          className="press mt-2 text-[11.5px] font-semibold underline disabled:opacity-50" style={{ color: T.accentInk }}>
           {t('Попросить организатора изменить ответ')}
         </button>
       )}
@@ -1325,21 +1325,21 @@ function GuestEventRequestForm({ token, eventId, guestId, online, T, onDone, onC
       <fieldset disabled={sending} className="grid grid-cols-2 gap-2 min-w-0">
         <button type="button" aria-pressed={status === 'attending'} onClick={() => setStatus('attending')}
           className="press min-h-11 rounded-full px-2 py-2 text-xs font-semibold disabled:opacity-50"
-          style={status === 'attending' ? { background: T.accentGrad, color: '#FFF7F0' } : { background: T.bg, color: T.ink }}>{t('Приду')}</button>
+          style={status === 'attending' ? inviteActionStyle(T) : { background: T.bg, color: T.ink }}>{t('Приду')}</button>
         <button type="button" aria-pressed={status === 'declined'} onClick={() => setStatus('declined')}
           className="press min-h-11 rounded-full px-2 py-2 text-xs font-semibold disabled:opacity-50"
-          style={status === 'declined' ? { background: T.accentGrad, color: '#FFF7F0' } : { background: T.bg, color: T.ink }}>{t('Не приду')}</button>
+          style={status === 'declined' ? inviteActionStyle(T) : { background: T.bg, color: T.ink }}>{t('Не приду')}</button>
       </fieldset>
       <textarea value={comment} disabled={sending} maxLength={500} rows={2} onChange={e => setComment(e.target.value)}
         placeholder={t('Комментарий (необязательно)')} aria-label={t('Комментарий (необязательно)')}
         className="w-full rounded-xl p-2 text-[11.5px] outline-none" style={{ background: T.bg, color: T.ink }} />
-      {error && <p role="alert" className="text-[11px]" style={{ color: T.accent }}>{error}</p>}
+      {error && <p role="alert" className="text-[11px]" style={{ color: T.accentInk }}>{error}</p>}
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={sending} onClick={onCancel} className="press min-h-11 px-3 py-2 rounded-full text-xs disabled:opacity-50" style={{ background: T.bg, color: T.ink }}>
           {t('Отмена')}
         </button>
         <button type="button" disabled={!online || sending || !status} onClick={submit}
-          className="press min-h-11 px-3 py-2 rounded-full text-xs font-semibold disabled:opacity-50" style={{ background: T.accentGrad, color: '#FFF7F0' }}>
+          className="press min-h-11 px-3 py-2 rounded-full text-xs font-semibold disabled:opacity-50" style={inviteActionStyle(T)}>
           {sending ? t('Отправляем…') : t('Отправить просьбу')}
         </button>
       </div>
@@ -1402,7 +1402,7 @@ function GuestMenu({
                       onClick={() => pick(option.id ?? '', member.guestId ?? undefined)}
                       className="press px-4 h-[36px] rounded-full text-[11px] font-medium disabled:opacity-50"
                       style={member.chosenOptionId === option.id
-                        ? { background: T.accentGrad, color: '#FFF7F0' }
+                        ? inviteActionStyle(T)
                         : { background: T.bg, color: T.ink }}
                     >{option.name}</button>
                   ))}
@@ -1419,13 +1419,13 @@ function GuestMenu({
                 onClick={() => pick(option.id ?? '', members[0]?.guestId ?? undefined)}
                 className="press px-4 h-[38px] rounded-full text-[11.5px] font-medium disabled:opacity-50"
                 style={(members[0]?.chosenOptionId ?? q.data?.chosenOptionId) === option.id
-                  ? { background: T.accentGrad, color: '#FFF7F0' }
+                  ? inviteActionStyle(T)
                   : { background: T.bg, color: T.ink }}
               >{option.name}</button>
             ))}
           </div>
         )}
-        {err && <p role="alert" className="text-[11.5px] mt-2" style={{ color: T.accent }}>{err}</p>}
+        {err && <p role="alert" className="text-[11.5px] mt-2" style={{ color: T.accentInk }}>{err}</p>}
       </div>
     </div>
   )
@@ -1531,6 +1531,7 @@ function GuestShuttle({
       request.status === 'pending' && request.guestId === member?.guestId && request.fromBusId === source?.id)
     const seatKey = member?.guestId + '/' + route.id
     const cannotSelect = unavailable || mine || pending || (closed ? !canRequest : full)
+    const detailText = cn('block text-[10.5px]', !mine && 'opacity-80')
     return <div key={route.id} className="space-y-1">
       <button
         disabled={actionsBlocked}
@@ -1542,18 +1543,18 @@ function GuestShuttle({
             : joinShuttle(token, route.id!, member?.guestId))
         }}
         className={cn('press w-full rounded-[16px] px-4 py-3 flex items-center gap-3 text-left', guestChoiceFocus, !mine && 'aria-disabled:opacity-50')}
-        style={mine ? { background: T.accentGrad, color: '#FFF7F0' } : { background: T.bg, color: T.ink }}
+        style={mine ? inviteActionStyle(T) : { background: T.bg, color: T.ink }}
       >
         <div className="flex-1 min-w-0">
           <b className="text-[12.5px] block truncate">{route.carrier ? `${route.name} · ${route.carrier}` : route.name}</b>
-          {route.direction && <span className="block text-[10.5px] opacity-80">
+          {route.direction && <span className={detailText}>
             {route.eventName ?? t('Основное мероприятие')} · {route.direction === 'return' ? t('Обратно') : t('Туда')}
           </span>}
-          <span className="block text-[10.5px] opacity-80">
+          <span className={detailText}>
             {[[route.from, route.destination].filter(Boolean).join(' → '), route.departureDate ? shortWeddingDate(route.departureDate) : '', route.time].filter(Boolean).join(' · ')}
           </span>
-          {!!route.stops?.length && <span className="block text-[10.5px] opacity-80 break-words">{route.stops.join(' → ')}</span>}
-          {route.publicContact && <span className="block text-[10.5px] opacity-80 break-words">{t('Контакт для пассажиров')} · {route.publicContact}</span>}
+          {!!route.stops?.length && <span className={cn(detailText, 'break-words')}>{route.stops.join(' → ')}</span>}
+          {route.publicContact && <span className={cn(detailText, 'break-words')}>{t('Контакт для пассажиров')} · {route.publicContact}</span>}
         </div>
         <span className="text-[10px] font-bold shrink-0">
           {mine
@@ -1611,7 +1612,7 @@ function GuestShuttle({
             {request.passengerName} · <ShuttleRequestSummary request={request} />
           </li>)}
         </ul>}
-        {err && <p role="alert" className="text-[11.5px] mt-2" style={{ color: T.accent }}>{err}</p>}
+        {err && <p role="alert" className="text-[11.5px] mt-2" style={{ color: T.accentInk }}>{err}</p>}
       </section>
     </div>
   )
@@ -1709,7 +1710,7 @@ function GuestHotels({ token, actionsBlocked, canRequest, T, shadow }: {
               <>
                 <div className="flex-1 min-w-0">
                   <b className="text-[12.5px] block truncate">{h.name}</b>
-                  <span className="text-[10.5px] opacity-80">
+                  <span className={cn('text-[10.5px]', !h.mine && moveTo !== h.id && 'opacity-80')}>
                     {[h.price?.amount != null ? fmt(h.price.amount, getI18nLang()) : '', h.promo].filter(Boolean).join(' · ')}
                   </span>
                 </div>
@@ -1734,7 +1735,7 @@ function GuestHotels({ token, actionsBlocked, canRequest, T, shadow }: {
                 {canRequest && !managed && !h.mine && !full && (
                   <button disabled={actionsBlocked} aria-disabled={requestPending || undefined} onClick={e => tap(h.id ?? '', e.currentTarget)}
                     className={`press min-h-11 rounded-full px-3 text-[11px] font-semibold ${guestChoiceFocus}`}
-                    style={{ background: T.accentGrad, color: '#FFF7F0' }}>
+                    style={inviteActionStyle(T)}>
                     {moveTo === h.id ? t('Перенести бронь?') : t('Подать заявку на номер')}
                   </button>
                 )}
@@ -1742,7 +1743,7 @@ function GuestHotels({ token, actionsBlocked, canRequest, T, shadow }: {
             )
             /* Свой блок — состояние, а не кнопка: занимать его заново нечем. */
             if (h.mine) return (
-              <div key={h.id} className="w-full rounded-[16px] px-4 py-3 flex items-center gap-3 text-left" style={{ background: T.accentGrad, color: '#FFF7F0' }}>
+              <div key={h.id} className="w-full rounded-[16px] px-4 py-3 flex items-center gap-3 text-left" style={inviteActionStyle(T)}>
                 {inner}
               </div>
             )
@@ -1750,7 +1751,7 @@ function GuestHotels({ token, actionsBlocked, canRequest, T, shadow }: {
               <button key={h.id} disabled={actionsBlocked} aria-disabled={requestPending || full || managed || undefined}
                 onClick={e => { if (!full && !managed) tap(h.id ?? '', e.currentTarget) }}
                 className={`press w-full rounded-[16px] px-4 py-3 flex items-center gap-3 text-left aria-disabled:opacity-50 ${guestChoiceFocus}`}
-                style={moveTo === h.id ? { background: T.accentGrad, color: '#FFF7F0' } : { background: T.bg, color: T.ink }}>
+                style={moveTo === h.id ? inviteActionStyle(T) : { background: T.bg, color: T.ink }}>
                 {inner}
               </button>
             )
@@ -1761,7 +1762,7 @@ function GuestHotels({ token, actionsBlocked, canRequest, T, shadow }: {
         <p role="status" className={saved || checking ? 'text-[11.5px] mt-2' : 'sr-only'}>
           {busy ? t('Сохраняем…') : checking ? t('Проверяем бронь…') : saved ? t('Бронь номера сохранена') : ''}
         </p>
-        {failure && <p role="alert" className="text-[11.5px] mt-2" style={{ color: T.accent }}>{failure}</p>}
+        {failure && <p role="alert" className="text-[11.5px] mt-2" style={{ color: T.accentInk }}>{failure}</p>}
       </section>
     </div>
   )
@@ -1840,7 +1841,7 @@ function GuestDay({ q, address, now, T, shadow }: { q: AsyncData<Awaited<ReturnT
       <div className="px-6 mt-12 relative z-10">
         <div className="rounded-[24px] p-5" style={{ background: T.card, boxShadow: shadow }}>
           <p className="text-[11px] font-semibold">{t('День свадьбы')}</p>
-          <p role="status" className="text-[11.5px] mt-2" style={{ color: T.soft }}>{t('Загружаем…')}</p>
+          <p role="status" className="text-[11.5px] mt-2" style={{ color: T.softInk }}>{t('Загружаем…')}</p>
         </div>
       </div>
     )
@@ -1861,8 +1862,8 @@ function GuestDay({ q, address, now, T, shadow }: { q: AsyncData<Awaited<ReturnT
         {!day.planB && <ArrivalDetails arrival={day.arrival} />}
 
         {day.planB && (
-          <div className="mt-4 space-y-1 rounded-xl border border-current p-3 text-[12.5px]" style={{ color: T.soft }}>
-            <p className="font-semibold" style={{ color: T.accent }}>{t('План Б включён')}</p>
+          <div className="mt-4 space-y-1 rounded-xl border border-current p-3 text-[12.5px]" style={{ color: T.softInk, borderColor: T.soft }}>
+            <p className="font-semibold" style={{ color: T.accentInk }}>{t('План Б включён')}</p>
             {address ? <p className="break-words">{t('Новая точка сбора')} · {address}</p>
               : <p>{t('Уточните детали у организаторов.')}</p>}
           </div>
@@ -1873,10 +1874,10 @@ function GuestDay({ q, address, now, T, shadow }: { q: AsyncData<Awaited<ReturnT
           <ul className="mt-2 space-y-2">
             {day.timeline.map(e => (
               <li key={e.id} className="flex gap-3 text-[12.5px]">
-                <b className="tabular shrink-0 w-[46px]" style={{ color: T.accent }}>{e.startsAt ? formatTime(e.startsAt, tz) : '—'}</b>
+                <b className="tabular shrink-0 w-[46px]" style={{ color: T.accentInk }}>{e.startsAt ? formatTime(e.startsAt, tz) : '—'}</b>
                 <span className="min-w-0">
                   <span className="font-medium">{e.name}</span>
-                  {e.location && <span className="block text-[10.5px]" style={{ color: T.soft }}>{e.location}</span>}
+                  {e.location && <span className="block text-[10.5px]" style={{ color: T.softInk }}>{e.location}</span>}
                 </span>
               </li>
             ))}
@@ -1884,19 +1885,19 @@ function GuestDay({ q, address, now, T, shadow }: { q: AsyncData<Awaited<ReturnT
         ) : (
           /* Пустой список — ответ сервера, а не его отсутствие: пара ещё не
              открыла гостям ни одного блока. */
-          <p className="text-[11.5px] mt-2" style={{ color: T.soft }}>{t('Программу для гостей пара ещё не открыла')}</p>
+          <p className="text-[11.5px] mt-2" style={{ color: T.softInk }}>{t('Программу для гостей пара ещё не открыла')}</p>
         )}
 
         <p className="text-[12.5px] mt-5 flex items-center gap-1.5">
           <Armchair size={12} style={{ color: T.accent }} />
-          {day.table ? <span>{t('Ваш стол:')} <b>{day.table.name}</b></span> : <span style={{ color: T.soft }}>{t('стол пока не назначен')}</span>}
+          {day.table ? <span>{t('Ваш стол:')} <b>{day.table.name}</b></span> : <span style={{ color: T.softInk }}>{t('стол пока не назначен')}</span>}
         </p>
         <p className="text-[12.5px] mt-2 flex items-center gap-1.5">
           <Bus size={12} style={{ color: T.accent }} />
           {day.bus
             ? <span>{t('Ваш автобус:')} <b>{[day.bus.name, day.bus.time, day.bus.carrier].filter(Boolean).join(' · ')}</b></span>
             /* Записаться можно ниже, в блоке трансфера — туда и ведёт ссылка. */
-            : <span style={{ color: T.soft }}>{t('автобус не выбран')} · <a href="#transfer" className="underline" style={{ color: T.accent }}>{t('к трансферу')}</a></span>}
+            : <span style={{ color: T.softInk }}>{t('автобус не выбран')} · <a href="#transfer" className="underline" style={{ color: T.accentInk }}>{t('к трансферу')}</a></span>}
         </p>
 
         {/* Координатор — тот, кому звонить в день X (План §8.8): телефон приходит
@@ -1905,7 +1906,7 @@ function GuestDay({ q, address, now, T, shadow }: { q: AsyncData<Awaited<ReturnT
           <div className="mt-4 flex items-center gap-3">
             <p className="text-[12.5px] flex-1 min-w-0">{t('Координатор:')} <b>{day.coordinator.name}</b></p>
             {coordinatorPhone && /^\+?\d+$/.test(coordinatorPhone) && (
-              <a href={`tel:${coordinatorPhone}`} className="press shrink-0 px-4 h-[36px] rounded-full text-[11.5px] font-semibold flex items-center gap-1.5" style={{ background: T.accentGrad, color: '#FFF7F0' }}>
+              <a href={`tel:${coordinatorPhone}`} className="press shrink-0 px-4 h-[36px] rounded-full text-[11.5px] font-semibold flex items-center gap-1.5" style={inviteActionStyle(T)}>
                 <Phone size={12} />{t('Позвонить')}
               </a>
             )}
@@ -1915,25 +1916,25 @@ function GuestDay({ q, address, now, T, shadow }: { q: AsyncData<Awaited<ReturnT
         {palette && (
           <p className="text-[12.5px] mt-4">
             {t('Дресс-код:')} <b>{t(palette.name)}</b>
-            {day.dressNote && <span className="block text-[10.5px]" style={{ color: T.soft }}>{day.dressNote}</span>}
+            {day.dressNote && <span className="block text-[10.5px]" style={{ color: T.softInk }}>{day.dressNote}</span>}
           </p>
         )}
 
         {address && (
           <div className="mt-4 flex items-center gap-3">
             <p className="text-[12.5px] flex-1 min-w-0 flex items-center gap-1.5"><MapPin size={12} style={{ color: T.accent }} />{address}</p>
-            <a href={`https://yandex.ru/maps/?text=${encodeURIComponent(address)}`} target="_blank" rel="noopener noreferrer" className="press shrink-0 text-[11.5px] font-semibold underline" style={{ color: T.accent }}>{t('Построить маршрут')}</a>
+            <a href={`https://yandex.ru/maps/?text=${encodeURIComponent(address)}`} target="_blank" rel="noopener noreferrer" className="press shrink-0 text-[11.5px] font-semibold underline" style={{ color: T.accentInk }}>{t('Построить маршрут')}</a>
           </div>
         )}
 
         {/* Окно чата называет сервер (`chat.open`, `opensAt`, `closesAt`): срок —
             его слова в поясе места, а не выдуманные 09:00 на экране. */}
         {day.chat.open ? (
-          <button onClick={() => nav('/invite/day-chat')} className="press w-full h-[46px] rounded-full mt-5 text-[13px] font-semibold flex items-center justify-center gap-2" style={{ background: T.accentGrad, color: '#FFF7F0' }}>
+          <button onClick={() => nav('/invite/day-chat')} className="press w-full h-[46px] rounded-full mt-5 text-[13px] font-semibold flex items-center justify-center gap-2" style={inviteActionStyle(T)}>
             <MessageCircle size={15} />{t('Открыть чат дня')}
           </button>
         ) : (
-          <p className="text-[11.5px] mt-5 text-center" style={{ color: T.soft }}>
+          <p className="text-[11.5px] mt-5 text-center" style={{ color: T.softInk }}>
             {Number.isFinite(closesAt) && now > closesAt
               ? t('Чат дня закрыт — свадьба прошла')
               : day.chat.opensAt ? `${t('Чат дня откроется')} ${formatWhen(day.chat.opensAt, tz)}` : t('Чат дня откроется накануне свадьбы')}

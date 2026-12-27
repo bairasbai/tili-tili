@@ -73,6 +73,17 @@ it('hides private materials and writes offline, then checks access on reconnect 
   expect(calls.mock.calls).toHaveLength(3)
 })
 
+it('keeps the delivery history and files but does not expose an invalid legacy material link', async () => {
+  const calls = serve(() => json({ ...submitted, steps: submitted.steps.map(step => ({
+    ...step, materialUrl: 'http://example.invalid/private-material',
+  })) }))
+  await open()
+  expect(screen.getByText('Готовая галерея')).toBeTruthy()
+  expect(screen.queryByRole('link', { name: 'Открыть материалы' })).toBeNull()
+  expect(screen.getByRole('button', { name: /Скачать файл/ })).toBeTruthy()
+  expect(calls.mock.calls).toHaveLength(1)
+})
+
 it('cancels a pending download when access is rechecked and discards late bytes', async () => {
   const download = deferred()
   let response = () => json(submitted)

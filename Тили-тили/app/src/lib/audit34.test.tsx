@@ -386,9 +386,31 @@ describe('T3: дашборд — карточка «Чаты с парами» �
     await waitFor(() => expect(card()).toContain('Сервер недоступен. Попробуйте позже'), { timeout: 4000 })
     expect(card()).not.toContain('непрочитанн')
     expect(card()).not.toContain('новых сообщений нет')
-    fireEvent.click(screen.getByText('Повторить'))
+    const retry = screen.getByRole('button', { name: 'Повторить' })
+    expect(retry.getAttribute('type')).toBe('button')
+    expect(retry.classList.contains('min-h-11')).toBe(true)
+    expect(retry.classList.contains('min-w-11')).toBe(true)
+    expect(retry.classList.contains('focus-visible:outline-2')).toBe(true)
+    const status = screen.getByText('Сервер недоступен. Попробуйте позже').closest('p')!
+    expect(status.classList.contains('break-words')).toBe(true)
+    fireEvent.click(retry)
     await waitFor(() => expect(card()).toContain('3 непрочитанных'), { timeout: 4000 })
     expect(gets(calls, '/chats').length).toBe(2)
+  })
+
+  it('VEND-10 / DES-B5-09: карточка отзывов переносит подписи, но не подменяет отсутствие рейтинга', async () => {
+    const review = { id: 'r1', authorName: 'Гость', rating: 4, text: 'Обычный отзыв', source: 'couple', reply: null }
+    serve(cabinet({ '/vendor/reviews': [review] }))
+    openDash()
+    const reviewCard = (await screen.findByText('Отзывы')).closest('button')!
+    await waitFor(() => expect(reviewCard.textContent).toContain('оценка в каталоге появится с третьего отзыва'))
+    expect(within(reviewCard).getByText('—')).toBeTruthy()
+    expect(reviewCard.textContent).toContain('без ответа 1')
+    expect(reviewCard.classList.contains('flex-wrap')).toBe(true)
+    const details = within(reviewCard).getByText('Отзывы').parentElement!
+    expect(details.classList.contains('min-w-0')).toBe(true)
+    expect(details.classList.contains('[overflow-wrap:anywhere]')).toBe(true)
+    expect(details.querySelector('p')?.classList.contains('text-xs')).toBe(true)
   })
 
   const cancelledUpdate = { id: 'canceled', wedding: 'Первая свадьба', weddingDate: '2027-06-14',
@@ -596,6 +618,22 @@ describe('T3: дашборд — карточка «Чаты с парами» �
       expect(screen.queryByText(cancelledUpdate.text)).toBeNull()
     } finally {
       visibility.mockRestore()
+    }
+  })
+
+  it('VEND-10 / DES-B5-09: подписи пунктов кабинета допускают перенос без замены маршрутов', async () => {
+    serve(cabinet())
+    openDash()
+    await screen.findByText('Запросы предложений')
+    for (const title of ['Запросы предложений', 'Аналитика анкеты', 'Настройки']) {
+      const label = screen.getByText(title)
+      const button = label.closest('button')!
+      const details = label.parentElement!
+      expect(button.getAttribute('type')).toBe('button')
+      expect(button.classList.contains('focus-visible:outline-2')).toBe(true)
+      expect(details.classList.contains('min-w-0')).toBe(true)
+      expect(details.classList.contains('[overflow-wrap:anywhere]')).toBe(true)
+      expect(details.querySelector('p')?.classList.contains('text-xs')).toBe(true)
     }
   })
 

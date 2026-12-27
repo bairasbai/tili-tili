@@ -148,13 +148,13 @@ function VendorDashboardContent() {
           ))}
         </div>
 
-        <button onClick={() => nav('/vendor-app/offer-requests')} className="press w-full card p-4 mt-3.5 flex items-center gap-3 text-left">
+        <button type="button" onClick={() => nav('/vendor-app/offer-requests')} className="press w-full card p-4 mt-3.5 flex items-center gap-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]">
           <Tile icon="✉️" tile="bg-[var(--blue)]" size={42} />
-          <div className="flex-1">
+          <div className="flex-1 min-w-0 break-words [overflow-wrap:anywhere]">
             <b className="text-[13px]">{t('Запросы предложений')}</b>
-            <p className="text-[10.5px] text-[var(--soft)]">{t('условия пары, ваше предложение или отказ')}</p>
+            <p className="text-xs text-[var(--soft)]">{t('условия пары, ваше предложение или отказ')}</p>
           </div>
-          <ChevronRight size={16} className="text-[var(--soft)]" />
+          <ChevronRight aria-hidden="true" size={16} className="text-[var(--soft)] shrink-0" />
         </button>
 
         <button onClick={() => nav('/vendor-app/programs')} className="press w-full card p-4 mt-3.5 flex items-center gap-3 text-left">
@@ -177,7 +177,7 @@ function VendorDashboardContent() {
             <Tile icon="💬" tile="bg-[var(--peach)]" size={42} />
             <div className="flex-1 min-w-0">
               <b className="text-[13px]">{t('Чаты с парами')}</b>
-              <p className="text-[10.5px] text-[var(--soft)]">
+              <p className="text-xs text-[var(--soft)] break-words [overflow-wrap:anywhere]">
                 {chats.loading ? t('Загружаем…')
                   : chats.error ? <span role="alert" className="text-[var(--rose-ink)]">{chats.error}</span>
                   : chats.forbidden ? t('Чаты закрыты для вашей роли')
@@ -188,18 +188,18 @@ function VendorDashboardContent() {
             <ChevronRight size={16} className="text-[var(--soft)]" />
           </button>
           {chats.error && (
-            <button onClick={chats.reload} className="press mt-2 text-[10.5px] font-bold text-[var(--rose-deep)]">{t('Повторить')}</button>
+            <button type="button" onClick={chats.reload} className="press mt-2 min-h-11 min-w-11 px-2 text-xs font-bold text-[var(--rose-deep)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]">{t('Повторить')}</button>
           )}
         </div>
 
-        <button onClick={() => nav('/vendor-app/reviews')} className="press w-full card p-4 mt-3.5 flex items-center gap-4 text-left">
-          <div className="text-center">
+        <button onClick={() => nav('/vendor-app/reviews')} className="press w-full card p-4 mt-3.5 flex flex-wrap items-center gap-4 text-left">
+          <div className="text-center min-w-0 max-w-full">
             <b className="font-serif-d text-[30px] tabular">{rating ?? '—'}</b>
-            <p className="text-[9.5px] text-[var(--honey-deep)]">{rating ? '★'.repeat(Math.round(rating)) : ''}</p>
+            <p aria-hidden="true" className="text-xs text-[var(--honey-deep)] [overflow-wrap:anywhere]">{rating ? '★'.repeat(Math.round(rating)) : ''}</p>
           </div>
-          <div className="flex-1">
+          <div className="min-w-0 flex-[1_1_8rem] break-words [overflow-wrap:anywhere]">
             <b className="text-[13px]">{t('Отзывы')}</b>
-            <p className="text-[10.5px] text-[var(--soft)]">
+            <p className="text-xs text-[var(--soft)]">
               {/* «пока ни одного» — утверждение об отзывах, и без списка его
                   нет: при отказе сервера оно стояло у подрядчика с сотней. */}
               {!ready(reviews)
@@ -215,25 +215,25 @@ function VendorDashboardContent() {
           <ChevronRight aria-hidden="true" size={16} className="text-[var(--soft)] shrink-0" />
         </button>
 
-        <button onClick={() => nav('/vendor-app/analytics')} className="press w-full card-s p-4 mt-2.5 flex items-center gap-3 text-left">
+        <button type="button" onClick={() => nav('/vendor-app/analytics')} className="press w-full card-s p-4 mt-2.5 flex items-center gap-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]">
           <Tile icon="📈" tile="bg-[var(--sage-soft)]" size={42} />
-          <div className="flex-1">
+          <div className="flex-1 min-w-0 break-words [overflow-wrap:anywhere]">
             <b className="text-[13px]">{t('Аналитика анкеты')}</b>
-            <p className="text-[10.5px] text-[var(--soft)]">{t('просмотры, заявки, сделки и доход')}</p>
+            <p className="text-xs text-[var(--soft)]">{t('просмотры, заявки, сделки и доход')}</p>
           </div>
-          <ChevronRight size={16} className="text-[var(--soft)]" />
+          <ChevronRight aria-hidden="true" size={16} className="text-[var(--soft)] shrink-0" />
         </button>
 
         {/* Настройки кабинета (фича 007) — те же, что у пары, без блоков
             свадьбы. Строка дублирует вкладку навигации нарочно: путь к выходу
             и сессиям должен читаться и с самого дашборда. */}
-        <button onClick={() => nav('/vendor-app/settings')} className="press w-full card-s p-4 mt-2.5 flex items-center gap-3 text-left">
+        <button type="button" onClick={() => nav('/vendor-app/settings')} className="press w-full card-s p-4 mt-2.5 flex items-center gap-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]">
           <Tile icon="⚙️" tile="bg-[var(--lav)]" size={42} />
-          <div className="flex-1">
+          <div className="flex-1 min-w-0 break-words [overflow-wrap:anywhere]">
             <b className="text-[13px]">{t('Настройки')}</b>
-            <p className="text-[10.5px] text-[var(--soft)]">{t('тема, язык, push, сессии, выход')}</p>
+            <p className="text-xs text-[var(--soft)]">{t('тема, язык, push, сессии, выход')}</p>
           </div>
-          <ChevronRight size={16} className="text-[var(--soft)]" />
+          <ChevronRight aria-hidden="true" size={16} className="text-[var(--soft)] shrink-0" />
         </button>
 
         <VendorCalendar month={month} online={online} calendar={calendar} canConfirm={p.bookingMode !== 'resources'} changeMonth={step => setMonth(value => shiftMonth(value, step))} />
@@ -996,29 +996,29 @@ function ScopedVendorProfileWizard() {
               </fieldset>
             )}
             <label className="card p-4 block">
-              <span className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('Имя / бренд')}</span>
+              <span className="text-xs tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('Имя / бренд')}</span>
               <input value={form.name} onChange={e => set({ name: e.target.value })} placeholder={t('Как вас искать парам')}
-                className="w-full mt-1.5 h-11 px-4 rounded-full bg-[var(--bg)] text-[14px] font-medium outline-none" />
+                className="w-full mt-1.5 h-11 px-4 rounded-full bg-[var(--bg)] text-[14px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]" />
             </label>
             <label className="card p-4 block">
-              <span className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('О себе')}</span>
+              <span className="text-xs tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('О себе')}</span>
               <textarea value={form.about ?? ''} onChange={e => set({ about: e.target.value })} rows={4} placeholder={t('Стиль, опыт, чем вы отличаетесь')}
-                className="w-full mt-1.5 px-4 py-3 rounded-[18px] bg-[var(--bg)] text-[12.5px] outline-none resize-none" />
+                className="w-full mt-1.5 px-4 py-3 rounded-[18px] bg-[var(--bg)] text-[12.5px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)] resize-none" />
             </label>
             <div className="card p-4">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('Рабочий телефон')}</span>
-                <span className="text-[9.5px] text-[var(--soft2)]">{t('Виден парам после брони')}</span>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="text-xs tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('Рабочий телефон')}</span>
+                <span className="text-xs text-[var(--soft2)]">{t('Виден парам после брони')}</span>
               </div>
               {/* Телефон — поле анкеты, а не номер входа: заполняя его,
                   подрядчик соглашается показать номер забронировавшей паре. */}
               <input value={form.phone ?? ''} onChange={e => set({ phone: e.target.value })} type="tel" inputMode="tel" aria-label={t('Рабочий телефон')}
-                className="w-full mt-1.5 h-11 px-4 rounded-full bg-[var(--bg)] text-[14px] font-medium tabular outline-none" />
+                className="w-full mt-1.5 h-11 px-4 rounded-full bg-[var(--bg)] text-[14px] font-medium tabular focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]" />
             </div>
             <button onClick={() => setCityPick(true)} className="press w-full card p-4 flex items-center gap-3 text-left">
               <span className="text-[18px]">📍</span>
               <div className="flex-1">
-                <span className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold block">{t('Город работы')}</span>
+                <span className="text-xs tracking-[.14em] uppercase text-[var(--soft)] font-semibold block">{t('Город работы')}</span>
                 <p className="text-[13.5px] font-medium mt-0.5">{form.city.name || t('не выбран')}</p>
               </div>
               <span className="text-[10.5px] font-bold text-[var(--rose-deep)]">{t('Изменить')}</span>
@@ -1030,20 +1030,20 @@ function ScopedVendorProfileWizard() {
         {step === 2 && form && (
           <div className="space-y-3">
             <label className="card p-4 block">
-              <span className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('Цена «от», ₽')}</span>
+              <span className="text-xs tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('Цена «от», ₽')}</span>
               <input value={priceFromDraft ?? priceText(form.priceFrom ?? null)} onChange={e => setPriceFromDraft(e.target.value)}
                 inputMode="numeric" placeholder={t('С какой суммы начинается работа')}
-                className="w-full mt-1.5 h-11 px-4 rounded-full bg-[var(--bg)] text-[14px] font-medium tabular outline-none" />
+                className="w-full mt-1.5 h-11 px-4 rounded-full bg-[var(--bg)] text-[14px] font-medium tabular focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]" />
             </label>
             {form.packages.map(pkg => (
               <div key={pkg.key} className="card p-4">
-                <div className="flex justify-between items-center gap-2">
-                  <b className="text-[13px] min-w-0">{pkg.name}</b>
-                  <span className="flex items-center gap-2.5 shrink-0">
-                    <span className="font-serif-d text-[15px] text-[var(--rose-deep)] font-semibold tabular">{pkg.price === null ? t('цена не названа') : fmt(pkg.price)}</span>
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <b className="text-[13px] flex-[1_1_8rem] min-w-0 break-words [overflow-wrap:anywhere]">{pkg.name}</b>
+                  <span className="flex flex-wrap items-center justify-end gap-2.5 min-w-0 max-w-full">
+                    <span className="font-serif-d text-[15px] text-[var(--rose-deep)] font-semibold tabular min-w-0 break-words [overflow-wrap:anywhere]">{pkg.price === null ? t('цена не названа') : fmt(pkg.price)}</span>
                     <AlertDialog>
                       <AlertDialogTrigger asChild>
-                        <button type="button" className="press text-[var(--rose-deep)] text-[13px]"
+                        <button type="button" className="press min-w-11 min-h-11 shrink-0 text-[var(--rose-deep)] text-[13px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]"
                           aria-label={`${t('Удалить')} · ${pkg.name}`}>×</button>
                       </AlertDialogTrigger>
                       <AlertDialogContent className="bg-[var(--card)] text-[var(--ink)] border-[var(--line)]">
@@ -1061,16 +1061,25 @@ function ScopedVendorProfileWizard() {
                 </div>
                 {/* Состав — то, что пара сравнивает между кандидатами (019, FR-005). */}
                 {pkg.includes.length > 0 && <p className="text-[11px] text-[var(--soft)] mt-1.5 leading-relaxed">{pkg.includes.join(' · ')}</p>}
-                <button ref={pkgOpener === pkg.key ? pkgFocus.triggerRef : undefined} onClick={() => openPkg(pkg)} className="press text-[10.5px] font-bold text-[var(--rose-deep)] mt-2" aria-label={`${t('Изменить пакет')} ${pkg.name}`}>{t('Изменить')}</button>
+                <button ref={pkgOpener === pkg.key ? pkgFocus.triggerRef : undefined} type="button" onClick={() => openPkg(pkg)} className="press min-h-11 min-w-11 px-2 text-xs font-bold text-[var(--rose-deep)] mt-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]" aria-label={`${t('Изменить пакет')} ${pkg.name}`}>{t('Изменить')}</button>
               </div>
             ))}
             {pkgForm !== null ? (
               <div className="card-s p-4 space-y-2.5 fade-up">
                 {pkgForm !== 'new' && <p className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('Правка пакета')}</p>}
-                <input ref={pkgFocus.fieldRef} value={pkgName} onChange={e => setPkgName(e.target.value)} maxLength={120} placeholder={t('Название пакета')} className="w-full h-11 px-4 rounded-full bg-[var(--card)] text-[13px] outline-none" />
-                <input value={pkgPrice} onChange={e => setPkgPrice(e.target.value)} inputMode="numeric" placeholder={t('Цена, ₽')} className="w-full h-11 px-4 rounded-full bg-[var(--card)] text-[13px] outline-none" />
-                <textarea value={pkgIncludes} onChange={e => setPkgIncludes(e.target.value)} rows={4} placeholder={t('Что входит — по пункту в строке')} aria-label={t('Что входит')}
-                  className="w-full px-4 py-3 rounded-[18px] bg-[var(--card)] text-[12.5px] outline-none resize-none" />
+                <label className="block text-xs font-semibold">
+                  {t('Название пакета')}
+                  <input ref={pkgFocus.fieldRef} value={pkgName} onChange={e => setPkgName(e.target.value)} maxLength={120} placeholder={t('Название пакета')} className="mt-1 w-full h-11 px-4 rounded-full bg-[var(--card)] text-[13px] font-normal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]" />
+                </label>
+                <label className="block text-xs font-semibold">
+                  {t('Цена, ₽')}
+                  <input value={pkgPrice} onChange={e => setPkgPrice(e.target.value)} inputMode="numeric" placeholder={t('Цена, ₽')} className="mt-1 w-full h-11 px-4 rounded-full bg-[var(--card)] text-[13px] font-normal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]" />
+                </label>
+                <label className="block text-xs font-semibold">
+                  {t('Что входит')}
+                  <textarea value={pkgIncludes} onChange={e => setPkgIncludes(e.target.value)} rows={4} placeholder={t('Что входит — по пункту в строке')} aria-label={t('Что входит')}
+                    className="mt-1 w-full px-4 py-3 rounded-[18px] bg-[var(--card)] text-[12.5px] font-normal resize-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]" />
+                </label>
                 <div className="flex gap-2">
                   <button onClick={closePkg} className="press flex-1 h-11 rounded-full bg-[var(--card)] text-[12px] font-semibold text-[var(--soft)]">{t('Отмена')}</button>
                   <button onClick={savePkg} className="press flex-1 h-11 rounded-full grad text-[var(--on-grad)] text-[12px] font-bold">{pkgForm === 'new' ? t('Добавить') : t('Сохранить')}</button>

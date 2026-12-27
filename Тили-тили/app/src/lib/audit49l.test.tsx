@@ -86,6 +86,33 @@ const baseProfile = (packages: unknown[]) => ({
 describe('FL-11 · T1: цена пакета из ответа сервера — не подменяется нулём и не улетает как null', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+  it('VEND-12 / DES-B5-09: основные поля анкеты сохраняют читаемые подписи и явный фокус', async () => {
+    const PROFILE = baseProfile([])
+    serve({
+      '/vendor/profile': (c: Call) => (c.method === 'PUT' ? { ...PROFILE, ...(c.body as object) } : PROFILE),
+      '/catalog/categories': CATEGORIES,
+    })
+    signedIn()
+    const r = openWizard()
+    await waitFor(() => expect(text(r)).toContain('Шаг 1 из 5'), { timeout: 4000 })
+    fireEvent.click(screen.getByText('Далее'))
+    await waitFor(() => expect(text(r)).toContain('Шаг 2 из 5'), { timeout: 4000 })
+    const assertFocus = (field: HTMLElement) => {
+      expect(field.classList.contains('outline-none')).toBe(false)
+      expect(field.classList.contains('focus-visible:outline-2')).toBe(true)
+    }
+    for (const label of ['Имя / бренд', 'О себе', 'Рабочий телефон']) {
+      assertFocus(screen.getByLabelText(label))
+      expect(screen.getByText(label).classList.contains('text-xs')).toBe(true)
+    }
+    expect(screen.getByText('Виден парам после брони').classList.contains('text-xs')).toBe(true)
+    expect(screen.getByText('Город работы').classList.contains('text-xs')).toBe(true)
+    fireEvent.click(screen.getByText('Далее'))
+    await waitFor(() => expect(text(r)).toContain('Шаг 3 из 5 · Услуги и цены'), { timeout: 4000 })
+    assertFocus(screen.getByLabelText('Цена «от», ₽'))
+    expect(screen.getByText('Цена «от», ₽').classList.contains('text-xs')).toBe(true)
+  })
+
   it('T0 контроль: пакет с ценой уходит без изменений (нетривиальность harness — зелёный на HEAD и после фикса)', async () => {
     const PROFILE = baseProfile([{ id: 'pkg2', name: 'Базовый', price: { amount: 1_234_500, currency: 'RUB' }, includes: [] }])
     const calls = serve({
@@ -169,6 +196,25 @@ describe('FL-11 · T2: «Добавить» пакет без цены — сл�
     await waitFor(() => expect(screen.getByPlaceholderText('Название пакета')).toBeTruthy(), { timeout: 4000 })
     return { r, calls }
   }
+
+  it('DES-B5-08 / VEND-12: локальный черновик пакета сохраняет видимые подписи и фокус без записи', async () => {
+    const { calls } = await openAtPackagesStep()
+    const name = screen.getByLabelText('Название пакета') as HTMLInputElement
+    const price = screen.getByLabelText('Цена, ₽') as HTMLInputElement
+    const includes = screen.getByLabelText('Что входит') as HTMLTextAreaElement
+    for (const field of [name, price, includes]) {
+      expect(field.closest('label')).not.toBeNull()
+      expect(field.classList.contains('outline-none')).toBe(false)
+      expect(field.classList.contains('focus-visible:outline-2')).toBe(true)
+    }
+    await waitFor(() => expect(document.activeElement).toBe(name))
+    const before = calls.length
+    fireEvent.change(name, { target: { value: 'Свадебный день' } })
+    expect(screen.getByLabelText('Название пакета')).toBe(name)
+    expect(name.value).toBe('Свадебный день')
+    expect(price.value).toBe('')
+    expect(calls.length).toBe(before)
+  })
 
   it('название есть, цена пустая → отказ словами «Укажите название и цену пакета…», пакет не добавлен, запроса нет', async () => {
     const { r, calls } = await openAtPackagesStep()
@@ -338,6 +384,29 @@ describe('019 · FR-006: мастер держит id и состав пакет
     expect(lastPackages(calls), 'второй шаг должен прислать id пакета, созданного на первом').toStrictEqual([
       { id: `srv-${created}-0`, name: 'Свадебный день', price: { amount: rub(15000), currency: 'RUB' }, includes: ['8 часов съёмки', '300 фото в обработке'] },
     ])
+  })
+
+  it('VEND-09: действия карточки пакета имеют заданную область нажатия и отмена не меняет черновик', async () => {
+    const calls = serveProfile([{ id: 'pkg1', name: 'Локальный пакет', price: null, includes: ['Съёмка'] }])
+    signedIn()
+    const r = openWizard()
+    await toPackagesStep(r)
+    const remove = screen.getByRole('button', { name: 'Удалить · Локальный пакет' })
+    const edit = screen.getByRole('button', { name: 'Изменить пакет Локальный пакет' })
+    for (const button of [remove, edit]) {
+      expect(button.getAttribute('type')).toBe('button')
+      expect(button.classList.contains('min-h-11')).toBe(true)
+      expect(button.classList.contains('min-w-11')).toBe(true)
+    }
+    const before = calls.length
+    fireEvent.click(remove)
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Изменить пакет Локальный пакет' }))
+    const field = await screen.findByLabelText('Название пакета') as HTMLInputElement
+    expect(field.value).toBe('Локальный пакет')
+    expect(calls.length).toBe(before)
   })
 
   it('«Изменить» правит пакет на месте: новое имя, цена и состав уходят с тем же id', async () => {
