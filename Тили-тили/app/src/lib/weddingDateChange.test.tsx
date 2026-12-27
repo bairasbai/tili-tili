@@ -100,6 +100,20 @@ describe('предпросмотр даты на экране пары', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
+  it('показывает, какой интервал нужно исправить, и блокирует перенос до исправления', async () => {
+    vi.mocked(previewWeddingReschedule).mockResolvedValue({ ...response, canConfirm: false, timeline: [{
+      id: 'block', name: 'Сборы', blockingReason: 'invalid_interval', beforeStart: null, afterStart: null,
+      beforeEnd: '2027-06-10T10:00:00Z', afterEnd: '2027-06-15T10:00:00Z',
+    }] })
+    const { onApply } = open()
+    const confirm = await screen.findByRole<HTMLButtonElement>('button', { name: 'Подтвердить перенос' })
+    const block = screen.getByText('Сборы').closest('li')
+    expect(block?.textContent).toContain('Исправьте время начала или окончания, чтобы перенести блок.')
+    expect(confirm.disabled).toBe(true)
+    fireEvent.click(confirm)
+    expect(onApply).not.toHaveBeenCalled()
+  })
+
   it('различает свежую отметку, предварительную бронь и неизвестную доступность', async () => {
     vi.mocked(previewWeddingReschedule).mockResolvedValue({ ...response, bookings: [
       response.bookings[0]!,

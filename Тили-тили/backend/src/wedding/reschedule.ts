@@ -10,7 +10,7 @@ import { noteVendorUpdate } from '../vendor/updates.js'
 import { setTimelineActor } from '../timeline/version.js'
 import { assertLegacyDateBookingAllowed, lockLegacyBookingCompanies } from '../resources/booking-boundary.js'
 import { rescheduledTaskDueSql } from './checklist-dates.js'
-import { rescheduledTimelineSql, rescheduleVendorBusySql } from './reschedule-preview.js'
+import { rescheduledTimelineSql, reschedulePreviewBlocked, rescheduleVendorBusySql } from './reschedule-preview.js'
 import { TASK_TEMPLATE } from './templates.js'
 
 const dateTask = TASK_TEMPLATE.find(task => task.planPriority === 'date')!
@@ -66,6 +66,12 @@ export async function rescheduleWedding(
     where c.wedding_id=$1 and c.state='reserved' and d.state=any($2) limit 1`, [weddingId, OPEN_BOOKINGS])
   if (resources.rowCount) throw conflict('resource_reschedule_requires_agreement',
     'Перенос требует нового согласования действующих броней ресурсов; прежние интервалы сохранены')
+  const timelineParams = [weddingId, date, oldDate, tz, targetZone]
+  const timelinePlan = `with wedding as (select $3::date as date,$4::text as tz),
+       timeline as (${rescheduledTimelineSql('$5::text')})`
+  const { rows: [timelineCheck] } = await client.query<{ blocked: boolean }>(`${timelinePlan}
+     select exists(select 1 from timeline where interval_blocked) as blocked`, timelineParams)
+  if (timelineCheck?.blocked) throw reschedulePreviewBlocked()
   const dayChange = deferredDayChange ?? await prepareMainDayChange(client, weddingId)
   if (!deferredDayChange) await observeMainDayChange(client, dayChange)
   await setTimelineActor(client, actorId)
@@ -140,11 +146,10 @@ export async function rescheduleWedding(
   )
 
   await client.query(
-    `with wedding as (select $3::date as date,$4::text as tz),
-       timeline as (${rescheduledTimelineSql('$5::text')})
+    `${timelinePlan}
      update timeline_events t set starts_at=m.next_start,ends_at=m.next_end
      from timeline m where t.id=m.id`,
-    [weddingId, date, oldDate, tz, targetZone],
+    timelineParams,
   )
 
   /* Перенос — новость для всех, кого он двигает, а не только запись в базе.

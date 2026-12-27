@@ -118,6 +118,7 @@ export function SafeDealPanel({ dealId, claimPaymentReturn, onPhaseChanged }: Sa
       {view && (
         <>
           <p role="status">{t(safeDealPhaseLabels[view.phase])}</p>
+          {view.requiresProcessorReview && <p role="status">{t('Нужна сверка с поддержкой. Повторять перевод не нужно.')}</p>}
           <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1">
             {view.amountMinor !== null && <><dt>{t('Сумма безопасной сделки')}</dt><dd>{fmt(view.amountMinor)}</dd></>}
             <dt>{t('Возвращено по безопасной сделке')}</dt><dd>{fmt(view.refundedMinor)}</dd>

@@ -18,6 +18,8 @@ import { act, render, cleanup, waitFor, fireEvent, screen, within } from '@testi
 import { MemoryRouter } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { getI18nLang, setI18nLang } from '@/lib/i18n'
+import { StoreProvider } from '@/lib/store'
+import { Guests } from '@/pages/Wedding'
 import { projectFile } from '@/test/projectFiles'
 import App from '@/App'
 
@@ -1298,5 +1300,29 @@ describe('D3-21 CSV гостей переводится целиком', () => {
     expect(csv).toContain('Olga;Coming;yes')
     expect(csv).not.toContain('Имя')
     expect(csv).not.toContain(';да')
+  })
+
+  it('exports formula-like guest names as text and preserves ordinary CSV escaping', async () => {
+    const capture = vi.fn<(blob: Blob) => string>(() => 'blob:guest-export')
+    Object.defineProperty(URL, 'createObjectURL', { value: capture, configurable: true })
+    Object.defineProperty(URL, 'revokeObjectURL', { value: vi.fn(), configurable: true })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    const names = ['=Первый', '  +Второй', '-Третий', '@Четвёртый; "отметка"', '\tПятый', '\r\nШестой', 'Анна; "Петрова"']
+    serve(base({ '/weddings/w1/guests': names.map((name, index) => ({ id: `g${index}`, name, status: 'yes' })) }))
+    render(<MemoryRouter initialEntries={['/wedding/guests']}><StoreProvider><Guests /></StoreProvider></MemoryRouter>)
+    expect(await screen.findByText('Анна; "Петрова"')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Список CSV' }))
+
+    const csv = await readBlob(capture.mock.calls[0]![0])
+    expect(csv).toBe([
+      'Имя;Статус;Семья',
+      `"'=Первый";Придёт;нет`,
+      `"'  +Второй";Придёт;нет`,
+      `"'-Третий";Придёт;нет`,
+      `"'@Четвёртый; ""отметка""";Придёт;нет`,
+      `"'\tПятый";Придёт;нет`,
+      `"'\r\nШестой";Придёт;нет`,
+      '"Анна; ""Петрова""";Придёт;нет',
+    ].join('\n'))
   })
 })

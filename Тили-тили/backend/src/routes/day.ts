@@ -1519,39 +1519,41 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const { guestToken } = request.params as { guestToken: string }
       const { text } = request.body as { text: string }
-      const guest = await guestOfDay(db(), guestToken)
-      const day = await guestDayOf(guest.weddingId)
-      const window = guestChatWindow(day)
-      if (!window.open || !day.chat_id) return chatClosedForGuests(reply, window, day.tz)
-      const chatId = day.chat_id
+      const result = await db().tx(async client => {
+        const guest = await guestOfDay(client, guestToken, true)
+        await client.query("select id from chats where wedding_id=$1 and kind='day' for share", [guest.weddingId])
+        const day = await guestDayOf(guest.weddingId, client, true)
+        const window = guestChatWindow(day, day.captured_at.getTime())
+        if (!window.open || !day.chat_id) return { closed: { window, tz: day.tz } } as const
+        const chatId = day.chat_id
 
-      /* Автор — гость из списка: `sender_id` пуст, `guest_id` — его строка.
-       * Что у реплики не бывает двух авторов, держит CHECK `messages_one_author`
-       * (§5 п. 11), а не обработчик. Реплика идёт в ОБЩИЙ чат дня (решение
-       * владельца В3): пара, команда и подрядчики видят её с именем гостя. */
-      const id = uuidv7()
-      const { rows } = await db().query<{ created_at: Date }>(
-        'insert into messages (id, chat_id, sender_id, guest_id, text) values ($1,$2,null,$3,$4) returning created_at',
-        [id, chatId, guest.guestId, text],
-      )
+        // Реплика гостя записывается в общий чат дня с удержанием допуска.
+        const id = uuidv7()
+        const { rows } = await client.query<{ created_at: Date }>(
+          'insert into messages (id, chat_id, sender_id, guest_id, text) values ($1,$2,null,$3,$4) returning created_at',
+          [id, chatId, guest.guestId, text],
+        )
+        return { guest, chatId, id, createdAt: rows[0]!.created_at }
+      })
+      if (result.closed) return chatClosedForGuests(reply, result.closed.window, result.closed.tz)
+      const { guest, chatId, id, createdAt } = result
       const message = {
         id,
         chatId,
         senderId: null,
         text,
         attachmentUrl: null,
-        sentAt: rows[0]!.created_at.toISOString(),
-        ...messageEditFields({ created_at: rows[0]!.created_at, edit_version: 0, edited_at: null }, false),
+        sentAt: createdAt.toISOString(),
+        ...messageEditFields({ created_at: createdAt, edit_version: 0, edited_at: null }, true),
         system: false,
         guestName: guest.name,
-        // Всем по живому каналу — без признака; автору в ответе — своя (фича 014).
-        mine: null as boolean | null,
+        mine: true,
       }
       // Сначала живому каналу, потом уведомление — как у реплики участника.
       await app.realtime.publish({ chatId, type: 'message', actorId: `guest:${guest.guestId}`, payload: { messageId: id } })
       // Команде — тем же путём и тем же получателям, что от участника; автора-пользователя нет.
       await notifyOthers(db(), chatId, guest.weddingId, 'day', null, text)
-      return reply.code(201).send({ ...message, ...messageEditFields({ created_at: rows[0]!.created_at, edit_version: 0, edited_at: null }, true), mine: true })
+      return reply.code(201).send(message)
     },
   )
 

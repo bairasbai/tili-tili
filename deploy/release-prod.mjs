@@ -110,6 +110,18 @@ function checkResolvedConfig(model, { base, policyVersion }, localdb) {
   }
 }
 
+function checkLegalOperator(model) {
+  const args = model.services?.web?.build?.args
+  if (typeof args?.VITE_LEGAL_OPERATOR_NAME !== 'string' || !args.VITE_LEGAL_OPERATOR_NAME.trim()) {
+    throw new Error('Укажите VITE_LEGAL_OPERATOR_NAME для выпуска')
+  }
+  // Match the address format accepted by the legal page's z.email().
+  const email = /^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/
+  if (typeof args.VITE_LEGAL_PRIVACY_EMAIL !== 'string' || !email.test(args.VITE_LEGAL_PRIVACY_EMAIL.trim())) {
+    throw new Error('Укажите корректный VITE_LEGAL_PRIVACY_EMAIL для выпуска')
+  }
+}
+
 function freezeComposeModel(model) {
   if (!/^[a-z0-9][a-z0-9_-]*$/.test(model.name ?? '')) {
     throw new Error('Проверьте имя проекта Docker Compose')
@@ -152,6 +164,7 @@ export async function runRelease(argv, { docker = compose, check = checkReleaseE
   let execution
   try {
     checkResolvedConfig(model, target, values.localdb)
+    if (values.apply) checkLegalOperator(model)
     execution = freezeComposeModel(model)
   } catch (error) {
     // Errors from parsers can carry the input, so only our explicit messages are printed.

@@ -614,8 +614,11 @@ paths:
         при входе тем же номером восстанавливается: `deleted_at` снимается,
         в журнал аудита пишется `user.restored`, данные на месте. Отозванное
         при удалении согласие даётся заново — ответ несёт `consentRequired`
-        как у нового аккаунта. Старше 30 дней строка стирается при входе (или
-        уборкой раньше), и вход заводит новый аккаунт (фичи 005/014). Код
+        как у нового аккаунта. После 30 дней восстановление невозможно.
+        Обычно вход стирает прежнюю запись и создаёт новый аккаунт, если запись
+        ещё не стёрла уборка. Если стирание уничтожило бы незавершённую безопасную
+        сделку или нарушило бы защиту расчётов подрядчика, вход по этому номеру
+        возвращает 401 без выдачи токенов до снятия ограничения. Код
         сверяется со всеми живыми кодами номера: чужой запрос кода на ваш
         номер ваш код не отменяет; попытки считаются, после пяти неверных —
         429 `too_many_requests` (ревью 015). Номер не похож на телефон — 422
@@ -10093,7 +10096,11 @@ paths:
       tags:
         - auth
       summary: Отозвать согласие
-      description: Отзывает согласие и помечает аккаунт на удаление. Общая свадьба может сохраниться у второго участника пары.
+      description: >-
+        Согласие отзывается и сессии закрываются сразу. Аккаунт помечается на удаление.
+        Общая свадьба может сохраниться у второго участника пары. После 30 дней
+        окончательное стирание откладывается, если оно уничтожило бы незавершённую
+        безопасную сделку или нарушило бы защиту расчётов подрядчика.
       security:
         - bearerAuth: []
       responses:
@@ -10421,7 +10428,9 @@ paths:
         - auth
       summary: Удалить аккаунт
       description: |
-        Soft-delete на 30 дней, затем полное удаление кроном (План §19.1).
+        Восстановление возможно в течение 30 дней. Затем фоновая уборка стирает аккаунт,
+        если это не уничтожит незавершённую безопасную сделку и не нарушит защиту
+        расчётов подрядчика. Отсрочка стирания не продлевает срок восстановления.
         Активные сделки требуют подтверждения второй стороны — 409
         `active_deals` со списком.
       security:
@@ -14393,6 +14402,46 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: 'safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина.'
+  /admin/safe-deals/{dealId}/reconcile-transfer:
+    post:
+      tags: [admin]
+      operationId: reconcileVendorSafeDealTransfer
+      summary: Найти выплату или возврат с потерянным ответом без повторной отправки денег
+      description: >-
+        Сотрудник (для боевого магазина только назначенный оператор) проверяет
+        операцию без номера после истечения 23 часов с первой попытки.
+        Сервер сам ищет и перепроверяет единственную операцию в исходном магазине.
+        409 `safe_deal_provider_changed` — требуется исходный магазин сделки.
+        409 `safe_deal_unavailable` — операция не подходит для ручной сверки.
+        409 `safe_deal_operation_in_progress` — операция ещё выполняется.
+        409 `safe_deal_needs_reconciliation` — результат не подтверждён, повторный перевод запрещён.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorSafeDealTransferReconciliation' }
+      responses:
+        '200':
+          description: Статус сверенной операции сохранён. Операция может ещё обрабатываться.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealAdminReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '502':
+          description: Платёжный сервис недоступен или не подтвердил данные.
         '503':
           description: 'safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина.'
   /admin/safe-deals/{dealId}/refund:
@@ -22659,6 +22708,10 @@ components:
               afterStart: { type: string, format: date-time, nullable: true }
               beforeEnd: { type: string, format: date-time, nullable: true }
               afterEnd: { type: string, format: date-time, nullable: true }
+              blockingReason:
+                type: string
+                enum: [invalid_interval]
+                description: Интервал этого блока нужно исправить до подтверждения переноса.
         events:
           type: array
           items:
@@ -28614,6 +28667,7 @@ components:
         checkoutCancellationPending: { type: boolean }
         canDispute: { type: boolean }
         canPayout: { type: boolean }
+        requiresProcessorReview: { type: boolean }
         canConsentToPartialRefund: { type: boolean }
         canSync: { type: boolean }
         ownPartialConsentMinor: { type: integer, minimum: 1, maximum: 9007199254740991, nullable: true }
@@ -28658,6 +28712,12 @@ components:
       additionalProperties: false
       properties:
         providerPaymentId: { type: string, format: uuid }
+    VendorSafeDealTransferReconciliation:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [payout, refund] }
     VendorSafeDealAdminReceipt:
       type: object
       additionalProperties: false
@@ -28697,6 +28757,7 @@ components:
               vendorRefundMinor: { type: string, nullable: true }
               deliveryRevision: { type: integer, nullable: true }
               requiresProcessorReview: { type: boolean }
+              canReconcileTransfer: { type: boolean }
               checkoutCancellationRequestedAt: { type: string, format: date-time, nullable: true }
               plannedRefundMinor: { type: string, nullable: true }
     OrderDeliveryView:

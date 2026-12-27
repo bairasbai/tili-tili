@@ -168,6 +168,7 @@ jobs:
           DRILL_DB: tili_wp16_restore_test
         run: |
           set -euo pipefail
+          sh scripts/test-restore-drill.sh
           export PATH="/usr/lib/postgresql/16/bin:$PATH"
           pg_dump --version | grep -E '^pg_dump \(PostgreSQL\) 16\.'
           pg_restore --version | grep -E '^pg_restore \(PostgreSQL\) 16\.'

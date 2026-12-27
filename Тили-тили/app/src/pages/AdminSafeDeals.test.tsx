@@ -111,6 +111,26 @@ it.each(['release', 'refund'] as const)('разбирает просроченн
     body: { decision: kind, reason: 'Просроченная приёмка разобрана' } }])
 })
 
+it.each(['payout', 'refund'] as const)('ищет потерянный ответ %s без платёжной команды и обновляет очередь', async kind => {
+  let items = [{ ...row, phase: kind + '_processing', requiresProcessorReview: true, canReconcileTransfer: true }]
+  const calls = serve(() => json({ mode: 'live', items }), () => { items = []; return json({ ok: true }) })
+  open()
+  const name = kind === 'refund' ? 'Найти возврат по сделке' : 'Найти выплату по сделке'
+  const button = await screen.findByRole('button', { name })
+  expect(screen.queryByRole('button', { name: 'Сверить возврат покупателю' })).toBeNull()
+  fireEvent.click(button)
+  await screen.findByText('В очереди безопасных сделок нет заявок')
+  expect(calls).toEqual([{ route: path + '/' + dealId + '/reconcile-transfer', body: { kind } }])
+})
+
+it('оставляет отменённую операцию на ручной проверке без новых команд', async () => {
+  const calls = serve(() => json({ items: [{ ...row, phase: 'refund_processing', requiresProcessorReview: true, canReconcileTransfer: false }] }))
+  open()
+  await screen.findByText('Нужна сверка с платёжным сервисом')
+  expect(screen.queryByRole('button', { name: /возврат/i })).toBeNull()
+  expect(calls).toEqual([])
+})
+
 it.each([true, false])('сверяет неоплаченный заказ по подтверждённому UUID или по сделке (%s)', async byId => {
   let items = [{ ...row, phase: 'unpaid', requiresProcessorReview: true,
     checkoutCancellationRequestedAt: '2027-06-23T12:00:00Z' }]

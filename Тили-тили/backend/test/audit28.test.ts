@@ -497,7 +497,7 @@ describe.skipIf(!live)('ревью старого кода: вход, профи
 
     const selected = vi.spyOn(db, 'query').mockImplementation(async (sql, values) => {
       const result = await query(sql, values)
-      if (sql.includes('order by deleted_at limit 100')) {
+      if (/select id, phone from users\b[\s\S]+order by deleted_at(?:, id)? limit 100/.test(sql)) {
         selected.mockRestore()
         expect(result.rows.some((row) => row.id === original.user.id)).toBe(true)
         // At selection the job saw the old row. Let a valid login complete before it acquires the lock.

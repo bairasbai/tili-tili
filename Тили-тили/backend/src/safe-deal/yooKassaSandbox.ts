@@ -1,4 +1,5 @@
-import { AppError } from '../errors.js'
+import { AppError, conflict } from '../errors.js'
+import { uncertainWindowMs } from './provider.js'
 import type { SafeDealAmount, SafeDealLookup, SafeDealOperation, SafeDealProvider, SafeDealReference, SafeDealRefund } from './provider.js'
 
 export interface YooKassaSafeDealSandboxConfig { shopId: string; secretKey: string; returnOrigin: string }
@@ -103,8 +104,15 @@ export function createYooKassaSafeDealProvider(config: YooKassaSafeDealConfig, s
     const shop = await request('me')
     if (shop.test !== isSandbox || shop.account_id !== shopId || shop.status !== 'enabled') invalid()
   }
-  async function create(path: string, key: string, body: Json) {
+  async function create(path: string, key: string, body: Json, firstAttemptAt?: Date) {
     await ensureShop()
+    // The provider lookups above may have consumed the remaining retry window.
+    if (path === 'payouts' || path === 'refunds') {
+      if (!firstAttemptAt || !Number.isFinite(firstAttemptAt.getTime()) ||
+          Date.now() - firstAttemptAt.getTime() >= uncertainWindowMs) {
+        throw conflict('safe_deal_needs_reconciliation', 'Операция требует сверки сотрудником поддержки')
+      }
+    }
     return request(path, { key, body })
   }
   function dealSnapshot(body: Json, input: SafeDealReference, expected?: string) {
@@ -155,7 +163,7 @@ export function createYooKassaSafeDealProvider(config: YooKassaSafeDealConfig, s
 
   // Refunds have no mandatory test flag or metadata. Re-read their parent payment
   // to establish shop, reference, test mode and deal before accepting a refund.
-  async function checkRefundPayment(input: SafeDealRefund) {
+  async function checkParentPayment(input: SafeDealRefund) {
     if (input.amountMinor > input.paymentAmountMinor) invalid()
     money(input.amountMinor)
     const payment = await readPayment({ ...input, amountMinor: input.paymentAmountMinor })
@@ -241,25 +249,48 @@ export function createYooKassaSafeDealProvider(config: YooKassaSafeDealConfig, s
       const body = await create('payouts', input.idempotencyKey, {
         amount, deal: { id: input.dealId }, payout_token: input.payoutToken,
         description: 'Выплата по безопасной сделке', metadata: { reference: input.reference },
-      })
+      }, input.firstAttemptAt)
       return payoutSnapshot(body, input)
     },
     async readPayout(input) {
       return payoutSnapshot(await request('payouts/' + id(input.payoutId, 'payout')), input, input.payoutId)
     },
     async createRefund(input) {
-      await checkRefundPayment(input)
+      await checkParentPayment(input)
       const amount = money(input.amountMinor)
       // For a full refund with fee_moment=deal_closed the provider distributes
       // the whole refund from payment_id. A partial one specifies the allocation.
       const body = await create('refunds', input.idempotencyKey, {
         amount, payment_id: input.paymentId,
         ...(input.amountMinor < input.paymentAmountMinor ? { deal: { refund_settlements: [{ type: 'payout', amount }] } } : {}),
-      })
+      }, input.firstAttemptAt)
       return refundSnapshot(body, input)
     },
+    async findTransfer(input) {
+      // One local transfer of each kind per deal. A missing, ambiguous or
+      // truncated list never proves that another transfer would be safe.
+      await checkParentPayment(input)
+      const payout = input.kind === 'payout'
+      const path = payout
+        ? 'payouts/search?' + new URLSearchParams({ 'metadata[reference]': input.reference })
+        : 'refunds?' + new URLSearchParams({ payment_id: input.paymentId })
+      const list = await request(path)
+      if (list.type !== 'list' || !Array.isArray(list.items)) invalid()
+      if (list.next_cursor != null || list.items.length !== 1) return null
+      const start = input.firstAttemptAt.getTime()
+      const expiry = input.expiresAt.getTime()
+      if (!Number.isFinite(start) || !Number.isFinite(expiry) || start < input.createdAt.getTime() || start >= expiry) invalid()
+      function checked(body: Json, expectedId?: string) {
+        const created = date(body.created_at).getTime()
+        if (created < start - skew || created >= start + uncertainWindowMs + skew || created >= expiry) invalid()
+        return payout ? payoutSnapshot(body, input, expectedId) : refundSnapshot(body, input, expectedId)
+      }
+      const match = checked(record(list.items[0]))
+      const detail = await request((payout ? 'payouts/' : 'refunds/') + match.id)
+      return checked(detail, match.id)
+    },
     async findConfirmedRefund(input) {
-      await checkRefundPayment(input)
+      await checkParentPayment(input)
       const query = new URLSearchParams({ payment_id: input.paymentId, status: 'succeeded', limit: '100' })
       const list = await request('refunds?' + query)
       if (list.type !== 'list' || !Array.isArray(list.items) || list.next_cursor != null || list.items.length > 100) invalid()
@@ -277,7 +308,7 @@ export function createYooKassaSafeDealProvider(config: YooKassaSafeDealConfig, s
     },
     async readRefund(input) {
       const refundId = id(input.refundId, 'refund')
-      await checkRefundPayment(input)
+      await checkParentPayment(input)
       return refundSnapshot(await request('refunds/' + refundId), input, refundId)
     },
   }

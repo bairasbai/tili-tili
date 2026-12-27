@@ -19,6 +19,7 @@ const receiptLabels = {
   resolve: 'Решение по безопасной сделке записано',
   refund: 'Запрос на возврат обработан',
   'reconcile-payment': 'Сверка платежа завершена',
+  'reconcile-transfer': 'Статус операции получен. Повторного перевода не было.',
 } as const
 
 export function AdminSafeDeals() {
@@ -118,7 +119,8 @@ function SafeDealQueueCard({ item, busy, live, onAction }: {
   const [confirmRefund, setConfirmRefund] = useState(false)
   const partialRefund = matchingPartialRefund(item)
   const canResolve = item.phase === 'manual_review' || item.phase === 'disputed'
-  const canRefund = item.phase === 'refund_ready' || item.phase === 'refund_processing'
+  const transferKind = item.phase === 'refund_processing' ? 'refund' : item.phase === 'payout_processing' ? 'payout' : null
+  const canRefund = item.phase === 'refund_ready' || transferKind === 'refund' && !item.requiresProcessorReview
 
   function resolve(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -156,6 +158,12 @@ function SafeDealQueueCard({ item, busy, live, onAction }: {
       <h3 id={heading} className="font-semibold break-all">{t('Сделка')} {item.dealId}</h3>
       <p>{t(safeDealPhaseLabels[item.phase])}</p>
       {item.requiresProcessorReview && <p>{t('Нужна сверка с платёжным сервисом')}</p>}
+      {transferKind && item.requiresProcessorReview && item.canReconcileTransfer && (
+        <button type="button" className={actionClass} disabled={busy}
+          onClick={() => onAction({ action: 'reconcile-transfer', body: { kind: transferKind } })}>
+          {t(transferKind === 'refund' ? 'Найти возврат по сделке' : 'Найти выплату по сделке')}
+        </button>
+      )}
       {item.checkoutCancellationRequestedAt && <p>{t('Запрошена отмена оплаты')}</p>}
       <dl className="space-y-1 text-sm">
         <dt>{t('Сумма безопасной сделки')}</dt><dd>{fmt(BigInt(item.amountMinor))}</dd>

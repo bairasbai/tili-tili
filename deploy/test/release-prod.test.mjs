@@ -17,7 +17,11 @@ const pull = ['pull', '--policy', 'missing', 'redis']
 
 function composeModel(database = productionDb) {
   return { name: 'tili-release-fixture', services: {
-    web: { build: { args: { VITE_PUBLIC_WEB_ORIGIN: origin } } },
+    web: { build: { args: {
+      VITE_PUBLIC_WEB_ORIGIN: origin,
+      VITE_LEGAL_OPERATOR_NAME: 'Тестовый оператор',
+      VITE_LEGAL_PRIVACY_EMAIL: 'privacy@tili-tili.example',
+    } } },
     api: { env_file: [{ path: 'synthetic.env' }], environment: {
       DATABASE_URL: database,
       REDIS_URL: 'redis://redis:6379',
@@ -82,6 +86,23 @@ test('по умолчанию показывает план и только чи
   assert.deepEqual(release.calls, [resolveExternal])
   assert.match(release.logs.join('\n'), /HTTP-проверка стенда/)
   assert.doesNotMatch(release.logs.join('\n'), /sms-key-fixture|fixture%40key|access-fixture/)
+})
+
+test('позволяет просмотреть план черновика и останавливает выпуск с неполными реквизитами', async () => {
+  for (const [key, value] of [
+    ['VITE_LEGAL_OPERATOR_NAME', '  '],
+    ['VITE_LEGAL_PRIVACY_EMAIL', ''],
+    ['VITE_LEGAL_PRIVACY_EMAIL', 'operator@localhost'],
+    ['VITE_LEGAL_PRIVACY_EMAIL', 'operator..name@example.test'],
+  ]) {
+    const model = composeModel()
+    model.services.web.build.args[key] = value
+    const release = fixture({ model })
+    assert.equal(await release.run(target), 0)
+    assert.equal(await release.run([...target, '--apply']), 2)
+    assert.deepEqual(release.calls, [resolveExternal, resolveExternal])
+    assert.match(release.errors.join('\n'), new RegExp(key))
+  }
 })
 
 test('применяет внешний профиль: сборка, миграция, запуск и обязательная проверка', async () => {

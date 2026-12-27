@@ -2489,7 +2489,12 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
           <button onClick={() => {
             /* Заголовок и «да/нет» — через словарь, как и статусы: иначе в
                английском интерфейсе файл выходил смешанным (R-07, ревью D3-21). */
-            const cell = (value: string) => /[;"\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
+            const cell = (value: string) => {
+              // Как в выгрузке оплат: табличный редактор должен прочитать ячейку как текст.
+              const formulaLike = /^\s*[=+\-@]/.test(value) || /^[\t\r\n]/.test(value)
+              const text = formulaLike ? `'${value}` : value
+              return formulaLike || /[;"\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
+            }
             const csv = [t('Имя;Статус;Семья').split(';'), ...list.map(g => [g.name,
               g.status === 'yes' ? t('Придёт') : g.status === 'no' ? t('Не придёт') : t('Ждём'),
               g.partySize > 1 ? t('да') : t('нет')])].map(row => row.map(cell).join(';')).join('\n')

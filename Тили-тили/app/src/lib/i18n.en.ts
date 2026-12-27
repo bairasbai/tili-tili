@@ -4267,6 +4267,7 @@ Object.assign(EN, {
   'Сроки задач': 'Task deadlines',
   'Блоки основной программы': 'Main schedule',
   'Окончание': 'End',
+  'Исправьте время начала или окончания, чтобы перенести блок.': 'Correct the start or end time before moving this block.',
   'Действующие брони': 'Current bookings',
   'Дата брони сохраняется': 'Booking date stays the same',
   'Заявок на предложения будет закрыто: {count}': 'Requests for offers to close: {count}',

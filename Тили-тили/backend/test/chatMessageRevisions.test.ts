@@ -237,6 +237,10 @@ describe.skipIf(!databaseUrl)('message edits and complaint-only history', () => 
     const revoked = await app.inject({ method: 'DELETE', url: `/weddings/${weddingId}/guests/${guestId}`, headers: owner.headers })
     expect(revoked.statusCode, revoked.body).toBe(204)
     expect((await patch()).statusCode).toBe(410)
+    const denied = await app.inject({ method: 'POST', url: path, payload: { text: 'after invitation removal' } })
+    expect(denied.statusCode).toBe(410)
+    expect((await app.db!.query('select id from messages where chat_id=$1 and text=$2',
+      [chatId, 'after invitation removal'])).rowCount).toBe(0)
   })
 
   it('replays an unchanged external send receipt after an edit and preserves link authorship', async () => {

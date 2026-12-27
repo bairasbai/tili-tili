@@ -3,6 +3,8 @@ import { Queue, Worker, type Job } from 'bullmq'
 import type { FastifyInstance } from 'fastify'
 import type { Queryable } from '../plugins/db.js'
 import { lockOtpPhone, RESTORE_WINDOW_DAYS } from '../auth/otp.js'
+import { canEraseAccount, pendingWeddingSettlement, prepareAccountSuccession } from './erasure-retention.js'
+import { enqueueDealEvent } from './deal-events.js'
 import { sendDuePushes } from '../notify/push.js'
 import { sendTaskReminders } from '../notify/task-notifications.js'
 import { notify, notifyWedding } from '../notify/notify.js'
@@ -155,9 +157,10 @@ export async function purgeArchivedWeddings(app: FastifyInstance): Promise<numbe
   const db = app.db!
   const days = app.appConfig.weddingArchiveDays
   const { rows } = await db.query<{ id: string; cancelled_at: Date; archived_at: Date }>(
-    `select id, cancelled_at, archived_at from weddings
+    `select id, cancelled_at, archived_at from weddings w
       where cancelled_at is not null and archived_at < now() - make_interval(days => $1)
-      order by archived_at limit 100`,
+        and not ${pendingWeddingSettlement}
+      order by archived_at, id limit 100`,
     [days],
   )
   let purged = 0
@@ -183,6 +186,7 @@ export async function purgeArchivedWeddings(app: FastifyInstance): Promise<numbe
         )
         if (!current[0]) return false
         const resources=await prepareWeddingResourceErasure(client,row.id)
+        if ((await client.query(`select 1 from weddings w where w.id=$1 and ${pendingWeddingSettlement}`, [row.id])).rowCount) return false
         for(const scope of resources)await releasePreparedDealResources(client,scope,'wedding_erased')
         const erasedDays = (await client.query<{ id: string }>(`select b.id from vendor_busy_dates b
           where b.source='deal' and (b.deal_id in(select id from deals where wedding_id=$1)
@@ -225,8 +229,8 @@ export async function purgeArchivedWeddings(app: FastifyInstance): Promise<numbe
  * сделки, переписку. Найдено аудитом 2026-09-06 по графу внешних ключей.
  *
  * Поэтому по шагам, в транзакции на человека:
- *   1. свадьбы, где он владелец, переходят живому партнёру с ролью «пара»
- *      (нет партнёра — свадьба уходит вместе с ним, это его данные);
+ *   1. свадьбы переходят живому или ещё восстанавливаемому партнёру.
+ *      Если каскад уничтожит незавершённый расчёт, стирание откладывается.
  *   2. у свадеб, которые уходят с ним, заранее снимается занятость
  *      подрядчиков по сделкам — см. ниже;
  *   3. ссылки на него в приглашениях и запросе отмены обнуляются;
@@ -247,9 +251,10 @@ export async function purgeArchivedWeddings(app: FastifyInstance): Promise<numbe
 export async function eraseDeletedUsers(app: FastifyInstance): Promise<number> {
   const db = app.db!
   const { rows } = await db.query<{ id: string; phone: string }>(
-    `select id, phone from users
+    `select id, phone from users u
       where deleted_at <= statement_timestamp() - make_interval(days => $1::int)
-      order by deleted_at limit 100`,
+        and ${canEraseAccount}
+      order by deleted_at, id limit 100`,
     [RESTORE_WINDOW_DAYS],
   )
   let erased = 0
@@ -264,8 +269,7 @@ export async function eraseDeletedUsers(app: FastifyInstance): Promise<number> {
           [id, phone, RESTORE_WINDOW_DAYS],
         )
         if (!current.rowCount) return false
-        await eraseUser(client, id)
-        return true
+        return eraseUser(client, id)
       })
       if (removed) erased += 1
     } catch (err) {
@@ -280,11 +284,11 @@ export async function eraseDeletedUsers(app: FastifyInstance): Promise<number> {
  * вызывающего. Вынесено, потому что дверей две: ежечасная уборка и вход по
  * телефону, чья строка старше окна восстановления (фича 014, A18): до прохода
  * уборки такой вход выдавал токены, с которыми каждый запрос отвечал 401
- * «Аккаунт удалён», — SMS потрачена, войти нельзя. Вход стирает строку сразу
- * тем же путём и заводит аккаунт заново.
+ * «Аккаунт удалён». Новый аккаунт допустим только после успешного стирания.
  */
-export async function eraseUser(client: Queryable, id: string, preserveOtpCodeId: string | null = null): Promise<void> {
+export async function eraseUser(client: Queryable, id: string, preserveOtpCodeId: string | null = null): Promise<boolean> {
   const resources=await prepareUserResourceErasure(client,id)
+  if (!await prepareAccountSuccession(client, id)) return false
   /* 019/T039: request is the response mutex. Lock all vendor requests before
    * the user cascade so account erasure and an offer reply use one order. */
   const { rows: ownedVendors } = await client.query<{ id: string }>(
@@ -305,21 +309,6 @@ export async function eraseUser(client: Queryable, id: string, preserveOtpCodeId
       [vendor.id],
     )
   }
-  /* Наследник — живой партнёр, а если такого нет — партнёр, мягко удалённый
-   * в своём 30-дневном окне: он ещё может вернуться входом (`auth.ts`), и
-   * свадьба должна дождаться его, а не уйти каскадом вместе с первым
-   * стёртым (ревью 015). Не вернётся — уборка дойдёт и до него, и тогда
-   * свадьба уйдёт с ним, как положено. */
-  await client.query(
-    `update weddings w set owner_id = heir.user_id
-       from (select distinct on (m.wedding_id) m.wedding_id, m.user_id
-               from wedding_members m join users u on u.id = m.user_id
-              where m.role = 'couple' and m.user_id <> $1
-                and (u.deleted_at is null or u.deleted_at > now() - interval '30 days')
-              order by m.wedding_id, (u.deleted_at is not null), m.joined_at) heir
-      where w.owner_id = $1 and heir.wedding_id = w.id`,
-    [id],
-  )
   /* Retained heir weddings are excluded. Capture the exact physical identities
    * before parent erasure, then release only after that parent really vanished. */
   const erasedDays = (await client.query<{ id: string; wedding_id: string }>(`select distinct b.id,w.id wedding_id
@@ -356,10 +345,16 @@ export async function eraseUser(client: Queryable, id: string, preserveOtpCodeId
         and ($2::text is null or id::text <> $2)`,
     [id, preserveOtpCodeId],
   )
+  // For an eligible wedding without an heir the same DELETE would both
+  // cascade the deal and SET NULL its buyer/reviewer. Finish the wedding
+  // cascade first, before those FK updates can see an already missing deal.
+  await client.query(`delete from weddings w where w.owner_id=$1
+    and exists (select 1 from vendor_safe_deals s where s.wedding_id=w.id)`, [id])
   await client.query('delete from users where id = $1', [id])
   for (const day of erasedDays) await client.query(`delete from vendor_busy_dates
     where id=$1 and source='deal' and not exists(select 1 from weddings where id=$2)`, [day.id, day.wedding_id])
   await client.query('select legacy_calendar_bounds_scrub_erased_person($1::uuid)', [id])
+  return true
 }
 
 /**
@@ -577,17 +572,6 @@ export async function weeklyDigest(app: FastifyInstance): Promise<number> {
  */
 const DEAL_AUDIENCE = ['couple'] as const
 
-/** Человеческое название состояния сделки — в тексте уведомления. */
-const STATE_TITLE: Record<string, string> = {
-  candidate: 'Сделка вернулась к статусу «Не связывались»',
-  contacted: 'Подрядчику написали',
-  negotiating: 'Дата под мягкой бронью',
-  booked: 'Дата забронирована',
-  paid_deposit: 'Аванс получен',
-  done: 'Сделка закрыта',
-  cancelled: 'Сделка отменена',
-}
-
 /**
  * Уведомления о сменах статуса сделки — по журналу, а не по коду перехода.
  *
@@ -612,56 +596,14 @@ export async function announceDealEvents(app: FastifyInstance, limit = 200): Pro
   )
   if (stale.rowCount) app.log.warn({ stale: stale.rowCount }, 'события сделок старше двух суток помечены без рассылки')
 
-  const { rows } = await db.query<{
-    deal_id: string
-    wedding_id: string
-    vendor_user_id: string | null
-    to_state: string
-    kind: string
-    actor_id: string | null
-    note: string | null
-  }>(
-    `update deal_events e set notified_at = now()
-      where e.id in (
-        select id from deal_events
-         where notified_at is null and at > now() - interval '2 days'
-         order by at limit $1
-      )
-      returning e.deal_id,
-                (select d.wedding_id from deals d where d.id = e.deal_id) as wedding_id,
-                (select v.user_id from deals d join vendors v on v.id = d.vendor_id
-                  where d.id = e.deal_id) as vendor_user_id,
-                e.to_state, e.kind, e.actor_id, e.note`,
-    [limit],
+  const { rows } = await db.query<{ id: string; deal_id: string }>(
+    `select id, deal_id from deal_events where notified_at is null and at > now() - interval '2 days'
+      order by at,id limit $1`, [limit],
   )
   const pass = startPass('deal-events')
   for (const event of rows) {
-    if (!event.wedding_id) continue
-    const item = {
-      kind: 'deal' as const,
-      /* Смена цены не меняет состояние, и заголовок по состоянию объявил
-       * бы «сделка забронирована» на правку сметы. Вид записи в журнале
-       * различает эти два события. */
-      title: event.kind === 'price' ? 'Изменилась сумма сделки' : (STATE_TITLE[event.to_state] ?? 'Статус сделки изменился'),
-      body: event.note ?? 'Загляните в карточку сделки',
-      // Та самая сделка, а не список: экран открывается по идентификатору.
-      link: `/deal/${event.deal_id}`,
-      // Деньги и дата: §18.6 относит сделки к неотключаемым.
-      critical: true,
-    }
-    await isolated(app, pass, { dealId: event.deal_id }, 'не удалось разослать событие сделки', async () => {
-      /* Тому, кто сам нажал кнопку, сообщать нечего. Из команды — только паре:
-       * `note` несёт суммы («Сумма изменена: 50 000 ₽ → 80 000 ₽») и свободный
-       * текст, а помощнику и координатору деньги закрыты везде (D4-02/D1-05). */
-      await notifyWedding(db, event.wedding_id!, event.actor_id, item, new Date(), false, DEAL_AUDIENCE)
-      /* Подрядчик ЭТОЙ сделки, а не «все забронированные на свадьбе».
-       * Снятая мягкая бронь — новость того, чью дату держали, и состояние
-       * сделки к этому моменту уже не `booked`: фильтр по забронированным
-       * отсёк бы ровно тот случай, ради которого уведомление и нужно. */
-      if (event.vendor_user_id && event.vendor_user_id !== event.actor_id) {
-        await notify(db, { ...item, userId: event.vendor_user_id })
-      }
-    })
+    await isolated(app, pass, { dealId: event.deal_id }, 'не удалось разослать событие сделки',
+      () => db.tx(client => enqueueDealEvent(client, event.id)))
   }
   reportPass(app, pass)
   return rows.length

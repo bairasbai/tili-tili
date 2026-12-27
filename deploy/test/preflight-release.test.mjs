@@ -34,6 +34,20 @@ test('публичный мини-сайт получает защитные з�
   }
 })
 
+test('nginx не включает URL и Referer в журнал запросов к приложению', () => {
+  const config = readFileSync(new URL('../nginx.conf', import.meta.url), 'utf8')
+  const logs = [...config.matchAll(/^\s*access_log\s+([^;]+);$/gm)].map(match => match[1])
+  assert.ok(logs.includes('/var/log/nginx/access.log request_metrics'))
+  assert.ok(logs.every(log => log === 'off' || log === '/var/log/nginx/access.log request_metrics'))
+  assert.match(config, /^log_format request_metrics '\$status \$upstream_status \$request_time \$body_bytes_sent';$/m)
+  assert.match(config, /^server \{[^}]*?^    error_log \/dev\/null crit;$/m)
+  const api = /^    location \^~ \/api\/ \{([\s\S]*?)^    }/m.exec(config)?.[1]
+  assert.match(api ?? '', /^        proxy_set_header Referer "";$/m)
+  const referrers = [...config.matchAll(/^\s*add_header Referrer-Policy ([^;]+);$/gm)].map(match => match[1])
+  assert.ok(referrers.length > 0)
+  assert.ok(referrers.every(policy => policy === 'no-referrer always'))
+})
+
 async function runAgainst(t, overrides = {}) {
   const responses = { ...healthy, ...overrides }
   const server = createServer((request, response) => {

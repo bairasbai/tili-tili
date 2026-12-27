@@ -51,6 +51,9 @@ function Impact({ preview }: { preview: WeddingReschedulePreview }) {
         <div className="break-words">{block.name}</div>
         {block.beforeStart !== block.afterStart && <div>{t('Начало')} · {time(block.beforeStart)} → {time(block.afterStart)}</div>}
         {block.beforeEnd !== block.afterEnd && <div>{t('Окончание')} · {time(block.beforeEnd)} → {time(block.afterEnd)}</div>}
+        {block.blockingReason === 'invalid_interval' && <p className="text-[var(--rose-ink)]">
+          {t('Исправьте время начала или окончания, чтобы перенести блок.')}
+        </p>}
       </li>)}</ul>
     </section>}
     {preview.bookings.length > 0 && <section aria-label={t('Действующие брони')}>

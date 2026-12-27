@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.146.0).
- * Операций: 471. Путей: 382. */
+ * Операций: 472. Путей: 383. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -31,6 +31,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/admin/moderation/vendors/{vendorId}","url":"/admin/moderation/vendors/:vendorId","operationId":null,"summary":"Решение по анкете","tag":"admin"},
   {"method":"GET","openapi":"/admin/safe-deals","url":"/admin/safe-deals","operationId":"listVendorSafeDealReview","summary":"Очередь ручной проверки и сверки","tag":"admin"},
   {"method":"POST","openapi":"/admin/safe-deals/{dealId}/reconcile-payment","url":"/admin/safe-deals/:dealId/reconcile-payment","operationId":"reconcileVendorSafeDealPayment","summary":"Сверить потерянный ответ по номеру платежа или по самой сделке","tag":"admin"},
+  {"method":"POST","openapi":"/admin/safe-deals/{dealId}/reconcile-transfer","url":"/admin/safe-deals/:dealId/reconcile-transfer","operationId":"reconcileVendorSafeDealTransfer","summary":"Найти выплату или возврат с потерянным ответом без повторной отправки денег","tag":"admin"},
   {"method":"POST","openapi":"/admin/safe-deals/{dealId}/refund","url":"/admin/safe-deals/:dealId/refund","operationId":"refundVendorSafeDeal","summary":"Исполнить согласованный возврат","tag":"admin"},
   {"method":"POST","openapi":"/admin/safe-deals/{dealId}/resolve","url":"/admin/safe-deals/:dealId/resolve","operationId":"resolveVendorSafeDeal","summary":"Зафиксировать решение по тестовой сделке","tag":"admin"},
   {"method":"GET","openapi":"/admin/safe-deals/activation","url":"/admin/safe-deals/activation","operationId":"getVendorSafeDealActivation","summary":"Прочитать состояние подключения и приёма новых сделок","tag":"admin"},

@@ -800,8 +800,11 @@ export interface paths {
          *     при входе тем же номером восстанавливается: `deleted_at` снимается,
          *     в журнал аудита пишется `user.restored`, данные на месте. Отозванное
          *     при удалении согласие даётся заново — ответ несёт `consentRequired`
-         *     как у нового аккаунта. Старше 30 дней строка стирается при входе (или
-         *     уборкой раньше), и вход заводит новый аккаунт (фичи 005/014). Код
+         *     как у нового аккаунта. После 30 дней восстановление невозможно.
+         *     Обычно вход стирает прежнюю запись и создаёт новый аккаунт, если запись
+         *     ещё не стёрла уборка. Если стирание уничтожило бы незавершённую безопасную
+         *     сделку или нарушило бы защиту расчётов подрядчика, вход по этому номеру
+         *     возвращает 401 без выдачи токенов до снятия ограничения. Код
          *     сверяется со всеми живыми кодами номера: чужой запрос кода на ваш
          *     номер ваш код не отменяет; попытки считаются, после пяти неверных —
          *     429 `too_many_requests` (ревью 015). Номер не похож на телефон — 422
@@ -13630,7 +13633,7 @@ export interface paths {
         };
         /**
          * Отозвать согласие
-         * @description Отзывает согласие и помечает аккаунт на удаление. Общая свадьба может сохраниться у второго участника пары.
+         * @description Согласие отзывается и сессии закрываются сразу. Аккаунт помечается на удаление. Общая свадьба может сохраниться у второго участника пары. После 30 дней окончательное стирание откладывается, если оно уничтожило бы незавершённую безопасную сделку или нарушило бы защиту расчётов подрядчика.
          */
         delete: {
             parameters: {
@@ -14173,7 +14176,9 @@ export interface paths {
         post?: never;
         /**
          * Удалить аккаунт
-         * @description Soft-delete на 30 дней, затем полное удаление кроном (План §19.1).
+         * @description Восстановление возможно в течение 30 дней. Затем фоновая уборка стирает аккаунт,
+         *     если это не уничтожит незавершённую безопасную сделку и не нарушит защиту
+         *     расчётов подрядчика. Отсрочка стирания не продлевает срок восстановления.
          *     Активные сделки требуют подтверждения второй стороны — 409
          *     `active_deals` со списком.
          */
@@ -20133,6 +20138,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/safe-deals/{dealId}/reconcile-transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Найти выплату или возврат с потерянным ответом без повторной отправки денег
+         * @description Сотрудник (для боевого магазина только назначенный оператор) проверяет операцию без номера после истечения 23 часов с первой попытки. Сервер сам ищет и перепроверяет единственную операцию в исходном магазине. 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_unavailable` — операция не подходит для ручной сверки. 409 `safe_deal_operation_in_progress` — операция ещё выполняется. 409 `safe_deal_needs_reconciliation` — результат не подтверждён, повторный перевод запрещён.
+         */
+        post: operations["reconcileVendorSafeDealTransfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/safe-deals/{dealId}/refund": {
         parameters: {
             query?: never;
@@ -25979,6 +26004,11 @@ export interface components {
                 beforeEnd: string | null;
                 /** Format: date-time */
                 afterEnd: string | null;
+                /**
+                 * @description Интервал этого блока нужно исправить до подтверждения переноса.
+                 * @enum {string}
+                 */
+                blockingReason?: "invalid_interval";
             }[];
             events: {
                 /** Format: uuid */
@@ -29012,6 +29042,7 @@ export interface components {
             checkoutCancellationPending?: boolean;
             canDispute: boolean;
             canPayout: boolean;
+            requiresProcessorReview?: boolean;
             canConsentToPartialRefund: boolean;
             canSync?: boolean;
             ownPartialConsentMinor?: number | null;
@@ -29044,6 +29075,10 @@ export interface components {
             /** Format: uuid */
             providerPaymentId?: string;
         };
+        VendorSafeDealTransferReconciliation: {
+            /** @enum {string} */
+            kind: "payout" | "refund";
+        };
         VendorSafeDealAdminReceipt: {
             /** @enum {boolean} */
             ok: true;
@@ -29073,6 +29108,7 @@ export interface components {
                 vendorRefundMinor: string | null;
                 deliveryRevision: number | null;
                 requiresProcessorReview: boolean;
+                canReconcileTransfer?: boolean;
                 /** Format: date-time */
                 checkoutCancellationRequestedAt?: string | null;
                 plannedRefundMinor?: string | null;
@@ -30550,6 +30586,51 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    reconcileVendorSafeDealTransfer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorSafeDealTransferReconciliation"];
+            };
+        };
+        responses: {
+            /** @description Статус сверенной операции сохранён. Операция может ещё обрабатываться. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealAdminReceipt"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Платёжный сервис недоступен или не подтвердил данные. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
             503: {
                 headers: {

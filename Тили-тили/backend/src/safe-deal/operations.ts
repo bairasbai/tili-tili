@@ -4,7 +4,7 @@ import type { Db, Queryable } from '../plugins/db.js'
 import type { OrderContext } from '../orders/context.js'
 import { enrollSafeDeal, financialParties, loadSafeDealForProvider, safeDealUnavailable, type SafeDealRow } from './model.js'
 import { acceptsNewSafeDeals, type SafeDealConnection } from './activation.js'
-import type { SafeDealOperation, SafeDealPayment, SafeDealProvider, SafeDealSnapshot } from './provider.js'
+import { uncertainWindowMs, type SafeDealOperation, type SafeDealPayment, type SafeDealProvider, type SafeDealSnapshot } from './provider.js'
 
 type Kind = 'deal' | 'payment' | 'refund' | 'payout'
 interface OperationRow {
@@ -18,7 +18,6 @@ interface OperationRow {
   lease_until: Date | null
 }
 type Permit = (client: Queryable) => Promise<{ order: OrderContext; userId: string }>
-const uncertainWindowMs = 23 * 60 * 60 * 1000
 
 const digest = (token: string) => createHash('sha256').update(token).digest('hex')
 const reconcile = () => conflict('safe_deal_needs_reconciliation', 'Операция требует сверки сотрудником поддержки')
@@ -42,6 +41,10 @@ async function acquire(client: Queryable, row: SafeDealRow, kind: Kind, amount: 
       (deal_id,kind,operation_id,amount_minor,destination_digest) values($1,$2,$3,$4,$5) returning *`,
     [row.deal_id, kind, randomUUID(), amount, token ? digest(token) : null])).rows[0]!
   }
+  return reserve(client, row, op, token)
+}
+
+async function reserve(client: Queryable, row: SafeDealRow, op: OperationRow, token?: string) {
   const lease = randomUUID()
   await client.query(`update vendor_safe_deal_operations set lease_id=$2,lease_until=clock_timestamp()+interval '90 seconds'
     where operation_id=$1`, [op.operation_id, lease])
@@ -82,13 +85,13 @@ async function runRemote(provider: SafeDealProvider, work: Work, returnUrl: stri
     const input = refundReference(row, amount)
     if (op.provider_id) return provider.readRefund({ ...input, refundId: op.provider_id })
     requireProcessorWindow(row)
-    return provider.createRefund({ ...input, idempotencyKey })
+    return provider.createRefund({ ...input, idempotencyKey, firstAttemptAt: op.first_attempt_at })
   }
   const input = paymentReference(row, amount)
   if (op.provider_id) return provider.readPayout({ ...input, payoutId: op.provider_id })
   requireProcessorWindow(row)
   if (!token) throw reconcile()
-  return provider.createPayout({ ...input, idempotencyKey, payoutToken: token })
+  return provider.createPayout({ ...input, idempotencyKey, firstAttemptAt: op.first_attempt_at, payoutToken: token })
 }
 
 async function saveProviderResult(client: Queryable, work: Work, result: SafeDealSnapshot | SafeDealOperation | SafeDealPayment) {
@@ -288,10 +291,40 @@ export function createSafeDealProcessor(db: Db, connection: SafeDealConnection) 
         await client.query("update vendor_safe_deals set phase='payment_canceled',checkout_url=null where deal_id=$1", [dealId])
         return
       }
-      const lease = randomUUID()
-      await client.query(`update vendor_safe_deal_operations set lease_id=$2,lease_until=clock_timestamp()+interval '90 seconds'
-        where operation_id=$1`, [current.op.operation_id, lease])
-      await saveProviderResult(client, { ...current, lease, token: undefined }, checked)
+      await saveProviderResult(client, await reserve(client, current.row, current.op), checked)
+    })
+  }
+
+  async function reconcileTransfer(dealId: string, kind: 'refund' | 'payout', permit: (client: Queryable) => Promise<string>) {
+    async function eligible(client: Queryable) {
+      const actor = await permit(client)
+      const row = await loadSafeDealForProvider(client, dealId, scope, true)
+      if (!row) throw notFound('Безопасная сделка не найдена')
+      const op = await existingOperation(client, dealId, kind)
+      if (row.phase !== kind + '_processing' || !op || op.result !== 'unconfirmed' || op.provider_id ||
+          row.now.getTime() - op.first_attempt_at.getTime() < uncertainWindowMs) throw safeDealUnavailable()
+      if (op.lease_until && op.lease_until > row.now) throw inProgress()
+      const amount = kind === 'refund' ? Number(row.planned_refund_minor) : Number(row.amount_minor) - Number(row.refunded_minor)
+      if (amount <= 0 || amount !== Number(op.amount_minor) || !row.provider_expires_at ||
+          kind === 'refund' && row.refunded_minor !== '0') throw reconcile()
+      return { row, op, actor, lookup: { ...refundReference(row, amount), kind, firstAttemptAt: op.first_attempt_at, expiresAt: row.provider_expires_at } }
+    }
+
+    const snapshot = await db.tx(eligible)
+    const checked = await provider.findTransfer(snapshot.lookup)
+    if (!checked) throw reconcile()
+    await db.tx(async client => {
+      const current = await eligible(client)
+      const { row, op, actor } = current
+      if (actor !== snapshot.actor || op.operation_id !== snapshot.op.operation_id ||
+          op.destination_digest !== snapshot.op.destination_digest || op.amount_minor !== snapshot.op.amount_minor ||
+          +op.first_attempt_at !== +snapshot.op.first_attempt_at || row.provider_deal_id !== snapshot.row.provider_deal_id ||
+          row.provider_payment_id !== snapshot.row.provider_payment_id || row.amount_minor !== snapshot.row.amount_minor ||
+          row.vendor_id !== snapshot.row.vendor_id || +current.lookup.expiresAt !== +snapshot.lookup.expiresAt) throw reconcile()
+      await saveProviderResult(client, await reserve(client, row, op), checked)
+      await client.query(`insert into audit_log(actor_id,action,entity,entity_id,diff)
+        values($1,'safe_deal_transfer_reconciliation','deal',$2,$3::jsonb)`,
+      [actor, dealId, JSON.stringify({ kind, status: checked.status })])
     })
   }
 
@@ -312,7 +345,7 @@ export function createSafeDealProcessor(db: Db, connection: SafeDealConnection) 
     await execute(work)
   }
 
-  return { checkout, cancelCheckout, sync, payout, refund, reconcilePayment }
+  return { checkout, cancelCheckout, sync, payout, refund, reconcilePayment, reconcileTransfer }
 }
 
 export type SafeDealProcessor = ReturnType<typeof createSafeDealProcessor>

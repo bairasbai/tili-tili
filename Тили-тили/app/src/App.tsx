@@ -1,5 +1,5 @@
 import { Fragment, Suspense, lazy, useEffect, useLayoutEffect, useReducer } from 'react'
-import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router'
+import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { StoreProvider, useStore } from '@/lib/store'
 import { isSharedGuestInvitePath } from '@/lib/guestInviteUrl'
 import GuestInviteShared from '@/pages/GuestInviteShared'
@@ -174,7 +174,7 @@ function consentGateFree(p: string): boolean {
 }
 
 function Shell() {
-  const { onboarded, theme, lang } = useStore()
+  const { onboarded, theme, lang, sessionRevision } = useStore()
   const loc = useLocation()
   /*
    * Гейт устаревшего согласия (F4, RL-1): нет своего состояния — только
@@ -238,7 +238,7 @@ function Shell() {
       <OfflineBanner />
       <Fragment key={lang}>
       <AppUpdate />
-      {gated ? <ConsentGate onDone={bump} /> : (
+      {gated ? <ConsentGate key={sessionRevision} onDone={bump} /> : (
       <Suspense fallback={<RouteLoading />}>
         <Routes>
           <Route path="/" element={<Onboarding />} />
@@ -255,9 +255,14 @@ function Shell() {
               в URL (SB-01, ERR-0272): видит дату, тайминг дня и чат с парой. */}
           <Route path="/guest-vendor/:token" element={<GuestVendor />} />
           <Route path="/auth" element={<Auth />} />
+          <Route path="/join/:code" element={<Join />} />
+          <Route path="/gifts" element={<GiftPick />} />
+          <Route path="/legal/offer" element={<Offer />} />
+          <Route path="/legal/privacy" element={<Privacy />} />
+          {/* Данные, формы и подписки открытого экрана принадлежат текущей сессии. */}
+          <Route element={<Outlet key={sessionRevision} />}>
           <Route path="/delegated-tasks" element={<DelegatedTasks />} />
           <Route path="/staff-duties" element={<StaffDuties />} />
-          <Route path="/join/:code" element={<Join />} />
           <Route path="/home" element={onboarded ? <Home /> : <Navigate to="/" replace />} />
           <Route path="/notifications" element={<Notifications />} />
           <Route path="/settings" element={<Settings />} />
@@ -268,8 +273,6 @@ function Shell() {
           <Route path="/support/complaints" element={<OwnComplaints />} />
           <Route path="/support/complaints/:complaintId/appeal" element={<OwnerAppeal />} />
           <Route path="/support/moderation" element={<AffectedDecisions />} />
-          <Route path="/legal/offer" element={<Offer />} />
-          <Route path="/legal/privacy" element={<Privacy />} />
           <Route path="/search" element={<SearchCategories />} />
           <Route path="/search/:catId" element={<VendorList />} />
           <Route path="/vendor/:id" element={<VendorDetail />} />
@@ -305,7 +308,6 @@ function Shell() {
             <Catering targetWeddingId={weddingId} verifiedSession={verifiedSession} />} />} />
           <Route path="/wedding/planb" element={<PlanB />} />
           <Route path="/wedding/album" element={<Album />} />
-          <Route path="/gifts" element={<GiftPick />} />
           <Route path="/wedding/invites" element={<InviteEditor />} />
           <Route path="/wedding/documents" element={<Documents />} />
           <Route path="/wedding/documents/new" element={<ContractWizard />} />
@@ -360,11 +362,12 @@ function Shell() {
           <Route path="/admin/service-plans" element={<AdminServicePlans />} />
           <Route path="/admin/safe-deals" element={<AdminSafeDeals />} />
           <Route path="/admin/wedding" element={<AdminWedding />} />
+          </Route>
           <Route path="*" element={<Navigate to={onboarded ? '/home' : '/'} replace />} />
         </Routes>
       </Suspense>
       )}
-      {!noTab && (vendorTab ? <VendorTabBar /> : <TabBar />)}
+      {!noTab && (vendorTab ? <VendorTabBar key={sessionRevision} /> : <TabBar />)}
       </Fragment>
     </div>
   )

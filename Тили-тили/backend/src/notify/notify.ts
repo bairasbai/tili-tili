@@ -196,6 +196,19 @@ export async function notify(db: Queryable, item: NewNotification, now = new Dat
   return hasTx(db) ? db.tx(place) : place(db)
 }
 
+/** One transactional audience, including all quota keys in canonical order. */
+export async function notifyRecipients(client: Queryable, recipients: readonly { user_id: string; tz: string | null }[],
+  item: Omit<NewNotification, 'userId'>, now: Date): Promise<number> {
+  const notices: CapturedNotification[] = []
+  for (const row of recipients) {
+    const notice = await captureNotification(client, { ...item, userId: row.user_id }, now, row.tz)
+    if (notice) notices.push(notice)
+  }
+  await lockNotificationQuota(client, notices)
+  for (const notice of notices) await placeCapturedNotification(client, notice, true)
+  return notices.length
+}
+
 /**
  * Всем участникам свадьбы, кроме автора события.
  *
@@ -227,16 +240,7 @@ export async function notifyWedding(
     [weddingId, withVendors, roles],
   )
   const recipients = rows.filter(row => row.user_id !== exceptUserId)
-  if (!hasTx(db)) {
-    const notices: CapturedNotification[] = []
-    for (const row of recipients) {
-      const notice = await captureNotification(db, { ...item, userId: row.user_id }, now, row.tz)
-      if (notice) notices.push(notice)
-    }
-    await lockNotificationQuota(db, notices)
-    for (const notice of notices) await placeCapturedNotification(db, notice, true)
-    return notices.length
-  }
+  if (!hasTx(db)) return notifyRecipients(db, recipients, item, now)
 
   let sent = 0
   for (const row of recipients) {

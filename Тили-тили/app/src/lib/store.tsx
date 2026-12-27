@@ -41,6 +41,8 @@ export const EMPTY_QUIZ: QuizAnswers = {
 
 interface Store {
   onboarded: boolean
+  /** Меняется при замене или сбросе сессии. Обновление её токенов сохраняет ревизию. */
+  sessionRevision: number
   /** Сохраняет ответы как черновик, не утверждая, что свадьба уже создана. */
   saveQuizDraft: (answers: QuizAnswers) => void
   finishOnboarding: (answers?: QuizAnswers) => void
@@ -614,6 +616,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Store>(() => ({
     onboarded,
+    sessionRevision,
     weddingId,
     setWeddingId: id => { selectedWedding.current = id; setWeddingIdState(id) },
     weddingsState,

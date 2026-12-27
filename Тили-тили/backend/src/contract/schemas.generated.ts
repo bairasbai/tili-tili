@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 414. */
+ * Схем: 415. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -16153,6 +16153,9 @@ export const CONTRACT_SCHEMAS = {
                           "requiresProcessorReview": {
                               "type": "boolean"
                           },
+                          "canReconcileTransfer": {
+                              "type": "boolean"
+                          },
                           "checkoutCancellationRequestedAt": {
                               "type": [
                                   "string",
@@ -16303,6 +16306,22 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "VendorSafeDealTransferReconciliation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "kind"
+          ],
+          "properties": {
+              "kind": {
+                  "type": "string",
+                  "enum": [
+                      "payout",
+                      "refund"
+                  ]
+              }
+          }
+      },
       "VendorSafeDealView": {
           "type": "object",
           "additionalProperties": false,
@@ -16391,6 +16410,9 @@ export const CONTRACT_SCHEMAS = {
                   "type": "boolean"
               },
               "canPayout": {
+                  "type": "boolean"
+              },
+              "requiresProcessorReview": {
                   "type": "boolean"
               },
               "canConsentToPartialRefund": {
@@ -19537,6 +19559,13 @@ export const CONTRACT_SCHEMAS = {
                                   "null"
                               ],
                               "format": "date-time"
+                          },
+                          "blockingReason": {
+                              "type": "string",
+                              "enum": [
+                                  "invalid_interval"
+                              ],
+                              "description": "Интервал этого блока нужно исправить до подтверждения переноса."
                           }
                       }
                   }
@@ -20163,6 +20192,7 @@ export type ContractSchemaName =
   | "VendorSafeDealReconciliation"
   | "VendorSafeDealRefundCommand"
   | "VendorSafeDealResolution"
+  | "VendorSafeDealTransferReconciliation"
   | "VendorSafeDealView"
   | "VendorStaffDutiesPage"
   | "VendorStaffDuty"

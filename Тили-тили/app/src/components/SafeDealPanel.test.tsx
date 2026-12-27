@@ -43,6 +43,14 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it.each(['payout_processing', 'refund_processing'])('показывает ожидание сверки без повторной отправки %s', async phase => {
+  const fetcher = serve(() => json({ ...initial, phase, requiresProcessorReview: true }))
+  render(<SafeDealPanel dealId="d1" />)
+  await screen.findByText('Нужна сверка с поддержкой. Повторять перевод не нужно.')
+  expect(screen.queryByLabelText('Токен выплаты из песочницы')).toBeNull()
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
 it.each([undefined, false, true])('монтирует пилот только по флагу API %s', async safeDealEnabled => {
   const fetcher = serve(route => {
     if (route === path) return json(initial)
