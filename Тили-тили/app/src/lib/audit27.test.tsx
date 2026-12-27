@@ -8,6 +8,7 @@
  * что нарисовал обработчик (приём из `audit25.test.tsx`).
  */
 import { render, cleanup, waitFor, fireEvent, screen, act } from '@testing-library/react'
+import type { Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useParams } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { projectFile } from '@/test/projectFiles'
@@ -307,6 +308,9 @@ describe('D6-06: шим deep-link', () => {
 })
 
 describe('D6-06: восстановление адреса в main.tsx', () => {
+  const roots: Root[] = []
+  const mountEntry = () => act(async () => { await import('@/main') })
+
   beforeEach(() => {
     localStorage.clear()
     sessionStorage.clear()
@@ -316,22 +320,39 @@ describe('D6-06: восстановление адреса в main.tsx', () => {
        импортированы статически выше — они остаются в одном экземпляре со
        `StoreProvider`, иначе контекст стора не совпал бы. */
     vi.resetModules()
+    vi.doMock('react-dom/client', async (importOriginal) => {
+      const client = await importOriginal<typeof import('react-dom/client')>()
+      return {
+        ...client,
+        createRoot: (...args: Parameters<typeof client.createRoot>) => {
+          const root = client.createRoot(...args)
+          roots.push(root)
+          return root
+        },
+      }
+    })
     serve({})
   })
-  afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = '' })
+  afterEach(async () => {
+    // The entry point mounts React directly, outside Testing Library cleanup.
+    await act(async () => { roots.splice(0).forEach(root => root.unmount()) })
+    vi.doUnmock('react-dom/client')
+    vi.unstubAllGlobals()
+    document.body.innerHTML = ''
+  })
 
   it('адрес с двойным слешем не восстанавливается', async () => {
     sessionStorage.setItem('tt_redirect', '//evil.com/auth')
     /* На старом коде `history.replaceState(null, '', '//evil.com/auth')` бросал
        SecurityError (чужой origin), и приложение не монтировалось вовсе. */
-    await import('@/main')
+    await mountEntry()
     expect(location.pathname).toBe('/')
     expect(location.hostname).not.toContain('evil')
   })
 
   it('свой путь восстанавливается, запись сгорает', async () => {
     sessionStorage.setItem('tt_redirect', '/wedding/guests?x=1')
-    await import('@/main')
+    await mountEntry()
     expect(location.pathname).toBe('/wedding/guests')
     expect(sessionStorage.getItem('tt_redirect')).toBeNull()
   })
@@ -345,7 +366,7 @@ describe('D6-06: восстановление адреса в main.tsx', () => {
     })
 
     try {
-      await act(async () => { await import('@/main') })
+      await mountEntry()
       expect(replace).toHaveBeenCalledWith(null, '', '/auth/recovery')
       expect(document.getElementById('root')?.firstElementChild).not.toBeNull()
       expect(location.pathname + location.hash).toBe('/#recovery')
@@ -363,7 +384,7 @@ describe('D6-06: восстановление адреса в main.tsx', () => {
     })
 
     try {
-      await act(async () => { await import('@/main') })
+      await mountEntry()
       expect(document.getElementById('root')?.firstElementChild).not.toBeNull()
       expect(location.pathname + location.search + location.hash).toBe(current)
       expect(sessionStorage.getItem('tt_redirect')).toBeNull()
@@ -379,7 +400,7 @@ describe('D6-06: восстановление адреса в main.tsx', () => {
       if (source === 'адресной строки') history.replaceState(null, '', path + hash)
       else sessionStorage.setItem('tt_redirect', path + hash)
 
-      await import('@/main')
+      await mountEntry()
       expect(location.pathname).toBe(path)
       expect(location.hash).toBe(hash)
       expect(sessionStorage.getItem('tt_redirect')).toBeNull()
@@ -390,7 +411,7 @@ describe('D6-06: восстановление адреса в main.tsx', () => {
     const proof = '1'.repeat(64)
     history.replaceState(null, '', `/#recovery=11111111-1111-4111-8111-111111111111&proof=${proof}`)
     sessionStorage.setItem('tt_redirect', '/wedding/guests')
-    await import('@/main')
+    await mountEntry()
     expect(location.pathname).toBe('/auth/recovery')
     expect(location.hash).toBe('')
     expect(sessionStorage.getItem('tt_redirect')).toBeNull()
