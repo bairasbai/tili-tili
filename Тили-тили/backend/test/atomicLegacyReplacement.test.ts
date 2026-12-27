@@ -215,8 +215,9 @@ describe.sequential('registered atomic legacy replacement with actual PostgreSQL
     return { pair, helper, coordinator, pseudoVendor, stranger, old, next, third, wedding: w.id, slot: w.slot, oldDeal, oldLedger, primary, invite, bus, requestIds, accountIds, weddingIds: [w.id], companyIds: [old.id, next.id, third.id], state: options.paid ? 'paid_deposit' as State : options.legacyState ?? 'booked' as State }
   }
   type Fixture = Awaited<ReturnType<typeof fixture>>
-  const body = (f: Fixture, c = f.next): Body => ({ expectedSelectedDealId: f.oldDeal, expectedSelectedDealState: f.state, vendorId: c.id, packageId: c.packageId, price: { amount: 24000, currency: 'RUB' }, expectedPolicyRevision: '0' })
-  const replace = (f: Fixture, payload: object = body(f), person = f.pair, key: string | null = randomUUID(), weddingId = f.wedding, slot = f.slot) => app.inject({ method: 'POST', url: `/weddings/${weddingId}/slots/${slot}/replace`, headers: headers(person, key), payload })
+  type ReplacementFixture = Pick<Fixture, 'pair' | 'next' | 'wedding' | 'slot' | 'oldDeal' | 'state'>
+  const body = (f: ReplacementFixture, c = f.next): Body => ({ expectedSelectedDealId: f.oldDeal, expectedSelectedDealState: f.state, vendorId: c.id, packageId: c.packageId, price: { amount: 24000, currency: 'RUB' }, expectedPolicyRevision: '0' })
+  const replace = (f: ReplacementFixture, payload: object = body(f), person = f.pair, key: string | null = randomUUID(), weddingId = f.wedding, slot = f.slot) => app.inject({ method: 'POST', url: `/weddings/${weddingId}/slots/${slot}/replace`, headers: headers(person, key), payload })
   const cacheKey = (f: Fixture, key: string) => `${f.pair.id}:slots.replace:${key}`
   function privateFree(f: Fixture, r: Reply) { for (const id of [...f.accountIds, ...resources]) expect(r.body).not.toContain(id); for (const field of ['resourceId', 'personUserId', 'capacityWindowId', 'allocationId', 'sessionId']) expect(r.body).not.toContain(`"${field}":`) }
   async function snapshot(f: Fixture, c: Queryable = app.db!, transientKey?: string) {
@@ -600,13 +601,23 @@ describe.sequential('registered atomic legacy replacement with actual PostgreSQL
     await refused(f, () => replace(f, { ...body(f), expectedPolicyRevision: revision }), 'resource_booking_required')
   })
   it('another old same-wedding holder retains the old company DATE and won lead after replacement', async () => {
-    const f = await fixture(), secondSlot = randomUUID()
-    await app.db!.query("insert into slots(id,wedding_id,category_id,label) values($1,$2,'florist','Second actual service position')", [secondSlot, f.wedding])
-    const holder = ok<Slot>(await book(f.pair, { id: f.wedding, slot: secondSlot }, f.old)), before = (await app.db!.query('select * from deals where id=$1', [holder.deal.id])).rows
-    const originalDay = (await app.db!.query('select deal_id from vendor_busy_dates where vendor_id=$1', [f.old.id])).rows[0]!.deal_id; expect(originalDay).toBe(f.oldDeal)
-    const result = ok<Slot>(await replace(f)); expect(result.deal.vendor?.id).toBe(f.next.id)
-    expect((await app.db!.query('select date::text,source,deal_id from vendor_busy_dates where vendor_id=$1', [f.old.id])).rows).toEqual([{ date: DATE, source: 'deal', deal_id: holder.deal.id }])
-    expect((await app.db!.query('select * from deals where id=$1', [holder.deal.id])).rows).toEqual(before); expect((await app.db!.query('select state from leads where vendor_id=$1 and wedding_id=$2', [f.old.id, f.wedding])).rows).toEqual([{ state: 'won' }])
+    const pair = await actor(), old = await company(), next = await company()
+    const w = await wedding(pair)
+    const oldDeal = ok<Slot>(await book(pair, w, old)).deal.id
+    const f: ReplacementFixture = { pair, next, wedding: w.id, slot: w.slot, oldDeal, state: 'booked' }
+    const secondSlot = randomUUID(), db = app.db!
+    await db.query("insert into slots(id,wedding_id,category_id,label) values($1,$2,'florist','Second actual service position')", [secondSlot, w.id])
+    const holder = ok<Slot>(await book(pair, { id: w.id, slot: secondSlot }, old))
+    const before = (await db.query('select * from deals where id=$1', [holder.deal.id])).rows
+    const originalDay = (await db.query('select deal_id from vendor_busy_dates where vendor_id=$1', [old.id])).rows[0]!.deal_id
+    expect(originalDay).toBe(oldDeal)
+
+    const result = ok<Slot>(await replace(f))
+    expect(result.deal.vendor?.id).toBe(next.id)
+    expect((await db.query('select date::text,source,deal_id from vendor_busy_dates where vendor_id=$1', [old.id])).rows)
+      .toEqual([{ date: DATE, source: 'deal', deal_id: holder.deal.id }])
+    expect((await db.query('select * from deals where id=$1', [holder.deal.id])).rows).toEqual(before)
+    expect((await db.query('select state from leads where vendor_id=$1 and wedding_id=$2', [old.id, w.id])).rows).toEqual([{ state: 'won' }])
   })
   it('a real SQL failure after observed cancellation rolls back all side effects and releases the exact claim', async () => {
     const f = await fixture(), before = await snapshot(f), db = app.db!, original = db.tx, forward = db.tx.bind(db); let cancelled = false, sqlstate: string | undefined
