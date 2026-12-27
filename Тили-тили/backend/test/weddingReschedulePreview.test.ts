@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { signAccessToken } from '../src/auth/tokens.js'
 import type { components, paths } from '../src/contract/api.generated.js'
+import { rescheduledTimelineSql } from '../src/wedding/reschedule-preview.js'
 
 const DB = process.env.TEST_DATABASE_URL
 const POLICY = '2026-09-02'
@@ -92,22 +93,27 @@ describe.skipIf(!DB)('FR009: предпросмотр переноса даты'
     for (const row of rows) expect(row).toEqual({ matches: true, tz })
   })
 
-  it('из зимы в лето сохраняет местное начало, длительность и фиксированный блок', async () => {
+  it('при переносе блока через переход на летнее время сохраняет местное начало, длительность и фиксированный блок', async () => {
     const { id, owner, path } = await wedding()
     const initial = await call(owner, 'PATCH', path, { tz: 'Europe/Berlin' })
     expect(initial.statusCode, initial.body).toBe(200)
-    const winter = await call(owner, 'PATCH', path, { date: `${year}-01-15` })
-    expect(winter.statusCode, winter.body).toBe(200)
+    const lastSunday = 31 - new Date(Date.UTC(year, 2, 31)).getUTCDay()
+    const transitionDate = `${year}-03-${lastSunday}`
+    const dated = await call(owner, 'PATCH', path, { date: transitionDate })
+    expect(dated.statusCode, dated.body).toBe(200)
     const read = async () => (await app.db!.query<{ id: string; starts_at: Date; ends_at: Date }>(
       'select id, starts_at, ends_at from timeline_events where wedding_id=$1 order by sort,id', [id])).rows
     const [first, fixed] = await read()
+    // 01:30 CET → 04:30 CEST is two hours of elapsed time.
+    await app.db!.query('update timeline_events set starts_at=$2,ends_at=$3,duration_minutes=120 where id=$1',
+      [first!.id, transitionDate + 'T00:30:00Z', transitionDate + 'T02:30:00Z'])
     await app.db!.query('update timeline_events set fixed=true where id=$1', [fixed!.id])
     const target = day(15)
     const proposed = await preview(owner, path, target)
     expect(proposed.timeline.some(block => block.id === fixed!.id)).toBe(false)
     const block = proposed.timeline.find(row => row.id === first!.id)!
-    const start = new Date(target + 'T06:00:00Z') // 08:00 в Берлине летом
-    const end = new Date(start.getTime() + first!.ends_at.getTime() - first!.starts_at.getTime())
+    const start = new Date(target + 'T01:30:00+02:00')
+    const end = new Date(target + 'T03:30:00+02:00')
     expect(new Date(block.afterStart!)).toEqual(start)
     expect(new Date(block.afterEnd!)).toEqual(end)
     const moved = await move(owner, path, target, proposed.previewToken)
@@ -115,6 +121,18 @@ describe.skipIf(!DB)('FR009: предпросмотр переноса даты'
     const saved = await read()
     expect(saved[0]).toEqual({ id: first!.id, starts_at: start, ends_at: end })
     expect(saved[1]).toEqual(fixed)
+  })
+
+  it('не теряет известное окончание исторического блока без начала в расчёте переноса', async () => {
+    // The historical NOT VALID constraint preserves these rows but rejects new writes.
+    // Represent one with a read-only fixture, without weakening real table constraints.
+    const { rows } = await app.db!.query(`
+      with wedding(date,tz) as (values (date '2026-01-15','Europe/Berlin')),
+      timeline_events(id,name,starts_at,ends_at,template_day_offset,template_start,duration_minutes,program_event_id,wedding_id,fixed) as (
+        values (1,'Исторический блок',null::timestamptz,timestamptz '2026-01-15 10:00:00Z',0,null::time,null::float8,1,$1::uuid,false)
+      ), wedding_events(id,wedding_id,is_main) as (values (1,$1::uuid,true))
+      ${rescheduledTimelineSql('w.tz')}`, [randomUUID(), '2026-01-16'])
+    expect(rows[0]).toMatchObject({ next_start: null, next_end: new Date('2026-01-16T10:00:00Z') })
   })
 
   it('предлагает первую дату и сохраняет сроки, прежнюю внешнюю отметку и отдельное мероприятие после повторного входа', async () => {

@@ -1737,7 +1737,7 @@ describe.skipIf(!live)('020: family invitations and separate people', () => {
     return response.json().id as string
   }
 
-  it.each([false, true])('keeps the family hotel booking but not personal placements after primary removal (linked: %s)', async linked => {
+  it.each([false, true])('keeps the family booking and remaining guests’ placements after primary removal (linked: %s)', async linked => {
     const f = await family()
     const headers = auth(f.token)
     const base = `/weddings/${f.weddingId}`
@@ -1752,10 +1752,12 @@ describe.skipIf(!live)('020: family invitations and separate people', () => {
       const room = await app.inject({ method: 'PUT', url: lodging + '/rooms/' + roomId, headers,
         payload: { version: 0, hotelId, label: '212', capacity: 2, legacyPartyId: f.partyId } })
       expect(room.statusCode, room.body).toBe(200)
-      const personal = await app.inject({ method: 'PUT', url: lodging + '/placements/' + randomUUID(), headers,
-        payload: { version: 0, roomId, guestId: f.primaryId, checkIn: '2027-06-12', checkOut: '2027-06-15',
-          responsibleId: null, source: 'hotel' } })
-      expect(personal.statusCode, personal.body).toBe(200)
+      for (const guestId of [f.primaryId, companion]) {
+        const personal = await app.inject({ method: 'PUT', url: lodging + '/placements/' + randomUUID(), headers,
+          payload: { version: 0, roomId, guestId, checkIn: '2027-06-12', checkOut: '2027-06-15',
+            responsibleId: null, source: 'hotel' } })
+        expect(personal.statusCode, personal.body).toBe(200)
+      }
     }
     const remove = async (id: string) => {
       const deleted = await app.inject({ method: 'DELETE', url: base + '/guests/' + id, headers })
@@ -1769,9 +1771,12 @@ describe.skipIf(!live)('020: family invitations and separate people', () => {
     const plan = await app.inject({ method: 'GET', url: lodging, headers })
     expect(plan.statusCode, plan.body).toBe(200)
     expect(plan.json()).toMatchObject({
-      placements: [], rooms: linked ? [{ id: roomId, legacyPartyId: f.partyId }] : [],
+      placements: linked ? [{ roomId, guestId: companion }] : [], rooms: linked ? [{ id: roomId, legacyPartyId: f.partyId }] : [],
       requests: linked ? [] : [{ hotelId, partyId: f.partyId }],
     })
+    const guestView = await app.inject({ method: 'GET', url: `/join/${encodeURIComponent(f.guestToken)}/hotels` })
+    expect(guestView.statusCode, guestView.body).toBe(200)
+    expect(guestView.json()).toContainEqual(expect.objectContaining({ id: hotelId, booked: 1, mine: true }))
     await remove(companion)
     expect(await inventory()).toEqual([{ booked: 0, used: linked ? 1 : 0, guest_id: null, party_id: null }])
   })

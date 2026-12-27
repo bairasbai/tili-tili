@@ -36,8 +36,12 @@ export const rescheduleVendorBusySql = `exists (
 export function rescheduledTimelineSql(targetZone: 'w.tz' | '$5::text') {
   return `
     select t.id,t.name,t.starts_at,t.ends_at,m.next_start,
-      m.next_start + make_interval(secs => case when w.date is null then t.duration_minutes*60
-        else extract(epoch from t.ends_at-t.starts_at) end) as next_end
+      case
+        -- Preserve the legacy end-only value so the interval constraint still requires explicit correction.
+        when w.date is not null and t.starts_at is null then t.ends_at+make_interval(days=>($2::date-w.date))
+        else m.next_start + make_interval(secs => case when w.date is null then t.duration_minutes*60
+          else extract(epoch from t.ends_at-t.starts_at) end)
+      end as next_end
     from wedding w cross join timeline_events t
     join wedding_events e on e.id=t.program_event_id and e.wedding_id=t.wedding_id and e.is_main
     cross join lateral (
