@@ -27,6 +27,8 @@ import { MemoryRouter } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import App from '@/App'
 import { saveGuestToken } from '@/lib/api/guest'
+import { saveTokens } from '@/lib/api/client'
+import { StoreProvider, useStore } from '@/lib/store'
 import { projectFile } from '@/test/projectFiles'
 
 type Routes = Record<string, unknown>
@@ -132,6 +134,110 @@ const detailRoutes = (detail: Record<string, unknown> = DETAIL): Routes => ({
 })
 
 /* ── D5-02. Рейтинг спрятан до третьего отзыва — на экране не «null» ────── */
+
+describe('избранное и выбор анкет для сравнения', () => {
+  beforeEach(couple)
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  const first = vendor()
+  const second = vendor({ id: 'v2', name: 'Второй фотограф' })
+
+  it('один DELETE сразу обновляет счётчик, после повторного входа показывает серверный список', async () => {
+    let rows = [first, second]
+    let settle!: (value: unknown) => void
+    const pending = new Promise(resolve => { settle = resolve })
+    const calls = serve({
+      ...BASE, '/catalog/categories': CATS, '/me/favorites': () => rows,
+      '/me/favorites/v1': () => pending,
+    })
+    const view = await open('/favorites', second.name)
+    expect(screen.getByText('Сохранено: 2')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Выбрать для сравнения' }).getAttribute('href')).toBe('/compare')
+    const remove = screen.getByRole('button', { name: 'Убрать из избранного', description: first.name })
+    remove.focus()
+    fireEvent.click(remove)
+    expect(screen.queryByText(first.name)).toBeNull()
+    expect(screen.getByText('Сохранено: 1')).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Избранное' }))
+    expect(calls.filter(call => call.path === '/me/favorites/v1').map(call => call.method)).toEqual(['DELETE'])
+    rows = [second]
+    await act(async () => { settle({}) })
+    await screen.findByText('Сохранено: 1')
+    view.unmount()
+    await open('/favorites', second.name)
+    expect(screen.queryByText(first.name)).toBeNull()
+    expect(screen.getByRole('link', { name: 'Найти ещё специалиста' }).getAttribute('href')).toBe('/search/photo')
+  })
+
+  it('при отказе возвращает строку и объясняет исход без повторной записи', async () => {
+    const calls = serve({
+      ...BASE, '/catalog/categories': CATS, '/me/favorites': [first],
+      '/me/favorites/v1': withStatus(503, 'unavailable', 'Учебный отказ'),
+    })
+    await open('/favorites', first.name)
+    fireEvent.click(screen.getByRole('button', { name: 'Убрать из избранного' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Не удалось убрать из избранного')
+    expect(screen.getByText(first.name)).toBeTruthy()
+    expect(screen.getByText('Сохранено: 1')).toBeTruthy()
+    expect(calls.filter(call => call.path === '/me/favorites/v1').map(call => call.method)).toEqual(['DELETE'])
+  })
+
+  it('результат удаления старого аккаунта не меняет экран нового', async () => {
+    let rows = [first]
+    let settle!: (value: unknown) => void
+    const pending = new Promise(resolve => { settle = resolve })
+    const calls = serve({
+      ...BASE, '/catalog/categories': CATS, '/me/favorites': () => rows,
+      '/me/favorites/v1': () => pending,
+    })
+    await open('/favorites', first.name)
+    fireEvent.click(screen.getByRole('button', { name: 'Убрать из избранного' }))
+    rows = [second]
+    await act(async () => { saveTokens({ accessToken: 'b', refreshToken: 'other-refresh' }) })
+    await screen.findByText(second.name)
+    await act(async () => { settle(withStatus(503, 'unavailable', 'Старый запрос')) })
+    expect(screen.queryByText(first.name)).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText(second.name)).toBeTruthy()
+    expect(calls.filter(call => call.path === '/me/favorites/v1').map(call => call.method)).toEqual(['DELETE'])
+  })
+
+  it('поздняя начальная загрузка не возвращает удалённую отметку в общий кэш', async () => {
+    localStorage.setItem('tt_fav', JSON.stringify(['v1']))
+    let settle!: (value: unknown) => void
+    const startup = new Promise(resolve => { settle = resolve })
+    const calls = serve({ ...BASE, '/me/favorites': () => startup, '/me/favorites/v1': {} })
+    function FavoriteProbe() {
+      const store = useStore()
+      return <>
+        <output data-testid="favorite-cache">{store.favorites.join(',')}</output>
+        <button onClick={() => { void store.toggleFav('v1', true) }}>Проверить снятие</button>
+      </>
+    }
+    render(<StoreProvider><FavoriteProbe /></StoreProvider>)
+    await waitFor(() => expect(calls.some(call => call.path === '/me/favorites')).toBe(true))
+    fireEvent.click(screen.getByRole('button', { name: 'Проверить снятие' }))
+    expect(screen.getByTestId('favorite-cache').textContent).toBe('')
+    await act(async () => { settle([first, second]) })
+    expect(screen.getByTestId('favorite-cache').textContent).toBe('v2')
+    expect(calls.filter(call => call.path === '/me/favorites/v1').map(call => call.method)).toEqual(['DELETE'])
+  })
+
+  it('с одной анкетой предлагает вернуться в ту же категорию вместо пустой таблицы', async () => {
+    const calls = serve({ ...BASE, '/catalog/categories': CATS, '/me/favorites': [first] })
+    await open('/compare?cat=photo', first.name)
+    expect(screen.getByRole('link', { name: 'Найти ещё специалиста' }).getAttribute('href')).toBe('/search/photo')
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(calls.some(call => call.path === '/catalog/vendors/v1')).toBe(false)
+  })
+
+  it('с пустой категорией оставляет путь в каталог', async () => {
+    serve({ ...BASE, '/catalog/categories': CATS })
+    await open('/compare?cat=photo', 'В этой категории пока некого сравнивать')
+    expect(screen.getByRole('link', { name: 'Открыть каталог' }).getAttribute('href')).toBe('/search/photo')
+  })
+})
 
 describe('рейтинг null при отзывах: слова, а не «null»', () => {
   beforeEach(couple)

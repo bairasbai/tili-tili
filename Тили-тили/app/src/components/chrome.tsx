@@ -1,4 +1,4 @@
-import { createElement, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createElement, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, Briefcase, Heart, Home, MessageCircle, Search, Settings as SettingsIcon, Store, User } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router'
 import { useStore } from '@/lib/store'
@@ -176,7 +176,7 @@ export function VendorTabBar() {
  * `rating` — null при честном `reviewsCount`. Прежняя шаблонная строка
  * печатала «★ null (2)» буквами (ревью D5-02).
  */
-export function VendorCard({ v, categoryTitle, categoryIcon, tile, candidateAction, candidateStatus, onOpen }: {
+export function VendorCard({ v, categoryTitle, categoryIcon, tile, candidateAction, candidateStatus, onOpen, onRemoveFavorite }: {
   v: ServerVendor
   categoryTitle?: string
   categoryIcon?: string
@@ -184,10 +184,12 @@ export function VendorCard({ v, categoryTitle, categoryIcon, tile, candidateActi
   candidateAction?: React.ReactNode
   candidateStatus?: string
   onOpen: () => void
+  onRemoveFavorite?: () => void
 }) {
   const { favorites, toggleFav } = useStore()
   const id = v.id ?? ''
-  const fav = favorites.includes(id)
+  const fav = !!onRemoveFavorite || favorites.includes(id)
+  const titleId = useId()
   const [failedPhoto, setFailedPhoto] = useState<string | null>(null)
   const photo = v.photoUrl !== failedPhoto ? v.photoUrl : null
   return (
@@ -200,9 +202,9 @@ export function VendorCard({ v, categoryTitle, categoryIcon, tile, candidateActi
           data-catalog-vendor-open={id || undefined} onClick={onOpen}>
           {photo && <img src={photo} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
             className="mb-3 h-36 w-full rounded-[10px] object-cover sm:h-44" onError={() => setFailedPhoto(photo)} />}
-          <b className="font-serif-d text-[15px] block break-words">{v.name}</b>
+          <b id={titleId} className="font-serif-d text-[15px] block break-words">{v.name}</b>
           <span className="mt-1 block text-xs text-[var(--soft)]">
-            {[categoryTitle, v.city].filter(Boolean).join(' · ')}
+            {[categoryTitle ? t(categoryTitle) : undefined, v.city ? t(v.city) : undefined].filter(Boolean).join(' · ')}
             {v.artistGenre && <span> · {artistGenreLabel(v.artistGenre)}</span>}
             {v.rating != null
               ? ` · ★ ${v.rating}${v.reviewsCount != null ? ` (${v.reviewsCount})` : ''}`
@@ -220,7 +222,8 @@ export function VendorCard({ v, categoryTitle, categoryIcon, tile, candidateActi
             <span className="font-serif-d text-[14px] text-[var(--rose-ink)] font-semibold block mt-1">{t('от')} {fmt(v.priceFrom.amount)}</span>
           )}
         </button>
-        <button type="button" disabled={!id} onClick={() => toggleFav(id)} aria-pressed={fav} aria-label={t('В избранное')}
+        <button type="button" disabled={!id} onClick={onRemoveFavorite ?? (() => { void toggleFav(id) })} aria-pressed={fav}
+          aria-label={onRemoveFavorite ? t('Убрать из избранного') : t('В избранное')} aria-describedby={onRemoveFavorite ? titleId : undefined}
           className="press size-11 rounded-full bg-[var(--bg)] flex items-center justify-center shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--rose-ink)]">
           <Heart size={16} className={fav ? 'fill-[#C98A8A] text-[var(--rose-ink)]' : 'text-[var(--soft)]'} />
         </button>

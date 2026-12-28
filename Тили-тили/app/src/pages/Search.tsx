@@ -589,7 +589,7 @@ function VendorListView() {
         ))}
         {/* Сравниваем ту категорию, которую человек и открыл: без неё экран
             сравнения показывал бы избранное, а он пришёл из списка фотографов. */}
-        <button onClick={() => nav(slot?.id ? `/compare?slot=${slot.id}` : `/compare?cat=${catId}`)} className="press px-4 py-2.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap bg-[var(--card)] text-[var(--rose-deep)]" style={{ boxShadow: 'var(--shadow)' }}>{t('⇄ Сравнить')}</button>
+        <button onClick={() => nav(slot?.id ? `/compare?slot=${slot.id}` : `/compare?cat=${catId}`)} className="press px-4 py-2.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap bg-[var(--card)] text-[var(--rose-deep)]" style={{ boxShadow: 'var(--shadow)' }}>{slot?.id ? t('⇄ Сравнить') : t('Сравнить избранное')}</button>
         {/* Радиус — отдельным выбором, не чипом-переключателем: он сочетается с
             любым чипом. Смена — новый запрос и новая первая страница (ключ). */}
         <select value={radius} onChange={e => setFilter('radius', e.target.value === String(DEFAULT_CATALOG_RADIUS) ? undefined : e.target.value)} aria-label={t('Радиус поиска')}

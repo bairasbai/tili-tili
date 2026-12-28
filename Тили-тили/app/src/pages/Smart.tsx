@@ -54,6 +54,7 @@ import { DayXMasterPdfCard } from '@/components/DayXMasterPdfCard'
 import { canPrepareDayXBrief, readDayXBriefParts, type BriefMaterial, type BriefParts } from '@/lib/dayXBrief'
 import { dayXContacts, isDayXContactRole, isDayXTeamSlot } from '@/lib/dayXContacts'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
+import { usePrivateRead } from '@/lib/usePrivateRead'
 
 const PLAN_B_SCENARIOS = new Map([
   ['rain', 'Дождь'],
@@ -394,22 +395,22 @@ function CompareTable({ items, icons, weddingDate, weddingTz, acceptance, slotId
     className="min-w-0 max-w-full px-5 mt-3 overflow-x-auto no-scrollbar focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
     <table className="w-full min-w-[520px]">
       <thead><tr>
-        <th scope="col" className="w-[110px]" />
+        <th scope="col" aria-label={t('Условие')} className="sticky left-0 z-10 min-w-28 bg-[var(--bg)]" />
         {items.map(item => <th scope="col" key={item.id} className="p-1.5 align-top font-normal">
           <div className="card-s p-3 text-center">
             <span className="text-[24px]" aria-hidden="true">{icons[item.vendor?.categoryId ?? ''] ?? '📋'}</span>
-            <b className="font-serif-d text-[13px] block mt-1.5 leading-tight">{item.vendor?.name ?? t('Анкета недоступна')}</b>
+            <b className="font-serif-d text-[13px] block mt-1.5 break-words leading-tight">{item.vendor?.name ?? t('Анкета недоступна')}</b>
             {item.available === false && <span className="block mt-1 text-[11.5px] text-[var(--soft)]">{t('Анкета недоступна или сменила категорию')}</span>}
           </div>
         </th>)}
       </tr></thead>
       <tbody>
         {rows.map(([label, render]) => <tr key={label}>
-          <th scope="row" className="p-1.5 text-[11px] text-[var(--soft)] font-medium text-left">{label}</th>
+          <th scope="row" className="sticky left-0 z-10 bg-[var(--bg)] p-1.5 text-left text-xs font-medium text-[var(--soft)]">{label}</th>
           {items.map(item => <td key={item.id} className="p-1.5 align-top"><div className="bg-[var(--card)] rounded-xl px-2.5 py-2.5 text-[11.5px] text-center font-medium" style={{ boxShadow: 'var(--shadow)' }}>{render(item)}</div></td>)}
         </tr>)}
-        <tr><th scope="row" />{items.map(item => <td key={item.id} className="p-1.5">
-          {item.vendor && item.available === true && <button onClick={() => nav(`/vendor/${item.vendor!.id}${slotId ? `?${new URLSearchParams({ slotId })}` : ''}`)} className="press w-full h-[40px] rounded-full text-[11px] font-bold grad text-[var(--on-grad)]">{t('Открыть анкету')}</button>}
+        <tr><th scope="row" aria-label={t('Анкета')} className="sticky left-0 z-10 bg-[var(--bg)]" />{items.map(item => <td key={item.id} className="p-1.5">
+          {item.vendor && item.available === true && <button onClick={() => nav(`/vendor/${item.vendor!.id}${slotId ? `?${new URLSearchParams({ slotId })}` : ''}`)} className="press card-s min-h-11 w-full rounded-lg px-2 py-1.5 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-[var(--rose-ink)]">{t('Открыть анкету')}</button>}
         </td>)}</tr>
       </tbody>
     </table>
@@ -461,11 +462,15 @@ function CompareView() {
   const eventContext = slotEventContext(slot, weddingDate, currentWedding?.tz)
   const cats = useApi(() => getCategories(), [])
   const favs = useApi(
-    () => hasSlot ? Promise.resolve([]) : getFavorites(),
-    [hasSlot],
+    () => hasSlot ? Promise.resolve([]) : getFavorites(capture()),
+    [hasSlot, capture],
   )
-  const visibleFavorites = (favs.data ?? []).filter(v => !!v.id && (!catId || v.categoryId === catId))
-  const selectedIds = visibleFavorites.filter(v => chosen.includes(v.id ?? '')).map(v => v.id!).slice(0, 3)
+  const { data: favoriteData, online: favoritesOnline, checking: favoritesChecking, region: favoritesRegion } = usePrivateRead(favs)
+  const visibleFavorites = (favoriteData ?? []).flatMap(v =>
+    v.id && (!catId || v.categoryId === catId) ? [{ ...v, id: v.id }] : [],
+  )
+  const catalogPath = catId ? `/search/${encodeURIComponent(catId)}` : '/search'
+  const selectedIds = visibleFavorites.filter(v => chosen.includes(v.id)).map(v => v.id).slice(0, 3)
   const selectionKey = selectedIds.join(',')
   const details = useApi(
     () => !hasSlot && selectedIds.length >= 2
@@ -474,7 +479,8 @@ function CompareView() {
     [hasSlot, selectionKey],
   )
   const icons = Object.fromEntries((cats.data ?? []).map(c => [c.id, c.icon ?? '📋']))
-  const categoryTitle = (cats.data ?? []).find(c => c.id === (slot?.categoryId ?? catId))?.title
+  const category = cats.data?.find(c => c.id === (slot?.categoryId ?? catId))
+  const categoryTitle = category?.title ? t(category.title) : undefined
   const slotEntries = (shortlist.data ?? [])
     .filter(entry => requested.includes(entry.id) && entry.slotId === slotId)
     .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id))
@@ -511,33 +517,44 @@ function CompareView() {
                   onChanged: () => { mainEvents.reload(); shortlist.reload(); refreshSlots() },
                 } : undefined} />}
             </>
-    ) : <>
-      <AsyncState q={favs} />
-      {ready(favs) && <div className="px-5 mt-4">
-        <p className="text-[12px] text-[var(--soft)]">{t('Выберите двух или трёх подрядчиков из избранного')}</p>
-        {visibleFavorites.length ? <div className="mt-3 space-y-2">
-          {visibleFavorites.map(v => {
-            const checked = chosen.includes(v.id ?? '')
-            return <label key={v.id} className="card-s flex items-center gap-3 p-3 text-[12px] cursor-pointer">
-              <input type="checkbox" checked={checked} disabled={!checked && selectedIds.length >= 3} onChange={() => setChoice(old => {
-                const ids = old.category === catId ? old.ids : []
-                return { category: catId, ids: checked ? ids.filter(id => id !== v.id) : [...ids, v.id!] }
-              })} className="h-4 w-4 accent-[var(--rose)]" />
-              <span>{v.name ?? '—'}</span>
-            </label>
-          })}
-        </div> : <div className="mt-5 text-center">
-          <p className="text-[12px] text-[var(--soft)]">{catId ? t('В этой категории пока некого сравнивать') : t('Добавьте подрядчиков в избранное — здесь они встанут рядом')}</p>
-          <button onClick={() => nav(catId ? `/search/${encodeURIComponent(catId)}` : '/search')} className="press mt-4 px-5 h-[42px] rounded-full grad text-[var(--on-grad)] text-[12.5px] font-semibold">{t('Открыть каталог')}</button>
+    ) : <div ref={favoritesRegion} role="region" aria-label={t('Сравнение')} tabIndex={-1}
+      className="focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
+      {!favoritesOnline ? <p role="status" className="px-5 py-6 text-center text-sm text-[var(--soft)]">{t('Нет сети — новые данные недоступны')}</p>
+        : favoritesChecking ? <p role="status" className="px-5 py-6 text-center text-sm text-[var(--soft)]">{t('Загружаем…')}</p>
+          : <AsyncState q={favs} forbiddenText={favs.forbiddenText} />}
+      {favoriteData && <div className="px-5 mt-4">
+        {visibleFavorites.length >= 2 ? <>
+          <p className="text-sm text-[var(--soft)]">{t('Выберите двух или трёх подрядчиков из избранного')}</p>
+          <div className="mt-3 space-y-2">
+            {visibleFavorites.map(v => {
+              const checked = chosen.includes(v.id)
+              return <label key={v.id} className="card-s flex min-h-11 items-center gap-3 p-3 text-sm cursor-pointer">
+                <input type="checkbox" className="size-4 shrink-0 accent-[var(--primary-action)]" checked={checked} disabled={!checked && selectedIds.length >= 3} onChange={() => setChoice(old => {
+                  const ids = old.category === catId ? old.ids : []
+                  return { category: catId, ids: checked ? ids.filter(id => id !== v.id) : [...ids, v.id] }
+                })} />
+                <span className="min-w-0 break-words">{v.name ?? '—'}</span>
+              </label>
+            })}
+          </div>
+        </> : <div className="mt-5 text-center">
+          {visibleFavorites[0] && <p className="mb-3 break-words font-semibold">{visibleFavorites[0].name ?? '—'}</p>}
+          <p className="text-sm text-[var(--soft)]">{visibleFavorites.length === 1
+            ? t('Сохраните ещё одну анкету, чтобы сравнить условия.')
+            : catId ? t('В этой категории пока некого сравнивать') : t('Добавьте подрядчиков в избранное — здесь они встанут рядом')}</p>
+          <Link to={catalogPath} className="press mt-4 inline-flex min-h-11 max-w-full items-center justify-center rounded-[8px] px-5 py-2 text-center text-sm font-semibold bg-[var(--primary-action)] text-[var(--primary-action-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
+            {visibleFavorites.length === 1 ? t('Найти ещё специалиста') : t('Открыть каталог')}
+          </Link>
         </div>}
       </div>}
-      {ready(favs) && selectedIds.length >= 2 && <>
+      {favoriteData && selectedIds.length >= 2 && <>
         <AsyncState q={details} />
-        {details.refreshing && <p role="status" className="px-5 py-6 text-center text-[12px] text-[var(--soft)]">{t('Загружаем…')}</p>}
+        {details.refreshing && <p role="status" className="px-5 py-6 text-center text-sm text-[var(--soft)]">{t('Загружаем…')}</p>}
         {detailsCurrent && favoriteItems.length === selectedIds.length && <CompareTable items={favoriteItems} icons={icons} />}
-        {detailsCurrent && favoriteItems.length !== selectedIds.length && <p role="alert" className="px-5 mt-5 text-[12px] text-[var(--soft)]">{t('Анкета недоступна')}</p>}
+        {detailsCurrent && favoriteItems.length !== selectedIds.length && <p role="alert" className="px-5 mt-5 text-sm text-[var(--soft)]">{t('Анкета недоступна')}</p>}
       </>}
-    </>}
+    </div>}
+
   </div>
 }
 

@@ -127,7 +127,7 @@ interface Store {
   slotsReadScope: SlotsScope | null
   confirmSlotsRole: (weddingId: string, role: SlotRole, view: string) => void
   favorites: string[]
-  toggleFav: (id: string) => void
+  toggleFav: (id: string, expectedSaved?: boolean) => Promise<{ ok: true } | { ok: false; error?: unknown }>
   lang: 'ru' | 'en'
   setLang: (l: 'ru' | 'en') => void
   city: string
@@ -502,14 +502,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!isAuthorized() || weddingsState !== 'ready' || !online) return
     const read = beginStoreRead(() => mounted.current && sessionEpoch.current === sessionRevision)
+    const sequenceAtRead = favoriteSequence.current
     void getFavorites({ assertCurrent: read.assertCurrent })
       .then(list => {
         /* После выхода поздний ответ не должен положить чужое избранное на
            очищенное устройство (RF-01). */
         if (!read.isCurrent() || !list) return
-        const ids = list.map(v => v.id).filter((x): x is string => !!x)
         setFavorites(prev => {
           if (!read.isCurrent()) return prev
+          let ids = list.map(v => v.id).filter((x): x is string => !!x)
+          for (const [id, sequence] of latestFavorite.current) {
+            if (sequence > sequenceAtRead) ids = favoriteSelection(ids, id, currentFavorites.current.includes(id))
+          }
           currentFavorites.current = ids
           safeSet('tt_fav', JSON.stringify(ids))
           return ids
@@ -776,10 +780,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
      * Локальная копия остаётся: она нужна, пока список не загрузился, и
      * гостю без входа, у которого сервер избранное не хранит.
      */
-    toggleFav: id => {
+    toggleFav: async (id, expectedSaved) => {
       /* A retained render callback must be rejected before it can capture the
          next account's credentials or publish an optimistic local change. */
-      if (!mounted.current || sessionEpoch.current !== sessionRevision) return
+      if (!mounted.current || sessionEpoch.current !== sessionRevision) return { ok: false }
       const session = beginLocalSessionAction()
       const generation = mountGeneration.current
       const sequence = ++favoriteSequence.current
@@ -791,8 +795,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
       }
       const current = () => { try { assertCurrent(); return true } catch { return false } }
-      if (!current()) { session.close(); return }
-      const wasFav = currentFavorites.current.includes(id)
+      if (!current()) { session.close(); return { ok: false } }
+      const wasFav = expectedSaved ?? currentFavorites.current.includes(id)
       /* This accumulator advances synchronously, including multiple callbacks
          in one batch; each queued updater still checks its own authority. */
       currentFavorites.current = favoriteSelection(currentFavorites.current, id, !wasFav)
@@ -802,20 +806,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         safeSet('tt_fav', JSON.stringify(next))
         return next
       })
-      if (!isAuthorized()) { session.close(); return }
-      /* Откат — только этого сердечка, а не всего списка на момент нажатия:
-         два быстрых тапа по разным анкетам иначе откатывали и второе, если
-         первый запрос не прошёл (ревью 015). */
-      void (wasFav ? removeFavorite(id, { assertCurrent }) : addFavorite(id, { assertCurrent })).catch(() => {
-        if (!current()) return
+      try {
+        if (isAuthorized()) {
+          await (wasFav ? removeFavorite(id, { assertCurrent }) : addFavorite(id, { assertCurrent }))
+        }
+        return current() ? { ok: true } : { ok: false }
+      } catch (error) {
+        if (!current()) return { ok: false }
+        /* Откатываем только затронутую отметку (ревью 015). */
+        currentFavorites.current = favoriteSelection(currentFavorites.current, id, wasFav)
         setFavorites(cur => {
           if (!current()) return cur
           const rolled = favoriteSelection(cur, id, wasFav)
-          currentFavorites.current = favoriteSelection(currentFavorites.current, id, wasFav)
           safeSet('tt_fav', JSON.stringify(rolled))
           return rolled
         })
-      }).finally(session.close)
+        return { ok: false, error }
+      } finally {
+        session.close()
+      }
     },
     lang,
     setLang: (l: Lang) => { safeSet('tt_lang', l); setI18nLang(l); setLangState(l) },
