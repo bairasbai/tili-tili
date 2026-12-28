@@ -95,14 +95,10 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('ссылки на документы открываются отдельно от галочки', () => {
-  it.each([
-    { name: 'вход', renderForm: () => <Auth /> },
-    { name: 'повторное согласие', renderForm: () => <ConsentGate onDone={() => {}} /> },
-  ])('$name', async ({ renderForm }) => {
+  it('повторное согласие сохраняет прямые ссылки на документы', async () => {
     let releasePolicy!: (value: { policyVersion: string }) => void
     serverPolicy.replies.push(new Promise(resolve => { releasePolicy = resolve }))
-    wrap(<>{renderForm()}<RouteMarker /></>)
-
+    wrap(<><ConsentGate onDone={() => {}} /><RouteMarker /></>)
     const box = consentBox()
     const offer = screen.getByRole('link', { name: 'Оферта' })
     const privacy = screen.getByRole('link', { name: 'Политика конфиденциальности' })
@@ -110,18 +106,44 @@ describe('ссылки на документы открываются отдел
     expect(box.contains(offer) || box.contains(privacy)).toBe(false)
     expect(offer.getAttribute('href')).toBe('/legal/offer')
     expect(privacy.getAttribute('href')).toBe('/legal/privacy')
-
     fireEvent.click(offer)
     expect(screen.getByLabelText('Маршрут').textContent).toBe('/legal/offer')
     fireEvent.click(privacy)
     expect(screen.getByLabelText('Маршрут').textContent).toBe('/legal/privacy')
-    expect(box.getAttribute('aria-checked')).toBe('false')
-
     await act(async () => { releasePolicy({ policyVersion: LEGAL_TEXT_VERSION }) })
     await waitFor(() => expect(box.hasAttribute('disabled')).toBe(false))
-    fireEvent.click(box)
-    expect(box.getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByLabelText('Маршрут').textContent).toBe('/legal/privacy')
+    expect(box.getAttribute('aria-checked')).toBe('false')
+    expect(transport.calls).not.toContain('/users/me/consent')
+  })
+
+  it('оферта и политика оставляют номер, отметки и форму входа на месте', async () => {
+    wrap(<><Auth /><RouteMarker /></>)
+    await waitFor(() => expect(consentBox().hasAttribute('disabled')).toBe(false))
+    fireEvent.change(screen.getByPlaceholderText('917 123-45-67'), { target: { value: '9000000000' } })
+    fireEvent.click(adultBox())
+    const offer = screen.getByRole('link', { name: 'Оферта' })
+    const privacy = screen.getByRole('link', { name: 'Политика конфиденциальности' })
+    expect(offer.getAttribute('href')).toBe('/legal/offer')
+    expect(privacy.getAttribute('href')).toBe('/legal/privacy')
+
+    fireEvent.click(offer)
+    expect(await screen.findByRole('dialog', { name: 'Оферта' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: '5. Возраст' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуться к форме входа' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(offer))
+    expect(consentBox().getAttribute('aria-checked')).toBe('false')
+
+    fireEvent.click(consentBox())
+    fireEvent.click(privacy)
+    expect(await screen.findByRole('heading', { name: '5. Гости' })).toBeTruthy()
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(privacy))
+    expect(screen.getByLabelText('Маршрут').textContent).toBe('/')
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Телефон' }).value).toBe('9000000000')
+    expect(consentBox().getAttribute('aria-checked')).toBe('true')
+    expect(adultBox().getAttribute('aria-checked')).toBe('true')
     expect(transport.calls).not.toContain('/auth/otp')
     expect(transport.calls).not.toContain('/users/me/consent')
   })

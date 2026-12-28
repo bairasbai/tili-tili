@@ -325,7 +325,7 @@ export function Auth() {
               inputMode="tel" placeholder="917 123-45-67" className="bg-transparent text-base min-w-0 w-full placeholder:text-[var(--soft2)]" />
           </div>
           <div className="mt-5">
-            <ConsentDocuments checked={consent} disabled={!canConsent}
+            <ConsentDocuments inline checked={consent} disabled={!canConsent}
               policyVersion={versionMismatch ? null : serverVersion}
               onToggle={() => consentIsCurrent() && setConsent(value => !value)} />
           </div>

@@ -45,7 +45,7 @@ run(name, async (step, a) => {
   // последний шаг — два имени, и своё уходит в профиль до создания свадьбы.
   await step('квиз: 9 шагов → «Создать мою свадьбу»', async () => {
     await a.btn(/Ещё не решили/); await a.btn(/^Далее/)
-    await a.btn(/^Уфа$/); await a.btn(/^Далее/)
+    await a.btn(/^Уфа$/); await a.btn(/^Уточнить детали$/)
     await a.btn(/^30–60$/); await a.btn(/^Далее/)
     await a.btn(/1–2 млн/); await a.btn(/^Далее/)
     await a.btn(/Выездная церемония/); await a.btn(/^Далее/)

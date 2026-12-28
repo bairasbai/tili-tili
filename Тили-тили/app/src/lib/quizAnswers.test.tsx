@@ -82,7 +82,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const click = (label: string) => fireEvent.click(screen.getByText(label))
 const next = () => fireEvent.click(screen.getByText('Далее'))
-const skip = () => fireEvent.click(screen.getByText('Пропустить вопрос'))
+const skip = () => fireEvent.click(screen.getByRole('button', { name: /^Пропустить (вопрос|и очистить ответ)$/ }))
 
 interface Walk { format?: string; planner?: string; booked?: string[]; dateDay?: string; skipDate?: boolean; venue?: string; skipCity?: boolean }
 /** Квиз от даты до шага имён: по умолчанию «ещё не решили», но тесты отказа могут выбрать реальную дату; Уфа; остальные ответы — по `w`. */
@@ -100,7 +100,7 @@ function walkToNames(w: Walk = {}) {
   click('Уфа')
   if (w.venue !== undefined) fireEvent.change(screen.getByLabelText('Название площадки (необязательно)'), { target: { value: w.venue } })
   if (w.skipCity) skip()
-  else next()
+  else click('Уточнить детали')
   skip() // гости
   skip() // бюджет
   if (w.format) { click(w.format); next() } else skip()
@@ -241,7 +241,7 @@ describe('Режим уведомлений при создании свадьб
     fireEvent.change(screen.getByLabelText('Как получать обновления'), { target: { value: 'coordinator' } })
     type(partnerInput(), 'Тимур')
     fireEvent.click(createButton())
-    await waitFor(() => expect(text(r)).toContain('Сервер недоступен'))
+    await waitFor(() => expect(text(r)).toContain('Ответ о создании не получен.'))
     expect(postOf(calls)?.body).toMatchObject({ attentionMode: 'coordinator' })
     expect(JSON.parse(localStorage.getItem('tt_quiz') ?? 'null')).toMatchObject({ attentionMode: 'coordinator' })
     expect(postOf(calls)?.body).not.toHaveProperty('coordinatorUserId')
@@ -319,7 +319,7 @@ describe('К2: имя уходит в профиль до создания св�
     type(partnerInput(), 'Тимур')
     fireEvent.click(createButton())
 
-    await waitFor(() => expect(text(r)).toContain('Сервер недоступен'), { timeout: 4000 })
+    await waitFor(() => expect(text(r)).toContain('Ответ о создании не получен.'), { timeout: 4000 })
     expect(postIndex(calls)).toBeGreaterThanOrEqual(0)
     expect((postOf(calls)!.body as { date?: string }).date).toMatch(/^\d{4}-\d{2}-15$/)
     expect(localStorage.getItem('tt_onboarded')).toBeNull()
@@ -377,7 +377,7 @@ describe('К3: на сервер уходят коды, а не подписи',
     serve(quizRoutes({ id: 'u1', name: 'Алина' }))
     quizScreen()
     click('Ещё не решили'); next()
-    click('Уфа'); next()
+    click('Уфа'); click('Уточнить детали')
     for (let step = 0; step < 5; step++) skip()
     expect(screen.getByText('Что уже забронировано?')).toBeTruthy()
     const chosen = (label: string) => screen.getByText(label).closest('button')!.className.includes('ring-2')
@@ -421,7 +421,7 @@ describe('К3: на сервер уходят коды, а не подписи',
     const calls = serve(quizRoutes({ id: 'u1', name: 'Алина' }))
     const r = quizScreen()
     click('Ещё не решили'); next()
-    click('Уфа'); next()
+    click('Уфа'); click('Уточнить детали')
     skip() // гости
     skip() // бюджет
     click('Классика: ЗАГС + банкет'); skip()
@@ -538,7 +538,7 @@ describe('П1–П3: главная — карточка «Уже заброни
     expect(screen.queryAllByTestId('prebooked-slot')).toHaveLength(0)
     /* Подсказки Тиля считают отметку бронью (FR-017): снята — перечитываем, иначе совет виден только после перезахода (D-09). */
     await waitFor(() => expect(calls.filter(c => c.method === 'GET' && c.path === '/weddings/w1/tips').length).toBeGreaterThan(tipsBefore), { timeout: 4000 })
-    expect(await screen.findByRole('button', { name: /Забронировать площадку/ })).toBeTruthy()
+    expect(await screen.findByRole('link', { name: /Забронировать площадку/ })).toBeTruthy()
   })
 
   it.each(['helper', 'coordinator'] as const)('%s видит отметку, но не кнопки: их исход у него — только 403', async (role) => {

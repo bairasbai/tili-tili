@@ -6,6 +6,9 @@ const DRAFT_KEY = 'tt_quiz_draft'
 
 export interface QuizDraft {
   step: number
+  flow?: 'short' | 'full' | 'extended'
+  review?: 'shown' | 'editing'
+  creationUncertain?: boolean
   answers: Record<number, string[]>
   city: { name: string; region: string } | null
   date: string | null
@@ -28,8 +31,11 @@ function validAnswers(answers: unknown, lastStep: number): boolean {
 
 function validDraft(value: unknown, lastStep: number): value is QuizDraft {
   if (!value || typeof value !== 'object') return false
-  const { step, answers, city, date, venue, ownEdit, partner, attentionMode } = value as Partial<QuizDraft>
+  const { step, answers, city, date, venue, ownEdit, partner, attentionMode, flow, review, creationUncertain } = value as Partial<QuizDraft>
   return typeof step === 'number' && Number.isInteger(step) && step >= 0 && step <= lastStep &&
+    (flow === undefined || flow === 'short' || flow === 'full' || flow === 'extended') &&
+    (review === undefined || review === 'shown' || review === 'editing') &&
+    (creationUncertain === undefined || typeof creationUncertain === 'boolean') &&
     validAnswers(answers, lastStep) &&
     (city === null || (typeof city?.name === 'string' && typeof city.region === 'string')) &&
     (date === null || (typeof date === 'string' && isRealIso(date))) &&

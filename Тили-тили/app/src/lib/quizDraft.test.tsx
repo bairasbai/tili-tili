@@ -109,7 +109,7 @@ function goToNames() {
   click('Далее')
   click('Казань')
   change(field('Название площадки (необязательно)'), venue)
-  click('Далее')
+  click('Уточнить детали')
   click('60–100')
   click('Далее')
   for (let step = 3; step < 8; step++) click('Пропустить вопрос')
@@ -225,7 +225,7 @@ describe('Quiz draft in the current local session', () => {
     click(new Intl.DateTimeFormat('ru-RU', { dateStyle: 'full' }).format(today))
     click('Далее')
     click('Казань')
-    click('Далее')
+    click('Уточнить детали')
     for (const choice of ['60–100', '1–2 млн ₽', 'Выездная церемония', '🍋 Средиземноморская', 'Ищем координатора']) {
       fireEvent.click(screen.getByText(t(choice)))
       click('Далее')
@@ -324,25 +324,70 @@ describe('Quiz draft in the current local session', () => {
     expect(postBodies).toHaveLength(0)
   })
 
-  it('restores a failed submission and clears the draft after an explicit retry finds the wedding', async () => {
+  it('после потерянного ответа и перезагрузки проверяет свадьбу без повторного POST', async () => {
     const view = await mount()
     editNames()
     postStatus = 503
     fireEvent.click(create())
-    await screen.findByText(t('Сервер недоступен. Попробуйте позже'))
+    await screen.findByRole('button', { name: t('Проверить, создана ли свадьба') })
     expect(postBodies).toHaveLength(1)
     expect(sessionStorage.getItem(draftKey)).not.toBeNull()
     view.unmount()
     await mount()
     expect(partner().value).toBe(partnerName)
-    expect(postBodies).toHaveLength(1)
-
     postStatus = 409
+    click('Проверить, создана ли свадьба')
+    await screen.findByRole('heading', { name: 'Свадьба открыта' })
+    expect(postBodies).toHaveLength(1)
+    expect(sessionStorage.getItem(draftKey)).toBeNull()
+  })
+
+  it('пустой список разрешает отдельную попытку создания, но сам ничего не отправляет', async () => {
+    await mount()
+    editNames()
+    postStatus = 503
+    fireEvent.click(create())
+    await screen.findByRole('button', { name: t('Проверить, создана ли свадьба') })
+    click('Проверить, создана ли свадьба')
+    await screen.findByText(t('Свадьба ещё не найдена. Теперь можно повторить создание.'))
+    expect(postBodies).toHaveLength(1)
+    postStatus = 201
     fireEvent.click(create())
     await screen.findByRole('heading', { name: 'Свадьба открыта' })
     expect(postBodies).toHaveLength(2)
     expect(postBodies[1]).toEqual(postBodies[0])
-    expect(sessionStorage.getItem(draftKey)).toBeNull()
+  })
+
+  it('короткий путь сохраняет сводку после перезагрузки и возвращается к ней после правки города', async () => {
+    const view = await mount()
+    click('Ещё не решили')
+    click('Далее')
+    click('Казань')
+    click('Продолжить к именам')
+    change(own(), ownEdit)
+    change(partner(), partnerName)
+    click('Проверьте ответы')
+    expect(screen.getByRole('heading', { name: 'Проверьте ответы' })).toBeTruthy()
+    expect(screen.getByText('Без даты')).toBeTruthy()
+    expect(screen.getByText(ownEdit + ' · ' + partnerName)).toBeTruthy()
+    expect(postBodies).toHaveLength(0)
+    view.unmount()
+    await mount()
+    click('Изменить поле «Город свадьбы»')
+    click('Москва')
+    click('Вернуться к сводке')
+    expect(screen.getByText('Москва', { exact: true })).toBeTruthy()
+    expect(screen.getByText(ownEdit + ' · ' + partnerName)).toBeTruthy()
+    expect(postBodies).toHaveLength(0)
+    fireEvent.click(create())
+    expect(button('Создаём…').disabled).toBe(true)
+    expect(button('Изменить поле «Город свадьбы»').disabled).toBe(true)
+    expect(button('Уточнить детали').disabled).toBe(true)
+    expect(screen.queryByText('Ответ о создании не получен. Сначала проверьте, появилась ли свадьба.')).toBeNull()
+    await screen.findByRole('heading', { name: 'Свадьба открыта' })
+    expect(postBodies).toMatchObject([{ partnerName, city: { name: 'Москва', region: 'Москва' } }])
+    expect(postBodies[0]).not.toHaveProperty('date')
+    expect(postBodies[0]).not.toHaveProperty('guestsPlanned')
   })
 
   it('discards the older snapshot if saving the next edit hits the storage quota', async () => {

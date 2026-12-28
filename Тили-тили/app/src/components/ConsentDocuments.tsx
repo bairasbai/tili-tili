@@ -1,15 +1,16 @@
 import { useId } from 'react'
-import { Link } from 'react-router'
+import { ConsentDocumentLinks } from './ConsentDocumentLinks'
 import { Check } from 'lucide-react'
 import { getI18nLang, t } from '@/lib/i18n'
 import { formatRedaction } from '@/lib/legal'
 import { cn } from '@/lib/utils'
 
-export function ConsentDocuments({ checked, disabled, onToggle, policyVersion }: {
+export function ConsentDocuments({ checked, disabled, onToggle, policyVersion, inline = false }: {
   checked: boolean
   disabled: boolean
   onToggle: () => void
   policyVersion: string | null
+  inline?: boolean
 }) {
   const termsId = useId()
   const versionId = useId()
@@ -29,8 +30,7 @@ export function ConsentDocuments({ checked, disabled, onToggle, policyVersion }:
       </span>
     </button>
     <div className="flex flex-wrap gap-x-4 pl-[34px] text-[13px] font-semibold">
-      <Link to="/legal/offer" className={linkClass}>{t('Оферта')}</Link>
-      <Link to="/legal/privacy" className={linkClass}>{t('Политика конфиденциальности')}</Link>
+      <ConsentDocumentLinks inline={inline} className={linkClass} />
     </div>
     {policyVersion && <p id={versionId} className="pl-[34px] text-xs text-[var(--soft2)]">
       {t('редакция от')} {formatRedaction(policyVersion, getI18nLang())}
