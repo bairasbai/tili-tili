@@ -2,15 +2,17 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { SafeDealLivePayout } from '@/components/SafeDealLivePayout'
 import { getSafeDeal, updateSafeDeal, type SafeDealView } from '@/lib/api/safeDeal'
+import { ApiError } from '@/lib/api/client'
 import { useApi } from '@/lib/api/useApi'
 import { t } from '@/lib/i18n'
 import { formatSafeDealTime, safeDealPhaseLabels } from '@/lib/safeDealPresentation'
 import { fmt, parsePaymentRubles } from '@/lib/money'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
+import { uncertainLegacyCommand } from '@/lib/legacyCommandAttempt'
 import { useLegacyActionScope } from '@/lib/useLegacyActionScope'
 
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]'
-const actionClass = 'press card-s px-3 py-2 disabled:opacity-50 ' + focus
+const actionClass = 'press card-s min-h-11 px-3 py-2 disabled:opacity-50 ' + focus
 const fieldClass = 'block w-full min-w-0 rounded-xl border p-2 ' + focus
 
 function safeDealCheckoutUrl(value: string | null | undefined) {
@@ -21,6 +23,16 @@ function safeDealCheckoutUrl(value: string | null | undefined) {
 }
 
 type Action = Parameters<typeof updateSafeDeal>[1]
+
+const operationLabels = {
+  checkout: 'Создание ссылки для оплаты',
+  'cancel-checkout': 'Отмена оплаты',
+  sync: 'Сверка безопасной сделки',
+  dispute: 'Сообщение по спору',
+  'partial-consent': 'Согласие на частичный возврат',
+  payout: 'Выплата исполнителю',
+} as const satisfies Record<Action['name'], string>
+
 
 type SafeDealPanelProps = {
   dealId: string
@@ -36,12 +48,15 @@ export function SafeDealPanel({ dealId, claimPaymentReturn, onPhaseChanged }: Sa
   const [latest, setLatest] = useState<{ basedOn: SafeDealView; view: SafeDealView } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [unconfirmed, setUnconfirmed] = useState<{ dealId: string; action: Action['name'] } | null>(null)
   const pending = useRef<AbortController | null>(null)
   useEffect(() => () => pending.current?.abort(), [])
 
   const view = online && ready(q) && !q.refreshing
     ? latest && latest.basedOn === data ? latest.view : data
     : null
+  const pendingAction = unconfirmed?.dealId === dealId && online && !q.forbidden &&
+    ![401, 404, 410].includes(q.failure?.status ?? 0) ? unconfirmed.action : null
   const live = (view?.mode ?? data?.mode) === 'live'
   const title = t(view && !live ? 'Безопасная сделка · песочница' : 'Безопасная сделка')
   const checkoutLink = view?.phase === 'payment_pending' && !view.checkoutCancellationPending ? safeDealCheckoutUrl(view.checkoutUrl) : null
@@ -59,14 +74,21 @@ export function SafeDealPanel({ dealId, claimPaymentReturn, onPhaseChanged }: Sa
     try {
       const next = await updateSafeDeal(dealId, action, { assertCurrent, signal: controller.signal })
       assertCurrent()
+      if (!next?.phase || !(next.phase in safeDealPhaseLabels)) throw new Error('Missing safe deal status')
+      setUnconfirmed(null)
       setLatest({ basedOn: data, view: next })
       if (action.name !== 'checkout' && view.phase !== next.phase) onPhaseChanged?.()
       if (action.name === 'checkout' && !safeDealCheckoutUrl(next.checkoutUrl)) {
         setError(t(live ? 'Ссылка для оплаты недоступна' : 'Ссылка для тестовой оплаты недоступна'))
       }
-    } catch {
+    } catch (cause) {
       if (!current()) return
-      // Server errors may contain details of the submitted field.
+      const refused = cause instanceof ApiError && [401, 403, 404, 410].includes(cause.status)
+      if (refused) setUnconfirmed(null)
+      else if (uncertainLegacyCommand(cause) || (cause instanceof ApiError && cause.status === 408)) {
+        setUnconfirmed({ dealId, action: action.name })
+      }
+      // Error details may contain submitted payout data.
       setError(t('Действие не подтверждено. Сверьте статус безопасной сделки.'))
       reload()
     } finally {
@@ -115,6 +137,14 @@ export function SafeDealPanel({ dealId, claimPaymentReturn, onPhaseChanged }: Sa
       <h3 className="font-semibold">{title}</h3>
       {online ? <AsyncState q={q} /> : <p role="status">{t('Нет связи с сервером')}</p>}
       {online && q.refreshing && <p role="status">{t('Обновляем…')}</p>}
+      {pendingAction && <div className="space-y-2 rounded-xl border border-[var(--line)] p-3">
+        <p role="status" className="font-semibold">{t('Результат операции не подтверждён')}</p>
+        <p className="text-sm">{t(operationLabels[pendingAction])}</p>
+        <p className="break-all text-xs text-[var(--ink2)]">{t('Сделка')} {dealId}</p>
+        <button type="button" onClick={reload} disabled={busy || q.loading || q.refreshing}
+          className={actionClass}>{t('Обновить статус сделки')}</button>
+      </div>}
+
       {view && (
         <>
           <p role="status">{t(safeDealPhaseLabels[view.phase])}</p>
@@ -163,11 +193,11 @@ export function SafeDealPanel({ dealId, claimPaymentReturn, onPhaseChanged }: Sa
             </label>
             <button type="submit" className={actionClass} disabled={busy}>{t('Согласиться на частичный возврат')}</button>
           </form>}
-          {view.canPayout && live && (liveAccountId
+          {view.canPayout && pendingAction !== 'payout' && live && (liveAccountId
             ? <SafeDealLivePayout key={dealId + ':' + liveAccountId} accountId={liveAccountId} busy={busy}
               onPayout={payoutToken => void run({ name: 'payout', body: { payoutToken } })} />
             : <p>{t('Форма выплаты недоступна')}</p>)}
-          {view.canPayout && !live && <form className="space-y-2" autoComplete="off" onSubmit={submitPayout}>
+          {view.canPayout && pendingAction !== 'payout' && !live && <form className="space-y-2" autoComplete="off" onSubmit={submitPayout}>
             <label className="block">{t('Токен выплаты из песочницы')}
               <input className={fieldClass} name="payoutToken" type="password" autoComplete="off" maxLength={2048} required disabled={busy} />
             </label>
@@ -176,7 +206,7 @@ export function SafeDealPanel({ dealId, claimPaymentReturn, onPhaseChanged }: Sa
         </>
       )}
       {online && busy && <p role="status">{t('Обновляем…')}</p>}
-      {online && error && <p role="alert" className="text-[var(--rose-ink)]">{error}</p>}
+      {online && error && !pendingAction && <p role="alert" className="text-[var(--rose-ink)]">{error}</p>}
     </section>
   )
 }

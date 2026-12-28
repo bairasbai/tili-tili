@@ -69,6 +69,28 @@ it('просит отдельное подтверждение боевого в
   await waitFor(() => expect(calls).toEqual([{ route: path + '/' + dealId + '/refund', body: { confirmLive: true } }]))
 })
 
+it('после неизвестного возврата показывает сделку и первым предлагает перечитать очередь', async () => {
+  let refreshed = false
+  const calls = serve(() => json({ mode: 'live', items: [{
+    ...row, phase: refreshed ? 'refund_processing' : 'refund_ready', plannedRefundMinor: '10050',
+    requiresProcessorReview: refreshed, canReconcileTransfer: refreshed,
+  }] }), () => {
+    refreshed = true
+    return json({ error: { code: 'unavailable', message: 'Учебная потеря ответа' } }, 503)
+  })
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'Подготовить возврат покупателю' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Подтвердить операцию с реальными деньгами' }))
+  await screen.findByText('Результат операции не подтверждён')
+  expect(screen.getByText('Возврат покупателю')).toBeTruthy()
+  expect(screen.getByText('Сделка ' + dealId)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Возобновить обработку возврата' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Обновить очередь' }))
+  await screen.findByRole('button', { name: 'Найти возврат по сделке' })
+  expect(screen.getByText('Результат операции не подтверждён')).toBeTruthy()
+  expect(calls).toEqual([{ route: path + '/' + dealId + '/refund', body: { confirmLive: true } }])
+})
+
 it('открывает внутренний маршрут, показывает спор и отдельно запускает согласованный частичный возврат', async () => {
   let items = [row]
   const calls = serve(() => json({ items }), route => {
@@ -117,10 +139,21 @@ it.each(['payout', 'refund'] as const)('ищет потерянный ответ
   open()
   const name = kind === 'refund' ? 'Найти возврат по сделке' : 'Найти выплату по сделке'
   const button = await screen.findByRole('button', { name })
-  expect(screen.queryByRole('button', { name: 'Сверить возврат покупателю' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Возобновить обработку возврата' })).toBeNull()
   fireEvent.click(button)
   await screen.findByText('В очереди безопасных сделок нет заявок')
   expect(calls).toEqual([{ route: path + '/' + dealId + '/reconcile-transfer', body: { kind } }])
+})
+
+it('продолжение возврата требует явного подтверждения и использует команду возврата', async () => {
+  const calls = serve(() => json({ mode: 'live', items: [{ ...row, phase: 'refund_processing', plannedRefundMinor: '10050' }] }))
+  open()
+  const resume = await screen.findByRole('button', { name: 'Возобновить обработку возврата' })
+  expect(screen.queryByRole('button', { name: 'Найти возврат по сделке' })).toBeNull()
+  fireEvent.click(resume)
+  expect(calls).toEqual([])
+  fireEvent.click(screen.getByRole('button', { name: 'Подтвердить операцию с реальными деньгами' }))
+  await waitFor(() => expect(calls).toEqual([{ route: path + '/' + dealId + '/refund', body: { confirmLive: true } }]))
 })
 
 it('оставляет отменённую операцию на ручной проверке без новых команд', async () => {
