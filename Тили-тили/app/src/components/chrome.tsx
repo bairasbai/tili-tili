@@ -1,5 +1,5 @@
 import { createElement, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Briefcase, Heart, Home, MessageCircle, Search, Settings as SettingsIcon, Store, User, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Briefcase, CloudOff, Heart, Home, MessageCircle, Search, Settings as SettingsIcon, Store, User, WifiOff, type LucideIcon } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router'
 import { useStore } from '@/lib/store'
 import { t, key } from '@/lib/i18n'
@@ -353,25 +353,17 @@ export function Bar({ pct, color }: { pct: number; color?: string }) {
 
 /* Connection status occupies real layout space; it must not cover page controls. */
 export function OfflineBanner() {
-  const [online, setOnline] = useState(() => navigator.onLine)
-  /* Сеть и сервер — разные поломки: при живом Wi-Fi и лежащем бэкенде
-     navigator.onLine говорит «онлайн», а приложение показывает пустоту. */
+  const online = useProgramOnline(undefined, true)
   const server = useServerHealth()
-  useEffect(() => {
-    const on = () => setOnline(true)
-    const off = () => setOnline(false)
-    window.addEventListener('online', on)
-    window.addEventListener('offline', off)
-    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
-  }, [])
   if (online && server !== 'down') return null
+  const Icon = online ? CloudOff : WifiOff
   return (
-    <div role="status" data-testid="connection-status" className="relative w-full z-50 px-5 pt-2">
-      <div className="rounded-2xl bg-[var(--ink)] text-[var(--bg)] text-[11.5px] font-semibold px-4 py-2.5 text-center" style={{ boxShadow: 'var(--shadow-lift)' }}>
-        {/* A saved DayX snapshot is read-only, not an offline write queue. */}
-        {online
+    <div role="status" aria-atomic="true" data-testid="connection-status" className="relative w-full px-4 pt-2">
+      <div className="mx-auto flex max-w-[640px] items-start gap-2 rounded-[8px] border border-[var(--line)] bg-[var(--card)] px-3 py-2 text-sm leading-5 text-[var(--ink)]">
+        <Icon size={17} aria-hidden="true" className="mt-px shrink-0 text-[var(--primary-action)]" />
+        <span>{online
           ? t('Сервер не отвечает — актуальность данных не проверена')
-          : t('Нет сети — новые данные недоступны')}
+          : t('Нет сети — новые данные недоступны')}</span>
       </div>
     </div>
   )

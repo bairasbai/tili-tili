@@ -4,6 +4,7 @@ import { ApiError } from '@/lib/api/client'
 import type { VendorProgram, VendorProgramAck } from '@/lib/api/vendor'
 import { explainError } from '@/lib/api/useApi'
 import { getI18nLang, t } from '@/lib/i18n'
+import { formatWeddingDate } from '@/lib/weddingDate'
 
 function moment(iso: string | null, zone: string | null): string {
   if (!iso) return t('Время не задано')
@@ -12,6 +13,14 @@ function moment(iso: string | null, zone: string | null): string {
     const date = new Date(iso), locale = getI18nLang() === 'en' ? 'en-GB' : 'ru-RU'
     return `${date.toLocaleDateString(locale, { timeZone: zone })} · ${new Intl.DateTimeFormat(locale, { timeZone: zone, hour: '2-digit', minute: '2-digit', second: '2-digit', ...(date.getMilliseconds() ? { fractionalSecondDigits: 3 as const } : {}) }).format(date)}`
   } catch { return `${t('Часовой пояс неизвестен')} · ${iso}` }
+}
+
+function formatProgramUpdatedAt(value: string): string {
+  const time = Date.parse(value)
+  if (!Number.isFinite(time)) return t('Неизвестно')
+  return new Intl.DateTimeFormat(getI18nLang() === 'en' ? 'en-GB' : 'ru-RU', {
+    dateStyle: 'long', timeStyle: 'short',
+  }).format(time)
 }
 
 export function ProgramSnapshot({ program, etag, reload, acknowledge, onRefused, offlineSavedAt, reloadDisabled = false }: {
@@ -78,7 +87,7 @@ export function ProgramSnapshot({ program, etag, reload, acknowledge, onRefused,
     {!invalid && <>
       <h1 className="text-lg font-semibold">{program.wedding}</h1>
       <p className="text-xs text-[var(--soft)] mt-1">{t('Версия программы:')} {program.sourceVersion}</p>
-      <p className="text-xs text-[var(--soft)] mt-1">{t('Изменено:')} {program.updatedAt ?? t('Неизвестно')}</p>
+      <p className="text-xs text-[var(--soft)] mt-1">{t('Изменено:')} {program.updatedAt ? <time dateTime={program.updatedAt}>{formatProgramUpdatedAt(program.updatedAt)}</time> : t('Неизвестно')}</p>
       {program.blocks.length === 0 && <p className="text-sm mt-4">{t('Назначенных блоков нет')}</p>}
       <ol className="divide-y divide-[var(--line)] mt-3">
         {program.blocks.map(block => {
@@ -86,7 +95,7 @@ export function ProgramSnapshot({ program, etag, reload, acknowledge, onRefused,
           const blockLocation = block.location?.trim()
           return <li key={block.id} className="py-4">
             <h2 className="text-sm font-semibold">{block.name}</h2>
-            <p className="text-xs text-[var(--soft)] mt-1">{block.event.name} · {block.event.date ?? t('Дата не назначена')} · {block.event.timeZone ?? t('Часовой пояс неизвестен')}</p>
+            <p className="text-xs text-[var(--soft)] mt-1">{block.event.name} · {formatWeddingDate(block.event.date) || t('Дата не назначена')} · {block.event.timeZone ?? t('Часовой пояс неизвестен')}</p>
             <dl className="text-xs mt-2 space-y-1">
               <div><dt className="inline font-semibold">{t('Начало:')} </dt><dd className="inline">{moment(block.startsAt, block.event.timeZone)}</dd></div>
               <div><dt className="inline font-semibold">{t('Окончание:')} </dt><dd className="inline">{block.endsAt ? moment(block.endsAt, block.event.timeZone) : t('Окончание неизвестно')}</dd></div>
