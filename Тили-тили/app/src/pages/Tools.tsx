@@ -28,7 +28,7 @@ import { guestInviteLink } from '@/lib/api/weddingWrite'
 import { chatRouteForVendor } from '@/lib/api/chats'
 import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired } from '@/lib/api/client'
 import { ready } from '@/components/AsyncState'
-import { getBuses, getGuests, getWedding } from '@/lib/api/weddingData'
+import { getBuses, getGuests, getSlots, getWedding } from '@/lib/api/weddingData'
 import { addTable, deleteTable, patchGuest, patchTable } from '@/lib/api/weddingWrite'
 import { catIcon } from '@/lib/icons'
 import { cn, pct } from '@/lib/utils'
@@ -74,8 +74,11 @@ const DEAL_STEPS: ReadonlyArray<{ state: DealState; label: string }> = [
   { state: 'done', label: 'Выполнено' },
 ]
 
+const dealPaymentReviewScope = (revision: number, weddingId: string | null, dealId: string | undefined) =>
+  JSON.stringify([revision, weddingId, dealId])
+
 export function Deal() {
-  const { slots, slotsState, slotsRefreshing, weddingsState, weddingId, refreshSlots } = useStore()
+  const { slots, slotsState, slotsRefreshing, weddingsState, weddingId, refreshSlots, sessionRevision, slotPaymentReviews } = useStore()
   const { id } = useParams()
   const { pathname, search, hash } = useLocation()
   const deliveryDealId = deliveryNoticeDealId(pathname + search + hash)
@@ -97,7 +100,9 @@ export function Deal() {
       {/* Три случая, и раньше все три выглядели как «Загружаем…»: при
           недоступном сервере экран обещал загрузку до конца сеанса. */}
       <p className="px-5 mt-6 text-[13px] text-[var(--soft)]">
-        {slotsRefreshing ? t('Загружаем…') : slotsState === 'error'
+        {slotPaymentReviews[dealPaymentReviewScope(sessionRevision, weddingId, id)]?.status === 'denied'
+          ? t('Данные оплаты по этой сделке недоступны.')
+          : slotsRefreshing ? t('Загружаем…') : slotsState === 'error'
           ? t('Сервер недоступен. Попробуйте позже')
           : slotsState === 'ready' ? t('Сделка не найдена')
           : slotsState === 'idle' ? noWeddingText(weddingsState) : t('Загружаем…')}
@@ -167,6 +172,8 @@ function DealRoutes({ dealId }: { dealId: string }) {
   )
 }
 
+const paymentAccessDenied = (error: unknown) => error instanceof ApiError && [401, 403, 404, 410].includes(error.status)
+
 function DealView({ s }: { s: Slot }) {
   const nav = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -179,7 +186,8 @@ function DealView({ s }: { s: Slot }) {
     setSearchParams(next, { replace: true })
     return true
   }, [searchParams, setSearchParams])
-  const { weddingId, weddingDate, paySlot, cancelBooking, advanceDealTo, refreshSlots } = useStore()
+  const { weddingId, weddingDate, paySlot, cancelBooking, advanceDealTo, refreshSlots, slotsState, slotsRefreshing,
+    sessionRevision, slotPaymentReviews, rememberSlotPaymentReview } = useStore()
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [complaintOpen, setComplaintOpen] = useState(false)
@@ -215,7 +223,14 @@ function DealView({ s }: { s: Slot }) {
   /* Выполненную сделку не отменяют: услуга оказана и оплачена, дата прошла.
      Сервер отвечает на такой переход 409, и кнопки здесь быть не должно. */
   const finished = s.dealState === 'done'
-  const money = seesMoney(s)
+  const paymentScope = dealPaymentReviewScope(sessionRevision, weddingId, s.dealId)
+  const capturePayment = useLegacyActionScope(paymentScope, weddingId)
+  const recovery = slotPaymentReviews[paymentScope]
+  const money = seesMoney(s) && recovery?.status !== 'denied'
+  const paidShown = recovery ? recovery.observedPaid : (s.paid ?? 0)
+  const paymentReviewHeading = useRef<HTMLHeadingElement>(null)
+  const reviewingPayment = !!recovery && recovery.status !== 'sending'
+  useEffect(() => { if (reviewingPayment) paymentReviewHeading.current?.focus() }, [reviewingPayment])
 
   /* Каждое действие здесь необратимо на той стороне: двигает сделку, освобождает
      дату в календаре подрядчика или фиксирует деньги. Ошибку показываем словами. */
@@ -223,6 +238,55 @@ function DealView({ s }: { s: Slot }) {
     const selected = scope.current
     setErr(null)
     try { await fn() } catch (e) { if (active.current && scope.current === selected) setErr(explainError(e)) }
+  })
+  const markPayment = () => guard(async () => {
+    if (!weddingId || !s.dealId || !money || s.dealState !== 'booked' || slotsState !== 'ready' || slotsRefreshing || recovery) return
+    const action = capturePayment()
+    action.assertCurrent()
+    rememberSlotPaymentReview(paymentScope, sessionRevision, { status: 'sending' })
+    try {
+      await paySlot(s.id, undefined, s.dealId, { assertCurrent: action.assertCurrent })
+      action.assertCurrent()
+      rememberSlotPaymentReview(paymentScope, sessionRevision, null)
+    } catch (problem) {
+      if (!action.isCurrent()) {
+        rememberSlotPaymentReview(paymentScope, sessionRevision, { status: 'unconfirmed' })
+        return
+      }
+      if (paymentAccessDenied(problem)) {
+        rememberSlotPaymentReview(paymentScope, sessionRevision, { status: 'denied' })
+        refreshSlots()
+        return
+      }
+      if (uncertainLegacyCommand(problem) || (problem instanceof ApiError && problem.status === 408)) {
+        rememberSlotPaymentReview(paymentScope, sessionRevision, { status: 'unconfirmed' })
+        return
+      }
+      rememberSlotPaymentReview(paymentScope, sessionRevision, null)
+      throw problem
+    }
+  })
+  const reviewPayment = () => guard(async () => {
+    if (!recovery || recovery.status === 'sending' || !weddingId) return
+    const action = capturePayment()
+    rememberSlotPaymentReview(paymentScope, sessionRevision, { status: recovery.status === 'denied' ? 'denied' : 'unconfirmed' })
+    try {
+      const received = await getSlots(weddingId, { assertCurrent: action.assertCurrent })
+      action.assertCurrent()
+      const recorded = received.find(item => item.id === s.id && item.deal?.id === s.dealId)?.deal
+      const paid = recorded?.paid
+      const available = paid?.currency === 'RUB' && typeof paid.amount === 'number' && Number.isSafeInteger(paid.amount)
+      rememberSlotPaymentReview(paymentScope, sessionRevision, available
+        ? { status: 'refreshed', observedPaid: paid.amount }
+        : { status: 'denied' })
+      refreshSlots()
+    } catch (problem) {
+      if (!action.isCurrent()) return
+      const denied = paymentAccessDenied(problem) || recovery.status === 'denied'
+      rememberSlotPaymentReview(paymentScope, sessionRevision, { status: denied ? 'denied' : 'unconfirmed' })
+      if (denied) refreshSlots()
+      else throw problem
+    }
   })
   const cancel = () => guard(async () => {
     const session = beginLocalSessionAction(), initialScope = currentScope, gen = sessionGeneration.current
@@ -341,24 +405,22 @@ function DealView({ s }: { s: Slot }) {
           <span className="text-[10px] tracking-[.2em] uppercase text-[var(--soft)] font-semibold">{t('Оплаты')}</span>
           {money ? (
             <>
-              {/* Сумму платежей считает сервер: до этого её в ответе не было, и
-                  строка могла показать только факт оплаты, но не остаток долга. */}
-              <div className="flex justify-between items-center mt-3">
-                <span className="text-[12.5px]">{t('Оплачено')}</span>
-                <b className={cn('tabular text-[13px]', (s.paid ?? 0) > 0 ? 'text-[var(--sage-deep)]' : 'text-[var(--soft)]')}>
-                  {fmt(s.paid ?? 0)}{s.price != null && ` ${t('из')} ${fmt(s.price)}`}
-                </b>
-              </div>
-              {s.price != null && s.price > 0 && (
-                <div className="mt-2.5">
-                  <Bar pct={pct(s.paid ?? 0, s.price)} />
-                  <p className="text-[10.5px] text-[var(--soft)] mt-1.5">
-                    {s.price - (s.paid ?? 0) > 0
-                      ? `${t('осталось')} ${fmt(s.price - (s.paid ?? 0))}`
-                      : t('оплачено полностью')}
-                  </p>
+              {paidShown == null ? <p className="mt-3 text-sm text-[var(--ink2)]">{t('Сумма оплаты уточняется')}</p> : <>
+                <div className="flex justify-between items-center mt-3">
+                  <span className="text-[12.5px]">{t('Оплачено')}</span>
+                  <b className={cn('tabular text-[13px]', paidShown > 0 ? 'text-[var(--sage-deep)]' : 'text-[var(--soft)]')}>
+                    {fmt(paidShown)}{s.price != null && ` ${t('из')} ${fmt(s.price)}`}
+                  </b>
                 </div>
-              )}
+                {s.price != null && s.price > 0 && (
+                  <div className="mt-2.5">
+                    <Bar pct={pct(paidShown, s.price)} />
+                    <p className="text-[10.5px] text-[var(--soft)] mt-1.5">
+                      {s.price - paidShown > 0 ? `${t('осталось')} ${fmt(s.price - paidShown)}` : t('оплачено полностью')}
+                    </p>
+                  </div>
+                )}
+              </>}
               <div className="h-[1.5px] bg-[var(--track)] my-3" />
               <div className="flex justify-between items-center">
                 <b className="text-[13px]">{t('Итого по договору')}</b>
@@ -398,6 +460,27 @@ function DealView({ s }: { s: Slot }) {
           <DealRoutes dealId={s.dealId} />
         )}
 
+        {recovery && (money || recovery.status === 'denied') && (
+          <section aria-labelledby="manual-payment-review" className="card space-y-3 rounded-2xl border border-[var(--line)] p-4">
+            <h2 id="manual-payment-review" ref={paymentReviewHeading} tabIndex={-1} className="font-serif-d text-xl">
+              {t(recovery.status === 'sending' ? 'Сохраняем отметку оплаты…' : 'Запись оплаты не подтверждена')}
+            </h2>
+            {money && <p className="text-sm text-[var(--ink2)]">{t('Ручная отметка оплаты')} · {s.vendor || t(s.label)}</p>}
+            {money && recovery.observedPaid != null && <p className="text-sm">{t('Отмечено в сделке')} · <b>{fmt(recovery.observedPaid)}</b></p>}
+            {recovery.status !== 'sending' && <>
+              <p role="status" className="text-sm text-[var(--ink2)]">
+                {t(recovery.status === 'denied' ? 'Данные оплаты по этой сделке недоступны.'
+                  : recovery.status === 'refreshed' ? 'Данные сделки обновлены. Проверьте статус и историю платежей.'
+                    : 'Сначала обновите данные сделки и посмотрите историю платежей.')}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={busy || slotsRefreshing} onClick={reviewPayment}
+                  className="press min-h-11 rounded-full bg-[var(--bg)] px-4 text-sm font-semibold text-[var(--rose-ink)] disabled:opacity-50">{t('Обновить данные сделки')}</button>
+                {money && <Link to="/wedding/payments" className="flex min-h-11 items-center px-3 text-sm underline">{t('График платежей')}</Link>}
+              </div>
+            </>}
+          </section>
+        )}
         <div className="grid grid-cols-2 gap-2.5">
           <button disabled={chatBusy} onClick={() => void openChat()} className="press card-s py-3.5 text-[13px] font-semibold disabled:opacity-50">{chatBusy ? t('Открываем чат…') : t('Написать')}</button>
           <button onClick={() => nav(`/wedding/documents/new?deal=${s.dealId ?? ''}`)} className="press card-s py-3.5 text-[13px] font-semibold flex items-center justify-center gap-1.5"><FileText size={14} />{t('Договор')}</button>
@@ -412,7 +495,7 @@ function DealView({ s }: { s: Slot }) {
           ) : s.resourceAgreementPending ? (
             <div className="card-s py-3.5 text-[13px] font-semibold text-center">{t('Согласование времени и ресурсов')}</div>
           ) : s.dealState === 'booked' ? (
-            <button disabled={busy} onClick={() => guard(() => paySlot(s.id, undefined, s.dealId))} className="press card-s py-3.5 text-[13px] font-semibold text-[var(--sage-deep)] disabled:opacity-50">{busy ? t('Проводим…') : t('✓ Отметить оплату')}</button>
+            !recovery && <button type="button" disabled={busy || slotsRefreshing || slotsState !== 'ready'} onClick={markPayment} className="press card-s py-3.5 text-[13px] font-semibold text-[var(--sage-deep)] disabled:opacity-50">{busy ? t('Проводим…') : t('✓ Отметить оплату')}</button>
           ) : next ? (
             <button disabled={busy || !s.dealId} onClick={() => guard(() => next.state === 'booked' ? agreeBooking() : advance(next.state))} className="press card-s py-3.5 text-[13px] font-semibold disabled:opacity-50">{busy ? t('Проводим…') : t(next.state === 'booked' ? 'Согласовать бронирование' : next.label)}</button>
           ) : (

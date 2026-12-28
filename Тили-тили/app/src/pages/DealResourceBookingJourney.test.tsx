@@ -73,6 +73,7 @@ function ScopeControls() {
     <button onClick={() => store.setWeddingId(W2)}>Другая свадьба</button>
     <button onClick={store.refreshSlots}>Перечитать сделку</button>
     <button onClick={() => nav(`/deal/${D2}`)}>Другой заказ</button>
+    <button onClick={() => nav(`/deal/${D}`)}>Первый заказ</button>
     <button onClick={() => { saveTokens(null); store.forgetSession() }}>Выход из сессии</button>
     <button onClick={() => saveTokens({ accessToken: 'new-subject-session', refreshToken: 'new-subject-refresh' })}>Новая сессия</button>
   </aside>
@@ -377,6 +378,64 @@ describe('existing financial and journal paths retain their meaning', () => {
     const h = mount({}, 'booked'); fireEvent.click(await action('✓ Отметить оплату')); await action('Выполнено')
     expect(writes(h.calls).map(c => ({ path: c.path, body: c.body }))).toEqual([{ path: `/weddings/${W}/slots/${S}/pay`, body: { expectedSelectedDealId: D } }]); expect(policyCalls(h.calls)).toEqual([])
     expect(h.financial.price?.amount).toBe(300000); expect(h.financial.paid?.amount).toBe(300000)
+  })
+  it('после потерянного ответа сохраняет запрет повторной записи при выходе и возврате', async () => {
+    const endpoint = `/weddings/${W}/slots/${S}/pay`
+    const h = mount({ [`POST ${endpoint}`]: () => { throw new TypeError('Учебная потеря ответа') } }, 'booked')
+    const writesPayment = () => writes(h.calls).filter(c => c.path === endpoint)
+    const countReads = () => h.calls.filter(c => c.method === 'GET' && c.path === `/weddings/${W}/slots`).length
+
+    fireEvent.click(await action('✓ Отметить оплату'))
+    await screen.findByText('Запись оплаты не подтверждена')
+    expect(writesPayment()).toHaveLength(1)
+    expect(writesPayment()[0].headers.get('idempotency-key')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Другой заказ' }))
+    await screen.findByText('Второй заказ той же мастерской')
+    fireEvent.click(screen.getByRole('button', { name: 'Первый заказ' }))
+    await screen.findByText('Запись оплаты не подтверждена')
+    expect(screen.queryByRole('button', { name: '✓ Отметить оплату' })).toBeNull()
+
+    const reads = countReads()
+    fireEvent.click(await action('Обновить данные сделки'))
+    await screen.findByText('Данные сделки обновлены. Проверьте статус и историю платежей.')
+    expect(countReads()).toBeGreaterThan(reads)
+    expect(writesPayment()).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: '✓ Отметить оплату' })).toBeNull()
+  })
+
+  it('после потерянного ответа показывает уже обновлённую оплату без повторной записи', async () => {
+    const endpoint = `/weddings/${W}/slots/${S}/pay`
+    const h = mount({
+      [`POST ${endpoint}`]: () => {
+        h.financial.paid = { amount: 300000, currency: 'RUB' }
+        h.transition('paid_deposit')
+        throw new TypeError('Учебная потеря ответа после сохранения')
+      },
+    }, 'booked')
+    fireEvent.click(await action('✓ Отметить оплату'))
+    await screen.findByText('Запись оплаты не подтверждена')
+    fireEvent.click(await action('Обновить данные сделки'))
+    await action('Выполнено')
+    expect(screen.getByText('Данные сделки обновлены. Проверьте статус и историю платежей.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Повторить ту же отметку' })).toBeNull()
+    expect(writes(h.calls).filter(c => c.path === endpoint)).toHaveLength(1)
+  })
+  it('закрывает сумму и запись при отзыве доступа во время сверки', async () => {
+    const endpoint = `/weddings/${W}/slots/${S}/pay`
+    const f = fixtures('booked')
+    let denied = false
+    const h = mount({
+      [`/weddings/${W}/slots`]: () => denied ? failure(403, 'forbidden', 'Доступ отозван') : [f.slot],
+      [`POST ${endpoint}`]: () => { throw new TypeError('Учебная потеря ответа') },
+    }, 'booked')
+    fireEvent.click(await action('✓ Отметить оплату'))
+    await screen.findByText('Запись оплаты не подтверждена')
+    denied = true
+    fireEvent.click(await action('Обновить данные сделки'))
+    await screen.findByText('Данные оплаты по этой сделке недоступны.')
+    expect(screen.queryByText('Итого по договору')).toBeNull()
+    expect(screen.queryByRole('button', { name: '✓ Отметить оплату' })).toBeNull()
+    expect(writes(h.calls).filter(c => c.path === endpoint)).toHaveLength(1)
   })
   it('cancellation waits for explicit confirmation and uses the original slot cancel API', async () => {
     const h = mount({}, 'booked'); fireEvent.click(await action('Отменить сделку')); expect(writes(h.calls)).toEqual([])

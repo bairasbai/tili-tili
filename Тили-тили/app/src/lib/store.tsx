@@ -14,7 +14,7 @@ import { reconcileOfflineDay } from './offlineDay'
 import { forgetLocally } from './api/auth'
 import { confirmWeddingReschedule, listMyWeddings, pickMyWedding, setWeddingDateOnServer, type MyWedding, type WeddingDateConfirmation } from './api/wedding'
 import { getSlots, getWedding } from './api/weddingData'
-import { advanceDeal, bookSlot, cancelSlot, paySlotAmount, addExternal, inviteExternalVendor, removeExternal, unmarkPrebookedSlot, type ServerSlot } from './api/slots'
+import { advanceDeal, bookSlot, cancelSlot, paySlotAmount, addExternal, inviteExternalVendor, removeExternal, unmarkPrebookedSlot, type ServerSlot, type SlotPaymentOptions } from './api/slots'
 import { slotEventPrecondition } from './slotEventContext'
 import type { EventWriteOptions } from './api/client'
 import { CATEGORY_TILE, DEFAULT_TILE } from './categoryTiles'
@@ -37,6 +37,11 @@ export interface QuizAnswers {
 
 export const EMPTY_QUIZ: QuizAnswers = {
   date: null, guests: null, budget: null, format: null, style: null, planner: null, booked: [],
+}
+
+export type SlotPaymentReview = {
+  status: 'sending' | 'unconfirmed' | 'refreshed' | 'denied'
+  observedPaid?: number
 }
 
 interface Store {
@@ -114,7 +119,9 @@ interface Store {
   /** «Нет, ещё ищем»: снять отметку «уже забронировано вне приложения» (фича 018). */
   unmarkPrebooked: (slotId: string, options?: { assertCurrent?: () => void }) => Promise<void>
   /** Зафиксировать оплату. Без суммы уходит вся цена сделки, как её понимает сервер. */
-  paySlot: (slotId: string, amount?: number, expectedSelectedDealId?: string) => Promise<void>
+  paySlot: (slotId: string, amount?: number, expectedSelectedDealId?: string, options?: SlotPaymentOptions) => Promise<void>
+  slotPaymentReviews: Readonly<Record<string, SlotPaymentReview>>
+  rememberSlotPaymentReview: (scope: string, revision: number, review: SlotPaymentReview | null) => void
   /** Перечитать мозаику: состояние плиток считает сервер. */
   refreshSlots: () => void
   slotsReadScope: SlotsScope | null
@@ -190,6 +197,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; mountGeneration.current += 1 } }, [])
   const sessionEpoch = useRef(0)
   const [sessionRevision, setSessionRevision] = useState(0)
+  const [slotPaymentReviews, setSlotPaymentReviews] = useState<Readonly<Record<string, SlotPaymentReview>>>({})
+  const rememberSlotPaymentReview = useCallback((scope: string, revision: number, review: SlotPaymentReview | null) => {
+    if (!mounted.current || sessionEpoch.current !== revision) return
+    setSlotPaymentReviews(current => {
+      if (sessionEpoch.current !== revision) return current
+      if (review) return { ...current, [scope]: review }
+      if (!current[scope]) return current
+      const next = { ...current }
+      delete next[scope]
+      return next
+    })
+  }, [])
   /*
    * Сверка свадьбы с сервером при запуске — один запрос на оба вопроса.
    *
@@ -515,6 +534,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const forgetSession = useCallback(() => {
     sessionEpoch.current += 1
     setSessionRevision(sessionEpoch.current)
+    setSlotPaymentReviews({})
     hadWedding.current = false
     selectedWedding.current = null
     clearWeddingId()
@@ -719,9 +739,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       refreshSlots()
       return res?.url ?? null
     },
-    paySlot: async (slotId, amount, expectedSelectedDealId) => {
+    slotPaymentReviews,
+    rememberSlotPaymentReview,
+    paySlot: async (slotId, amount, expectedSelectedDealId, options) => {
       const expected = expectedSelectedDealId ?? slots.find(slot => slot.id === slotId)?.dealId
-      await paySlotAmount(needWedding(), slotId, amount, expected)
+      options?.assertCurrent?.()
+      const receipt = await paySlotAmount(needWedding(), slotId, amount, expected, options)
+      options?.assertCurrent?.()
+      const paid = receipt?.deal?.paid
+      const price = receipt?.deal?.price
+      if (options && (receipt?.id !== slotId || receipt.deal?.id !== expected ||
+        receipt.deal?.state !== 'paid_deposit' || paid?.currency !== 'RUB' || price?.currency !== 'RUB' ||
+        paid.amount == null || !Number.isSafeInteger(paid.amount) || paid.amount <= 0 ||
+        (amount == null && price.amount !== paid.amount))) {
+        throw new Error('Missing or mismatched slot payment receipt')
+      }
       refreshSlots()
     },
     advanceDealTo: async (dealId, state, options) => {
@@ -800,7 +832,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
      * и два гостя спокойно занимали одну вещь, каждый в своей копии списка.
      * Экраны подарков ходят на сервер напрямую (`lib/api/gifts.ts`).
      */
-  }), [sessionRevision, onboarded, weddingId, setWeddingIdState, weddingsState, adoptWeddings, forgetSession, weddingDate, setWeddingDateState, quiz, setQuiz, slots, slotsPhase, slotsRefreshing, refreshSlots, slotsReadScope, confirmSlotsRole, needWedding, beginSlotWrite, favorites, lang, city, cityRegion, theme])
+  }), [sessionRevision, slotPaymentReviews, rememberSlotPaymentReview, onboarded, weddingId, setWeddingIdState, weddingsState, adoptWeddings, forgetSession, weddingDate, setWeddingDateState, quiz, setQuiz, slots, slotsPhase, slotsRefreshing, refreshSlots, slotsReadScope, confirmSlotsRole, needWedding, beginSlotWrite, favorites, lang, city, cityRegion, theme])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
