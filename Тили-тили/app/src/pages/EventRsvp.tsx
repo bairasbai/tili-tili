@@ -7,7 +7,7 @@ import { AsyncState, ready } from '@/components/AsyncState'
 import { ApiError } from '@/lib/api/client'
 import { explainError, noWedding, useApi } from '@/lib/api/useApi'
 import { listMyWeddings } from '@/lib/api/wedding'
-import { getWeddingEventsSnapshot } from '@/lib/api/weddingData'
+import { getGuests, getWeddingEventsSnapshot } from '@/lib/api/weddingData'
 import { patchWeddingEvent } from '@/lib/api/weddingEvents'
 import {
   correctEventRsvp, decideEventRsvpRequest, getEventRsvpRoster,
@@ -15,18 +15,39 @@ import {
 } from '@/lib/api/eventRsvp'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
 import { useStore } from '@/lib/store'
-import { formatWeddingDate } from '@/lib/weddingDate'
+import { formatWeddingDate, zoneLabel } from '@/lib/weddingDate'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/i18n'
 
 /*
- * Экран ответов мероприятия (T012).
- *
- * Срок ответа, список приглашённых с их ответом и источником («кто ответил»),
- * правка ответа и решения по просьбам гостей — всё для ОДНОГО дополнительного
- * мероприятия. Читает любая роль команды свадьбы (как доступ к гостям), пишет
- * только пара — как у `EventInvitations.tsx`, но без общего списка приглашённых.
+ * Основной день показывает ответы из списка гостей. Для дополнительного
+ * события используются его приглашённые, срок ответа и просьбы гостей.
  */
+
+type RosterPerson = Pick<EventRsvpCouplePerson, 'guestId' | 'name' | 'status' | 'partyLabel' | 'source'> & {
+  version: string | null
+}
+type ViewRoster = { people: RosterPerson[]; deadline: EventRsvpDeadline; requests: EventRsvpRequest[] }
+
+async function readMainDayRoster(weddingId: string): Promise<ViewRoster> {
+  const guests = await getGuests(weddingId)
+  if (!Array.isArray(guests)) throw new Error(t('Снимок ответов не подтверждён сервером'))
+  const people = guests.map((guest): RosterPerson => {
+    if (typeof guest?.id !== 'string' || typeof guest.name !== 'string' ||
+      (guest.status !== 'yes' && guest.status !== 'no' && guest.status !== 'pending')) {
+      throw new Error(t('Снимок ответов не подтверждён сервером'))
+    }
+    return {
+      guestId: guest.id,
+      name: guest.name,
+      status: guest.status === 'yes' ? 'attending' : guest.status === 'no' ? 'declined' : 'unknown',
+      partyLabel: null,
+      source: guest.status === 'pending' ? null : 'legacy_main_rsvp',
+      version: null,
+    }
+  })
+  return { people, deadline: { state: 'none', date: null, timeZone: null, closesAt: null }, requests: [] }
+}
 
 const iconButton = 'press inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--card)] disabled:opacity-50'
 const dateField = 'block mt-1 h-10 w-full min-w-0 rounded-lg border border-[var(--line)] bg-[var(--bg)] px-2 text-[13px]'
@@ -40,7 +61,7 @@ const emptyDecisionDraft: DecisionDraft = { note: '', error: null, denied: false
 function deadlineText(deadline: EventRsvpDeadline): string {
   if (deadline.state === 'closed') return t('Срок ответа прошёл')
   if (deadline.state === 'none' || !deadline.date || !deadline.timeZone) return t('Срок ответа не задан')
-  return `${t('Ответить до')} ${formatWeddingDate(deadline.date)} ${t('включительно')} (${deadline.timeZone})`
+  return `${t('Ответить до')} ${formatWeddingDate(deadline.date)} ${t('включительно')} (${zoneLabel(deadline.timeZone, deadline.date)})`
 }
 
 /* Семья из одного человека подписана его же именем — «Анна Гостева · Анна
@@ -56,7 +77,12 @@ export default function EventRsvp() {
 
 function EventRsvpScreen({ weddingId, eventId }: { weddingId: string | null; eventId: string | null }) {
   const events = useApi(() => weddingId ? getWeddingEventsSnapshot(weddingId) : noWedding(), [weddingId])
-  const roster = useApi(() => weddingId && eventId ? getEventRsvpRoster(weddingId, eventId) : noWedding(), [weddingId, eventId])
+  const event = ready(events) ? events.data?.data.find(e => e.id === eventId) : undefined
+  const isMain = event?.isMain
+  const roster = useApi<ViewRoster | null>(() => {
+    if (!weddingId || !eventId || isMain === undefined) return Promise.resolve(null)
+    return isMain ? readMainDayRoster(weddingId) : getEventRsvpRoster(weddingId, eventId)
+  }, [weddingId, eventId, isMain])
   const mine = useApi(() => weddingId ? listMyWeddings() : Promise.resolve([]), [weddingId])
   const reloadEvents = events.reload, reloadRoster = roster.reload, reloadMine = mine.reload
   const refresh = useCallback(() => { reloadEvents(); reloadRoster(); reloadMine() }, [reloadEvents, reloadRoster, reloadMine])
@@ -65,7 +91,6 @@ function EventRsvpScreen({ weddingId, eventId }: { weddingId: string | null; eve
 
   const isMember = ready(mine) && !!mine.data?.some(w => w.id === weddingId)
   const couple = ready(mine) && mine.data?.find(w => w.id === weddingId)?.role === 'couple'
-  const event = ready(events) ? events.data?.data.find(e => e.id === eventId) : undefined
   const rosterData = ready(roster) ? roster.data : undefined
   const readable = isMember && ready(events) && ready(roster) && !!event && !!rosterData
   const editableCouple = readable && couple && online && !busyBackground && !!events.data?.etag
@@ -122,7 +147,7 @@ function EventRsvpScreen({ weddingId, eventId }: { weddingId: string | null; eve
 
   return (
     <div className="pb-28">
-      <TopBar back title={event?.name ?? t('Ответы на мероприятие')} right={
+      <TopBar back wrapTitle fallback="/wedding/events" title={t('Ответы на мероприятие')} right={
         <button ref={refreshButton} type="button" title={t('Обновить мероприятия')} aria-label={t('Обновить мероприятия')}
           disabled={!!openedDeadline || !!openedPerson || events.loading || busyBackground || !online}
           onClick={refresh} className={iconButton}><RefreshCw size={18} /></button>
@@ -139,10 +164,11 @@ function EventRsvpScreen({ weddingId, eventId }: { weddingId: string | null; eve
           <header className="border-b border-[var(--line)] pb-3 space-y-1">
             <h2 className="text-[16px] font-semibold break-words [overflow-wrap:anywhere]">{event.name}</h2>
             <p className="text-[12px] text-[var(--soft)]">{event.date ? formatWeddingDate(event.date) : t('Дата не задана')}</p>
-            <p className="text-[12px] text-[var(--soft)]">{event.timeZone ?? t('Часовой пояс не задан')}</p>
+            <p className="text-[12px] text-[var(--soft)]">{event.timeZone ? zoneLabel(event.timeZone, event.date) : t('Часовой пояс не задан')}</p>
             <p className="text-[12px] text-[var(--soft)] flex items-center gap-1"><MapPin size={13} />{event.location ?? t('Место не задано')}</p>
           </header>
 
+          <ResponseSummary people={rosterData.people} />
           {isMember && !couple && <p className="text-[12px] text-[var(--soft)]">{t('Правки доступны только паре')}</p>}
           {receipt && <p role="status" className="text-[13px]">{receipt}</p>}
 
@@ -191,20 +217,24 @@ function EventRsvpScreen({ weddingId, eventId }: { weddingId: string | null; eve
                     stale={rosterData.people.find(p => p.guestId === openedPerson.guestId)?.version !== openedPerson.version}
                     onReopen={() => {
                       const fresh = rosterData.people.find(p => p.guestId === openedPerson.guestId)
-                      if (fresh) setOpenedPerson({ guestId: fresh.guestId, status: fresh.status, version: fresh.version, serial: ++serial.current })
+                      if (fresh?.version != null) setOpenedPerson({ guestId: fresh.guestId, status: fresh.status, version: fresh.version, serial: ++serial.current })
                     }}
                     onRefresh={refresh} onCancel={() => setOpenedPerson(null)}
                     onAccepted={() => { setOpenedPerson(null); refresh() }} />
                 ) : (
                   <PersonRow key={person.guestId} person={person} canCorrect={canCorrect && !openedPerson && !openedDeadline}
-                    onEdit={() => { setReceipt(null); setOpenedPerson({ guestId: person.guestId, status: person.status, version: person.version, serial: ++serial.current }) }} />
+                    onEdit={() => {
+                      if (person.version === null) return
+                      setReceipt(null)
+                      setOpenedPerson({ guestId: person.guestId, status: person.status, version: person.version, serial: ++serial.current })
+                    }} />
                 )
               ))}
             </ul>
           </section>
 
           {/* Просьбы гостей */}
-          <section className="space-y-1">
+          {!event.isMain && <section className="space-y-1">
             <h3 className="text-[13px] font-semibold">{t('Просьбы гостей изменить ответ')}</h3>
             {rosterData.requests.length === 0 && <p className="text-[13px] text-[var(--soft)]">{t('Просьб пока нет')}</p>}
             <ul className="divide-y divide-[var(--line)]">
@@ -215,14 +245,38 @@ function EventRsvpScreen({ weddingId, eventId }: { weddingId: string | null; eve
                   onNoteChange={note => updateDecisionDraft(request.id, { note })} />
               ))}
             </ul>
-          </section>
+          </section>}
         </>}
       </div>
     </div>
   )
 }
 
-function PersonRow({ person, canCorrect, onEdit }: { person: EventRsvpCouplePerson; canCorrect: boolean; onEdit: () => void }) {
+function ResponseSummary({ people }: { people: RosterPerson[] }) {
+  const counts = { attending: 0, declined: 0, unknown: 0 }
+  for (const person of people) counts[person.status]++
+  const summary = [
+    { label: t('Приглашены'), total: people.length },
+    { label: t('Придут'), total: counts.attending },
+    { label: t('Не придут'), total: counts.declined },
+    { label: t('Ждём ответа'), total: counts.unknown },
+  ]
+
+  return (
+    <section aria-label={t('Ответы гостей')} className="card-s px-4 py-3">
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-4">
+        {summary.map(({ label, total }) => (
+          <div key={label} className="min-w-0">
+            <dt className="break-words text-xs text-[var(--ink2)]">{label}</dt>
+            <dd className="mt-0.5 text-lg font-semibold tabular-nums">{total}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  )
+}
+
+function PersonRow({ person, canCorrect, onEdit }: { person: RosterPerson; canCorrect: boolean; onEdit: () => void }) {
   const statusLabel = person.status === 'attending' ? t('Придёт') : person.status === 'declined' ? t('Не придёт') : t('Ждём')
   const statusClass = person.status === 'attending' ? 'bg-[var(--sage-soft)] text-[var(--sage-ink)]'
     : person.status === 'declined' ? 'bg-[var(--rose-soft)] text-[var(--rose-ink)]' : 'bg-[var(--honey)] text-[var(--honey-ink)]'
@@ -348,7 +402,7 @@ function DeadlineEditor({ weddingId, eventId, opened, enabled, stale, refreshing
 }
 
 function RequestRow({ request, person, showDecision, canDecide, draft, onDecision, onNoteChange, focusedDecisionRef }: {
-  request: EventRsvpRequest; person: EventRsvpCouplePerson | undefined; showDecision: boolean; canDecide: boolean
+  request: EventRsvpRequest; person: RosterPerson | undefined; showDecision: boolean; canDecide: boolean
   draft: DecisionDraft; onDecision: (decision: RsvpDecision) => void; onNoteChange: (note: string) => void
   focusedDecisionRef: RefObject<string | null>
 }) {
