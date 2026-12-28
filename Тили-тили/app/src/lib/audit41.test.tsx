@@ -194,7 +194,8 @@ describe('фича 014: настройки (A4, A5)', () => {
     expect(calls.every(call => call.method === 'GET')).toBe(true)
   })
 
-  it.each(['couple', 'vendor'] as const)('возвращает фокус к редакции на второй странице архива: %s', async side => {
+  it.each([['couple', 'download'], ['vendor', 'download'], ['couple', 'view'], ['vendor', 'view']] as const)(
+    'возвращает фокус к редакции на второй странице архива: %s / %s', async (side, mode) => {
     const endpoint = '/users/me/archived-contracts'
     const cursor = '00000000-0000-4000-8000-000000000041'
     const at = '2026-11-13T02:00:00.000Z'
@@ -210,6 +211,8 @@ describe('фича 014: настройки (A4, A5)', () => {
     }))
     const download = vi.spyOn(contractFiles, 'downloadContractAttachment').mockResolvedValue(new Blob(['synthetic PDF'], { type: 'application/pdf' }))
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const popup = { opener: window, document: document.implementation.createHTMLDocument(), location: { replace: vi.fn() }, close: vi.fn(), closed: false }
+    const openViewer = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
     vi.stubGlobal('URL', class extends URL {
       static createObjectURL = () => 'blob:archive-fixture'
       static revokeObjectURL = () => {}
@@ -221,11 +224,19 @@ describe('фича 014: настройки (A4, A5)', () => {
       expect(screen.queryByText(/Срок хранения архива —/)).toBeNull()
       expect(screen.getByText(/Срок хранения истёк/)).toBeTruthy()
       fireEvent.click(screen.getByText('Редакции и согласование'))
-      const buttonForSecond = () => within(screen.getByText('Редакция 2').closest('div')!).getByRole('button', { name: 'Скачать PDF' })
+      const buttonForSecond = () => within(screen.getByText('Редакция 2').closest('div')!).getByRole('button', { name: mode === 'view' ? 'Просмотреть PDF' : 'Скачать PDF' })
       await screen.findByText('Редакция 2')
       buttonForSecond().focus()
       fireEvent.click(buttonForSecond())
-      await waitFor(() => expect(click).toHaveBeenCalledTimes(1))
+      if (mode === 'view') {
+        await waitFor(() => expect(popup.location.replace).toHaveBeenCalledWith('blob:archive-fixture'))
+        expect(openViewer).toHaveBeenCalledExactlyOnceWith('about:blank', '_blank')
+        expect(popup.opener).toBeNull()
+        expect(click).not.toHaveBeenCalled()
+      } else {
+        await waitFor(() => expect(click).toHaveBeenCalledTimes(1))
+        expect(openViewer).not.toHaveBeenCalled()
+      }
       expect(download).toHaveBeenCalledExactlyOnceWith({ dealId: archive.dealId, documentId: 'doc-2', uploadId: 'file-2' }, expect.anything())
       fireEvent.focus(window)
       expect(screen.queryByText('Запись второй страницы')).toBeNull()
@@ -234,6 +245,7 @@ describe('фича 014: настройки (A4, A5)', () => {
       expect(gets(calls, endpoint).at(-1)?.url).toContain('side=' + side)
       expect(gets(calls, '/deals/archive-two/documents').length).toBeGreaterThan(1)
     } finally {
+      openViewer.mockRestore()
       click.mockRestore()
       download.mockRestore()
     }

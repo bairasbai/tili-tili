@@ -4739,4 +4739,7 @@ Object.assign(EN, {
   'Назначения от компании': 'Company assignments',
   'Выйти на этом устройстве': 'Sign out on this device',
   'к предыдущему периоду той же длительности': 'compared with the previous period of the same length',
+  'Просмотреть PDF': 'View PDF',
+  'Открываем PDF…': 'Opening PDF…',
+  'Не удалось открыть просмотр PDF. Скачайте файл.': 'The PDF viewer could not open. Download the file.',
 })

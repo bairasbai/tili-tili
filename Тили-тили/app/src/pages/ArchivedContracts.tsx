@@ -22,16 +22,35 @@ function ArchiveReader({ scope, vendor, before }: { scope: string; vendor: boole
   const q = useApi(() => getArchivedContracts(vendor ? 'vendor' : 'couple', before,
     { assertCurrent: capture().assertCurrent }), [vendor, before, capture])
   const region = useRef<HTMLDivElement>(null)
-  const lastDownload = useRef<{ dealId: string; position: ArchivedAttachmentPosition; opener: HTMLButtonElement } | null>(null)
-  const [returning, setReturning] = useState<typeof lastDownload.current>(null)
+  const lastFileAction = useRef<{ dealId: string; position: ArchivedAttachmentPosition; opener: HTMLButtonElement } | null>(null)
+  const [returning, setReturning] = useState<typeof lastFileAction.current>(null)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const { reload } = q
   const refresh = useCallback(() => {
-    const point = lastDownload.current
+    const point = lastFileAction.current
     if (point && (document.activeElement === document.body || document.activeElement === point.opener)) setReturning(point)
     reload()
   }, [reload])
-  const finishReturn = useCallback(() => { lastDownload.current = null; setReturning(null) }, [])
+  const finishReturn = useCallback(() => { lastFileAction.current = null; setReturning(null) }, [])
+  const previewCheck = useRef<ReturnType<typeof window.setInterval> | null>(null)
+  const stopPreviewCheck = useCallback(() => {
+    if (previewCheck.current === null) return
+    window.clearInterval(previewCheck.current)
+    previewCheck.current = null
+  }, [])
+  useEffect(() => stopPreviewCheck, [stopPreviewCheck])
+  function rememberFile(dealId: string, position: ArchivedAttachmentPosition, opener: HTMLButtonElement, preview?: Window) {
+    const point = { dealId, position, opener }
+    lastFileAction.current = point
+    stopPreviewCheck()
+    if (preview) {
+      previewCheck.current = window.setInterval(() => {
+        if (!preview.closed) return
+        stopPreviewCheck()
+        if (lastFileAction.current === point) refresh()
+      }, 350)
+    }
+  }
   const online = useLiveAccess(refresh)
   const data = online && ready(q) && !q.refreshing ? q.data : null
   useEffect(() => {
@@ -70,7 +89,7 @@ function ArchiveReader({ scope, vendor, before }: { scope: string; vendor: boole
             else next.delete(item.dealId)
             return next
           }),
-          onDownload: (position, opener) => { lastDownload.current = { dealId: item.dealId, position, opener } },
+          onFileAction: (position, opener, preview) => rememberFile(item.dealId, position, opener, preview),
           returnTo: returning?.dealId === item.dealId ? returning.position : undefined,
           onReturn: finishReturn,
         }} />
