@@ -239,6 +239,104 @@ describe('избранное и выбор анкет для сравнения'
   })
 })
 
+describe('первый поиск категорий и анкет', () => {
+  beforeEach(couple)
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  it('одна буква фильтрует категории и объясняет порог поиска по имени', async () => {
+    const calls = serve({ ...BASE, '/catalog/categories': [...CATS, { id: 'cake', title: 'Торт' }] })
+    await open('/search', 'Фотограф')
+    const field = screen.getByRole('searchbox', { name: 'Поиск специалистов' })
+    fireEvent.change(field, { target: { value: ' ф ' } })
+    expect(screen.getByRole('button', { name: 'Фотограф' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Торт' })).toBeNull()
+    expect(screen.getByText('Для поиска по имени введите ещё один символ.')).toBeTruthy()
+    expect(calls.filter(call => call.path === '/catalog/vendors')).toHaveLength(0)
+  })
+
+  it('различает задержку, сбой и пустой ответ; очистка не возвращает прежнюю выдачу', async () => {
+    let complete!: (value: unknown) => void
+    const old = new Promise(resolve => { complete = resolve })
+    let retry = 0
+    const calls = serve({
+      ...BASE, '/catalog/categories': CATS,
+      '/catalog/vendors': ({ url }: Call) => {
+        const query = new URL(url, 'https://fixture.invalid').searchParams
+        if (query.get('q') === 'старый') return old
+        if (++retry === 1) return DOWN
+        return { items: [] }
+      },
+    })
+    await open('/search', 'Фотограф')
+    const field = screen.getByRole('searchbox', { name: 'Поиск специалистов' })
+    fireEvent.change(field, { target: { value: 'старый' } })
+    await screen.findByText('Ищем подрядчиков…')
+    expect(screen.queryByText('Ничего не нашлось')).toBeNull()
+    const first = calls.find(call => call.path === '/catalog/vendors')!
+    const filters = new URL(first.url, 'https://fixture.invalid').searchParams
+    expect(filters.get('q')).toBe('старый')
+    expect(filters.get('date')).toBe(WEDDING.date)
+    expect(filters.get('limit')).toBe('5')
+    fireEvent.click(screen.getByRole('button', { name: 'Очистить поиск' }))
+    await act(async () => { complete({ items: [vendor({ name: 'Старая студия' })] }) })
+    expect(screen.queryByText('Старая студия')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Фотограф' })).toBeTruthy()
+    fireEvent.change(field, { target: { value: 'новый' } })
+    expect((await screen.findByRole('alert')).textContent).toContain('Сервер недоступен')
+    expect(screen.queryByText('Ничего не нашлось')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+    await screen.findByText('Ничего не нашлось')
+    expect(retry).toBe(2)
+  })
+
+  it('возвращает прежний запрос и фокус анкеты после свежей выдачи', async () => {
+    const calls = serve({ ...detailRoutes(), '/catalog/vendors': { items: [vendor()] } })
+    await open('/search', 'Фотограф')
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Поиск специалистов' }), { target: { value: 'Свет' } })
+    const vendorButton = () => screen.getByRole('button', { name: /^Фотостудия Свет/ })
+    fireEvent.click(await screen.findByRole('button', { name: /^Фотостудия Свет/ }))
+    await screen.findByText('Снимаем свадьбы')
+    const priorHistory = window.history.state
+    window.history.replaceState({ idx: 1 }, '')
+    try { fireEvent.click(screen.getByRole('button', { name: 'Назад' })) }
+    finally { window.history.replaceState(priorHistory, '') }
+    await waitFor(() => expect(document.activeElement).toBe(vendorButton()))
+    expect((screen.getByRole('searchbox', { name: 'Поиск специалистов' }) as HTMLInputElement).value).toBe('Свет')
+    const searches = calls.filter(call => call.path === '/catalog/vendors' && new URL(call.url, 'https://fixture.invalid').searchParams.get('q') === 'Свет')
+    expect(searches).toHaveLength(2)
+  })
+
+  it('после смены аккаунта не восстанавливает прежний запрос из истории', async () => {
+    serve({ ...detailRoutes(), '/catalog/vendors': { items: [vendor()] } })
+    await open('/search', 'Фотограф')
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Поиск специалистов' }), { target: { value: 'Свет' } })
+    fireEvent.click(await screen.findByRole('button', { name: /^Фотостудия Свет/ }))
+    await screen.findByText('Снимаем свадьбы')
+    await act(async () => { saveTokens({ accessToken: 'b', refreshToken: 'another-search-session' }) })
+    const priorHistory = window.history.state
+    window.history.replaceState({ idx: 1 }, '')
+    try { fireEvent.click(screen.getByRole('button', { name: 'Назад' })) }
+    finally { window.history.replaceState(priorHistory, '') }
+    const field = await screen.findByRole('searchbox', { name: 'Поиск специалистов' }) as HTMLInputElement
+    expect(field.value).toBe('')
+    expect(screen.queryByText('Фотостудия Свет')).toBeNull()
+  })
+
+  it('составной ввод не отправляет промежуточное слово', async () => {
+    const calls = serve({ ...BASE, '/catalog/categories': CATS, '/catalog/vendors': { items: [] } })
+    await open('/search', 'Фотограф')
+    const field = screen.getByRole('searchbox', { name: 'Поиск специалистов' })
+    fireEvent.compositionStart(field)
+    fireEvent.change(field, { target: { value: 'po' } })
+    expect(calls.filter(call => call.path === '/catalog/vendors')).toHaveLength(0)
+    fireEvent.change(field, { target: { value: '写真' } })
+    fireEvent.compositionEnd(field, { data: '写真' })
+    await waitFor(() => expect(calls.filter(call => call.path === '/catalog/vendors')).toHaveLength(1))
+    const query = new URL(calls.find(call => call.path === '/catalog/vendors')!.url, 'https://fixture.invalid').searchParams
+    expect(query.get('q')).toBe('写真')
+  })
+})
+
 describe('рейтинг null при отзывах: слова, а не «null»', () => {
   beforeEach(couple)
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })

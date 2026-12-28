@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router'
-import { Search as SearchIcon, SlidersHorizontal, Play, MapPin, Check, Phone } from 'lucide-react'
+import { Link, useLocation, useNavigate, useNavigationType, useParams } from 'react-router'
+import { Search as SearchIcon, SlidersHorizontal, Play, MapPin, Check, Phone, X } from 'lucide-react'
 import { fmt, rub } from '@/lib/money'
 import { CATEGORY_TILE, DEFAULT_TILE } from '@/lib/categoryTiles'
 import { getAvailability, getCategories, getVendors, getVendor, requestConcierge, reviewsPendingRating, type Vendor, type VendorFilters } from '@/lib/api/catalog'
-import { useApi, explainError } from '@/lib/api/useApi'
+import { useApi, explainError, type AsyncData } from '@/lib/api/useApi'
 import { ARTIST_CATEGORY_ID, artistGenreLabel, artistGenres } from '@/lib/artistProfile'
 import { CATALOG_RADII, DEFAULT_CATALOG_RADIUS, catalogSearchContext, readCatalogReturnPosition, readCatalogSearchFilters, type CatalogFilterKey } from '@/lib/catalogSearchFilters'
 import { PublishedVenueHalls } from '@/components/VenueHallPlans'
@@ -34,6 +34,7 @@ import { slotEventContext, slotEventPrecondition } from '@/lib/slotEventContext'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { legacyCommandAttempt, uncertainLegacyCommand, type LegacyCommandAttempt } from '@/lib/legacyCommandAttempt'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
+import { catIcon } from '@/lib/icons'
 import { useVendorDayStatus, vendorDayDescription, vendorDayStatus } from '@/lib/vendorDayAvailability'
 
 type ReplacementCommand = { scope: string; weddingId: string; slotId: string; key: string } & (
@@ -238,90 +239,234 @@ function CandidateLoadState({ active, online, slotsState, roles, shortlist, read
 }
 
 /* Каталог категорий */
+type CatalogHomeTarget = { kind: 'category' | 'vendor' | 'assistant'; id: string }
+
+type CatalogHomeReturn = {
+  key: string
+  query: string
+  target: CatalogHomeTarget
+  isCurrent: () => boolean
+  close: () => void
+}
+
+let catalogHomeReturn: CatalogHomeReturn | null = null
+
+function rememberCatalogHome(key: string, query: string, target: CatalogHomeTarget) {
+  catalogHomeReturn?.close()
+  const session = beginLocalSessionAction()
+  const close = () => {
+    unsubscribe()
+    unsubscribeExpired()
+    session.close()
+    if (catalogHomeReturn?.close === close) catalogHomeReturn = null
+  }
+  const unsubscribe = onSessionChanged(close)
+  const unsubscribeExpired = onSessionExpired(close)
+  catalogHomeReturn = {
+    key, query, target, close,
+    isCurrent: () => { try { session.assertCurrent(); return true } catch { return false } },
+  }
+}
+
 export function SearchCategories() {
+  const location = useLocation()
+  const { weddingId, city, weddingDate } = useStore()
+  const returnKey = JSON.stringify([location.key, weddingId, city, weddingDate])
+  const scope = useLegacySessionKey(returnKey)
+  return <SearchCatalogHome key={scope} scope={scope} returnKey={returnKey} />
+}
+
+function SearchCatalogHome({ scope, returnKey }: { scope: string; returnKey: string }) {
   const nav = useNavigate()
-  const { slots, city, weddingDate } = useStore()
-  const [q, setQ] = useState('')
-  const stateOf = (id: string) => slots.find(s => s.categoryId === id)?.state
-
-  /* С городом свадьбы: под категорией — сколько опубликованных анкет в нём
-     (план миграции §2.7). Раньше число было выдумкой мока, потом его сняли;
-     теперь его считает сервер, и без ответа строки нет (R-178). */
-  const cats = useApi(() => getCategories(city), [city])
-  /* Подрядчиков ищем на сервере, а не фильтруем загруженное: в базе их
-     полторы тысячи, и «показать всех, потом отфильтровать» здесь не работает.
-     Спрашиваем от двух символов — на одном выдача бессмысленна. */
-  const search = q.trim()
-  const found = useApi(
-    () => search.length >= 2
-      ? getVendors({ q: search, city, date: weddingDate, limit: 5 })
-      : Promise.resolve({ items: [] }),
-    [search, city, weddingDate],
-  )
-
-  const list = (cats.data ?? []).filter(c => (c.title ?? '').toLowerCase().includes(q.toLowerCase()))
-  const foundVendors = found.data?.items ?? []
+  const navigation = useNavigationType()
+  const { city, weddingId, weddingDate } = useStore()
+  const [restore, setRestore] = useState(() => {
+    const previous = catalogHomeReturn
+    return navigation === 'POP' && previous?.key === returnKey && previous.isCurrent() ? previous : null
+  })
+  const [query, setQuery] = useState(restore?.query ?? '')
+  useEffect(() => { catalogHomeReturn?.close() }, [returnKey])
+  const cats = useScopedApi(options => getCategories(city, options), [city], scope, weddingId)
+  const queryTrimmed = query.trim()
+  const open = (to: string, target: CatalogHomeTarget) => {
+    rememberCatalogHome(returnKey, query, target)
+    nav(to)
+  }
 
   return (
     <div className="pb-28">
-      <TopBar title={t('Все специалисты')} sub={ready(cats) ? `${cats.data?.length ?? 0}${t(' категорий · ')}${t(city)}` : t(city)} />
+      <TopBar title={t('Все специалисты')} sub={t(city)} />
       <div className="px-5 mt-2">
-        <div className="card-s flex items-center gap-2.5 px-4 py-3.5">
-          <SearchIcon size={17} className="text-[var(--soft)]" />
-          <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder={t('Фотограф, торт, шатёр…')} className="bg-transparent outline-none text-[14px] w-full placeholder:text-[var(--soft2)]" />
-        </div>
+        <SearchCatalogField initialQuery={query} onQuery={value => { setRestore(null); setQuery(value) }} />
       </div>
-      {cats.loading && <p className="px-5 mt-6 text-[12px] text-[var(--soft)]">{t('Загружаем каталог…')}</p>}
-      {cats.error && <ErrorState error={cats.error} retry={cats.reload} />}
-      {cats.forbidden && (
-        <div className="py-6 text-center">
-          <p role="alert" className="text-[12px] text-[var(--rose-ink)] leading-relaxed px-6">{cats.forbiddenText}</p>
-          <button onClick={() => nav('/auth')} className="press mt-3 px-5 min-h-11 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
-        </div>
-      )}
-      <div className="px-5 grid grid-cols-3 gap-2.5 mt-4 stagger">
-        {list.map(c => {
-          const st = stateOf(c.id ?? '')
-          return (
-            <button key={c.id} onClick={() => nav(`/search/${c.id}`)} className="press card-s p-3 text-center fade-up">
-              <div className={cn('w-11 h-11 rounded-[14px] mx-auto flex items-center justify-center text-[19px]', CATEGORY_TILE[c.id ?? ''] ?? DEFAULT_TILE)}>{c.icon}</div>
-              <b className="text-[11px] block mt-2 leading-tight">{c.title}</b>
-              {typeof c.vendorsCount === 'number' && c.vendorsCount > 0 && (
-                <span className="block text-[11px] text-[var(--soft)] mt-0.5 tabular">{c.vendorsCount} {t('рядом')}</span>
-              )}
-              {/* «Уже забронировано вне приложения» из квиза (фича 018) — тоже «есть». */}
-              {(st === 'booked' || st === 'prebooked') && <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)] mt-1.5">{t('✓ Есть')}</span>}
-              {(st === 'hold' || st === 'candidate') && <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full bg-[var(--honey)] text-[var(--honey-ink)] mt-1.5">{t('⏳ Ищем')}</span>}
-            </button>
-          )
-        })}
+      <SearchCatalogResults key={queryTrimmed} query={queryTrimmed} cats={cats} city={city}
+        scope={scope} weddingId={weddingId} weddingDate={weddingDate} returnTarget={restore?.target} open={open} />
+    </div>
+  )
+}
+
+function SearchCatalogField({ initialQuery, onQuery }: { initialQuery: string; onQuery: (value: string) => void }) {
+  const [text, setText] = useState(initialQuery)
+  const [intro, setIntro] = useState(initialQuery.length === 0)
+  const input = useRef<HTMLInputElement>(null)
+  const ruler = useRef<HTMLSpanElement>(null)
+  const glow = useRef<HTMLSpanElement>(null)
+  const composing = useRef(false)
+  const hideCaret = () => { if (glow.current) glow.current.hidden = true }
+  const positionCaret = (element: HTMLInputElement) => {
+    const start = element.selectionStart
+    if (!ruler.current || !glow.current || composing.current || document.activeElement !== element ||
+      !element.value || start === null || start !== element.selectionEnd) {
+      hideCaret()
+      return
+    }
+    ruler.current.textContent = element.value.slice(0, start)
+    const offset = ruler.current.getBoundingClientRect().width - element.scrollLeft
+    glow.current.style.left = `${offset}px`
+    glow.current.hidden = offset < 0 || offset > element.clientWidth
+  }
+  const changeText = (value: string) => {
+    setText(value)
+    if (value.trim()) setIntro(false)
+    if (!composing.current) onQuery(value)
+  }
+
+  return (
+    <div className="search-catalog-field" data-intro={intro ? 'true' : undefined}>
+      <SearchIcon size={19} aria-hidden="true" className="shrink-0 text-[var(--soft)]" />
+      <div className="search-catalog-control">
+        <input ref={input} type="search" maxLength={100} value={text} aria-label={t('Поиск специалистов')}
+          placeholder={t('Фотограф, торт, шатёр…')} className="search-catalog-input"
+          onChange={event => { changeText(event.currentTarget.value); positionCaret(event.currentTarget) }}
+          onFocus={event => positionCaret(event.currentTarget)} onBlur={hideCaret}
+          onClick={event => positionCaret(event.currentTarget)} onSelect={event => positionCaret(event.currentTarget)}
+          onKeyUp={event => positionCaret(event.currentTarget)} onScroll={event => positionCaret(event.currentTarget)}
+          onCompositionStart={() => { composing.current = true; hideCaret() }}
+          onCompositionEnd={event => {
+            composing.current = false
+            changeText(event.currentTarget.value)
+            positionCaret(event.currentTarget)
+          }} />
+        <span ref={ruler} className="search-catalog-ruler" aria-hidden="true" />
+        <span ref={glow} className="search-catalog-caret" aria-hidden="true" hidden />
       </div>
-      {/* Поиск по имени — отдельный запрос со своими состояниями: раньше отказ
-          на нём выглядел как «никого не нашлось». */}
-      {search.length >= 2 && found.loading && <p className="px-5 mt-4 text-[12px] text-[var(--soft)]">{t('Ищем подрядчиков…')}</p>}
-      {found.error && <ErrorState error={found.error} retry={found.reload} />}
-      {found.forbidden && (
-        <div className="py-6 text-center">
-          <p role="alert" className="text-[12px] text-[var(--rose-ink)] leading-relaxed px-6">{found.forbiddenText}</p>
-          <button onClick={() => nav('/auth')} className="press mt-3 px-5 min-h-11 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
-        </div>
+      {text && <button type="button" aria-label={t('Очистить поиск')} className="search-catalog-clear"
+        onClick={() => { changeText(''); hideCaret(); input.current?.focus() }}>
+        <X size={18} aria-hidden="true" />
+      </button>}
+    </div>
+  )
+}
+
+function CatalogAccess({ message }: { message?: string }) {
+  return <div className="py-5 text-center">
+    <p role="alert" className="text-sm text-[var(--rose-ink)]">{message ?? t('Войдите, чтобы продолжить')}</p>
+    <Link to="/auth" className="press mt-3 inline-flex min-h-11 items-center rounded-[8px] bg-[var(--primary-action)] px-5 text-sm font-semibold text-[var(--primary-action-ink)]">{t('Войти')}</Link>
+  </div>
+}
+
+function SearchCatalogResults({ query, cats, city, scope, weddingId, weddingDate, returnTarget, open }: {
+  query: string
+  cats: AsyncData<Awaited<ReturnType<typeof getCategories>>>
+  city: string
+  scope: string
+  weddingId: string | null
+  weddingDate: string | null
+  returnTarget?: CatalogHomeTarget
+  open: (path: string, target: CatalogHomeTarget) => void
+}) {
+  const { slots } = useStore()
+  const region = useRef<HTMLDivElement>(null)
+  const restored = useRef(false)
+  const length = Array.from(query).length
+  const searchNames = length >= 2
+  const found = useScopedApi(options => searchNames ? getVendors({ q: query, city, date: weddingDate, limit: 5 }, options) : Promise.resolve({ items: [] }),
+    [query, city, weddingDate, searchNames], scope, weddingId)
+  const catsReady = ready(cats) && !cats.refreshing
+  const namesReady = !searchNames || (ready(found) && !found.refreshing)
+  const normalized = query.toLowerCase()
+  const categories = catsReady ? (cats.data ?? []).filter(cat =>
+    !!cat.id && (!query || [cat.title, t(cat.title ?? '')].some(title => title?.toLowerCase().includes(normalized))),
+  ) : []
+  const people = searchNames && namesReady ? found.data?.items ?? [] : []
+  const empty = catsReady && namesReady && length !== 1 && categories.length === 0 && people.length === 0
+  const returnedReady = returnTarget?.kind === 'category' ? !cats.loading && !cats.refreshing
+    : returnTarget?.kind === 'vendor' ? !found.loading && !found.refreshing
+      : catsReady && namesReady
+
+  useEffect(() => {
+    const root = region.current
+    if (!root || !returnTarget || !returnedReady || restored.current) return
+    const target = returnTarget.kind === 'assistant' ? root.querySelector<HTMLButtonElement>('[data-search-catalog-assistant]')
+      : Array.from(root.querySelectorAll<HTMLButtonElement>('[data-search-catalog-category],[data-catalog-vendor-open]'))
+        .find(button => returnTarget.kind === 'category'
+          ? button.dataset.searchCatalogCategory === returnTarget.id
+          : button.dataset.catalogVendorOpen === returnTarget.id)
+    restored.current = true
+    const element = target ?? root
+    element.focus({ preventScroll: true })
+    element.scrollIntoView?.({ block: 'center', behavior: 'auto' })
+  }, [returnTarget, returnedReady])
+
+  return (
+    <div ref={region} role="region" aria-label={t('Результаты поиска')} tabIndex={-1}
+      className="search-catalog-results mt-4 space-y-5 px-5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
+      {cats.loading || cats.refreshing ? <p role="status" className="text-sm text-[var(--soft)]">{t('Загружаем каталог…')}</p>
+        : <AsyncState q={cats} denied={<CatalogAccess message={cats.forbiddenText} />} />}
+      {categories.length > 0 && (
+        <section aria-label={t('Категории')}>
+          <h2 className="mb-2 text-sm font-semibold">{t('Категории')}</h2>
+          <ul className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+            {categories.map(cat => {
+              const id = cat.id ?? ''
+              const Icon = catIcon(id)
+              const status = slots.find(slot => slot.categoryId === id)?.state
+              return <li key={id}>
+                <button type="button" className="press card-s flex min-h-20 w-full items-start gap-2 p-2.5 text-left" data-search-catalog-category={id}
+                  onClick={() => open(`/search/${encodeURIComponent(id)}`, { kind: 'category', id })}>
+                  <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-[8px]', CATEGORY_TILE[id] ?? DEFAULT_TILE)}>
+                    <Icon size={18} aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block break-words text-sm font-semibold leading-snug">{t(cat.title ?? '')}</span>
+                    {typeof cat.vendorsCount === 'number' && cat.vendorsCount > 0 && (
+                      <span className="mt-1 block text-xs text-[var(--soft)]">{cat.vendorsCount} {t('рядом')}</span>
+                    )}
+                    {(status === 'booked' || status === 'prebooked') && <span className="mt-1 block text-xs font-semibold text-[var(--sage-deep)]">{t('✓ Есть')}</span>}
+                    {(status === 'hold' || status === 'candidate') && <span className="mt-1 block text-xs font-semibold text-[var(--honey-deep)]">{t('⏳ Ищем')}</span>}
+                  </span>
+                </button>
+              </li>
+            })}
+          </ul>
+        </section>
       )}
-      {foundVendors.length > 0 && (
-        <div className="px-5 mt-5">
-          <span className="text-[10px] tracking-[.16em] uppercase text-[var(--soft)] font-semibold px-1">{t('Подрядчики')}</span>
-          <div className="space-y-2.5 mt-2 stagger">
-            {foundVendors.map(v => (
-              <VendorCard key={v.id} v={v} onOpen={() => nav(`/vendor/${v.id}`)} />
-            ))}
-          </div>
-        </div>
+      {length === 1 && <p role="status" className="text-sm text-[var(--soft)]">{t('Для поиска по имени введите ещё один символ.')}</p>}
+      {searchNames && (
+        <section aria-label={t('Специалисты')}>
+          <h2 className="mb-2 text-sm font-semibold">{t('Специалисты')}</h2>
+          {found.loading || found.refreshing ? <p role="status" className="text-sm text-[var(--soft)]">{t('Ищем подрядчиков…')}</p>
+            : <AsyncState q={found} denied={cats.forbidden ? <></> : <CatalogAccess message={found.forbiddenText} />} />}
+          {people.length > 0 && <div className="space-y-2.5">
+            {people.map(vendor => {
+              const id = vendor.id ?? ''
+              const category = catsReady ? cats.data?.find(cat => cat.id === vendor.categoryId) : undefined
+              return <VendorCard key={id} v={vendor} categoryTitle={category?.title} categoryIcon={category?.icon}
+                tile={CATEGORY_TILE[vendor.categoryId ?? ''] ?? DEFAULT_TILE}
+                onOpen={() => { if (id) open(`/vendor/${encodeURIComponent(id)}`, { kind: 'vendor', id }) }} />
+            })}
+          </div>}
+          {namesReady && people.length === 0 && categories.length > 0 && <p className="text-sm text-[var(--soft)]">{t('По этому запросу пока нет анкет специалистов.')}</p>}
+        </section>
       )}
-      {!cats.loading && !cats.error && !cats.forbidden && !found.forbidden && list.length === 0 && !foundVendors.length && (
-        <div className="px-5 mt-10 text-center fade-up">
-          <div className="w-16 h-16 rounded-[22px] bg-[var(--rose-soft)] mx-auto flex items-center justify-center text-[26px]">🔍</div>
-          <b className="text-[15px] block mt-4">{t('Ничего не нашлось')}</b>
-          <p className="text-[12px] text-[var(--soft)] mt-1.5">{t('Попробуйте другое слово — или спросите Тиля — он подскажет категорию')}</p>
-          <button onClick={() => nav('/assistant')} className="press mt-5 px-6 h-[44px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Спросить Тиля')}</button>
+      {empty && (
+        <div className="py-8 text-center">
+          <p className="font-semibold">{t('Ничего не нашлось')}</p>
+          <p className="mt-2 text-sm text-[var(--soft)]">{t('Попробуйте другое слово или спросите Тиля.')}</p>
+          <button type="button" data-search-catalog-assistant onClick={() => open('/assistant', { kind: 'assistant', id: '' })}
+            className="press mt-4 min-h-11 rounded-[8px] bg-[var(--primary-action)] px-5 text-sm font-semibold text-[var(--primary-action-ink)]">
+            {t('Спросить Тиля')}
+          </button>
         </div>
       )}
     </div>

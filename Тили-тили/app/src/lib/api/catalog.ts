@@ -101,11 +101,11 @@ function query(f: VendorFilters): string {
 export const getCategories = (city?: string, options?: { assertCurrent?: () => void }) =>
   api.get((city ? `/catalog/categories?city=${encodeURIComponent(city)}` : '/catalog/categories') as '/catalog/categories', options)
 
-export function getVendors(f: VendorFilters) {
+export function getVendors(f: VendorFilters, options?: { assertCurrent?: () => void }) {
   /* Адрес собирается вручную, а не через `url()`: тот подставляет значения в
      фигурные скобки пути, а здесь строка запроса. Ключ в типах остаётся
      прежним — `/catalog/vendors`, — поэтому проверка контракта не теряется. */
-  return api.get(`/catalog/vendors?${query(f)}` as '/catalog/vendors')
+  return api.get(`/catalog/vendors?${query(f)}` as '/catalog/vendors', options)
 }
 
 export const getVendor = (vendorId: string) =>

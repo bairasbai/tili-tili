@@ -206,6 +206,124 @@
   --spring: cubic-bezier(.34,1.56,.64,1);
 }
 
+.search-catalog-results .fade-up { animation: none; }
+
+/* Свет поиска не участвует в отрисовке текста, курсора и выделения. */
+.search-catalog-field {
+  --search-ray: rgba(230, 192, 136, .62);
+  --search-caret: rgba(123, 32, 49, .2);
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  min-height: 3.5rem;
+  overflow: hidden;
+  padding: 0 .875rem;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 1rem;
+}
+
+[data-theme="dark"] .search-catalog-field {
+  --search-ray: rgba(245, 224, 189, .68);
+  --search-caret: rgba(245, 224, 189, .22);
+}
+
+.search-catalog-field:focus-within {
+  outline: 2px solid var(--primary-action);
+  outline-offset: 2px;
+}
+
+.search-catalog-field::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  border-radius: inherit;
+  background:
+    linear-gradient(90deg, transparent 41%, var(--search-ray) 50%, transparent 59%) top / 100% 1px no-repeat,
+    linear-gradient(90deg, transparent 41%, var(--search-ray) 50%, transparent 59%) bottom / 100% 1px no-repeat,
+    radial-gradient(ellipse 8% 64% at center, var(--search-ray), transparent);
+}
+
+.search-catalog-field[data-intro="true"]::after {
+  animation: search-catalog-sweep 1.7s ease-in-out 2 both;
+}
+
+@keyframes search-catalog-sweep {
+  0% { transform: translateX(-50%); opacity: 0; }
+  14%, 86% { opacity: .5; }
+  100% { transform: translateX(50%); opacity: 0; }
+}
+
+.search-catalog-control {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  font: inherit;
+}
+
+.search-catalog-input {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  min-height: 3.375rem;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  color: inherit;
+  background: transparent;
+  caret-color: var(--primary-action);
+  font: inherit;
+}
+
+.search-catalog-input:focus-visible { outline: none; }
+.search-catalog-input::placeholder { color: var(--soft); opacity: 1; }
+.search-catalog-input::-webkit-search-cancel-button { display: none; }
+
+.search-catalog-ruler {
+  position: absolute;
+  visibility: hidden;
+  width: max-content;
+  font: inherit;
+  white-space: pre;
+  pointer-events: none;
+}
+
+.search-catalog-caret {
+  position: absolute;
+  top: 50%;
+  width: 1.5rem;
+  height: 2rem;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(ellipse, var(--search-caret), transparent 70%);
+  pointer-events: none;
+}
+
+.search-catalog-clear {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 2.75rem;
+  min-height: 2.75rem;
+  margin-right: -.375rem;
+  border-radius: .5rem;
+  color: var(--soft);
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .search-catalog-field[data-intro="true"]::after { animation: none; }
+}
+
+@media (forced-colors: active) {
+  .search-catalog-caret { display: none; }
+  .search-catalog-field:focus-within { outline-color: Highlight; }
+}
+
 /* ─── Тёмная тема ─── */
 [data-theme="dark"] {
   --input: var(--soft);
