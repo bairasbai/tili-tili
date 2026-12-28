@@ -9,13 +9,14 @@
  */
 import { render, cleanup, waitFor, fireEvent, screen, act } from '@testing-library/react'
 import type { Root } from 'react-dom/client'
-import { MemoryRouter, Route, Routes, useParams } from 'react-router'
+import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { projectFile } from '@/test/projectFiles'
-import { api, ApiError, SESSION_EXPIRED } from '@/lib/api/client'
+import { api, ApiError, saveTokens, SESSION_EXPIRED } from '@/lib/api/client'
 import { useServerHealth } from '@/lib/api/health'
 import { StoreProvider, useStore } from './store'
 import { LEGAL_TEXT_VERSION } from './legal'
+import { privateReturnState, readPrivateReturn } from './privateReturn'
 import { Auth, Settings } from '@/pages/Account'
 import { Join, Team } from '@/pages/Team'
 import { Chat, Us } from '@/pages/Us'
@@ -435,11 +436,20 @@ async function openAuth(routes: Routes, initial: { pathname: string; state?: unk
           <Route path="/quiz" element={<p>КВИЗ</p>} />
           <Route path="/join/:code" element={<JoinProbe />} />
           <Route path="/vendor/:id" element={<VendorProfileProbe />} />
+          <Route path="*" element={<PrivateReturnProbe />} />
         </Routes>
       </StoreProvider>
     </MemoryRouter>,
   )
   return { ...r, calls }
+}
+
+function PrivateReturnProbe() {
+  const location = useLocation()
+  return <div>
+    <output aria-label="Куда вернулись">{location.pathname}</output>
+    {location.state?.privateReturnUnavailable === true && <p>Запись недоступна</p>}
+  </div>
 }
 
 function JoinProbe() {
@@ -567,6 +577,93 @@ describe('D1-03 / D4-04: после входа — своя свадьба, а �
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Сервер недоступен'), { timeout: 4000 })
     expect(container.textContent).not.toContain('Кто вы?')
     expect(screen.getByText('Продолжить')).toBeTruthy()
+  })
+})
+
+describe('возврат к защищённому экрану после входа', () => {
+  beforeEach(() => { localStorage.clear(); sessionStorage.clear() })
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  const destination = (pathname: string) => ({ pathname: '/auth', state: { privateReturnPath: pathname } })
+
+  it.each([
+    ['/vendor-app/programs/w7', '/vendor/weddings/w7/timeline', { weddingId: 'w7' }],
+    ['/support/cases/c7', '/support/cases/c7', { id: 'c7' }],
+    ['/support/complaints/r7/appeal', '/complaints/r7/appeal', { original: { complaintId: 'r7' } }],
+    ['/admin/support/c7', '/admin/support/cases/c7', { id: 'c7' }],
+    ['/admin/appeals/a7', '/admin/complaint-appeals/a7', { appeal: { id: 'a7' } }],
+  ])('проверяет %s после согласия и открывает тот же экран', async (path, endpoint, reply) => {
+    const { calls } = await openAuth({ ...authRoutes([]), [endpoint]: reply }, destination(path))
+    await signInThrough()
+    await waitFor(() => expect(screen.getByLabelText('Куда вернулись').textContent).toBe(path))
+    const consentWrite = calls.findIndex(call => call.path === '/users/me/consent' && call.method === 'POST')
+    const access = calls.findIndex(call => call.path === endpoint && call.method === 'GET')
+    expect(consentWrite).toBeGreaterThanOrEqual(0)
+    expect(access).toBeGreaterThan(consentWrite)
+    expect(calls[access]?.headers.authorization).toBe('Bearer a')
+  })
+
+  it('после отказа по обращению открывает отдельно проверенный список с пояснением', async () => {
+    const { calls } = await openAuth({
+      ...authRoutes([]),
+      '/support/cases/c7': withStatus(404, 'not_found', 'Нет обращения'),
+      '/support/cases': { items: [], nextCursor: null },
+    }, destination('/support/cases/c7'))
+    await signInThrough()
+    await waitFor(() => expect(screen.getByLabelText('Куда вернулись').textContent).toBe('/support'))
+    expect(screen.getByText('Запись недоступна')).toBeTruthy()
+    expect(calls.filter(call => call.method === 'GET' && call.path.startsWith('/support/cases')).map(call => call.path))
+      .toEqual(['/support/cases/c7', '/support/cases'])
+  })
+
+  it('при отказе и по записи, и по разделу возвращает в обычный выбор роли', async () => {
+    await openAuth({
+      ...authRoutes([]),
+      '/admin/support/cases/c7': withStatus(403, 'forbidden', 'Закрыто'),
+      '/admin/support/cases': withStatus(403, 'forbidden', 'Закрыто'),
+    }, destination('/admin/support/c7'))
+    await signInThrough()
+    expect(await screen.findByRole('heading', { name: 'Кто вы?' })).toBeTruthy()
+    expect(screen.getByText('Исходная страница недоступна в этом аккаунте.')).toBeTruthy()
+    expect(screen.queryByLabelText('Куда вернулись')).toBeNull()
+  })
+
+  it('после временного сбоя повторяет только чтение, без нового SMS и согласия', async () => {
+    let attempt = 0
+    const { calls } = await openAuth({
+      ...authRoutes([]),
+      '/support/cases/c7': () => ++attempt === 1 ? DOWN : { id: 'c7' },
+    }, destination('/support/cases/c7'))
+    await signInThrough()
+    fireEvent.click(await screen.findByRole('button', { name: 'Продолжить' }))
+    await waitFor(() => expect(screen.getByLabelText('Куда вернулись').textContent).toBe('/support/cases/c7'))
+    expect(attempt).toBe(2)
+    for (const path of ['/auth/otp', '/auth/otp/verify', '/users/me/consent']) {
+      expect(calls.filter(call => call.path === path && call.method === 'POST')).toHaveLength(1)
+    }
+  })
+
+  it('поздний ответ после смены аккаунта не открывает запись и не запускает проверку списка', async () => {
+    let reply!: (value: unknown) => void
+    const pending = new Promise(resolve => { reply = resolve })
+    const { calls } = await openAuth({
+      ...authRoutes([]),
+      '/support/cases/c7': () => pending,
+    }, destination('/support/cases/c7'))
+    await signInThrough()
+    await waitFor(() => expect(calls.some(call => call.path === '/support/cases/c7')).toBe(true))
+    await act(async () => { saveTokens({ accessToken: 'other-account', refreshToken: 'other-refresh' }); reply({ id: 'c7' }) })
+    expect(await screen.findByText('Сессия изменилась. Войдите снова.')).toBeTruthy()
+    expect(phoneInput()).toHaveProperty('value', '')
+    expect(screen.queryByLabelText('Куда вернулись')).toBeNull()
+    expect(calls.some(call => call.path === '/support/cases')).toBe(false)
+  })
+
+  it('не включает произвольное назначение и поля других экранов', () => {
+    for (const value of ['https://example.invalid/support', '//example.invalid', '/support/cases/c7?secret=fixture', '/invite#fixture', '/admin/safe-deals', '/support/cases/%2F']) {
+      expect(readPrivateReturn({ privateReturnPath: value })).toBeNull()
+    }
+    expect(privateReturnState('/support/cases/c7/')).toEqual({ privateReturnPath: '/support/cases/c7' })
   })
 })
 

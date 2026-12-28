@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { PrivateReturnLink } from '@/components/PrivateReturnLink'
 import { Link } from 'react-router'
 import { AsyncState } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
@@ -19,7 +20,7 @@ export default function OwnComplaints() {
   return <div className="pb-24" ref={page}>
     <TopBar back fallback="/support" title={t('Мои жалобы')} />
     <div className="px-5 mt-3">
-      {isAuthorized() ? <ComplaintHistory key={key} /> : <Link ref={signIn} className={button + ' inline-flex items-center'} to="/auth">{t('Войти')}</Link>}
+      {isAuthorized() ? <ComplaintHistory key={key} /> : <PrivateReturnLink ref={signIn} className={button + ' inline-flex items-center'}>{t('Войти')}</PrivateReturnLink>}
     </div>
   </div>
 }

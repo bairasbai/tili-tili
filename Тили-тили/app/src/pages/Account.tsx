@@ -8,6 +8,9 @@ import { AttentionSettings } from '@/components/AttentionSettings'
 import { AccountDataExport } from '@/components/AccountDataExport'
 import { AccountRemovalNotice } from '@/components/AccountRemovalNotice'
 import { ConsentDocuments } from '@/components/ConsentDocuments'
+import { PrivateReturnNotice } from '@/components/PrivateReturnNotice'
+import { resolvePrivateReturn } from '@/lib/api/privateReturn'
+import { PRIVATE_RETURN_UNAVAILABLE, readPrivateReturn } from '@/lib/privateReturn'
 import { ServicePlans } from '@/components/ServicePlans'
 import { useStore } from '@/lib/store'
 import { Check } from 'lucide-react'
@@ -65,6 +68,13 @@ function takeJoinCode(): string | null {
 export function Auth() {
   const nav = useNavigate()
   const loc = useLocation()
+  const destination = readPrivateReturn(loc.state)
+  const returnMounted = useRef(false)
+  useLayoutEffect(() => {
+    returnMounted.current = true
+    return () => { returnMounted.current = false }
+  }, [])
+  const [returnUnavailable, setReturnUnavailable] = useState(false)
   const { adoptWeddings, finishOnboarding } = useStore()
   const recovery = useApi(() => api.get('/auth/recovery/availability', { auth: false }), [])
   const [step, setStep] = useState<0 | 1 | 2>(0)
@@ -100,6 +110,14 @@ export function Auth() {
    * повторить «Войти» нельзя, а повторить выбор пути — можно («Продолжить»).
    */
   const [signedIn, setSignedIn] = useState(false)
+  const returnAttempt = useRef<ReturnType<typeof beginLocalSessionAction> | null>(null)
+  const restartSignIn = useCallback(() => {
+    returnAttempt.current = null
+    setBusy(false); setSignedIn(false); setStep(0); setPhone(''); setCode(''); setSec(0)
+    setConsent(false); setAdult(false); setReturnUnavailable(false)
+    setErr(t('Сессия изменилась. Войдите снова.'))
+  }, [])
+  useLayoutEffect(() => signedIn ? onSessionChanged(restartSignIn) : undefined, [signedIn, restartSignIn])
   const [joinCodeDraft, setJoinCodeDraft] = useState<string | null>(null)
   /*
    * Действующая редакция — с сервера, и СВЕРЯЕТСЯ с той, что лежит в сборке.
@@ -190,7 +208,15 @@ export function Auth() {
    * своей свадьбы или к выбору роли.
    */
   const afterSignIn = async () => {
-    setBusy(true); setErr(null)
+    if (returnAttempt.current) return
+    setBusy(true); setErr(null); setReturnUnavailable(false)
+    const owner = beginLocalSessionAction()
+    returnAttempt.current = owner
+    const scope = { assertCurrent: () => {
+      if (!returnMounted.current || returnAttempt.current !== owner || !isAuthorized()) throw new Error('Sign-in view is no longer current')
+      owner.assertCurrent()
+    } }
+    let weddingCheck = false
     try {
       const vendorStaffCode = (loc.state as { vendorStaffCode?: unknown } | null)?.vendorStaffCode
       if (typeof vendorStaffCode === 'string' && (vendorStaffCode === '' || /^[A-Za-z0-9_-]{43}$/.test(vendorStaffCode))) {
@@ -204,7 +230,18 @@ export function Auth() {
       }
       const joinCode = takeJoinCode()
       if (joinCode) { nav(`/join/${encodeURIComponent(joinCode)}`); return }
-      const list = await listMyWeddings()
+      if (destination) {
+        const resume = await resolvePrivateReturn(destination, scope)
+        scope.assertCurrent()
+        if (resume.path) {
+          nav(resume.path, { replace: true, state: resume.unavailable ? PRIVATE_RETURN_UNAVAILABLE : undefined })
+          return
+        }
+        setReturnUnavailable(true)
+      }
+      weddingCheck = true
+      const list = await listMyWeddings(scope)
+      scope.assertCurrent()
       /* Список отдаётся стору: он закрывает сверку и выбирает свадьбу, иначе
          после выхода и повторного входа сверка висела бы в `idle` навсегда. */
       adoptWeddings(list)
@@ -215,16 +252,22 @@ export function Auth() {
         nav(`/vendor/${vendorProfileId}`, { replace: true })
         return
       }
-      if (mine) nav('/home')
+      if (mine) nav('/home', destination ? { state: PRIVATE_RETURN_UNAVAILABLE, replace: true } : undefined)
       else setStep(2)
     } catch (e) {
+      if (!returnMounted.current || returnAttempt.current !== owner) return
+      try { scope.assertCurrent() } catch { restartSignIn(); return }
       /* Список не пришёл — не гадаем, есть ли свадьба: показываем причину и
          «Продолжить». Код из SMS уже погашен, повторить можно только этот шаг.
          Стору — «не пришёл», а не «едет»: иначе экраны ждали бы сверку вечно. */
-      adoptWeddings(null)
+      if (weddingCheck) adoptWeddings(null)
       setErr(explain(e))
     } finally {
-      setBusy(false)
+      owner.close()
+      if (returnAttempt.current === owner) {
+        returnAttempt.current = null
+        if (returnMounted.current) setBusy(false)
+      }
     }
   }
 
@@ -268,6 +311,7 @@ export function Auth() {
        * Ошибка — молча: пояс не стоит того, чтобы ломать вход.
        */
       void patchMe({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => undefined)
+      setCode('')
       setSignedIn(true)
     } catch (e) {
       setCode('')
@@ -280,7 +324,11 @@ export function Auth() {
 
   /* Назад с шага кода — на шаг номера; согласие при этом снимается (D1-12). */
   const back = () => {
-    if (step === 0) { nav('/'); return }
+    if (step === 0) {
+      if (destination) nav(destination.path, { replace: true })
+      else nav('/')
+      return
+    }
     setConsent(false); setAdult(false)
     setCode(''); setErr(null)
     setStep((step - 1) as 0 | 1)
@@ -312,12 +360,14 @@ export function Auth() {
         </button>
       </div>
 
+      {step === 2 && returnUnavailable && <PrivateReturnNotice />}
       {step === 0 && (
         <div className="flex-1 px-7 pt-10 fade-up">
           <div className="w-[72px] h-[72px] rounded-[24px] grad flex items-center justify-center text-[var(--on-grad)] text-[28px] font-serif-d" style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>{t('Тт')}</div>
           <h1 className="font-serif-d text-[32px] mt-7">{t('Войти по телефону')}</h1>
           <p className="text-[15px] text-[var(--ink2)] mt-2">{t('Введите номер телефона — пришлём код из SMS')}</p>
           <p className="text-sm text-[var(--ink2)] mt-2">{t('Вы гость? Откройте ссылку от пары. Вход по SMS не нужен.')}</p>
+          {destination && <p className="mt-2 text-sm text-[var(--ink)]">{t('После входа проверим доступ к открытой странице.')}</p>}
           <div className="card-s flex items-center gap-3 px-5 py-4 mt-8">
             <Smartphone size={18} className="text-[var(--rose-deep)]" />
             <span className="text-[15px] font-semibold">+7</span>
@@ -440,7 +490,7 @@ export function Auth() {
             className={cn('press w-full h-[54px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px]', primaryLocked && 'opacity-40')}
             style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}
           >
-            {busy ? t('Секунду…') : signedIn ? t('Продолжить') : step === 0 ? (sec > 0 ? `${t('Получить код')} · ${mmss(sec)}` : t('Получить код')) : t('Войти')}
+            {busy ? (signedIn && destination ? t('Проверяем доступ…') : t('Секунду…')) : signedIn ? t('Продолжить') : step === 0 ? (sec > 0 ? `${t('Получить код')} · ${mmss(sec)}` : t('Получить код')) : t('Войти')}
           </button>
         )}
       </div>

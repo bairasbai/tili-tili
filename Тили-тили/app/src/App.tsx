@@ -1,3 +1,4 @@
+import { PrivateReturnNotice } from '@/components/PrivateReturnNotice'
 import { Fragment, Suspense, lazy, useEffect, useLayoutEffect, useReducer } from 'react'
 import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { StoreProvider, useStore } from '@/lib/store'
@@ -238,6 +239,7 @@ function Shell() {
       <OfflineBanner />
       <Fragment key={lang}>
       <AppUpdate />
+      {!gated && loc.state?.privateReturnUnavailable === true && <PrivateReturnNotice />}
       {gated ? <ConsentGate key={sessionRevision} onDone={bump} /> : (
       <Suspense fallback={<RouteLoading />}>
         <Routes>

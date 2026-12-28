@@ -193,11 +193,13 @@ export const ackVendorUpdate = (updateId: string) =>
 export type VendorProgram = components['schemas']['VendorProgramSnapshot']
 export type VendorProgramAck = components['schemas']['VendorProgramAck']
 
-export const getVendorPrograms = (cursor?: string) =>
-  api.get((cursor ? `/vendor/programs?cursor=${encodeURIComponent(cursor)}` : '/vendor/programs') as '/vendor/programs')
+type ProgramReadScope = { assertCurrent: () => void }
 
-export const getVendorProgram = (weddingId: string) =>
-  api.getSnapshot(url('/vendor/weddings/{weddingId}/timeline', { weddingId }))
+export const getVendorPrograms = (cursor?: string, scope?: ProgramReadScope) =>
+  api.get((cursor ? `/vendor/programs?cursor=${encodeURIComponent(cursor)}` : '/vendor/programs') as '/vendor/programs', scope)
+
+export const getVendorProgram = (weddingId: string, scope?: ProgramReadScope) =>
+  api.getSnapshot(url('/vendor/weddings/{weddingId}/timeline', { weddingId }), scope)
 
 export const acknowledgeVendorProgram = (weddingId: string, readToken: string, etag: string) =>
   api.post(url('/vendor/weddings/{weddingId}/timeline/ack', { weddingId }), { readToken }, { ifMatch: etag })

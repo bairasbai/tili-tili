@@ -31,6 +31,15 @@ beforeEach(() => { localStorage.clear(); localStorage.setItem('tt_auth', JSON.st
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); setI18nLang('ru') })
 
 describe('vendor permitted program reader', () => {
+  it('a direct program link without a session offers sign-in after the server refuses the read', async () => {
+    localStorage.removeItem('tt_auth')
+    const calls = serve(() => ({ status: 401, body: { error: { code: 'unauthorized', message: 'Нужен заголовок Authorization: Bearer' } } }))
+    viewReader()
+    expect((await screen.findByRole('link', { name: 'Войти' })).getAttribute('href')).toBe('/auth')
+    expect(screen.queryByRole('button', { name: 'Открыть заново' })).toBeNull()
+    expect(calls.map(call => [call.method, call.path])).toEqual([['GET', READ]])
+  })
+
   it('GET is read-only; shows captured event zone, both exact ends, roles and fractional planning', async () => {
     const calls = serve(() => ({ body: program(), etag: '"17"' }))
     viewReader(); await screen.findByText('Captured ceremony')

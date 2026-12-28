@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { PrivateReturnLink } from '@/components/PrivateReturnLink'
 import { Link, useParams } from 'react-router'
 import { ArrowLeft, ArrowRight, ChevronRight, RefreshCw } from 'lucide-react'
 import { ProgramReader } from '@/components/ProgramReader'
@@ -18,13 +19,13 @@ function LiveProgram({ children }: { children: ReactNode }) {
     const unsubscribe = onSessionExpired(() => setExpired(true))
     return unsubscribe
   }, [])
-  if (expired) return <p role="alert" className="px-5 py-4 text-sm"><Link to="/auth">{t('Сессия истекла — войдите снова')}</Link></p>
+  if (expired) return <p role="alert" className="px-5 py-4 text-sm"><PrivateReturnLink>{t('Сессия истекла — войдите снова')}</PrivateReturnLink></p>
   return children
 }
 
 export function VendorPrograms() {
   const namespace = useRegisteredProgramNamespace()
-  return <div className="pb-28"><TopBar back wrapTitle title={t('Программы свадеб')} /><LiveProgram key={namespace}><ProgramList namespace={namespace} /></LiveProgram></div>
+  return <div className="pb-28"><TopBar back wrapTitle fallback="/vendor-app" title={t('Программы свадеб')} /><LiveProgram key={namespace}><ProgramList namespace={namespace} /></LiveProgram></div>
 }
 
 function ProgramList({ namespace }: { namespace: string | null }) {
@@ -73,7 +74,8 @@ function ProgramList({ namespace }: { namespace: string | null }) {
 export function VendorProgramReader() {
   const { weddingId } = useParams()
   const namespace = useRegisteredProgramNamespace()
-  return <div className="pb-28"><TopBar back wrapTitle title={t('Программа свадьбы')} /><LiveProgram key={`${namespace}:${weddingId}`}>{weddingId && <div className="px-5 mt-3"><ProgramReader
+  return <div className="pb-28"><TopBar back wrapTitle fallback="/vendor-app/programs" title={t('Программа свадьбы')} /><LiveProgram key={`${namespace}:${weddingId}`}>{weddingId && <div className="px-5 mt-3"><ProgramReader
+    signIn={<PrivateReturnLink className="press inline-flex items-center min-h-11 underline text-sm">{t('Войти')}</PrivateReturnLink>}
     namespace={namespace} weddingId={weddingId} read={() => getVendorProgram(weddingId)} acknowledge={(proof, tag) => acknowledgeVendorProgram(weddingId, proof, tag)}
   /></div>}</LiveProgram></div>
 }

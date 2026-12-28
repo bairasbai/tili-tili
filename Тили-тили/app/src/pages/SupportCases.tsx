@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { PrivateReturnLink } from '@/components/PrivateReturnLink'
 import { Link, useNavigate, useParams } from 'react-router'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
@@ -84,7 +85,7 @@ function SupportSignIn({ title, fallback, focusRef }: {
   return <div className="pb-24">
     <TopBar back title={t(title)} fallback={fallback} />
     <div className="px-5 mt-3">
-      <Link ref={focusRef} to="/auth" className={secondary + ' inline-flex items-center'}>{t('Войти')}</Link>
+      <PrivateReturnLink ref={focusRef} className={secondary + ' inline-flex items-center'}>{t('Войти')}</PrivateReturnLink>
     </div>
   </div>
 }
@@ -93,9 +94,9 @@ export function SupportCases() {
   const { key, page, signIn } = usePrivateReadSession('own-support-list')
   return <div ref={page}>
     {isAuthorized() ? <OwnerCases key={key} /> :
-      <Link ref={signIn} className="press card-s block px-4 py-3 font-semibold" to="/auth">
+      <PrivateReturnLink ref={signIn} className="press card-s block px-4 py-3 font-semibold">
         {t('Войти, чтобы написать в поддержку')}
-      </Link>}
+      </PrivateReturnLink>}
   </div>
 }
 
@@ -252,7 +253,7 @@ function CaseDetail({ caseId, staff }: { caseId: string; staff: boolean }) {
   }
 
   return <div className="pb-24">
-    <TopBar back title={t('Обращение в поддержку')} fallback={staff ? staffUrl : '/support'} />
+    <TopBar back wrapTitle title={t('Обращение в поддержку')} fallback={staff ? staffUrl : '/support'} />
     <div ref={region} role="region" aria-label={t('Обращение в поддержку')} tabIndex={-1}
       className={`px-5 mt-3 space-y-3 text-sm ${focus}`}>
       <ReadStatus q={q} online={online} checking={checking} keepFocus={keepFocus} />
