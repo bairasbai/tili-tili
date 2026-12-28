@@ -751,6 +751,19 @@ function ScopedVendorProfileWizard() {
 
   const steps = [t('Категория'), t('О себе'), t('Услуги и цены'), t('Портфолио'), t('Публикация')]
   const stepTitle = `${t('Шаг ')}${step + 1}${t(' из 5 · ')}${steps[step]}`
+  const savedPackages = p?.packages ?? []
+  const changedPackages = form?.packages.filter(pkg => {
+    const saved = savedPackages.find(item => item.id === pkg.id)
+    return !saved || pkg.name !== saved.name || pkg.price !== (saved.price?.amount ?? null) ||
+      pkg.includes.length !== saved.includes.length || pkg.includes.some((line, lineIndex) => line !== saved.includes[lineIndex])
+  }) ?? []
+  const removedPackages = savedPackages.filter(saved => form && !form.packages.some(pkg => pkg.id === saved.id))
+  const packagesChanged = changedPackages.length > 0 || removedPackages.length > 0
+  const draftChanged = form && (packagesChanged || form.categoryId !== (p?.categoryId ?? '') ||
+    form.name.trim() !== (p?.name ?? '') || form.city.name !== (p?.city ?? '') ||
+    (form.city.region ?? '') !== (p?.cityRegion ?? '') || (form.about ?? '').trim() !== (p?.about ?? '') ||
+    (form.phone ?? '').trim() !== (p?.phone ?? '') || (priceFromDraft !== null && priceFromDraft !== priceText(p?.priceFrom?.amount ?? null)) ||
+    Object.values(artistChanges).some(value => value !== undefined))
   const set = (patch: Partial<WizardDraft>) => setForm(f => (f ? { ...f, ...patch } : f))
 
   /* После заполнения основных полей сохраняем данные при каждом переходе,
@@ -965,9 +978,21 @@ function ScopedVendorProfileWizard() {
        (живая проверка 2026-09-18, 390px). */
     <div className="min-h-dvh flex flex-col pb-28">
       <div ref={stepHeader} role="group" aria-label={stepTitle} tabIndex={-1} className="focus-visible:outline-offset-[-2px]">
-        <TopBar back title={t('Моя анкета')} sub={stepTitle} />
+        <TopBar back title={t('Моя анкета')} sub={stepTitle} fallback="/vendor-app" />
       </div>
       <AsyncState q={profile} />
+      {ready(profile) && <section className="mx-5 mt-3 card-s p-4 text-sm">
+        <p className="font-semibold">{t(p?.blocked
+          ? 'Анкета заблокирована модератором — в каталоге её нет, публикация закрыта'
+          : p?.published ? 'Анкета опубликована — вы в каталоге'
+          : p ? 'Анкета не опубликована — пары её не видят' : 'Анкета ещё не сохранена')}</p>
+        {form && (draftChanged || p) && <p className="mt-1 text-[var(--soft)]" aria-live="polite">
+          {t(draftChanged ? 'Изменения ещё в форме' : 'Сохранено в анкете')}
+        </p>}
+        {p?.id && <Link to="/vendor-app/verification" className="inline-flex min-h-11 items-center font-semibold text-[var(--rose-ink)] underline">
+          {t('Верификация')}
+        </Link>}
+      </section>}
       {p?.moderationReason && !p.published && !p.blocked && (
         <section className="mx-5 mt-3 card-s p-4 text-sm" aria-label={t('Анкета снята с публикации')}>
           <h2 className="font-semibold">{t('Анкета снята с публикации')}</h2>
@@ -1074,6 +1099,10 @@ function ScopedVendorProfileWizard() {
 
         {step === 2 && form && (
           <div className="space-y-3">
+            {packagesChanged && <div role="status" className="card-s space-y-1 p-3 text-sm">
+              <p>{t('Изменения пакетов пока в форме. Нажмите «Далее», чтобы сохранить их в анкете.')}</p>
+              {err && <p className="break-words">{[...changedPackages, ...removedPackages].map(pkg => pkg.name).join(' · ')}</p>}
+            </div>}
             <label className="card p-4 block">
               <span className="text-xs tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('Цена «от», ₽')}</span>
               <input value={priceFromDraft ?? priceText(form.priceFrom ?? null)} onChange={e => setPriceFromDraft(e.target.value)}
@@ -1127,7 +1156,7 @@ function ScopedVendorProfileWizard() {
                 </label>
                 <div className="flex gap-2">
                   <button onClick={closePkg} className="press flex-1 h-11 rounded-full bg-[var(--card)] text-[12px] font-semibold text-[var(--soft)]">{t('Отмена')}</button>
-                  <button onClick={savePkg} className="press flex-1 h-11 rounded-full grad text-[var(--on-grad)] text-[12px] font-bold">{pkgForm === 'new' ? t('Добавить') : t('Сохранить')}</button>
+                  <button onClick={savePkg} className="press flex-1 h-11 rounded-full bg-[var(--primary-action)] text-[var(--primary-action-ink)] text-[12px] font-bold">{pkgForm === 'new' ? t('Добавить') : t('Сохранить')}</button>
                 </div>
               </div>
             ) : (
@@ -1177,9 +1206,7 @@ function ScopedVendorProfileWizard() {
             {/* Заблокированной анкете публикация закрыта (409): кнопка ниже только
                 сохраняет, а причина названа здесь, а не отказом после нажатия. */}
             <p className="text-[11px] text-[var(--soft)] leading-relaxed px-1">
-              {p?.blocked
-                ? <span role="alert" className="text-[var(--rose-ink)] font-semibold">{t('Анкета заблокирована модератором — в каталоге её нет, публикация закрыта')}</span>
-                : p?.published
+              {p?.blocked ? null : p?.published
                 ? t('Анкета уже опубликована. Изменения видны парам сразу после сохранения.')
                 : t('После публикации анкета появляется в каталоге сразу, модерация проверит её в течение суток.')}
             </p>
@@ -1191,7 +1218,7 @@ function ScopedVendorProfileWizard() {
       {needsReload && <p role="alert" className="px-5 text-[12px] text-[var(--rose-ink)]">{t('Анкета изменилась. При загрузке сохранённой версии несохранённые правки будут сброшены.')}</p>}
       <div className={cn('px-5 pt-5 space-y-2', step === 0 && !p && form?.categoryId && !needsReload && 'sticky action-bar glass-tab z-20')}>
         <button disabled={busy || !form} onClick={() => needsReload ? reloadSavedProfile() : step === 4 ? (p?.blocked ? saveAnd(() => setPublishedNow(true)) : publish()) : saveAnd(() => setStep(Math.min(4, step + 1)))}
-          className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px] flex items-center justify-center gap-2 disabled:opacity-50"
+          className="press w-full h-[52px] rounded-full bg-[var(--primary-action)] text-[var(--primary-action-ink)] font-semibold text-[13.5px] flex items-center justify-center gap-2 disabled:opacity-50"
           style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>
           {needsReload ? (busy ? t('Загружаем…') : t('Загрузить сохранённую анкету')) : busy ? t('Сохраняем…') : step === 4 ? (p?.blocked || p?.published ? t('Сохранить изменения') : t('Опубликовать анкету ✨')) : t('Далее')} <ChevronRight size={16} />
         </button>
@@ -1386,9 +1413,13 @@ function VendorVerificationView() {
   const receiptStatus = useRef<HTMLParagraphElement>(null)
   const focusReceipt = useRef(false)
   const [kind, setKind] = useState<'passport' | 'ip' | 'company'>('passport')
-  /* Статус читаем только из ответа: пока его нет, `status` — undefined, и ни
-     одна из веток ниже не срабатывает. */
-  const awaitingReceipt = receipt && (st.data?.status === 'none' || (st.refreshing && receipt.previous === st.data))
+  // POST confirms pending but does not identify the new request. An older rejection can
+  // still arrive after its receipt. A rejection must refer to a later submission.
+  const previousSubmission = receipt?.previous?.submittedAt ?? receipt?.previous?.checkedAt
+  const rejectedAfterReceipt = st.data?.status === 'rejected' && !!st.data.submittedAt && (
+    receipt?.previous?.status === 'none' || (previousSubmission && Date.parse(st.data.submittedAt) > Date.parse(previousSubmission))
+  )
+  const awaitingReceipt = receipt && st.data?.status !== 'approved' && st.data?.status !== 'pending' && !rejectedAfterReceipt
   const status = awaitingReceipt ? 'pending' : st.data?.status
   const applicantId = (status === 'none' || status === 'rejected') && st.data?.managedUploadEnabled === true
     ? q.data?.id : undefined
@@ -1396,7 +1427,7 @@ function VendorVerificationView() {
   /* Галочка и одобренная заявка — одно и то же состояние с двух сторон:
      галочку могли поставить и решением по анкете, без заявки. */
   const proven = q.data?.verified === true || status === 'approved'
-  const showVerification = !proven && ready(st)
+  const showVerification = !proven && !st.forbidden && (ready(st) || !!awaitingReceipt)
   const pending = showVerification && status === 'pending'
   const rejected = showVerification && status === 'rejected'
   let resultText = ''
@@ -1414,14 +1445,14 @@ function VendorVerificationView() {
   const aboutVerification = (
     <div className="card p-4">
       <p className="text-[12px] text-[var(--soft)] leading-relaxed">
-        {t('Проверенные подрядчики получают больше заявок: пара видит, что за анкетой стоит живой человек с документами. Документы уходят только модератору и не публикуются никогда.')}
+        {t('Документы уходят только модератору и не публикуются никогда.')}
       </p>
     </div>
   )
 
   return (
     <div className="pb-28">
-      <TopBar back title={t('Верификация')} sub={proven ? t('пройдена') : t('галочка «Проверен» в каталоге')} />
+      <TopBar back title={t('Верификация')} fallback="/vendor-app" />
       {/* Без `denied`: анкету этот экран читает через `catch(noProfile)` и 404
           ловит сам, до `AsyncState` — отказа по правам здесь не бывает (FL-17). */}
       <AsyncState q={q} />
@@ -1430,14 +1461,16 @@ function VendorVerificationView() {
       {ready(q) && <div className="px-5 mt-3 space-y-3">
         {/* Форма и сведения о заявке появляются после чтения статуса. */}
         {!proven && <AsyncState q={st} />}
-        {showVerification && !rejected && aboutVerification}
         {/* Один элемент результата сохраняет фокус при решении модератора. */}
         <div className={proven ? 'card p-5 text-center' : resultText ? 'card p-4' : 'sr-only'}>
           {proven && <span className="text-[28px]">✓</span>}
           <p ref={receiptStatus} role="status" tabIndex={resultText ? -1 : undefined}
             className={cn(proven ? 'text-[13.5px] font-semibold mt-2' : 'text-[13px] font-semibold',
               rejected && 'text-[var(--rose-ink)]')}>{resultText}</p>
-          {proven && <p className="text-[11.5px] text-[var(--soft)] mt-1.5 leading-relaxed">{t('Галочка видна парам в каталоге. Документы не публикуются никогда.')}</p>}
+          {proven && status === 'approved' && st.data?.checkedAt && <p className="mt-1 text-sm">{fmtRequestDate(st.data.checkedAt)}</p>}
+          {proven && <p className="text-[11.5px] text-[var(--soft)] mt-1.5 leading-relaxed">{t(q.data?.published && !q.data.blocked
+            ? 'Галочка видна парам в каталоге. Документы не публикуются никогда.'
+            : 'Верификация пройдена. Галочка появится, когда анкета будет видна в каталоге.')}</p>}
           {pending && <p className="text-[11.5px] text-[var(--soft)] leading-relaxed mt-1.5">{t('Решение придёт уведомлением. Документы уходят только модератору и не публикуются никогда.')}</p>}
           {rejected && (
             <>
@@ -1446,7 +1479,7 @@ function VendorVerificationView() {
             </>
           )}
         </div>
-        {showVerification && rejected && aboutVerification}
+        {showVerification && !pending && aboutVerification}
         {showVerification && !pending && (applicantId ? (
           <>
             {!canSubmit && <p role="status">{t(online ? 'Проверяем доступ…' : 'Нет связи с сервером')}</p>}
@@ -1457,6 +1490,13 @@ function VendorVerificationView() {
                 reloadStatus()
               }} recheck={recheck} />
           </>
+        ) : !q.data?.id ? (
+          <div className="card space-y-2 p-4">
+            <p className="text-sm">{t('Для проверки документов сначала сохраните анкету.')}</p>
+            <Link to="/vendor-app/profile" className="inline-flex min-h-11 items-center font-semibold text-[var(--rose-ink)] underline">
+              {t('Заполнить анкету')}
+            </Link>
+          </div>
         ) : (
           <>
             <div className="card p-4">

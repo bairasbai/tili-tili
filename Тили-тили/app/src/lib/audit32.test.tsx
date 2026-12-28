@@ -1205,6 +1205,8 @@ describe('T7: кабинет подрядчика — blocked без кнопк�
     fireEvent.change(screen.getByPlaceholderText('Название пакета'), { target: { value: pack.name } })
     fireEvent.change(screen.getByPlaceholderText('Цена, ₽'), { target: { value: '15000' } })
     fireEvent.click(screen.getByRole('button', { name: 'Добавить' }))
+    expect(screen.getByRole('status').textContent).toContain('Изменения пакетов пока в форме')
+    expect(writes()).toHaveLength(2)
     next()
     expect((await screen.findByRole('alert')).textContent).toContain('Сервер недоступен')
     fireEvent.click(screen.getByRole('button', { name: /Изменить пакет/ }))
@@ -1216,6 +1218,7 @@ describe('T7: кабинет подрядчика — blocked без кнопк�
     expect(writes()[2]?.body).toMatchObject({ expectedRevision: confirmed.profileRevision, packages: [{ name: pack.name }] })
     next()
     expect(await screen.findByText('Шаг 4 из 5 · Портфолио')).toBeTruthy()
+    expect(screen.queryByText(/Изменения пакетов пока в форме/)).toBeNull()
     expect(writes()[4]?.body).toMatchObject({ expectedRevision: saved.profileRevision, packages: [{ id: pack.id, name: 'Полный день и вечер' }] })
   })
 

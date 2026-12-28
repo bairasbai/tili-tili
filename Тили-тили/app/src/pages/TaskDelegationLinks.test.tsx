@@ -3,10 +3,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { BrowserRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DelegatedTasks, WeddingTaskDelegations } from './TaskDelegations'
-import { StaffDuties } from './VendorStaff'
+import { StaffDuties, VendorTeam } from './VendorStaff'
 import { getDelegatedTasks, getWeddingTaskDelegations, issueTaskDelegation, leaveDelegatedWedding, setDelegatedTaskDone } from '@/lib/api/taskDelegations'
 import * as clipboard from '@/lib/utils'
-import { getOwnStaffDuties } from '@/lib/api/vendorStaff'
+import { answerVendorStaffInvitation, getOwnStaffDuties, getVendorStaff, inviteVendorStaff, revokeVendorStaff,
+  type VendorStaffInvitation, type VendorStaffMember } from '@/lib/api/vendorStaff'
 
 vi.mock('@/lib/api/client', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/api/client')>(),
@@ -22,7 +23,15 @@ vi.mock('@/lib/api/taskDelegations', async importOriginal => ({
 }))
 vi.mock('@/lib/api/vendorStaff', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/api/vendorStaff')>(),
+  answerVendorStaffInvitation: vi.fn(),
   getOwnStaffDuties: vi.fn(),
+  getVendorStaff: vi.fn(),
+  inviteVendorStaff: vi.fn(),
+  revokeVendorStaff: vi.fn(),
+}))
+vi.mock('@/lib/api/vendor', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/api/vendor')>(),
+  getVendorProfile: vi.fn(async () => ({ id: 'vendor' })),
 }))
 
 vi.mock('@/lib/store', async importOriginal => ({
@@ -38,6 +47,10 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.mocked(getDelegatedTasks).mockReset().mockResolvedValue([])
   vi.mocked(getOwnStaffDuties).mockReset()
+  vi.mocked(answerVendorStaffInvitation).mockReset()
+  vi.mocked(getVendorStaff).mockReset()
+  vi.mocked(inviteVendorStaff).mockReset()
+  vi.mocked(revokeVendorStaff).mockReset()
   vi.mocked(getWeddingTaskDelegations).mockReset()
   vi.mocked(issueTaskDelegation).mockReset()
   vi.mocked(leaveDelegatedWedding).mockReset()
@@ -143,6 +156,75 @@ it('checks revoked staff assignments when connectivity returns before showing an
   expect(screen.queryByText('Приватное назначение')).toBeNull()
   await act(async () => finish({ items: [], nextAfter: null }))
   expect(await screen.findByText('Действующих рабочих назначений пока нет')).toBeTruthy()
+})
+
+const fakeStaffInvite = (suffix: number, char: string): VendorStaffInvitation => ({
+  id: `member-${suffix}`, vendorId: 'vendor', userId: `00000000-0000-4000-8000-00000000000${suffix}`,
+  role: suffix === 1 ? 'worker' : 'resource_manager', state: 'invited', version: '1',
+  expiresAt: '2027-01-01T00:00:00Z', acceptedAt: null, revokedAt: null, token: char.repeat(43),
+})
+
+it('ties two team links to their employees and clears only the revoked link', async () => {
+  const first = fakeStaffInvite(1, 'A')
+  const second = fakeStaffInvite(2, 'B')
+  let members: VendorStaffMember[] = []
+  vi.mocked(getVendorStaff).mockImplementation(async () => members)
+  vi.mocked(inviteVendorStaff).mockImplementation(async (_, { targetUserId }) => {
+    const match = targetUserId === first.userId ? first : second
+    const { token, ...member } = match
+    members = [...members, member]
+    return { ...member, token }
+  })
+  vi.mocked(revokeVendorStaff).mockImplementation(async member => {
+    const revoked = { ...member, state: 'revoked' as const, version: '2' }
+    members = members.map(row => row.id === member.id ? revoked : row)
+    return revoked
+  })
+  window.history.replaceState(null, '', '/vendor-app/team')
+  render(<BrowserRouter><VendorTeam /></BrowserRouter>)
+  for (const entry of [first, second]) {
+    fireEvent.change(await screen.findByLabelText('Код сотрудника'), { target: { value: entry.userId } })
+    fireEvent.change(screen.getByLabelText('Роль сотрудника'), { target: { value: entry.role } })
+    fireEvent.click(screen.getByRole('button', { name: 'Создать приглашение' }))
+    const row = within((await screen.findByText(entry.userId!)).closest('article')!)
+    const link = await row.findByLabelText<HTMLInputElement>('Ссылка для сотрудника')
+    expect(new URL(link.value).hash).toBe('#' + entry.token)
+  }
+  const row = within(screen.getByText(first.userId!).closest('article')!)
+  const revoke = () => row.getByRole('button', { name: 'Отозвать доступ' })
+  fireEvent.click(revoke())
+  const cancel = row.getByRole('button', { name: 'Отмена' })
+  expect(document.activeElement).toBe(cancel)
+  fireEvent.click(cancel)
+  expect(document.activeElement).toBe(revoke())
+  expect(revokeVendorStaff).not.toHaveBeenCalled()
+  fireEvent.click(revoke())
+  fireEvent.click(row.getByRole('button', { name: 'Подтвердить отзыв доступа' }))
+  await row.findByText('Доступ отозван')
+  expect(row.queryByLabelText('Ссылка для сотрудника')).toBeNull()
+  expect(screen.getByLabelText<HTMLInputElement>('Ссылка для сотрудника').value).toContain(second.token)
+})
+
+it.each([
+  ['Принять приглашение', 'active', 'Вы приняли приглашение в команду'],
+  ['Отклонить приглашение', 'declined', 'Вы отклонили приглашение в команду'],
+] as const)('replaces the staff token after %s and focuses the confirmed outcome', async (label, state, message) => {
+  const invite = fakeStaffInvite(1, 'A')
+  vi.mocked(getOwnStaffDuties).mockResolvedValue({ items: [], nextAfter: null })
+  vi.mocked(answerVendorStaffInvitation).mockResolvedValue({ ...invite, state })
+  window.history.replaceState(null, '', '/staff-duties#' + invite.token)
+  render(<BrowserRouter><StaffDuties /></BrowserRouter>)
+  expect(answerVendorStaffInvitation).not.toHaveBeenCalled()
+  const action = screen.getByRole('button', { name: label })
+  action.focus()
+  fireEvent.click(action)
+  const receipt = await screen.findByText(message)
+  expect(document.activeElement).toBe(receipt)
+  expect(window.location.hash).toBe('')
+  expect(screen.queryByRole('region', { name: 'Приглашение в команду' })).toBeNull()
+  expect(answerVendorStaffInvitation).toHaveBeenCalledExactlyOnceWith(invite.token, state === 'active', expect.anything())
+  const emptyAssignments = await screen.findByText('Действующих рабочих назначений пока нет')
+  expect(receipt.compareDocumentPosition(emptyAssignments) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
 })
 
 type CoordinatorBoard = Awaited<ReturnType<typeof getWeddingTaskDelegations>>

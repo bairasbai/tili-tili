@@ -66,7 +66,7 @@ it('анкета пары сообщает о смене города, един�
   expect(pressed('Москва')).toBe('true')
   expect(button('Москва').querySelector('svg[aria-hidden="true"]')).not.toBeNull()
   expect(button('Уфа').querySelector('svg')).toBeNull()
-  click('Далее')
+  click('Уточнить детали')
   click('До 30')
   click('30–60')
   expect(pressed('До 30')).toBe('false')
