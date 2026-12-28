@@ -803,6 +803,65 @@ describe('после свадьбы: форма отзыва только в о�
     '/weddings/w1/completion': completion,
   })
 
+
+  it('отзыв из завершённого заказа ждёт подтверждения и фиксирует именно этот заказ до открытия итогов', async () => {
+    let grant!: (reply: unknown) => void
+    const eligible = new Promise<unknown>(resolve => { grant = resolve })
+    const target = '/deals/d1/review-eligibility'
+    const command = '/catalog/vendors/v1/reviews'
+    const calls = serve({
+      ...afterRoutes(daysAgo(2)),
+      '/weddings/w1/completion': { ...completion, state: 'waiting' },
+      [target]: eligible,
+      [command]: { vendorId: 'v1', rating: 5 },
+    })
+    await open('/deal/d1', 'Фотостудия Свет')
+    expect(screen.queryByRole('button', { name: 'Оставить отзыв' })).toBeNull()
+    await act(async () => grant({ status: 'available', deadline: '2027-06-18T12:00:00Z' }))
+    const launch = await screen.findByRole('button', { name: 'Оставить отзыв' })
+    launch.focus()
+    fireEvent.click(launch)
+    await screen.findByRole('form', { name: 'Отзыв об исполнителе' })
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    await waitFor(() => expect(document.activeElement).toBe(launch))
+
+    fireEvent.click(launch)
+    fireEvent.click(await screen.findByRole('button', { name: '5 из 5' }))
+    const review = 'Всё прошло по учебному плану'
+    fireEvent.change(screen.getByLabelText('Что получилось, а что нет'), { target: { value: review } })
+    const send = screen.getByRole('button', { name: 'Отправить отзыв' })
+    fireEvent.click(send)
+    fireEvent.click(send)
+    expect(await screen.findByText('Отзыв отправлен')).toBeTruthy()
+    const posted = calls.filter(call => call.path === command && call.method === 'POST')
+    expect(posted.map(call => call.body)).toEqual([{ dealId: 'd1', rating: 5, text: review }])
+    expect(screen.queryByRole('form', { name: 'Отзыв об исполнителе' })).toBeNull()
+  })
+
+  it('отзыв из завершённого заказа после смены доступности перечитывает разрешение, без записи по другому заказу', async () => {
+    let available = true
+    const target = '/deals/d1/review-eligibility'
+    const command = '/catalog/vendors/v1/reviews'
+    const calls = serve({
+      ...afterRoutes(daysAgo(2)),
+      [target]: () => available ? { status: 'available', deadline: '2027-06-18T12:00:00Z' }
+        : { status: 'unavailable', deadline: null },
+      [command]: () => {
+        available = false
+        return withStatus(409, 'review_eligibility_changed', 'Доступность отзыва изменилась. Проверьте заказ ещё раз.')
+      },
+    })
+    await open('/deal/d1', 'Фотостудия Свет')
+    fireEvent.click(await screen.findByRole('button', { name: 'Оставить отзыв' }))
+    fireEvent.click(await screen.findByRole('button', { name: '5 из 5' }))
+    fireEvent.change(screen.getByLabelText('Что получилось, а что нет'), { target: { value: 'Учебный отзыв' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить отзыв' }))
+    await waitFor(() => expect(calls.filter(call => call.method === 'GET' && call.path === target)).toHaveLength(2))
+    expect(await screen.findByText('Доступность отзыва изменилась. Проверьте заказ ещё раз.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Оставить отзыв' })).toBeNull()
+    expect(calls.filter(call => call.method === 'POST' && call.path === command)).toHaveLength(1)
+  })
+
   it('keeps honeymoon plans private to the confirmed couple and persists packing changes locally', async () => {
     const token = `e30.${btoa(JSON.stringify({ sub: 'owner', sid: 'trip-session', exp: 1999999999 }))}.fixture`
     localStorage.setItem('tt_auth', JSON.stringify({ accessToken: token, refreshToken: 'r' }))

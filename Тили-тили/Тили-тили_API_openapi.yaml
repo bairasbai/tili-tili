@@ -7571,12 +7571,17 @@ paths:
                   maximum: 5
                 text:
                   type: string
+                dealId:
+                  type: string
+                  format: uuid
+                  description: Ожидаемая сделка, если отзыв открыт из заказа.
       description: |
         Право на отзыв — завершённая (`done`) сделка этой пары с подрядчиком, ещё без
         отзыва и не старше 14 дней после завершения: берётся свежайшая такая
         (у фотографа с двумя слотами — вторая сделка получает свой отзыв, ревью 015).
         Нет ни одной — 403; все завершённые уже с отзывом — 409 `review_exists`;
-        подрядчика с таким идентификатором нет — 404.
+        подрядчика с таким идентификатором нет — 404. Если передан dealId и текущий
+        выбор сервера отличается, запись не создаётся и возвращается 409 review_eligibility_changed.
       responses:
         '201':
           description: Создан
@@ -7586,6 +7591,50 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /deals/{dealId}/review-eligibility:
+    get:
+      tags:
+        - deals
+      summary: Проверить доступность отзыва по конкретному завершённому заказу
+      description: |
+        Доступно паре этой свадьбы. Использует те же 14 дней и выбор заказа, что
+        при отправке отзыва об исполнителе. Чужой заказ возвращает 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: dealId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Текущая доступность. Дата указана для действующего или истёкшего срока.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - status
+                  - deadline
+                properties:
+                  status:
+                    type: string
+                    enum:
+                      - available
+                      - already_reviewed
+                      - expired
+                      - unavailable
+                  deadline:
+                    type: string
+                    format: date-time
+                    nullable: true
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /notifications:
     get:
       tags:

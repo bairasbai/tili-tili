@@ -17,6 +17,7 @@ import { getGuests, getPlanB, getSlots, getTimelineSnapshot, getWedding, getWedd
 import { instant, programTime, programZone, timelineNow } from '@/lib/timelineClock'
 import { getAlbum } from '@/lib/api/gifts'
 import { getGuestReviews, sendCoupleReview } from '@/lib/api/reviews'
+import { CoupleReviewFields } from '@/components/CoupleReviewFields'
 import { activatePlanB, previewPlanB, setPlanBGuestAddress, setTaskDone, type DayXBroadcast, type PlanBPreview, type PlanBScenario } from '@/lib/api/weddingWrite'
 import { TimelineShiftControl } from '@/components/TimelineShift'
 import { PlanBScenarioEditor } from '@/components/PlanBScenarioEditor'
@@ -1348,12 +1349,9 @@ function CoupleReviewRow({ vendorId, name, done, doneAt }: { vendorId: string; n
       )}
       {done && !closed && !sent && (
         <>
-          <div className="flex flex-wrap items-center gap-1.5 mt-2">
-            {[1, 2, 3, 4, 5].map(n => (
-              <button key={n} type="button" aria-pressed={n === stars} onClick={() => setStars(n)} className="press inline-flex items-center justify-center min-h-11 min-w-11 text-[17px]" aria-label={`${n} ${t('из 5')}`} style={{ color: n <= stars ? 'var(--gold-soft)' : 'var(--track)' }}>★</button>
-            ))}
+          <div className="mt-3">
+            <CoupleReviewFields stars={stars} text={text} busy={busy} setStars={setStars} setText={setText} />
           </div>
-          <textarea value={text} onChange={e => setText(e.target.value)} rows={2} aria-label={t('Что получилось, а что нет')} placeholder={t('Что получилось, а что нет')} className="w-full mt-2 px-4 py-3 rounded-xl bg-[var(--bg)] text-[12.5px] resize-none placeholder:text-[var(--soft2)]" />
           {deadlineText && <p className="text-[10.5px] text-[var(--soft2)] mt-1.5">{t('Отзыв принимается до')} {deadlineText}</p>}
           {err && <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] mt-1.5">{err}</p>}
           <button disabled={busy || !stars || !text.trim()} onClick={send} className="press w-full h-[42px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold mt-2 disabled:opacity-40">

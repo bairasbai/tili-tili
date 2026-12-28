@@ -9534,7 +9534,8 @@ export interface paths {
          *     отзыва и не старше 14 дней после завершения: берётся свежайшая такая
          *     (у фотографа с двумя слотами — вторая сделка получает свой отзыв, ревью 015).
          *     Нет ни одной — 403; все завершённые уже с отзывом — 409 `review_exists`;
-         *     подрядчика с таким идентификатором нет — 404.
+         *     подрядчика с таким идентификатором нет — 404. Если передан dealId и текущий
+         *     выбор сервера отличается, запись не создаётся и возвращается 409 review_eligibility_changed.
          */
         post: {
             parameters: {
@@ -9550,6 +9551,11 @@ export interface paths {
                     "application/json": {
                         rating: number;
                         text: string;
+                        /**
+                         * Format: uuid
+                         * @description Ожидаемая сделка, если отзыв открыт из заказа.
+                         */
+                        dealId?: string;
                     };
                 };
             };
@@ -9566,6 +9572,55 @@ export interface paths {
                 409: components["responses"]["Conflict"];
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/review-eligibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Проверить доступность отзыва по конкретному завершённому заказу
+         * @description Доступно паре этой свадьбы. Использует те же 14 дней и выбор заказа, что
+         *     при отправке отзыва об исполнителе. Чужой заказ возвращает 404.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dealId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Текущая доступность. Дата указана для действующего или истёкшего срока. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            status: "available" | "already_reviewed" | "expired" | "unavailable";
+                            /** Format: date-time */
+                            deadline: string | null;
+                        };
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;

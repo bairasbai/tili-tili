@@ -18,6 +18,7 @@ import { OrderDelivery } from '@/components/OrderDelivery'
 import { OrderTerms } from '@/components/OrderTerms'
 import { DealEventMoveLinks } from '@/components/EventMoveReview'
 import { DealJournal } from '@/components/DealJournal'
+import { DealReview } from '@/components/DealReview'
 import { OrderResourcePlan } from '@/components/OrderResourcePlan'
 import { OrderResourceCommitments } from '@/components/OrderResourceCommitments'
 import { ResourceReplacementDeal, ResumeResourceReplacement } from '@/components/OrderResourceReplacement'
@@ -395,6 +396,9 @@ function DealView({ s }: { s: Slot }) {
             })}
           </div>
         </div>
+
+        {finished && weddingId && s.dealId && s.vendorId && <DealReview
+          weddingId={weddingId} dealId={s.dealId} vendorId={s.vendorId} vendorName={s.vendor ?? s.label} />}
 
         {/* Сумма — та, что записана в сделке, и та, что по ней уже внесена.
             Этапы и сроки живут на экране «График платежей» (018-A) — отсюда

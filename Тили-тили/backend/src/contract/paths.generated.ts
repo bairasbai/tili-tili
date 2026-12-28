@@ -1,6 +1,6 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:contract`.
  * Источник: Тили-тили_API_openapi.yaml (версия 0.146.0).
- * Операций: 472. Путей: 383. */
+ * Операций: 473. Путей: 384. */
 
 export interface ContractOperation {
   /** HTTP-метод в верхнем регистре. */
@@ -135,6 +135,7 @@ export const CONTRACT_OPERATIONS: readonly ContractOperation[] = [
   {"method":"POST","openapi":"/deals/{dealId}/order/terms/{termsId}/accept","url":"/deals/:dealId/order/terms/:termsId/accept","operationId":null,"summary":"Принять конкретную актуальную редакцию","tag":"bookings"},
   {"method":"POST","openapi":"/deals/{dealId}/order/terms/price-proposals","url":"/deals/:dealId/order/terms/price-proposals","operationId":"publishOrderPriceAmendment","summary":"Опубликовать финансовую поправку к согласованным условиям","tag":"bookings"},
   {"method":"POST","openapi":"/deals/{dealId}/order/terms/proposals","url":"/deals/:dealId/order/terms/proposals","operationId":null,"summary":"Предложить точную редакцию условий","tag":"bookings"},
+  {"method":"GET","openapi":"/deals/{dealId}/review-eligibility","url":"/deals/:dealId/review-eligibility","operationId":null,"summary":"Проверить доступность отзыва по конкретному завершённому заказу","tag":"deals"},
   {"method":"GET","openapi":"/geo/cities","url":"/geo/cities","operationId":null,"summary":"Поиск городов (автокомплит CityPicker)","tag":"geo"},
   {"method":"GET","openapi":"/geo/nearest","url":"/geo/nearest","operationId":null,"summary":"Ближайший город по координатам (кнопка геолокации)","tag":"geo"},
   {"method":"GET","openapi":"/gifts/{guestToken}","url":"/gifts/:guestToken","operationId":null,"summary":"Список подарков глазами гостя","tag":"wishlist-guest"},

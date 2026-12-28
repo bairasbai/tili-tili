@@ -45,8 +45,13 @@ export const getVendorReviews = (vendorId: string, limit = 10, cursor?: string |
  * должно быть состояние `done`, а с момента завершения — не больше отведённого
  * окна. Текст обязателен: звёзды без слов подрядчику ничего не объясняют.
  */
-export const sendCoupleReview = (vendorId: string, rating: number, text: string) =>
-  api.post(url('/catalog/vendors/{vendorId}/reviews', { vendorId }), { rating, text })
+export const sendCoupleReview = (vendorId: string, rating: number, text: string,
+  options?: Pick<EventWriteOptions, 'assertCurrent'> & { dealId?: string }) =>
+  api.post(url('/catalog/vendors/{vendorId}/reviews', { vendorId }), { rating, text, dealId: options?.dealId },
+    { assertCurrent: options?.assertCurrent })
+
+export const getDealReviewEligibility = (dealId: string, assertCurrent: () => void) =>
+  api.get(url('/deals/{dealId}/review-eligibility', { dealId }), { assertCurrent })
 
 /** На что жалуются (§18.2): анкета, отзыв, сообщение в чате, сделка (спор). */
 export type ComplaintTarget = 'vendor' | 'review' | 'message' | 'deal'
