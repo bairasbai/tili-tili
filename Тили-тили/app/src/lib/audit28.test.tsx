@@ -213,6 +213,8 @@ describe('Открытие приглашения из мессенджера', 
     const calls = serve({ [exchange]: { guestToken: 'from-share' }, '/rsvp/from-share': DOWN })
     await open('/i/shared#' + code, 'Открыть приглашение')
 
+    expect(screen.getByRole('main').textContent).toContain('Откройте приглашение на устройстве, которым будете пользоваться.')
+    expect(screen.getByRole('main').textContent).not.toContain(code)
     expect(calls).toEqual([])
     expect(localStorage.getItem('tt_guest_token')).toBe('stored-invite')
 
@@ -226,6 +228,8 @@ describe('Открытие приглашения из мессенджера', 
     const calls = serve({})
     await open('/i/shared' + fragment, 'Попросите пару прислать новую ссылку.')
 
+    fireEvent(window, new Event('online'))
+    expect(screen.getByRole('alert').textContent).toBe('Попросите пару прислать новую ссылку.')
     expect(screen.queryByRole('button', { name: 'Открыть приглашение' })).toBeNull()
     expect(calls).toEqual([])
     expect(localStorage.getItem('tt_guest_token')).toBe('stored-invite')
@@ -236,12 +240,14 @@ describe('Открытие приглашения из мессенджера', 
     try {
       const calls = serve({})
       await open('/i/shared#' + code, 'Нет связи с сервером')
+      expect(screen.getByRole('status').textContent).toContain('Когда связь появится, нажмите кнопку ниже.')
       const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Открыть приглашение' })
       expect(button.disabled).toBe(true)
       fireEvent.click(button)
       online.mockReturnValue(true)
       fireEvent(window, new Event('online'))
       expect(button.disabled).toBe(false)
+      expect(screen.queryByText(/Когда связь появится/)).toBeNull()
       expect(calls).toEqual([])
       expect(localStorage.getItem('tt_guest_token')).toBe('stored-invite')
     } finally {

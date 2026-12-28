@@ -27,6 +27,18 @@ it('renders the new heading with only the date and city selected for publication
   expect(weddingMicrositeHtml(ORIGIN)).not.toContain('<main class="publication">')
 })
 
+it('renders invitation guidance without a guest action or private address, only for a published page', () => {
+  const url = ORIGIN + '/w/' + 'a'.repeat(43)
+  const story = 'Наша история. '.repeat(80).trim()
+  const html = weddingMicrositeHtml(ORIGIN, { url, fields: { ...fields, story } })
+  expect(html).toContain(`<p class="story">${story}</p>`)
+  expect(html).toContain('Если личного приглашения пока нет, попросите пару прислать его вам.')
+  expect(html).not.toMatch(/<(time|a|form|button)\b|\/invite\b|\/i\//)
+  const unavailable = weddingMicrositeHtml(ORIGIN)
+  expect(unavailable).toContain('Страница недоступна')
+  expect(unavailable).not.toMatch(/Весенний день|Казань|Наша история|Если личного приглашения/)
+})
+
 it.each(['', '/api', '/v1', 'https://preview.example/api'])('removes microsite credentials and query in %s logs', prefix => {
   const raw = `${prefix}/w/${'a'.repeat(43)}?city=Synthetic&other=example`
   expect(maskUrl(raw)).toBe(`${prefix}/w/***`)

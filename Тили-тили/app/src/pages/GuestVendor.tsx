@@ -124,6 +124,7 @@ function GuestVendorView({ page, token, namespace, onRefused, composer }: {
   page: GuestVendorPage; token: string; namespace: string | null; onRefused: (error: ApiError) => void; composer: GuestVendorComposer
 }) {
   const holdHours = page?.holdHours
+  const service = page.slot?.label?.trim()
   const [live, setLive] = useState(false)
   const { suspend } = composer
   const changeLive = useCallback((ready: boolean) => {
@@ -136,10 +137,11 @@ function GuestVendorView({ page, token, namespace, onRefused, composer }: {
   return (
     <div className="min-h-dvh px-5 pt-8 pb-16 max-w-[640px] mx-auto break-words">
       <div className="text-center">
-        <h1 className="font-serif-d text-[28px]">{page?.slot?.label ?? t('Свадьба')}</h1>
+        {service && <p className="mb-2 text-sm text-[var(--soft)]">{t('Программа исполнителя')}</p>}
+        <h1 className="font-serif-d text-[28px] leading-tight">{service || t('Программа исполнителя')}</h1>
         {/* Дата — только словами сервера: пока пара её не выбрала, число
             подрядчику никто не обещал (R-178). */}
-        <p className="text-[12.5px] text-[var(--soft)] mt-2">
+        <p className="text-sm text-[var(--soft)] mt-2">
           {page?.weddingDate ? formatWeddingDate(page.weddingDate) : t('Пара ещё не выбрала дату')}
         </p>
         {/* Срок мягкой брони — справочно, как у сделки (план §18.3); показан

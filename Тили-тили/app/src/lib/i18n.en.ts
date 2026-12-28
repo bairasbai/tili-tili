@@ -4649,4 +4649,12 @@ Object.assign(EN, {
   'Открытая задача больше не входит в выбранный фильтр.': 'The open task no longer matches the selected filter.',
   'Этого дела больше нет в недельном списке.': 'This item is no longer in the weekly list.',
   'К делам недели': 'Back to this week',
+  'Откройте приглашение на устройстве, которым будете пользоваться.': 'Open the invitation on the device you plan to use.',
+  'Когда связь появится, нажмите кнопку ниже.': 'When you’re back online, use the button below.',
+  'К последним': 'Jump to latest',
+  'Служебное сообщение': 'System message',
+  'Сообщение не отправлено.': 'Message not sent.',
+  'Программа исполнителя': 'Vendor schedule',
+  'Если личного приглашения пока нет, попросите пару прислать его вам.': 'If you don’t have a personal invitation yet, ask the couple to send you one.',
+  'Общий QR-код сайта свадьбы. Для ответа нужно личное приглашение.': 'Shared QR code for the wedding website. A personal invitation is required to RSVP.',
 })

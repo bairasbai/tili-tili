@@ -37,6 +37,8 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); setI18
 describe('external link actual API client and program UI', () => {
   it('GET never acknowledges; account bearer is not sent; exact event interval replaces legacy browser clock', async () => {
     const calls = serve(); view(); await screen.findByText('Permitted ceremony')
+    expect(screen.getByText('Программа исполнителя')).toBeTruthy()
+    expect(screen.getByRole('checkbox', { description: 'Версия программы: 17' })).toBeTruthy()
     expect(document.body.textContent).toContain('14:00:00,123')
     expect(document.body.textContent).toContain('14:30:00,123')
     expect(document.body.textContent).toContain('Europe/Moscow')
@@ -147,8 +149,9 @@ describe('external link actual API client and program UI', () => {
     const reopen = button('Открыть заново')
     expect(document.activeElement).toBe(movedFocus ? chat : reopen)
     fireEvent.click(reopen); await screen.findByText('Permitted ceremony')
-    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false)
-    expect(document.body.textContent).toContain('Версия программы: 18')
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { description: 'Версия программы: 18' }).checked).toBe(false)
+    expect(screen.queryByText('Версия программы: 17')).toBeNull()
+    expect(button('Подтвердить ознакомление').disabled).toBe(true)
   })
   it.each([401, 403, 404, 410])('POST %s removes the whole cabinet, including chat and slot', async status => {
     serve(c => c.path === ACK ? { status, body: { error: { code: 'gone', message: 'Actual link refusal' } } } : { body: program(), etag: '"17"' })
@@ -266,7 +269,27 @@ describe('external link actual API client and program UI', () => {
   it('English explicit review uses translated controls', async () => {
     setI18nLang('en'); serve(); view(); await screen.findByText('Permitted ceremony')
     expect(button('Acknowledge this version').disabled).toBe(true)
-    expect(screen.getByRole('checkbox', { name: 'I have reviewed this version of the schedule' })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: 'I have reviewed this version of the schedule', description: 'Schedule version: 17' })).toBeTruthy()
+  })
+  it('changing work links clears the old draft and never acknowledges for the next couple', async () => {
+    const calls = serve(c => {
+      if (c.path === READ) return { body: program(), etag: '"17"' }
+      if (c.path === '/guest-vendor/link2') return { body: { ...cabinet, slot: { id: 's2', label: null }, weddingDate: null } }
+      if (c.path.endsWith('/messages')) return { body: { items: [], nextCursor: null } }
+      return { body: { ...program(), weddingId: 'w2', wedding: 'Second couple', blocks: [], readToken: 'second-proof' }, etag: '"17"' }
+    })
+    function Jump() { const nav = useNavigate(); return <><button onClick={() => nav('/guest-vendor/link2')}>Jump</button><GuestVendor /></> }
+    render(<MemoryRouter initialEntries={[LINK]}><Routes><Route path="/guest-vendor/:token" element={<Jump />} /></Routes></MemoryRouter>)
+    fireEvent.change(await screen.findByPlaceholderText('Сообщение…'), { target: { value: 'Черновик для первой пары' } })
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(button('Jump'))
+    await screen.findByText('Second couple')
+    expect(screen.getByRole('heading', { name: 'Программа исполнителя' })).toBeTruthy()
+    expect(screen.getByText('Пара ещё не выбрала дату')).toBeTruthy()
+    expect(screen.queryByText('Photographer')).toBeNull()
+    expect((await screen.findByPlaceholderText<HTMLInputElement>('Сообщение…')).value).toBe('')
+    expect(screen.getByRole<HTMLInputElement>('checkbox').checked).toBe(false)
+    expect(calls.filter(c => c.method === 'POST')).toHaveLength(0)
   })
   it('route replacement cannot show a late program from the previous link', async () => {
     let finish!: (r: Reply) => void

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
-import { useNavigate } from 'react-router'
-import { ChevronLeft, Send } from 'lucide-react'
+import { Link } from 'react-router'
+import { ArrowDown, ChevronLeft, Send } from 'lucide-react'
 import { AsyncState } from '@/components/AsyncState'
 import { ChatMessageEdit, ChatMessageEditedMark, type ChatMessageEditInput } from '@/components/ChatMessageEdit'
 import { ApiError } from '@/lib/api/client'
@@ -11,11 +11,11 @@ import { explainError, useApi } from '@/lib/api/useApi'
 import { guestDayGeneration, guestDayIsCurrent, guestDayRefusal, refuseGuestDay, subscribeGuestDayChanges } from '@/lib/guestDayOffline'
 import { getI18nLang, t } from '@/lib/i18n'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
-import { cn, goBack } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 
 type DayMessage = NonNullable<NonNullable<Awaited<ReturnType<typeof getGuestDayMessages>>>['items']>[number]
 type ChatRead = ({ items: DayMessage[] } | { locked: string }) & { sequence: number }
-type WriteBlock = { after: number; kind: 'locked' | 'denied'; message: string }
+type WriteBlock = { after: number; kind: 'locked' | 'denied'; message: string; unsent?: boolean }
 
 const bySentAt = (a: DayMessage, b: DayMessage) =>
   (a.sentAt ?? '').localeCompare(b.sentAt ?? '') || (a.id ?? '').localeCompare(b.id ?? '')
@@ -29,7 +29,6 @@ function accessRefused(error: unknown) {
 }
 
 export default function GuestDayChat() {
-  const nav = useNavigate()
   const generation = useSyncExternalStore(subscribeGuestDayChanges, guestDayGeneration)
   const token = guestToken()
   const region = useRef<HTMLDivElement>(null)
@@ -48,14 +47,12 @@ export default function GuestDayChat() {
 
   return (
     <div className="h-dvh flex flex-col">
-      <div className="glass-tab border-t-0 border-b px-4 pt-6 pb-3 flex items-center gap-3 z-10">
-        <button onClick={() => goBack(n => nav(n), (to, o) => nav(to, o), '/invite')} className="press w-11 h-11 shrink-0 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
-          <ChevronLeft size={17} />
-        </button>
-        <div className="flex-1 min-w-0">
-          <b className="text-[14px] block truncate">{t('Чат дня свадьбы')}</b>
-          <span className="text-[11.5px] text-[var(--soft)]">{t('обновление раз в 30 секунд')}</span>
-        </div>
+      <div className="glass-tab border-t-0 border-b px-4 pt-4 pb-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 z-10">
+        <Link to="/invite" replace className="press min-h-11 flex items-center gap-1 text-sm font-semibold">
+          <ChevronLeft size={17} aria-hidden="true" />{t('К приглашению')}
+        </Link>
+        <h1 className="text-base font-semibold">{t('Чат дня свадьбы')}</h1>
+        <span className="w-full text-xs text-[var(--soft)]">{t('обновление раз в 30 секунд')}</span>
       </div>
       <div ref={region} role="region" aria-label={t('Чат дня свадьбы')} tabIndex={-1} className="flex-1 min-h-0 flex flex-col">
         {linkExpired(guestDayRefusal(token))
@@ -210,16 +207,18 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
     : []
   const scrollRef = useRef<HTMLDivElement>(null)
   const lastId = messages.at(-1)?.id
-  useEffect(() => {
+  const [readingEarlier, setReadingEarlier] = useState(false)
+  useLayoutEffect(() => {
     const target = scrollRef.current
-    if (target) target.scrollTop = target.scrollHeight
-  }, [lastId])
+    if (!lastId) setReadingEarlier(false)
+    else if (target && !readingEarlier) target.scrollTop = target.scrollHeight
+  }, [lastId, readingEarlier])
 
   function canWrite() {
     return writable && !recheckPending.current && navigator.onLine && document.visibilityState !== 'hidden' && current()
   }
 
-  function refuseWrite(error: unknown) {
+  function refuseWrite(error: unknown, unsent = false) {
     if (linkExpired(error)) {
       keepFocus()
       abortRequests()
@@ -234,7 +233,7 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
     } else if (error instanceof ApiError && error.status === 423) {
       keepFocus()
       abortRequests()
-      setWriteBlock({ kind: 'locked', after: readSequence.current, message: t(error.message) })
+      setWriteBlock({ kind: 'locked', after: readSequence.current, message: t(error.message), unsent })
     } else return false
     return true
   }
@@ -277,11 +276,14 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
     try {
       const message = await postGuestDayMessage(token, body)
       if (!current()) return
-      if (message?.id) remember([message])
+      if (message?.id) {
+        setReadingEarlier(false)
+        remember([message])
+      }
       setText('')
     } catch (error) {
       if (!current()) return
-      if (!refuseWrite(error)) setErr(explainError(error))
+      if (!refuseWrite(error, true)) setErr(explainError(error))
     } finally {
       sendingRef.current = false
       if (current()) setSending(false)
@@ -291,16 +293,23 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
   const locale = getI18nLang() === 'en' ? 'en-GB' : 'ru-RU'
   return (
     <>
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-2.5">
+      <div ref={scrollRef} role="log" aria-label={t('Чат дня свадьбы')} tabIndex={0}
+        onScroll={({ currentTarget: list }) => setReadingEarlier(list.scrollHeight - list.clientHeight - list.scrollTop > 8)}
+        className="flex-1 overflow-y-auto px-4 py-4 space-y-2.5">
         {expired ? <p role="alert" className="text-center text-[12.5px] text-[var(--soft)] px-6 mt-6">{t('Ссылка недействительна')}</p>
           : !online ? <p role="status" className="py-6 text-center text-[var(--soft)]">{t('Нет связи с сервером')}</p>
           : suspended || checking || q.loading ? <p role="status" className="py-6 text-center text-[var(--soft)]">{t('Проверяем доступ…')}</p>
           : !locked && <AsyncState q={{ ...q, reload: recheck }} forbiddenText={q.forbiddenText} />}
-        {visible && !messages.length && <p className="text-center text-[12px] text-[var(--soft)] py-6">{t('Сообщений пока нет — напишите первым')}</p>}
+        {writable && !messages.length && <p className="text-center text-sm text-[var(--soft)] py-6">{t('Сообщений пока нет — напишите первым')}</p>}
         {messages.map(item => {
           const id = item.id
           if (!id) return null
-          if (item.system === true) return <p key={id} className="text-center text-[11px] text-[var(--soft)] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] px-6 py-2">⚠ {item.text}</p>
+          if (item.system === true) return (
+            <div key={id} role="note" className="border-l-2 border-[var(--primary-action)] bg-[var(--card)] px-4 py-3">
+              <p className="text-xs font-semibold">{t('Служебное сообщение')}</p>
+              <p className="mt-1 text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{item.text}</p>
+            </div>
+          )
           const mine = item.mine === true
           return (
             <div key={id} className={cn('flex fade-up', mine ? 'justify-end' : 'justify-start')}>
@@ -324,11 +333,23 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
         })}
       </div>
 
+      {lastId && readingEarlier && (
+        <button type="button" className="press self-center min-h-11 px-4 flex items-center gap-2 text-sm font-semibold"
+          onClick={() => {
+            scrollRef.current?.focus({ preventScroll: true })
+            setReadingEarlier(false)
+          }}>
+          <ArrowDown size={16} aria-hidden="true" />{t('К последним')}
+        </button>
+      )}
       {online && !suspended && !checking && (activeBlock?.kind === 'denied' || err) && (
         <p role="alert" className="px-5 pb-2 text-[12px] text-[var(--rose-ink)]">{activeBlock?.kind === 'denied' ? activeBlock.message : err}</p>
       )}
       {online && !suspended && !checking && locked && (
-        <p className="glass-tab border-t-0 border-b-0 px-5 pt-3 pb-[max(16px,env(safe-area-inset-bottom))] text-center text-[11.5px] text-[var(--soft)] leading-relaxed">{locked}</p>
+        <div role={activeBlock?.unsent ? 'alert' : 'status'} className="glass-tab border-t-0 border-b-0 px-5 pt-3 pb-[max(16px,env(safe-area-inset-bottom))] text-center text-sm leading-relaxed">
+          <p>{locked}</p>
+          {activeBlock?.unsent && <p className="font-semibold">{t('Сообщение не отправлено.')}</p>}
+        </div>
       )}
       {writable && (
         <div className="glass-tab border-t-0 border-b-0 px-4 pt-3 pb-[max(16px,env(safe-area-inset-bottom))] flex gap-2.5">
@@ -336,7 +357,7 @@ function GuestConversation({ token, generation, keepFocus }: { token: string; ge
             readOnly={sending}
             aria-label={t('Сообщение…')} placeholder={t('Сообщение…')} className="flex-1 min-w-0 bg-[var(--card)] rounded-full px-5 h-[48px] text-[13.5px] placeholder:text-[var(--soft2)]" style={{ boxShadow: 'var(--shadow)' }} />
           <button disabled={sending || !text.trim()} aria-disabled={q.refreshing || undefined} onClick={() => void send()}
-            className="press w-[48px] h-[48px] rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0 disabled:opacity-40 aria-disabled:opacity-40"
+            className="press w-[48px] h-[48px] rounded-[8px] bg-[var(--primary-action)] text-[var(--primary-action-ink)] flex items-center justify-center shrink-0 disabled:opacity-40 aria-disabled:opacity-40"
             aria-label={t('Отправить')}><Send size={17} /></button>
         </div>
       )}

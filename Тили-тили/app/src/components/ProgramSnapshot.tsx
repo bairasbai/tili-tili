@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Check, RefreshCw } from 'lucide-react'
 import { ApiError } from '@/lib/api/client'
 import type { VendorProgram, VendorProgramAck } from '@/lib/api/vendor'
@@ -24,6 +24,7 @@ export function ProgramSnapshot({ program, etag, reload, acknowledge, onRefused,
   reloadDisabled?: boolean
 }) {
   const [checked, setChecked] = useState(false)
+  const versionId = useId()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [invalid, setInvalid] = useState(false)
@@ -107,9 +108,10 @@ export function ProgramSnapshot({ program, etag, reload, acknowledge, onRefused,
       </p>}
       {!acknowledgedAt && mayAcknowledge && <div className="border-t border-[var(--line)] pt-4 mt-3">
         {proofMissing && <p role="alert" className="text-sm">{t('Данные просмотра неполные — откройте программу заново')}</p>}
-        <label className="flex items-start gap-3 text-sm"><input type="checkbox" checked={checked} disabled={busy || proofMissing} onChange={e => setChecked(e.target.checked)} className="h-5 w-5 shrink-0 mt-0.5" /><span>{t('Я ознакомился с этой версией программы')}</span></label>
+        <p id={versionId} className="mb-2 text-sm font-semibold">{t('Версия программы:')} {program.sourceVersion}</p>
+        <label className="flex items-start gap-3 text-sm"><input type="checkbox" aria-describedby={versionId} checked={checked} disabled={busy || proofMissing} onChange={e => setChecked(e.target.checked)} className="h-5 w-5 shrink-0 mt-0.5" /><span>{t('Я ознакомился с этой версией программы')}</span></label>
         <button ref={confirmButton} onClick={e => void ack(e.currentTarget)} disabled={!checked || proofMissing} aria-disabled={busy || undefined}
-          className="press w-full min-h-11 border border-[var(--line)] rounded-lg text-sm font-semibold px-3 py-2 mt-3 disabled:opacity-40 aria-disabled:opacity-40">{busy ? t('Секунду…') : error ? t('Повторить подтверждение') : t('Подтвердить ознакомление')}</button>
+          className="press w-full min-h-12 rounded-[8px] bg-[var(--primary-action)] text-[var(--primary-action-ink)] text-sm font-semibold px-3 py-2 mt-3 disabled:opacity-40 aria-disabled:opacity-40">{busy ? t('Секунду…') : error ? t('Повторить подтверждение') : t('Подтвердить ознакомление')}</button>
       </div>}
     </>}
     <button ref={reloadButton} onClick={reload} disabled={busy || reloadDisabled} className="press flex items-center gap-2 min-h-11 mt-3 text-sm disabled:opacity-40"><RefreshCw size={16} />{t('Открыть заново')}</button>

@@ -45,7 +45,8 @@ export function weddingMicrositeHtml(origin: string, page?: { fields: MicrositeF
         </p>` : ''}
       </header>
       ${fields.story ? `<p class="story">${escapeHtml(fields.story)}</p>` : ''}
-      <p class="note">Если нужно подтвердить участие, откройте личное приглашение от пары.</p>`
+      <p class="note">Если нужно подтвердить участие, откройте личное приглашение от пары.<br>
+        Если личного приглашения пока нет, попросите пару прислать его вам.</p>`
     : '<h1>Страница недоступна</h1><p>Если вы получили ссылку от пары, уточните у неё действующий адрес.</p>'
 
   return `<!doctype html>
