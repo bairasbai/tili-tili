@@ -1,15 +1,29 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { TopBar } from '@/components/chrome'
-import { api, ApiError, url } from '@/lib/api/client'
-import { explainError, useApi } from '@/lib/api/useApi'
+import { api, ApiError, onSessionChanged, onSessionExpired, url } from '@/lib/api/client'
+import { useApi } from '@/lib/api/useApi'
 import { t } from '@/lib/i18n'
 import { normalizeRuPhone } from '@/lib/guestsImport'
 import { clearRecoveryLink, recoveryLink } from '@/lib/recoveryLink'
 
 const inputClass = 'card-s mt-2 w-full rounded-xl px-4 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--rose)]'
-const primaryClass = 'press mt-5 w-full rounded-full grad px-4 py-3 text-sm font-semibold text-[var(--on-grad)] disabled:opacity-40'
-const linkClass = 'press mt-4 inline-block text-sm font-semibold text-[var(--rose-ink)] underline underline-offset-2'
+const primaryClass = 'press mt-5 min-h-11 w-full rounded-[8px] bg-[var(--primary-action)] px-4 py-2 text-sm font-semibold text-[var(--primary-action-ink)] disabled:opacity-40'
+const linkClass = 'press mt-2 inline-flex min-h-11 items-center text-left text-sm font-semibold text-[var(--rose-ink)] underline underline-offset-2 disabled:opacity-40'
+
+function recoveryError(failure: unknown): string {
+  if (failure instanceof ApiError) {
+    switch (failure.code) {
+      case 'not_configured': return t('Резервное восстановление пока недоступно')
+      case 'unauthorized': return t('Подтверждение недействительно или истекло. Проверьте данные или начните восстановление заново.')
+      case 'recovery_phone_unavailable': return t('Укажите другой номер для восстановления.')
+      case 'too_many_requests': return t('Слишком много попыток. Попробуйте позже.')
+      case 'sms_failed': return t('Не удалось отправить SMS. Попробуйте ещё раз.')
+    }
+    if (failure.isDown) return t('Сервер недоступен. Попробуйте позже')
+  }
+  return t('Не удалось завершить восстановление доступа.')
+}
 
 type Step = 'email' | 'requested' | 'factors' | 'sms' | 'complete'
 
@@ -29,10 +43,12 @@ export default function AccountRecovery() {
   const [retryUntil, setRetryUntil] = useState(0)
   const [wait, setWait] = useState(0)
   const activeRequest = useRef<AbortController | null>(null)
-  const smsInput = useRef<HTMLInputElement>(null)
+  const stepFocus = useRef<HTMLElement | null>(null)
+  const focusField = useCallback((element: HTMLElement | null) => { stepFocus.current = element }, [])
+  const enabled = availability.data?.enabled === true
 
   useEffect(() => () => activeRequest.current?.abort(), [])
-  useEffect(() => { if (step === 'sms') smsInput.current?.focus() }, [step])
+  useEffect(() => { if (enabled) stepFocus.current?.focus() }, [enabled, step])
   useEffect(() => {
     if (!retryUntil) return
     const timer = window.setInterval(() => {
@@ -48,9 +64,13 @@ export default function AccountRecovery() {
     setRetryUntil(Date.now() + seconds * 1000)
   }
 
-  function restart() {
+  const restart = useCallback(() => {
+    activeRequest.current?.abort()
+    activeRequest.current = null
     clearRecoveryLink()
+    setBusy(false)
     setLink(undefined)
+    setEmail('')
     setKey('')
     setPhone('')
     setCode('')
@@ -60,6 +80,21 @@ export default function AccountRecovery() {
     setWait(0)
     setRetryUntil(0)
     setStep('email')
+  }, [])
+
+  useEffect(() => {
+    const changed = onSessionChanged(restart)
+    const expired = onSessionExpired(restart)
+    return () => { changed(); expired() }
+  }, [restart])
+
+  function changeSms() {
+    setError(null)
+    setUncertain(false)
+    setCode('')
+    setKey('')
+    setMayHaveSms(true)
+    setStep('factors')
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -103,7 +138,7 @@ export default function AccountRecovery() {
       }
     } catch (failure) {
       if (!controller.signal.aborted) {
-        setError(explainError(failure))
+        setError(recoveryError(failure))
         if (failure instanceof ApiError) {
           if (failure.retryAfter && step === 'factors') setRetry(failure.retryAfter)
           const deliveryUnknown = failure.kind !== 'http' || failure.status >= 500
@@ -124,7 +159,7 @@ export default function AccountRecovery() {
         {availability.loading && <p role="status">{t('Загружаем…')}</p>}
         {availability.error && (
           <div role="alert">
-            <p>{availability.error}</p>
+            <p>{recoveryError(availability.failure)}</p>
             <button type="button" className={linkClass} onClick={availability.reload}>{t('Повторить')}</button>
           </div>
         )}
@@ -133,12 +168,12 @@ export default function AccountRecovery() {
           <>
             {step === 'requested' ? (
               <div role="status">
-                <p>{t('Если резервная почта привязана, мы отправим на неё ссылку. Откройте письмо, чтобы продолжить.')}</p>
+                <p ref={focusField} tabIndex={-1}>{t('Если резервная почта привязана, мы отправим на неё ссылку. Откройте письмо, чтобы продолжить.')}</p>
                 <button type="button" className={linkClass} onClick={restart}>{t('Указать другую почту')}</button>
               </div>
             ) : step === 'complete' ? (
               <div role="status">
-                <h2 className="text-xl font-semibold">{t('Номер изменён')}</h2>
+                <h2 ref={focusField} tabIndex={-1} className="text-xl font-semibold">{t('Номер изменён')}</h2>
                 <p className="mt-2">{t('Войдите на новый номер обычным способом. Если код только что отправлялся, подождите до минуты.')}</p>
               </div>
             ) : (
@@ -148,7 +183,7 @@ export default function AccountRecovery() {
                     {link === null && <p className="mb-4" role="alert">{t('Ссылка восстановления неверна. Запросите новое письмо.')}</p>}
                     <label className="block text-sm font-medium">
                       {t('Резервная почта')}
-                      <input className={inputClass} type="email" autoComplete="email" required maxLength={254} value={email}
+                      <input ref={focusField} className={inputClass} type="email" autoComplete="email" required maxLength={254} value={email}
                         onChange={event => setEmail(event.target.value)} disabled={busy} />
                     </label>
                     <button type="submit" className={primaryClass} disabled={busy}>{t('Запросить письмо')}</button>
@@ -156,9 +191,10 @@ export default function AccountRecovery() {
                 )}
                 {step === 'factors' && (
                   <>
+                    <p id="recovery-saved-key-help" className="mb-3 text-sm">{t('Введите код, который вы сохранили при настройке резервной почты.')}</p>
                     <label className="block text-sm font-medium">
                       {t('Сохранённый код восстановления')}
-                      <input className={inputClass} type="password" autoComplete="off" spellCheck={false} required value={key}
+                      <input ref={focusField} aria-describedby="recovery-saved-key-help" className={inputClass} type="password" autoComplete="off" spellCheck={false} required value={key}
                         onChange={event => setKey(event.target.value)} disabled={busy} />
                     </label>
                     <label className="mt-4 block text-sm font-medium">
@@ -167,7 +203,7 @@ export default function AccountRecovery() {
                         onChange={event => setPhone(event.target.value)} disabled={busy} />
                     </label>
                     <button type="submit" className={primaryClass} disabled={busy || wait > 0 || !targetPhone || key.trim().length !== 43}>
-                      {wait > 0 ? `${t('Получить код')} · ${wait} ${t('сек.')}` : t('Получить код')}
+                      {wait > 0 ? `${t('Получить SMS')} · ${wait} ${t('сек.')}` : t('Получить SMS')}
                     </button>
                     {mayHaveSms && (
                       <button type="button" className={linkClass}
@@ -181,22 +217,19 @@ export default function AccountRecovery() {
                 )}
                 {step === 'sms' && (
                   <>
-                    <p className="mb-4 text-sm" role="status">
+                    <p id="recovery-sms-help" className="mb-4 text-sm" role="status">
                       {t('Введите код из SMS для номера …{last}').replace('{last}', phone.replace(/[^0-9]/g, '').slice(-4))}
                     </p>
                     <label className="block text-sm font-medium">
                       {t('Код из SMS')}
-                      <input ref={smsInput} className={inputClass} type="text" inputMode="numeric" autoComplete="one-time-code"
+                      <input ref={focusField} aria-describedby="recovery-sms-help" className={inputClass} type="text" inputMode="numeric" autoComplete="one-time-code"
                         required maxLength={6} value={code} onChange={event => setCode(event.target.value.replace(/[^0-9]/g, ''))}
                         disabled={busy} />
                     </label>
                     <button type="submit" className={primaryClass} disabled={busy || code.length !== 6}>{t('Подтвердить смену номера')}</button>
-                    <button type="button" className={linkClass} disabled={busy} onClick={() => {
-                      setError(null)
-                      setUncertain(false)
-                      setCode('')
-                      setStep('factors')
-                    }}>{t('Изменить номер или повторить SMS')}</button>
+                    <button type="button" className={linkClass} disabled={busy} onClick={changeSms}>
+                      {t('Изменить номер или повторить SMS')}
+                    </button>
                   </>
                 )}
                 {busy && <p className="mt-4" role="status">{t('Секунду…')}</p>}
@@ -210,7 +243,7 @@ export default function AccountRecovery() {
           </>
         )}
         {(!busy || step !== 'sms') && (
-          <Link to="/auth" state={{ recoveryLogin: true }} className={`${linkClass} block`}>{t('Войти по SMS')}</Link>
+          <Link to="/auth" state={{ recoveryLogin: true }} className={linkClass}>{t('Войти по SMS')}</Link>
         )}
       </section>
     </main>
