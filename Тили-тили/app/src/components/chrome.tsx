@@ -23,14 +23,14 @@ import type { ShortlistEntry } from '@/lib/api/shortlist'
  * По умолчанию это главная, но внутри раздела она уводит вон из него: с детали
  * анкеты в панели человек ждёт возврата в очередь, а не выхода на «Главную».
  */
-export function TopBar({ title, sub, back, right, fallback, wrapTitle = false }: { title: string; sub?: string; back?: boolean; right?: React.ReactNode; fallback?: string; wrapTitle?: boolean }) {
+export function TopBar({ title, sub, back, right, fallback, wrapTitle = false }: { title: string; sub?: string; back?: boolean | (() => void); right?: React.ReactNode; fallback?: string; wrapTitle?: boolean }) {
   const nav = useNavigate()
   const back2 = () => goBack(n => nav(n), (to, o) => nav(to, o), fallback)
   return (
     <div className="px-5 pt-6 pb-2 flex items-start justify-between gap-3 fade-in">
       <div className="flex items-center gap-3 min-w-0">
         {back && (
-          <button onClick={back2} className="press w-11 h-11 rounded-full bg-[var(--card)] flex items-center justify-center shrink-0" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
+          <button type="button" onClick={typeof back === 'function' ? back : back2} className="press w-11 h-11 rounded-full bg-[var(--card)] flex items-center justify-center shrink-0" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
             <ArrowLeft size={18} />
           </button>
         )}

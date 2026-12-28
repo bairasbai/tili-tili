@@ -56,6 +56,13 @@ export const NO_WEDDING = 'Свадьбы пока нет — заведите �
 export const NO_WEDDING_CODE = 'no_wedding'
 /** Без входа свадьбы нет по другой причине — и ответ другой: «войдите», а не «заведите». */
 export const SIGN_IN_FIRST = 'Войдите, чтобы увидеть свою свадьбу'
+export function noWeddingText(weddingsState: 'idle' | 'loading' | 'ready' | 'error'): string {
+  if (!isAuthorized()) return t('Войдите, чтобы увидеть свою свадьбу')
+  if (weddingsState === 'ready') return t('Свадьбы пока нет')
+  if (weddingsState === 'error') return t('Сервер недоступен. Попробуйте позже')
+  return t('Загружаем…')
+}
+
 export function noWedding<T = never>(): Promise<T> {
   if (!isAuthorized()) return Promise.reject(new ApiError('http', 401, 'unauthorized', t(SIGN_IN_FIRST)))
   return Promise.reject(new ApiError('http', 0, NO_WEDDING_CODE, t(NO_WEDDING)))

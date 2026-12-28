@@ -2700,7 +2700,6 @@ export function Documents() {
 }
 
 function DocumentsContent({ weddingId }: { weddingId: ReturnType<typeof useStore>['weddingId'] }) {
-  const nav = useNavigate()
   const [params] = useSearchParams()
   const documentId = params.get('document')
   // Даты согласований загружаются при раскрытии редакции.
@@ -2734,14 +2733,15 @@ function DocumentsContent({ weddingId }: { weddingId: ReturnType<typeof useStore
       )}
       <div className="px-5 mt-3 space-y-2.5 stagger">
         {contractTemplates.map(c => (
-          <button key={c.id} onClick={() => nav('/wedding/documents/new')} className="press w-full card-s p-4 flex items-center gap-3 text-left fade-up">
+          <Link key={c.id} to={{ pathname: '/wedding/documents/new', search: '?' + new URLSearchParams({ template: c.id }).toString() }}
+            className="press card-s flex min-h-12 w-full items-center gap-3 p-4 text-left fade-up">
             <Tile icon={c.icon} tile={c.tile} />
             <div className="flex-1 min-w-0">
               <b className="text-[13.5px] block">{t(c.name)}</b>
               <span className="text-[10.5px] text-[var(--soft)]">{t(c.desc)}</span>
             </div>
-            <span className="text-[10px] font-bold px-3 py-1.5 rounded-full grad text-[var(--on-grad)] shrink-0">{t('Создать')}</span>
-          </button>
+            <span className="shrink-0 rounded-full bg-[var(--rose-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--rose-ink)]">{t('Выбрать')}</span>
+          </Link>
         ))}
       </div>
 

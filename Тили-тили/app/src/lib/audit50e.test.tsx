@@ -12,7 +12,7 @@
  * Словарный сторож их не видит так же, как и экранные, поэтому они здесь же.
  *
  * Харнесс — всё приложение под MemoryRouter, как в audit49c: мастер договора
- * доходит до «Договор готов» только через настоящие маршруты и сделку.
+ * доходит до «Черновик сохранён» только через настоящие маршруты и сделку.
  * Фикстуры латиницей — кириллица в них смешалась бы с проверяемыми ключами.
  */
 import { render, cleanup, waitFor, fireEvent, screen, within } from '@testing-library/react'
@@ -205,7 +205,7 @@ describe('R-257: английский интерфейс без русских �
       String(url).endsWith('/book') && init?.method === 'POST')).toBe(false)
   })
 
-  it('Мастер договора (contractTemplates): шаблоны, «Договор готов», заголовок PDF и DOCX переведены', async () => {
+  it('Мастер договора (contractTemplates): шаблоны, «Черновик сохранён», заголовок PDF и DOCX переведены', async () => {
     pdf.document = null
     const written: string[] = []
     vi.stubGlobal('open', vi.fn(() => ({ document: { write: (s: string) => { written.push(s) }, close: () => undefined } })))
@@ -218,9 +218,12 @@ describe('R-257: английский интерфейс без русских �
       ['Договор с фотографом', 'Услуги фотосъёмки, сроки отдачи, права на фото', 'Универсальный договор услуг'],
       ['Contract with the photographer', 'Photography services, delivery terms, photo rights', 'Universal service contract'])
 
-    fireEvent.click(screen.getByRole('button', { name: /^Next$/ }))
-    fireEvent.click(await screen.findByRole('button', { name: /Generate contract/ }))
-    await waitFor(() => expect(text()).toContain('Contract ready'), { timeout: 4000 })
+    const next = screen.getByRole<HTMLButtonElement>('button', { name: /^Next$/ })
+    await waitFor(() => expect(next.disabled).toBe(false))
+    fireEvent.click(next)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Customer *' }), { target: { value: 'Sample customer' } })
+    fireEvent.click(await screen.findByRole('button', { name: /Create contract draft/ }))
+    await waitFor(() => expect(text()).toContain('Draft saved'), { timeout: 4000 })
     expectTranslated(text(), ['Договор с фотографом'], ['«Contract with the photographer»'])
 
     fireEvent.click(screen.getByRole('button', { name: /PDF/ }))
@@ -229,7 +232,7 @@ describe('R-257: английский интерфейс без русских �
     expect(pdf.document!.title).toBe('Contract with the photographer')
     expectTranslated(pdf.document!.body, ['Заказчик:', 'Исполнитель:'], ['Customer:', 'Contractor:'])
 
-    fireEvent.click(screen.getByRole('button', { name: /DOCX/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Word \(\.doc\)/ }))
     await waitFor(() => expect(blob).not.toBeNull())
     expectTranslated(await readBlob(blob!), ['Договор с фотографом'], ['<h1>Contract with the photographer</h1>'])
   })

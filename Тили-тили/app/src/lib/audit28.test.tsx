@@ -24,7 +24,7 @@ import { projectFile } from '@/test/projectFiles'
 import App from '@/App'
 
 type Routes = Record<string, unknown>
-type Call = { method: string; path: string; url: string; body: unknown }
+type Call = { method: string; path: string; url: string; body: unknown; key: string | null }
 
 /* Сеть падает на этом адресе: `TypeError` — то, что бросает настоящий fetch. */
 const DOWN = Symbol('down')
@@ -50,13 +50,15 @@ function serve(routes: Routes): Call[] {
     const path = full.split('?')[0] ?? ''
     let body: unknown = null
     try { body = init?.body ? JSON.parse(String(init.body)) : null } catch { body = init?.body }
-    calls.push({ method: init?.method ?? 'GET', path, url: full, body })
+    calls.push({ method: init?.method ?? 'GET', path, url: full, body, key: new Headers(init?.headers).get('Idempotency-Key') })
     if (!(path in routes)) return Promise.resolve(json({ error: { code: 'not_found', message: `нет ответа для ${path}` } }, 404))
     const stored = routes[path]
     const reply = typeof stored === 'function' ? (stored as (c: Call) => unknown)(calls[calls.length - 1]!) : stored
-    if (reply === DOWN) return Promise.reject(new TypeError('Failed to fetch'))
-    if (isStatus(reply)) return Promise.resolve(json(reply.body, reply.__status))
-    return Promise.resolve(json(reply))
+    return Promise.resolve(reply).then(value => {
+      if (value === DOWN) throw new TypeError('Failed to fetch')
+      if (isStatus(value)) return json(value.body, value.__status)
+      return json(value)
+    })
   }))
   return calls
 }
@@ -276,29 +278,108 @@ describe('D2-03 мастер договора', () => {
   beforeEach(couple)
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+  it('открывает второй шаблон из документов выбранным в мастере', async () => {
+    const calls = serve(base({ '/weddings/w1/documents': [] }))
+    await open('/wedding/documents', 'Документы')
+    const entry = await screen.findByText('Аренда площадки', { exact: true })
+    fireEvent.click(entry.closest('button, a')!)
+    await screen.findByRole('heading', { name: 'Новый договор' }, { timeout: 5000 })
+    const template = screen.getByRole('button', { name: /Аренда площадки/ })
+    expect(template.getAttribute('aria-pressed')).toBe('true')
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(0)
+  })
+
+  it('сохраняет сделку и реквизиты при возврате и смене шаблона, отменяет выход без записи', async () => {
+    const calls = serve(base({ '/weddings/w1/slots': [bookedSlot()], '/weddings/w1/documents': [] }))
+    await open('/wedding/documents/new?template=c2', 'Новый договор')
+    const template = () => screen.getByRole('button', { name: /Аренда площадки/ })
+    expect(template().getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click((await screen.findByText('Елена Фото')).closest('button')!)
+    const next = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Далее' })
+    await waitFor(() => expect(next().disabled).toBe(false))
+    expect(template().getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(next())
+    fireEvent.change(await screen.findByPlaceholderText('ФИО заказчика — как в паспорте'), { target: { value: 'Учебный заказчик' } })
+    fireEvent.change(screen.getByPlaceholderText('Заполните перед подписанием'), { target: { value: 'Реквизит теста' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Назад к шаблону' }))
+    expect(template().getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: /Договор с ведущим/ }))
+    expect(screen.getByText(/Сделка и реквизиты сохранены/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Назад' }))
+    const exit = within(await screen.findByRole('alertdialog'))
+    fireEvent.click(exit.getByRole('button', { name: 'Продолжить редактирование' }))
+    fireEvent.click(next())
+    expect((await screen.findByPlaceholderText('ФИО заказчика — как в паспорте') as HTMLInputElement).value).toBe('Учебный заказчик')
+    expect((screen.getByPlaceholderText('ФИО или название исполнителя') as HTMLInputElement).value).toBe('Елена Фото')
+    expect((screen.getByPlaceholderText('Заполните перед подписанием') as HTMLInputElement).value).toBe('Реквизит теста')
+    expect(screen.getByText('Договор с ведущим')).toBeTruthy()
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(0)
+  })
+
+  it('после потерянного и неполного ответа сверяет ту же попытку без повторной редакции', async () => {
+    let release: (data: unknown) => void = () => undefined
+    const first = new Promise(resolve => { release = resolve })
+    let number = 0
+    const endpoint = '/deals/d1/contract'
+    const calls = serve(base({
+      '/weddings/w1/slots': [bookedSlot()],
+      [endpoint]: () => {
+        number++
+        if (number === 1) return first
+        if (number === 2) return { version: 3 }
+        return { id: 'saved-edition', version: 3, templateCode: 'venue', dealId: 'd1', status: 'draft' }
+      },
+    }))
+    await open('/wedding/documents/new?deal=d1&template=c2', 'Новый договор')
+    const next = screen.getByRole<HTMLButtonElement>('button', { name: 'Далее' })
+    await waitFor(() => expect(next.disabled).toBe(false))
+    fireEvent.click(next)
+    fireEvent.change(await screen.findByPlaceholderText('ФИО заказчика — как в паспорте'), { target: { value: 'Учебный заказчик' } })
+    const create = screen.getByRole('button', { name: 'Создать черновик договора' })
+    fireEvent.click(create)
+    fireEvent.click(create)
+    await waitFor(() => expect(calls.filter(call => call.path === endpoint)).toHaveLength(1))
+    await act(async () => release(DOWN))
+    fireEvent.click(await screen.findByRole('button', { name: 'Проверить сохранение' }))
+    expect(screen.queryByText('Черновик сохранён')).toBeNull()
+    await waitFor(() => expect(calls.filter(call => call.path === endpoint)).toHaveLength(2))
+    fireEvent.click(await screen.findByRole('button', { name: 'Проверить сохранение' }))
+    expect(await screen.findByRole('heading', { name: 'Черновик сохранён' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Открыть редакцию' }).getAttribute('href')).toBe('/wedding/documents?document=saved-edition')
+    const posts = calls.filter(call => call.path === endpoint)
+    expect(posts).toHaveLength(3)
+    expect(posts[0]?.key).toBeTruthy()
+    for (const request of posts) {
+      expect(request.key).toBe(posts[0]?.key)
+      expect(request.body).toEqual({ templateCode: 'venue', fields: { customerFullName: 'Учебный заказчик', performerFullName: 'Елена Фото' } })
+    }
+  })
+
   it('без ?deal= кнопка недоступна и объяснено, почему', async () => {
     const calls = serve(base())
     const r = await open('/wedding/documents/new', 'Новый договор')
     const btn = screen.getByRole<HTMLButtonElement>('button', { name: 'Далее' })
     expect(btn.disabled).toBe(true)
     expect(text(r)).toContain('Договор оформляется по сделке')
-    expect(screen.queryByRole('button', { name: 'Сгенерировать договор ✨' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Создать черновик договора' })).toBeNull()
     fireEvent.click(btn)
-    expect(screen.queryByRole('button', { name: 'Сгенерировать договор ✨' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Создать черновик договора' })).toBeNull()
     expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
   })
 
-  it('409 not_booked — словами сервера, экран «Договор готов» не показывается', async () => {
+  it('409 not_booked — словами сервера, экран «Черновик сохранён» не показывается', async () => {
     serve(base({
       '/weddings/w1/slots': [bookedSlot()],
       '/deals/d1/contract': withStatus(409, 'not_booked', 'Договор оформляется по забронированной сделке'),
     }))
     await open('/wedding/documents/new?deal=d1', 'Новый договор')
-    fireEvent.click(screen.getByText('Далее'))
+    const next = screen.getByRole<HTMLButtonElement>('button', { name: 'Далее' })
+    await waitFor(() => expect(next.disabled).toBe(false))
+    fireEvent.click(next)
     fireEvent.change(screen.getByPlaceholderText('ФИО заказчика — как в паспорте'), { target: { value: 'Анна Иванова' } })
-    fireEvent.click(screen.getByText('Сгенерировать договор ✨'))
+    fireEvent.click(screen.getByText('Создать черновик договора'))
     expect(await screen.findByText('Договор оформляется по забронированной сделке')).toBeTruthy()
-    expect(screen.queryByText('Договор готов')).toBeNull()
+    expect(screen.queryByText('Черновик сохранён')).toBeNull()
   })
 })
 

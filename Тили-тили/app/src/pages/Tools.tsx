@@ -1,19 +1,18 @@
 import { createElement, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
-import { Download, Check, FileText, Plus, Armchair, Bus, Pencil, Trash2, RefreshCw } from 'lucide-react'
-import { contractTemplates } from '@/lib/contractTemplates'
+import { Check, FileText, Plus, Armchair, Bus, Pencil, Trash2, RefreshCw } from 'lucide-react'
 import { dressPalettes } from '@/lib/dressPalettes'
 import { fmt } from '@/lib/money'
 import type { DealState, Slot } from '@/lib/types'
 import { inviteThemes } from '@/lib/inviteThemes'
 import { useStore } from '@/lib/store'
-import { Bar, Tile, TopBar } from '@/components/chrome'
+import { Bar, TopBar } from '@/components/chrome'
 import { AsyncState } from '@/components/AsyncState'
 import { ComplaintSheet } from '@/components/ComplaintSheet'
 import { OfferComparisonTerms } from '@/components/OfferComparisonTerms'
 import { OfferPriceBreakdownView } from '@/components/OfferPriceBreakdown'
 import { OrderPricePreview } from '@/components/OrderPricePreview'
-import { explainError, useApi, type AsyncData } from '@/lib/api/useApi'
+import { explainError, noWeddingText, useApi, type AsyncData } from '@/lib/api/useApi'
 import { OrderDraft } from '@/components/OrderDraft'
 import { OrderDelivery } from '@/components/OrderDelivery'
 import { OrderTerms } from '@/components/OrderTerms'
@@ -25,33 +24,31 @@ import { ResourceReplacementDeal, ResumeResourceReplacement } from '@/components
 import { getVendorBookingPolicy } from '@/lib/api/orders'
 import { deliveryNoticeDealId } from '@/lib/api/notifications'
 import { listMyWeddings, saveInviteDesign } from '@/lib/api/wedding'
-import { createContract, guestInviteLink } from '@/lib/api/weddingWrite'
+import { guestInviteLink } from '@/lib/api/weddingWrite'
 import { chatRouteForVendor } from '@/lib/api/chats'
 import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired } from '@/lib/api/client'
 import { ready } from '@/components/AsyncState'
-import { getBuses, getGuests, getWedding, getDocuments } from '@/lib/api/weddingData'
+import { getBuses, getGuests, getWedding } from '@/lib/api/weddingData'
 import { addTable, deleteTable, patchGuest, patchTable } from '@/lib/api/weddingWrite'
 import { catIcon } from '@/lib/icons'
-import { cn, escapeHtml, pct } from '@/lib/utils'
+import { cn, pct } from '@/lib/utils'
 import { isGuestInviteUrl } from '@/lib/guestInviteUrl'
 import { getI18nLang, t } from '@/lib/i18n'
 import { formatWeddingDate } from '@/lib/weddingDate'
 import { useSeating, type SeatingRead } from '@/lib/useSeating'
 import { useLiveAccess, useRegisteredProgramNamespace } from '@/lib/offlineProgramHooks'
 import { offlineGeneration, onOfflineSeatingRefused } from '@/lib/offlineAccess'
-import { OwnedPdfButton } from '@/components/OwnedPdfButton'
 import { SeatingPdfButton } from '@/components/SeatingPdfButton'
 import { SeatingFloorPlan } from '@/components/SeatingFloorPlan'
 import { SeatingHallImport, type HallImportFeedback } from '@/components/SeatingHallImport'
 import { BanquetSummaryCard } from '@/components/BanquetSummaryCard'
 import { ToolTabs } from '@/components/ToolTabs'
-import { contractDateHeader, contractPdfBody } from '@/lib/documentPdf'
 import { InvitationDesigner } from '@/components/InvitationDesigner'
 import { GuestInviteQr } from '@/components/GuestInviteQr'
 import { GuestInviteCopy } from '@/components/GuestInviteCopy'
 import { GuestInviteShare } from '@/components/GuestInviteShare'
 import { WeddingMicrositeSettings } from '@/components/WeddingMicrositeSettings'
-import { slotEventContext, slotEventPrecondition } from '@/lib/slotEventContext'
+import { slotEventPrecondition } from '@/lib/slotEventContext'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { legacyCommandAttempt, uncertainLegacyCommand, type LegacyCommandAttempt } from '@/lib/legacyCommandAttempt'
@@ -118,12 +115,6 @@ export function Deal() {
  * слота (`Wedding.tsx`); `idle` списка при живом входе — сверка ещё не
  * началась, как на главной.
  */
-function noWeddingText(weddingsState: 'idle' | 'loading' | 'ready' | 'error'): string {
-  if (!isAuthorized()) return t('Войдите, чтобы увидеть свою свадьбу')
-  if (weddingsState === 'ready') return t('Свадьбы пока нет')
-  if (weddingsState === 'error') return t('Сервер недоступен. Попробуйте позже')
-  return t('Загружаем…')
-}
 
 /*
  * Видит ли этот человек деньги сделки.
@@ -460,249 +451,7 @@ function DealView({ s }: { s: Slot }) {
   )
 }
 
-/*
- * Журнал сделки: что и когда с ней происходило.
- *
- * Раньше на этом экране стояла выдуманная история из четырёх событий —
- * одинаковая у всех пар. Настоящие события писались в базу с самого начала,
- * но прочитать их было негде: при споре «мы договаривались о другой сумме»
- * доказательство лежало и молчало.
- *
- * Автор события приходит ролью, а не именем: ни пара, ни подрядчик не
- * получают отсюда чужой идентификатор.
- */
-/*
- * Договор из шаблона.
- *
- * Документ оформляет сервер: `POST /deals/{dealId}/contract` подставляет
- * стороны, дату, сумму и город и кладёт запись в документы свадьбы —
- * экран «Документы» показывает её черновиком. До ревью D2-03 кнопка
- * «Сгенерировать договор» меняла только экран: запрос не уходил, поле
- * паспортных данных было неуправляемым, и введённое исчезало, а список
- * документов оставался пустым (R-176, R-174).
- *
- * Скачивание DOCX (Word-совместимый HTML) и PDF (локальный файл) остаётся на
- * клиенте: файлы на сервере появятся вместе с хранилищем (`pdfUrl` честно
- * `null`). Текст собирается из тех же данных, что ушли на сервер, — в нём
- * стоят ФИО из формы, а не название свадьбы. Раньше здесь были константы:
- * «г. Уфа», «Алина Козлова и Тимур Волков» и «торжество 14.06.2027».
- */
-export interface ContractFacts {
-  city: string
-  customer: string
-  /** Паспортные данные заказчика — так, как введены в форме. */
-  passport: string
-  vendor: string
-  date: string
-  amount: string
-}
-
-function contractHTML(name: string, f: ContractFacts) {
-  // строки переводим заранее: внутри шаблонной строки работает только ${…}
-  const [cust, exec, subject, price, p3, p4] = [
-    t('Заказчик:'), t('Исполнитель:'),
-    t('1. Предмет договора: услуги на свадебное торжество '),
-    t('2. Стоимость услуг: '),
-    t('3. Ответственность сторон и форс-мажор — по ГК РФ.'),
-    t('4. Сформировано в приложении «Тили-тили» (tili-tili.ru).'),
-  ]
-  // f.vendor — чужая анкета (имя подрядчика), f.customer/f.passport — форма
-  // пользователя: оба идут в HTML не как код, а как экранированная строка
-  // (R-273, F-RL5-01 — document.write отдавал их разметке без экранирования).
-  const customer = f.passport ? `${f.customer}, ${f.passport}` : f.customer
-  return `<h1>${escapeHtml(name)}</h1><p>${escapeHtml(contractDateHeader(f.city, new Date().toLocaleDateString('ru-RU')))}</p>
-  <p><b>${cust}</b> ${escapeHtml(customer)}<br><b>${exec}</b> ${escapeHtml(f.vendor)}</p>
-  <p>${subject}${escapeHtml(f.date)}.</p><p>${price}${escapeHtml(f.amount)}.</p><p>${p3}</p><p>${p4}</p>`
-}
-
-/*
- * Шаблон экрана → код шаблона сервера. У сервера пять шаблонов, у экрана
- * шесть карточек: декоратор и кондитер идут универсальным договором.
- */
-const TEMPLATE_CODE: Record<string, string> = {
-  c1: 'photographer',
-  c2: 'venue',
-  c3: 'host',
-  c4: 'universal',
-  c5: 'universal',
-  c6: 'universal',
-}
-function downloadDocx(name: string, f: ContractFacts) {
-  const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"></head><body style="font-family:Georgia,serif">${contractHTML(name, f)}</body></html>`
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob(['﻿', html], { type: 'application/msword' }))
-  a.download = 'dogovor-tili-tili.doc'
-  a.click(); URL.revokeObjectURL(a.href)
-}
-
-/* Мастер договора: шаблон → данные → запрос на сервер → готово */
-export function ContractWizard() {
-  const { weddingDate, weddingId, slots, slotsState, weddingsState } = useStore()
-  /* Договор всегда про конкретную сделку: её идентификатор приходит из адреса
-     (`?deal=`), имя исполнителя и сумма берутся из мозаики. Без сделки
-     оформлять нечего — сервер принимает договор только по ней. */
-  const [params, setParams] = useSearchParams()
-  const dealId = params.get('deal')
-  const slot = dealId ? slots.find(x => x.dealId === dealId) : undefined
-  /*
-   * Без `?deal=` — выбор сделки из мозаики (фича 005): мастер открывают и с
-   * экрана «Документы», а не только из карточки сделки, и «недоступно»
-   * там читалось как поломка. Предлагаются только те, по которым сервер
-   * договор примет — забронированные, с авансом и выполненные (иначе 409
-   * `not_booked`). Выбор пишется в адрес: дальше мастер работает как из
-   * карточки. Мозаика не пришла — «не знаю», а не «сделок нет».
-   */
-  const contractable = slots.filter(x => x.dealId && (x.dealState === 'booked' || x.dealState === 'paid_deposit' || x.dealState === 'done'))
-  const wq = useApi(() => weddingId ? getWedding(weddingId) : Promise.resolve(null), [weddingId])
-  const [step, setStep] = useState(0)
-  const [tpl, setTpl] = useState(0)
-  /* Стороны договора — поля формы (сервер требует оба), паспортные данные
-     уходят вместе с ними в `fields`. Исполнитель подставляется из сделки,
-     но правится: в договоре стоит ФИО, а в каталоге — название студии. */
-  const [customerName, setCustomerName] = useState('')
-  const [performerDraft, setPerformerDraft] = useState<string | null>(null)
-  const [passport, setPassport] = useState('')
-  const [created, setCreated] = useState<{ id?: string; version?: number } | null>(null)
-  const [err, setErr] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const ctpl = contractTemplates[tpl]
-  const performerName = performerDraft ?? slot?.vendor ?? ''
-  const serviceDate = slotEventContext(slot, weddingDate).date
-
-  const facts: ContractFacts = {
-    /* «г.» отдельным ключом переводить нечего — в английском такого сокращения
-       нет, а пустой перевод неотличим от забытого. Пишем полной строкой. */
-    city: wq.data?.city?.name ? `${t('Город: ')}${wq.data.city.name} · ` : '',
-    customer: customerName.trim() || t('уточняется'),
-    passport: passport.trim(),
-    vendor: performerName.trim() || '______________________',
-    date: serviceDate ? formatWeddingDate(serviceDate) : t('уточняется'),
-    amount: slot?.price != null ? fmt(slot.price) : t('уточняется'),
-  }
-
-  /* Пока запрос идёт, кнопка выключена: второе нажатие оформило бы вторую
-     версию того же договора. */
-  const generate = () => void (async () => {
-    if (!dealId || busy) return
-    setBusy(true)
-    setErr(null)
-    try {
-      const doc = await createContract(dealId, TEMPLATE_CODE[ctpl.id] ?? 'universal', {
-        customerFullName: customerName.trim(),
-        performerFullName: performerName.trim(),
-        ...(passport.trim() ? { customerPassport: passport.trim() } : {}),
-      })
-      setCreated({ id: doc?.id, version: doc?.version })
-    } catch (e) {
-      /* 409 `not_booked`, 422 `fields_missing`, 403 для команды — словами
-         сервера: он один знает, чего не хватило. */
-      setErr(explainError(e))
-    } finally { setBusy(false) }
-  })()
-
-  if (created) return (
-    <div className="min-h-dvh flex flex-col items-center justify-center px-8 text-center fade-up">
-      <div className="w-[92px] h-[92px] rounded-full grad flex items-center justify-center text-[var(--on-grad)] pop" style={{ boxShadow: 'var(--shadow-lift)' }}><Check size={38} strokeWidth={2.5} /></div>
-      <h1 className="font-serif-d text-[28px] mt-7">{t('Договор готов')}</h1>
-      <p className="text-[13px] text-[var(--soft)] mt-3 font-light leading-relaxed">
-        «{t(ctpl.name)}»{created.version != null ? ` · ${t('версия')} ${created.version}` : ''}{t(' — черновик сохранён. Скачайте текст для подписания вне приложения. Подписанный PDF можно приложить к редакции, если загрузка доступна.')}
-      </p>
-      <div className="flex gap-2.5 mt-8 w-full">
-        <OwnedPdfButton weddingId={weddingId} snapshot={facts} disabled={!ready(wq)} label="PDF"
-          verifyAccess={() => getDocuments(weddingId!)}
-          createDocument={() => ({ title: t(ctpl.name), body: contractPdfBody(facts, new Date().toLocaleDateString(getI18nLang() === 'en' ? 'en-GB' : 'ru-RU')), filename: 'tili-contract.pdf' })}
-          className="press flex-1 h-[52px] rounded-full bg-[var(--card)] font-semibold text-[13px] flex items-center justify-center gap-2 disabled:opacity-50" />
-        <button onClick={() => downloadDocx(t(ctpl.name), facts)} className="press flex-1 h-[52px] rounded-full bg-[var(--card)] font-semibold text-[13px] flex items-center justify-center gap-2" style={{ boxShadow: 'var(--shadow)' }}><Download size={15} /> DOCX</button>
-      </div>
-      <Link to={{ pathname: '/wedding/documents', search: created.id ? '?' + new URLSearchParams({ document: created.id }).toString() : '' }}
-        className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px] mt-2.5 flex items-center justify-center"
-        style={{ boxShadow: 'var(--shadow-lift)' }}>{t('Открыть редакцию')}</Link>
-    </div>
-  )
-
-  const canGenerate = !!dealId && !busy
-
-  /* `pb-28` под таб-бар: с `pb-10` «Далее» на телефоне лежала под ним (живая проверка 2026-09-18). */
-  return (
-    <div className="min-h-dvh flex flex-col pb-28">
-      <TopBar back title={t('Новый договор')} sub={`${t('Шаг ')}${step + 1}${t(' из 2')}`} />
-      {/* Заказчик и город берутся из свадьбы: если она не пришла, «уточняется»
-          в договоре должно сопровождаться причиной, а не молчанием. */}
-      {wq.error && <p role="alert" className="px-5 mt-2 text-[12px] text-[var(--rose-ink)] leading-relaxed">{wq.error}</p>}
-      {/* Без сделки кнопка недоступна, и человек выбирает сделку здесь — а не
-          жмёт в пустоту (см. `contractable`). */}
-      {!dealId && (
-        <div className="px-5 mt-2">
-          <p className="text-[12px] text-[var(--rose-ink)] leading-relaxed">{t('Договор оформляется по сделке — выберите, с кем он:')}</p>
-          {slotsState === 'ready' && !contractable.length && (
-            <p className="text-[12px] text-[var(--soft)] leading-relaxed mt-1.5">{t('Забронированных сделок пока нет — договор появится вместе с первой бронью.')}</p>
-          )}
-          {slotsState === 'error' && <p role="alert" className="text-[12px] text-[var(--rose-ink)] leading-relaxed mt-1.5">{t('Сервер недоступен. Попробуйте позже')}</p>}
-          {slotsState === 'loading' && <p className="text-[12px] text-[var(--soft)] mt-1.5">{t('Загружаем…')}</p>}
-          {slotsState === 'idle' && <p className="text-[12px] text-[var(--soft)] mt-1.5">{noWeddingText(weddingsState)}</p>}
-          <div className="space-y-2 mt-2.5">
-            {contractable.map(x => (
-              <button key={x.dealId} onClick={() => setParams({ deal: x.dealId! }, { replace: true })} className="press w-full card-s p-3.5 flex items-center gap-3 text-left">
-                <div className="flex-1 min-w-0">
-                  <b className="text-[13px] block truncate">{x.vendor ?? t('Исполнитель не выбран')}</b>
-                  <p className="text-[10.5px] text-[var(--soft)]">{t(x.label)}{x.price != null ? ` · ${fmt(x.price)}` : ''}</p>
-                </div>
-                <FileText size={14} className="text-[var(--soft)] shrink-0" />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-      {step === 0 ? (
-        <div className="px-5 mt-3 space-y-2.5 stagger">
-          {contractTemplates.map((c, k) => (
-            <button key={c.id} type="button" aria-pressed={tpl === k} onClick={() => setTpl(k)} className={cn('press w-full card-s p-4 flex items-center gap-3 text-left fade-up', tpl === k && 'ring-2 ring-[var(--rose)]')}>
-              <Tile icon={c.icon} tile={c.tile} size={42} />
-              <div className="flex-1"><b className="text-[13px]">{t(c.name)}</b><p className="text-[10.5px] text-[var(--soft)]">{t(c.desc)}</p></div>
-              <span className={cn('w-5 h-5 rounded-full border-2', tpl === k ? 'bg-[var(--rose)] border-[var(--rose)]' : 'border-[var(--line)]')} />
-            </button>
-          ))}
-        </div>
-      ) : (
-        <div className="px-5 mt-3 fade-up">
-          <div className="card p-5 space-y-3.5">
-            {/* Аванс из списка убран: его размер брался константой 30 000 ₽ и
-                не был связан ни с какой сделкой. */}
-            <label className="block">
-              <span className="text-[10px] tracking-[.14em] uppercase text-[var(--rose-deep)] font-semibold">{t('Заказчик *')}</span>
-              <input value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder={t('ФИО заказчика — как в паспорте')} className="w-full mt-1 bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] placeholder:text-[var(--soft2)]" />
-            </label>
-            <label className="block">
-              <span className="text-[10px] tracking-[.14em] uppercase text-[var(--rose-deep)] font-semibold">{t('Исполнитель *')}</span>
-              <input value={performerName} onChange={e => setPerformerDraft(e.target.value)} placeholder={t('ФИО или название исполнителя')} className="w-full mt-1 bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] placeholder:text-[var(--soft2)]" />
-            </label>
-            {[[t('Дата оказания услуги'), facts.date], [t('Сумма'), facts.amount]].map(([l, v]) => (
-              <div key={l}>
-                <span className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{l}</span>
-                <p className="text-[13.5px] font-medium mt-0.5">{v}</p>
-              </div>
-            ))}
-            <label className="block">
-              <span className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('Паспортные данные заказчика')}</span>
-              <input value={passport} onChange={e => setPassport(e.target.value)} placeholder={t('Заполните перед подписанием')} className="w-full mt-1 bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] placeholder:text-[var(--soft2)]" />
-            </label>
-          </div>
-          <p className="text-[10px] text-[var(--soft2)] mt-3 text-center">{t('Шаблон — информационный, не заменяет консультацию юриста')}</p>
-          {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)] mt-3 text-center leading-relaxed">{err}</p>}
-        </div>
-      )}
-      <div className="px-5 mt-auto pt-6">
-        {step === 0 ? (
-          <button disabled={!dealId} onClick={() => { if (dealId) setStep(1) }} className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px] disabled:opacity-50" style={{ boxShadow: 'var(--shadow-lift)' }}>{t('Далее')}</button>
-        ) : (
-          <button disabled={!canGenerate} onClick={generate} className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px] disabled:opacity-50" style={{ boxShadow: 'var(--shadow-lift)' }}>
-            {busy ? t('Оформляем…') : t('Сгенерировать договор ✨')}
-          </button>
-        )}
-      </div>
-    </div>
-  )
-}
+export { ContractWizard, type ContractFacts } from './ContractWizard'
 
 /* Рассадка */
 /*

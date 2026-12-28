@@ -116,21 +116,21 @@ const base = (over: Routes = {}): Routes => ({
   ...over,
 })
 
-/** Открывает мастер договора и доводит его до экрана «Договор готов» с заданным именем подрядчика и (опционально) полями заказчика/паспорта. */
+/** Открывает мастер договора и доводит его до экрана «Черновик сохранён» с заданным именем подрядчика и (опционально) полями заказчика/паспорта. */
 async function readyContract(vendorName: string, customerName?: string, passport?: string) {
   signedIn()
   serve(base({ '/weddings/w1/slots': [{ id: 's-photo', categoryId: 'photo', label: 'Фотограф', deal: dealWithVendor(vendorNamed(vendorName)), tileState: 'booked' }] }))
   const r = await open('/wedding/documents/new?deal=d1', 'Новый договор')
-  fireEvent.click(screen.getByRole('button', { name: /^Далее$/ }))
+  const next = screen.getByRole<HTMLButtonElement>('button', { name: /^Далее$/ })
+  await waitFor(() => expect(next.disabled).toBe(false))
+  fireEvent.click(next)
   await waitFor(() => expect(text(r)).toContain('Заказчик'), { timeout: 4000 })
-  if (customerName !== undefined) {
-    fireEvent.change(screen.getByPlaceholderText('ФИО заказчика — как в паспорте'), { target: { value: customerName } })
-  }
+  fireEvent.change(screen.getByPlaceholderText('ФИО заказчика — как в паспорте'), { target: { value: customerName ?? 'Учебный заказчик' } })
   if (passport !== undefined) {
     fireEvent.change(screen.getByPlaceholderText('Заполните перед подписанием'), { target: { value: passport } })
   }
-  fireEvent.click(screen.getByRole('button', { name: /Сгенерировать договор/ }))
-  await waitFor(() => expect(text(r)).toContain('Договор готов'), { timeout: 4000 })
+  fireEvent.click(screen.getByRole('button', { name: /Создать черновик договора/ }))
+  await waitFor(() => expect(text(r)).toContain('Черновик сохранён'), { timeout: 4000 })
 }
 
 function stubWindowOpen(): string[] {
@@ -175,7 +175,7 @@ describe('FL-3 · договор в PDF/DOCX: чужие и пользовате
     Object.defineProperty(URL, 'createObjectURL', { value: vi.fn((b: Blob) => { captured = b; return 'blob:x' }), configurable: true })
     Object.defineProperty(URL, 'revokeObjectURL', { value: vi.fn(), configurable: true })
     await readyContract('Студия <img src=x onerror="window.__fl3_pwned=1">')
-    fireEvent.click(screen.getByRole('button', { name: /DOCX/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Word \(\.doc\)/ }))
     await waitFor(() => expect(captured).not.toBeNull())
     const html = await readBlob(captured!)
     expect(html).not.toContain('<img src=x onerror=')
