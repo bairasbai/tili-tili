@@ -87,6 +87,20 @@ describe('DayX known intervals and actual event clocks', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Обновить статусы' })).toBeNull())
   })
 
+  it('показывает опубликованную точку Плана Б в актуальном ответе и скрывает её после снятия', async () => {
+    const routes = serve([block('a', at('11:00'), at('13:00'))])
+    routes['/weddings/w1/planb'] = { checklist: [], scenario: 'rain', activatedAt: at('09:00'), canActivate: false,
+      publishedGuestAddress: 'Опубликованный зал' }
+    const view = await open('Блок a')
+    const region = await within(panel(view)).findByRole('region', { name: 'Опубликованная точка сбора' })
+    expect(within(region).getByText('Опубликованный зал')).toBeTruthy()
+    expect(within(region).getByText('Время сбора не указано')).toBeTruthy()
+    expect(region.textContent).not.toMatch(/09:00|14:00/)
+    routes['/weddings/w1/planb'] = { ...routes['/weddings/w1/planb'] as object, publishedGuestAddress: null }
+    await act(async () => { vi.advanceTimersByTime(60_000) })
+    await waitFor(() => expect(screen.queryByText('Опубликованный зал')).toBeNull())
+    expect(await within(panel(view)).findByText('Адрес для гостей пока не опубликован')).toBeTruthy()
+  })
   it('never calls ended history LIVE or a nonempty timeline empty', async () => {
     serve([block('old', '2020-01-01T11:00:00Z', '2020-01-01T12:00:00Z')])
     const view = await open('Блок old')

@@ -55,6 +55,7 @@ import { canPrepareDayXBrief, readDayXBriefParts, type BriefMaterial, type Brief
 import { dayXContacts, isDayXContactRole, isDayXTeamSlot } from '@/lib/dayXContacts'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
 import { usePrivateRead } from '@/lib/usePrivateRead'
+import { uncertainLegacyCommand } from '@/lib/legacyCommandAttempt'
 
 const PLAN_B_SCENARIOS = new Map([
   ['rain', 'Дождь'],
@@ -72,6 +73,19 @@ interface PlanBActivationProps {
   active?: boolean
   onAccepted: (receipt: DayXBroadcast) => void
   onAccessError: (message: string | null) => void
+  onGuestAddressChanged: () => void
+}
+
+function PublishedPlanBLocation({ address }: { address?: string | null }) {
+  if (address === undefined) return null
+  const location = address?.trim()
+  if (!location) return <p className="mt-3 text-xs text-[var(--soft)]">{t('Адрес для гостей пока не опубликован')}</p>
+  return <div role="region" aria-label={t('Опубликованная точка сбора')}
+    className="mt-3 rounded-[12px] border border-[var(--line)] bg-[var(--bg)] px-4 py-3">
+    <p className="text-xs font-semibold text-[var(--soft)]">{t('Опубликованная точка сбора')}</p>
+    <p className="mt-1 text-sm font-semibold [overflow-wrap:anywhere]">{location}</p>
+    <p className="mt-1 text-xs text-[var(--soft)]">{t('Время сбора не указано')}</p>
+  </div>
 }
 
 function PlanBActivation(props: PlanBActivationProps) {
@@ -81,12 +95,14 @@ function PlanBActivation(props: PlanBActivationProps) {
 
 const planBFocus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose)]'
 
-function PlanBActivationAction({ weddingId, scenario, disabled, active, onAccepted, onAccessError }: PlanBActivationProps) {
+function PlanBActivationAction({ weddingId, scenario, disabled, active, onAccepted, onAccessError, onGuestAddressChanged }: PlanBActivationProps) {
   const captureOrigin = useLegacyActionScope(scenario, weddingId)
   const inFlight = useRef(false)
   const selectionToReview = useRef<string[] | null>(null)
   const actionButton = useRef<HTMLButtonElement>(null)
+  const publicationButton = useRef<HTMLButtonElement>(null)
   const restoreFocus = useRef(false)
+  const restorePublicationFocus = useRef(false)
   const [draft, setDraft] = useState<{
     preview: PlanBPreview; key: string; selectedIds: string[] | null; attempted: boolean; urgent: boolean
   } | null>(null)
@@ -99,6 +115,11 @@ function PlanBActivationAction({ weddingId, scenario, disabled, active, onAccept
     restoreFocus.current = false
     actionButton.current?.focus()
   }, [draft])
+  useLayoutEffect(() => {
+    if (disabled || busy || !restorePublicationFocus.current) return
+    restorePublicationFocus.current = false
+    if (document.activeElement === document.body) (publicationButton.current ?? actionButton.current)?.focus()
+  }, [busy, disabled])
 
   const reportFailure = (failure: unknown) => {
     const message = explainError(failure)
@@ -163,6 +184,7 @@ function PlanBActivationAction({ weddingId, scenario, disabled, active, onAccept
   const changeGuestAddress = async (visible: boolean) => {
     if (!publication || inFlight.current || disabled || !navigator.onLine) return
     const origin = captureOrigin()
+    restorePublicationFocus.current = document.activeElement === publicationButton.current
     inFlight.current = true
     setBusy(true)
     setError(null)
@@ -174,9 +196,13 @@ function PlanBActivationAction({ weddingId, scenario, disabled, active, onAccept
         ...current, preview: { ...current.preview, guestPublication: { ...publication, published: result.published,
           publishedAddress: result.published ? current.preview.reserveAddress : null } },
       }))
+      onGuestAddressChanged()
     } catch (failure) {
       if (origin.isCurrent()) {
-        if (failure instanceof ApiError && failure.status === 409) setDraft(null)
+        if (uncertainLegacyCommand(failure) || (failure instanceof ApiError && failure.status === 409)) {
+          setDraft(null)
+          onGuestAddressChanged()
+        }
         reportFailure(failure)
       }
     } finally {
@@ -210,7 +236,7 @@ function PlanBActivationAction({ weddingId, scenario, disabled, active, onAccept
             <div className="space-y-1 border-t border-[var(--line)] pt-2">
               <p role="status">{t(publication.published ? 'Адрес открыт подтвердившим гостям основного дня.'
                 : 'Адрес пока скрыт в приглашениях.')}</p>
-              <button type="button" disabled={disabled || busy} className={actionClass}
+              <button ref={publicationButton} type="button" disabled={disabled || busy} className={actionClass}
                 onClick={() => void changeGuestAddress(!publication.published)}>
                 {t(publication.published ? 'Скрыть адрес в приглашениях' : 'Показать адрес подтвердившим гостям')}
               </button>
@@ -949,6 +975,8 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
       {offlineMode && !offline && !checkingAccess && <p role="status" className="mx-5 mt-3 text-[11.5px]">{cacheDenied ? t('Сохранённой программы нет') : `${t('Нет связи с сервером')} · ${t('Сохранённой программы нет')}`}</p>}
       <div className="px-5 mt-5">
         <div className="rounded-[26px] p-5 bg-[var(--card)]">
+          {planBOn && !offlineMode && !checkingAccess && !accessDenied && ready(pb) && !pb.refreshing &&
+            <PublishedPlanBLocation address={pb.data?.publishedGuestAddress} />}
           {current.length > 0 ? (
             <div className="space-y-3">
               {current.map(block => <div key={block.id} className="flex items-start justify-between gap-3">
@@ -1097,14 +1125,14 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
           {!planBOn && weddingId && pb.data?.canActivate !== false && (
             <PlanBActivation key={offlineMode || checkingAccess || cacheDenied ? 'unavailable' : 'live'} weddingId={weddingId} scenario="rain"
               disabled={offlineMode || checkingAccess || cacheDenied || stale || !ready(pb) || pb.data?.canActivate !== true}
-              onAccepted={planBAccepted} onAccessError={reportPlanBAccessError} />
+              onAccepted={planBAccepted} onAccessError={reportPlanBAccessError} onGuestAddressChanged={reloadPlanB} />
           )}
           {planBAccessError && <p role="alert" className="mt-2 text-[12px] text-[var(--rose-ink)]">{planBAccessError}</p>}
           {planBOn && !offlineMode && !accessDenied && ready(pb) && !pb.refreshing && pb.data?.delivery !== undefined && <PlanBDelivery summary={pb.data.delivery} />}
           {planBOn && !offlineMode && !cacheDenied && !accessDenied && weddingId && ready(pb) &&
             pb.data?.canActivate === true && isPlanBScenario(pb.data.scenario) && (
               <PlanBActivation weddingId={weddingId} scenario={pb.data.scenario} active disabled={stale}
-                onAccepted={planBAccepted} onAccessError={reportPlanBAccessError} />
+                onAccepted={planBAccepted} onAccessError={reportPlanBAccessError} onGuestAddressChanged={reloadPlanB} />
           )}
         </div>
 
@@ -1492,21 +1520,21 @@ export function PlanB() {
   return <PlanBContent key={scope} weddingId={weddingId} />
 }
 
-function PlanBScenarioControls(props: PlanBActivationProps & { authorized: boolean }) {
+function PlanBScenarioControls(props: PlanBActivationProps & { authorized: boolean; checkingExistingAccess: boolean }) {
   const [editing, setEditing] = useState(false)
   const settings = useRef<HTMLButtonElement>(null)
-  if (!props.authorized && !editing) return null
+  if (!props.authorized && !props.checkingExistingAccess && !editing) return null
   return (
     <>
-      <button ref={settings} type="button" aria-expanded={editing} disabled={props.disabled}
+      {(props.authorized || editing) && <button ref={settings} type="button" aria-expanded={editing} disabled={props.disabled}
         onClick={() => setEditing(true)}
         className="press mt-2 min-h-10 rounded-full border border-[var(--line)] px-4 text-[12px] font-semibold disabled:opacity-50">
         {t('Настроить сценарий')}
-      </button>
+      </button>}
       {editing
         ? <PlanBScenarioEditor weddingId={props.weddingId} scenario={props.scenario} suspended={props.disabled}
           title={t(PLAN_B_SCENARIOS.get(props.scenario) ?? 'План Б')} close={() => { setEditing(false); settings.current?.focus() }} />
-        : <PlanBActivation key={props.active ? 'active' : 'inactive'} {...props} />}
+        : <div hidden={!props.authorized}><PlanBActivation key={props.active ? 'active' : 'inactive'} {...props} /></div>}
     </>
   )
 }
@@ -1536,6 +1564,7 @@ function PlanBContent({ weddingId }: { weddingId: ReturnType<typeof useStore>['w
   usePlanBDeliveryRefresh(reload, online)
   const current = online && ready(q) && !q.refreshing ? q.data : null
   const canActivate = current?.canActivate === true
+  const checkingExistingAccess = q.refreshing && q.data?.canActivate === true
   const checkingPlanBAccess = q.loading || q.refreshing || q.failure?.isDown === true
   const checklist = current?.checklist ?? []
   const writing = useRef(false)
@@ -1577,11 +1606,25 @@ function PlanBContent({ weddingId }: { weddingId: ReturnType<typeof useStore>['w
 
   return (
     <div className="pb-28">
-      <TopBar back title={t('План Б')} sub={t('Готовы ко всему, что может пойти не так')} />
+      <TopBar back title={t('План Б')} />
       {online ? <AsyncState q={q} forbiddenText={q.forbiddenText} />
         : <p role="status" className="px-5 text-[12px]">{t('Нет связи с сервером')}</p>}
       {online && q.refreshing && <p role="status" className="px-5 text-[12px]">{t('Проверяем доступ…')}</p>}
       <div className="px-5 mt-3 space-y-3">
+        {activated && (
+          <div className="card p-4" style={{ border: '1.5px solid var(--sage-deep)' }}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 ref={resultHeading} tabIndex={-1} className={`text-[13px] font-bold ${planBFocus}`}>{t('План Б активирован')}</h2>
+              {current?.delivery !== undefined && (
+                <button type="button" onClick={q.reload} disabled={q.refreshing}
+                  className="press text-[11px] font-semibold text-[var(--rose-deep)] disabled:opacity-50">{t('Обновить статусы')}</button>
+              )}
+            </div>
+            {activeScenario && <p className="mt-1 text-[11.5px] text-[var(--soft)]">{t(activeScenario)}</p>}
+            <PublishedPlanBLocation address={current?.publishedGuestAddress} />
+            {current?.delivery !== undefined && <PlanBDelivery summary={current.delivery} />}
+          </div>
+        )}
         <div className="card p-4">
           {/* «0%» без ответа сервера — не готовность, а её отсутствие. */}
           <div className="flex justify-between text-[12px] mb-2"><span className="font-semibold">{t('Чек-лист накануне')}</span><b className="tabular">{current ? `${pct}%` : '—'}</b></div>
@@ -1605,19 +1648,6 @@ function PlanBContent({ weddingId }: { weddingId: ReturnType<typeof useStore>['w
         {current && activationRepeated && <p role="status" className="text-[12px] px-1">{t('Эта версия уже включена. Новая рассылка не создана.')}</p>}
         {planBAccessError && <p role="alert" className="text-[12px] text-[var(--rose-ink)] px-1">{planBAccessError}</p>}
 
-        {activated && (
-          <div className="card p-4 fade-up" style={{ border: '1.5px solid var(--sage-deep)' }}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 ref={resultHeading} tabIndex={-1} className={`text-[13px] font-bold ${planBFocus}`}>{t('План Б активирован')}</h2>
-              {current?.delivery !== undefined && (
-                <button type="button" onClick={q.reload} disabled={q.refreshing}
-                  className="press text-[11px] font-semibold text-[var(--rose-deep)] disabled:opacity-50">{t('Обновить статусы')}</button>
-              )}
-            </div>
-            {activeScenario && <p className="mt-1 text-[11.5px] text-[var(--soft)]">{t(activeScenario)}</p>}
-            {current?.delivery !== undefined && <PlanBDelivery summary={current.delivery} />}
-          </div>
-        )}
 
         <div className="space-y-2.5 stagger">
           {planBRisks.map((r, i) => (
@@ -1634,10 +1664,10 @@ function PlanBContent({ weddingId }: { weddingId: ReturnType<typeof useStore>['w
                     <UrgentReplacementSearch initialCity={city} initialDate={weddingDate} />
                   )}
                   {r.scenario && weddingId && online && (canActivate || checkingPlanBAccess) && (
-                    <PlanBScenarioControls authorized={canActivate} weddingId={weddingId}
-                      scenario={r.scenario} active={r.scenario === current?.scenario} disabled={!canActivate}
+                    <PlanBScenarioControls authorized={canActivate} checkingExistingAccess={checkingExistingAccess} weddingId={weddingId}
+                      scenario={r.scenario} active={r.scenario === (checkingExistingAccess ? q.data?.scenario : current?.scenario)} disabled={!canActivate}
                       onAccepted={receipt => { focusResult.current = true; setActivationRepeated(receipt.alreadyActive === true); reload() }}
-                      onAccessError={reportPlanBAccessError} />
+                      onAccessError={reportPlanBAccessError} onGuestAddressChanged={reload} />
                   )}
                 </div>
               )}

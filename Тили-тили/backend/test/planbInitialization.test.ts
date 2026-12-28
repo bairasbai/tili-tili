@@ -25,7 +25,7 @@ const TITLES = [
 ]
 type Response = Awaited<ReturnType<FastifyInstance['inject']>>
 interface Item { id: string; title: string; done: boolean }
-interface PlanB { scenario: string | null; activatedAt: string | null; checklist: Item[] }
+interface PlanB { scenario: string | null; activatedAt: string | null; publishedGuestAddress: string | null; checklist: Item[] }
 interface Probe {
   before?: (sql: string, values: readonly unknown[] | undefined) => string | void
   after?: (sql: string, values: readonly unknown[] | undefined, result: pg.QueryResult) => Promise<void> | void
@@ -586,7 +586,7 @@ describe.skipIf(!DB)('WP10/A13: actual PostgreSQL Plan B initialization and curr
     expect((await get(f, f.owner.token)).json().delivery).toEqual(delivery)
     const helperView = await get(f, helper.token)
     expect(helperView.statusCode, helperView.body).toBe(200)
-    expect(Object.keys(helperView.json()).sort()).toEqual(['activatedAt', 'canActivate', 'checklist', 'scenario'])
+    expect(Object.keys(helperView.json()).sort()).toEqual(['activatedAt', 'canActivate', 'checklist', 'publishedGuestAddress', 'scenario'])
     expect(helperView.json()).toMatchObject({ scenario: 'rain', activatedAt: expect.any(String), canActivate: false })
     expect((await activate(f, helper.token)).statusCode).toBe(403)
 
@@ -818,7 +818,7 @@ describe.skipIf(!DB)('WP10/A13: actual PostgreSQL Plan B initialization and curr
     expect((await rawDb.query('select id from notifications where broadcast_id=$1', [accepted.json().activationId])).rowCount).toBe(2)
     const helperView = await get(f, helper.token)
     expect(helperView.statusCode, helperView.body).toBe(200)
-    expect(Object.keys(helperView.json()).sort()).toEqual(['activatedAt', 'canActivate', 'checklist', 'scenario'])
+    expect(Object.keys(helperView.json()).sort()).toEqual(['activatedAt', 'canActivate', 'checklist', 'publishedGuestAddress', 'scenario'])
     expect(helperView.json()).toMatchObject({ scenario: 'rain', canActivate: false })
   })
 
@@ -958,12 +958,25 @@ describe.skipIf(!DB)('WP10/A13: actual PostgreSQL Plan B initialization and curr
     const setVisibility = (userToken: string, visible: boolean, id = activationId) =>
       app.inject({ method: 'POST', url: `/weddings/${f.weddingId}/planb/guest-address`,
         headers: auth(userToken), payload: { activationId: id, visible } })
+    async function readTeamAddress(expected: string | null) {
+      for (const actorToken of [f.owner.token, token, helper.token]) {
+        const view = await get(f, actorToken)
+        expect(view.statusCode, view.body).toBe(200)
+        expect(view.headers['cache-control']).toBe('no-store')
+        expect(view.json<PlanB>().publishedGuestAddress).toBe(expected)
+        expect(view.json()).not.toHaveProperty('reserveAddress')
+      }
+    }
+    await readTeamAddress(null)
+    expect((await get(f, other.owner.token)).statusCode).toBe(404)
     expect((await confirmed.read()).planB).toEqual({ reserveAddress: null })
     expect((await setVisibility(helper.token, true)).statusCode).toBe(403)
     expect((await setVisibility(other.owner.token, true)).statusCode).toBe(404)
     const opened = await setVisibility(token, true)
     expect(opened.statusCode, opened.body).toBe(200)
     expect((await setVisibility(token, true)).json()).toEqual({ published: true })
+    await readTeamAddress(initial.reserveAddress)
+    expect((await get(f, helper.token)).json()).not.toHaveProperty('delivery')
     expect((await confirmed.read()).planB).toEqual({ reserveAddress: initial.reserveAddress })
     expect(await family.read()).toMatchObject({ planB: { reserveAddress: initial.reserveAddress },
       table: { name: 'Синтетический стол второго участника' } })
@@ -986,8 +999,10 @@ describe.skipIf(!DB)('WP10/A13: actual PostgreSQL Plan B initialization and curr
     expect(pendingRevision.json()).toMatchObject({ alreadyActive: false, reserveAddress: 'Новый черновик',
       guestPublication: { activationId, canPublish: false, published: true, publishedAddress: initial.reserveAddress } })
     expect((await setVisibility(token, true)).statusCode).toBe(409)
+    await readTeamAddress(initial.reserveAddress)
     expect((await confirmed.read()).planB).toEqual({ reserveAddress: initial.reserveAddress })
     expect((await setVisibility(token, false)).json()).toEqual({ published: false })
+    await readTeamAddress(null)
     expect((await confirmed.read()).planB).toEqual({ reserveAddress: null })
     expect((await readPreview()).json().guestPublication).toEqual({
       activationId, canPublish: false, published: false, publishedAddress: null,
@@ -996,7 +1011,11 @@ describe.skipIf(!DB)('WP10/A13: actual PostgreSQL Plan B initialization and curr
     expect(replacement.statusCode, replacement.body).toBe(200)
     expect(replacement.json().activationId).not.toBe(activationId)
     expect((await setVisibility(token, false)).statusCode).toBe(409)
+    await readTeamAddress(null)
     expect((await confirmed.read()).planB).toEqual({ reserveAddress: null })
+    expect((await setVisibility(token, true, replacement.json().activationId)).statusCode).toBe(200)
+    await readTeamAddress('Новый черновик')
+    expect((await confirmed.read()).planB).toEqual({ reserveAddress: 'Новый черновик' })
     expect((await rawDb.query('select id from notifications where broadcast_id=any($1::uuid[])',
       [[activationId, replacement.json().activationId]])).rowCount).toBe(0)
   })

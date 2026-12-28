@@ -12332,6 +12332,10 @@ paths:
                     type: string
                     format: date-time
                     nullable: true
+                  publishedGuestAddress:
+                    type: string
+                    nullable: true
+                    description: Точка сбора, опубликованная для гостей в текущей активации Плана Б.
                   canActivate:
                     type: boolean
                     description: Текущая роль может открыть предпросмотр и активировать План Б.

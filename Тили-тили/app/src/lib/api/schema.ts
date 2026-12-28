@@ -16753,6 +16753,8 @@ export interface paths {
                             scenario?: string | null;
                             /** Format: date-time */
                             activatedAt?: string | null;
+                            /** @description Точка сбора, опубликованная для гостей в текущей активации Плана Б. */
+                            publishedGuestAddress?: string | null;
                             /** @description Текущая роль может открыть предпросмотр и активировать План Б. */
                             canActivate?: boolean;
                             delivery?: components["schemas"]["PlanBDeliverySummary"];

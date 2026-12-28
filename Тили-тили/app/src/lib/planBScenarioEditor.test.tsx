@@ -38,7 +38,7 @@ type PlanBAccess = boolean | 503
 function serve(options: { allowed?: boolean; plan?: PlanBSettings; active?: boolean; recipients?: typeof targeted;
   publication?: boolean; publishedAddress?: string; urgentEvent?: PlanBPreview['urgentEvent']; pushChannel?: PlanBPreview['pushChannel'];
   checklist?: () => Promise<Response>; markTask?: (body: string) => Promise<Response>;
-  readAccess?: () => PlanBAccess | Promise<PlanBAccess>; refusePublication?: boolean } = {}) {
+  readAccess?: () => PlanBAccess | Promise<PlanBAccess>; refusePublication?: boolean; losePublication?: boolean } = {}) {
   let plan = options.plan ?? null
   let conflict = false
   let applied = options.active === true
@@ -96,6 +96,7 @@ function serve(options: { allowed?: boolean; plan?: PlanBSettings; active?: bool
         return reply({ error: { code: 'forbidden', message: 'Доступ к публикации отозван' } }, 403)
       }
       publishedAddress = body.visible ? plan?.reserveAddress ?? null : null
+      if (options.losePublication) throw new TypeError('Failed to fetch')
       return reply({ published: publishedAddress !== null })
     }
     if (path === activate) {
@@ -117,7 +118,8 @@ function serve(options: { allowed?: boolean; plan?: PlanBSettings; active?: bool
       const access = await (options.readAccess?.() ?? allowed)
       if (access === 503) return reply({ error: { code: 'service_unavailable', message: 'Технический перерыв' } }, 503)
       return reply({ checklist: [], canActivate: access,
-        scenario: scenarioActive ? 'rain' : null, activatedAt: scenarioActive ? '2027-06-14T08:00:00Z' : null })
+        scenario: scenarioActive ? 'rain' : null, activatedAt: scenarioActive ? '2027-06-14T08:00:00Z' : null,
+        publishedGuestAddress: publishedAddress })
     }
     if (path === '/weddings/w1/members') return reply([{ user: { id: 'u1', name: 'Аня' }, role: 'couple' }])
     if (path === '/weddings') return reply([{ id: 'w1', title: 'Свадьба', date: '2027-06-14', role: options.allowed === false ? 'helper' : 'couple' }])
@@ -435,12 +437,28 @@ describe('Plan B scenario editor', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Проверить версию сценария' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Показать адрес подтвердившим гостям' }))
     await screen.findByText('Адрес открыт подтвердившим гостям основного дня.')
+    const published = await screen.findByRole('region', { name: 'Опубликованная точка сбора' })
+    expect(published.textContent).toContain('Зал 3')
     click('Скрыть адрес в приглашениях')
     await screen.findByText('Адрес пока скрыт в приглашениях.')
+    expect(screen.queryByRole('region', { name: 'Опубликованная точка сбора' })).toBeNull()
+    const latestPublication = api.requests.map(request => request.path).lastIndexOf(guestAddress)
+    expect(api.requests.slice(latestPublication + 1)).toContainEqual({ path: '/weddings/w1/planb', method: 'GET' })
     expect(api.publications).toEqual([{ activationId: 'active', visible: true }, { activationId: 'active', visible: false }])
     expect(api.attempts).toHaveLength(0)
   })
 
+  it('после потери ответа на публикацию перечитывает состояние без второй команды', async () => {
+    const api = serve({ active: true, plan: { ...existing, reserveAddress: 'Согласованный зал' }, publication: true, losePublication: true })
+    open()
+    await expand()
+    fireEvent.click(await screen.findByRole('button', { name: 'Проверить версию сценария' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Показать адрес подтвердившим гостям' }))
+    const published = await screen.findByRole('region', { name: 'Опубликованная точка сбора' })
+    expect(published.textContent).toContain('Согласованный зал')
+    expect(api.publications).toEqual([{ activationId: 'active', visible: true }])
+    expect(api.attempts).toHaveLength(0)
+  })
   it('keeps the active guest message while an edited address awaits confirmation', async () => {
     const api = serve({ active: true, plan: { ...existing, reserveAddress: 'Действующий зал' },
       publication: true, publishedAddress: 'Действующий зал' })
