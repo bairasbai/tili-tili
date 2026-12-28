@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { expect, it } from 'vitest'
 import { createTextPdf } from './localPdf'
 import { createPlaceCardsPdf } from './placeCardsPdf'
-import { createAlbumCardPdf } from './albumCardPdf'
+import { albumCardInstructions, createAlbumCardPdf } from './albumCardPdf'
 import { stationeryThemes } from './stationeryThemes'
 import { banquetPdfSections, buildBanquetSummary } from './banquetSummary'
 import { seatingPdfBody } from './seatingPdf'
@@ -54,10 +54,15 @@ it.each(['ru', 'en'] as const)('generates the actual printable album QR card in 
   const font = new Uint8Array(readFileSync(resolve('public/fonts/pdf/ProjectSans.ttf')))
   const bytes = await createAlbumCardPdf({
     title: t('Свадебный фотоальбом'),
-    instructions: t('Откройте личное приглашение в этом браузере и отсканируйте код ещё раз.'),
+    instructions: albumCardInstructions(),
     qrValue: `https://wedding-preview.example/invite/album#album=${'a'.repeat(43)}`,
   }, font)
   expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe('%PDF')
+  const evidence = process.env.LOCAL_PDF_EVIDENCE_DIR
+  if (evidence) {
+    mkdirSync(evidence, { recursive: true })
+    writeFileSync(resolve(evidence, 'album-qr-print-' + language + '.pdf'), bytes)
+  }
 }, 30_000)
 
 it('generates both PDF formats with each stationery palette', async () => {
@@ -66,7 +71,7 @@ it('generates both PDF formats with each stationery palette', async () => {
   const cards = [{ title: 'Әлиә Ғәлиева', subtitle: 'Стол «Семья»' }, { title: 'Стол «Семья»' }]
   const album = {
     title: t('Свадебный фотоальбом'),
-    instructions: t('Откройте личное приглашение в этом браузере и отсканируйте код ещё раз.'),
+    instructions: albumCardInstructions(),
     qrValue: `https://wedding-preview.example/invite/album#album=${'a'.repeat(43)}`,
   }
   const plainCards = await createPlaceCardsPdf(cards, font)

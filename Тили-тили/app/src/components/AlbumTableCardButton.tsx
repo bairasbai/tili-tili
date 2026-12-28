@@ -4,6 +4,7 @@ import { OwnedPdfButton } from '@/components/OwnedPdfButton'
 import { StationeryThemeSelect } from '@/components/StationeryThemeSelect'
 import { getAlbumCard } from '@/lib/api/album'
 import { useApi } from '@/lib/api/useApi'
+import { albumCardInstructions } from '@/lib/albumCardPdf'
 import { appRoot, t } from '@/lib/i18n'
 import type { StationeryThemeId } from '@/lib/stationeryThemes'
 import { useLegacyActionScope } from '@/lib/useLegacyActionScope'
@@ -33,11 +34,14 @@ export function AlbumTableCardButton({ scope, weddingId }: { scope: string; wedd
         return {
           filename: 'tili-album-card.pdf',
           title: t('Свадебный фотоальбом'),
-          instructions: t('Откройте личное приглашение в этом браузере и отсканируйте код ещё раз.'),
+          instructions: albumCardInstructions(),
           qrValue: url.href,
           theme,
         }
       }}
     />
+    <p className="text-sm text-[var(--soft)]">
+      {t('Гость сначала открывает личное приглашение, затем сканирует QR в том же браузере.')}
+    </p>
   </div>
 }

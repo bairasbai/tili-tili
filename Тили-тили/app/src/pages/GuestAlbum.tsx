@@ -16,18 +16,29 @@ function isAlbumAccessDenied(error: unknown) {
   return error instanceof ApiError && [401, 403, 404, 410].includes(error.status)
 }
 
+function AlbumInvitationHelp({ scanned }: { scanned: boolean }) {
+  return <div role="status" className="card p-4 space-y-2 text-sm">
+    <p className="font-semibold">{t('Нужно личное приглашение')}</p>
+    <p>{t('Откройте в этом браузере ссылку, которую прислала пара.')}</p>
+    <p>{t(scanned
+      ? 'В приглашении нажмите «Фотоальбом гостей» или отсканируйте QR ещё раз.'
+      : 'В приглашении нажмите «Фотоальбом гостей».')}</p>
+  </div>
+}
+
 export default function GuestAlbum() {
   const generation = useSyncExternalStore(subscribeGuestDayChanges, guestDayGeneration)
   const { hash } = useLocation()
   const card = hash.startsWith('#album=') ? hash.slice(7) : undefined
   const validCard = card === undefined || /^[A-Za-z0-9_-]{43}$/.test(card)
   const token = guestToken()
-  return <main className="px-5 pt-6 pb-16 space-y-4">
-    {card === undefined && <Link to="/invite" className="press inline-flex min-h-11 items-center underline">{t('К приглашению')}</Link>}
-    <h1 className="text-2xl font-semibold">{t('Фотоальбом гостей')}</h1>
-    {token && validCard
+  return <main className="px-4 sm:px-5 pt-6 pb-16 space-y-4">
+    <h1 className="font-serif-d text-[26px] leading-tight">{t('Фотоальбом гостей')}</h1>
+    {!validCard ? <p role="status" className="card p-4 text-sm">
+      {t('QR не удалось прочитать. Попросите пару показать карточку ещё раз.')}
+    </p> : token
       ? <GuestAlbumContent key={JSON.stringify([generation, card])} token={token} generation={generation} card={card} />
-      : <p role="status">{t(card === undefined ? 'Нужна ссылка-приглашение' : 'Откройте личное приглашение в этом браузере и отсканируйте код ещё раз.')}</p>}
+      : <AlbumInvitationHelp scanned={card !== undefined} />}
   </main>
 }
 
@@ -159,17 +170,21 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
   const deniedCard = card !== undefined && (revokedMessage !== null || isAlbumAccessDenied(album.failure))
   return <>
     {!online ? <p role="status" className="text-[13px]">{t('Фото доступны при подключении к интернету')}</p>
-      : deniedCard ? <p role="status">{t('Откройте личное приглашение в этом браузере и отсканируйте код ещё раз.')}</p>
+      : deniedCard ? <AlbumInvitationHelp scanned />
         : revokedMessage ? <p role="alert" className="text-[13px]">{revokedMessage}</p>
           : checking ? <p role="status" className="text-[13px]">{t('Проверяем доступ…')}</p>
             : <AsyncState q={album} />}
-    {fresh && card !== undefined && <Link to="/invite" className="press inline-flex min-h-11 items-center underline">{t('К приглашению')}</Link>}
+    {fresh && <Link to="/invite" className="press inline-flex min-h-11 items-center text-[var(--rose-ink)] underline">
+      {t('К приглашению')}
+    </Link>}
     {(file || canUpload) && (
       <form hidden={!canUpload} className="card p-4 space-y-3" onSubmit={event => { event.preventDefault(); void submit() }}>
         <label className="block text-[13px] font-semibold">
           {t('Выбрать фото для альбома')}
           <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" aria-describedby={formatHint}
-            disabled={!canUpload || !!progress} className="block mt-2 w-full text-[12px]" onChange={event => {
+            disabled={!canUpload || !!progress}
+            className="mt-2 block w-full text-[13px] text-[var(--ink)] outline-offset-2 focus-visible:outline-2 focus-visible:outline-[var(--rose-ink)] file:mr-2 file:min-h-11 file:rounded-[6px] file:border file:border-[var(--soft)] file:bg-[var(--track)] file:px-2 file:font-semibold file:text-[var(--ink)]"
+            onChange={event => {
             const selected = event.currentTarget.files?.[0]
             setFile(selected ? { value: selected, key: newIdempotencyKey() } : null)
             sentUpload.current = null
@@ -179,11 +194,12 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
           }} />
         </label>
         <p id={formatHint} className="text-[13px]">{t('JPEG, PNG или WebP до 10 МиБ')}</p>
-        <label className="flex items-start gap-2 text-[13px]">
-          <input type="checkbox" checked={consent} disabled={!canUpload || !!progress} onChange={event => setConsent(event.target.checked)} />
+        <label className="flex min-h-11 items-start gap-2 text-[13px]">
+          <input type="checkbox" checked={consent} disabled={!canUpload || !!progress}
+            className="mt-0.5 size-4 shrink-0 accent-[#7B2031]" onChange={event => setConsent(event.target.checked)} />
           {t('Согласен на публикацию этой фотографии в альбоме свадьбы')}
         </label>
-        <button type="submit" disabled={!canUpload || !file || !consent || !!progress} className="press min-h-11 rounded-full grad px-4 text-[13px] font-semibold text-[var(--on-grad)] disabled:opacity-50">
+        <button type="submit" disabled={!canUpload || !file || !consent || !!progress} className="press min-h-[52px] w-full rounded-[6px] border border-[#AD656E] bg-[#7B2031] px-4 text-sm font-semibold text-[#FBF6F1] enabled:hover:bg-[#752337] disabled:border-[var(--line)] disabled:bg-[var(--track)] disabled:text-[var(--track-ink)] sm:w-auto">
           {progress === 'uploading' ? t('Загружаем фотографию…') : progress === 'scanning' ? t('Проверяем фотографию…') : t('Отправить фото')}
         </button>
         {error && <p role="alert" className="text-[13px] text-[var(--rose-ink)]">{error}</p>}

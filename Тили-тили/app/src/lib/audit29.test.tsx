@@ -534,6 +534,49 @@ describe('день X: «сейчас» и тайминг перечитываю�
 describe('гостевой альбом', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+
+  it('после первого скана объясняет личное приглашение и открывает альбом только для верной пары', async () => {
+    localStorage.clear()
+    const card = 'A'.repeat(43)
+    const allowedAlbum = '/join/synthetic-album/album'
+    const wrongAlbum = '/join/another-wedding/album'
+    const calls = serve({
+      [allowedAlbum]: { uploadEnabled: true, photos: [] },
+      [wrongAlbum]: withStatus(404, 'not_found', 'Карточка не найдена'),
+    })
+    await open('/invite/album#album=' + card, 'Фотоальбом гостей')
+    const instruction = 'Откройте в этом браузере ссылку, которую прислала пара.'
+    expect(screen.getByText(instruction)).toBeTruthy()
+    expect(screen.getByText('В приглашении нажмите «Фотоальбом гостей» или отсканируйте QR ещё раз.')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'К приглашению' })).toBeNull()
+    expect(calls.filter(call => call.path.endsWith('/album'))).toHaveLength(0)
+
+    act(() => saveGuestToken('another-wedding'))
+    await waitFor(() => expect(calls.filter(call => call.path === wrongAlbum)).toHaveLength(1))
+    expect(await screen.findByText(instruction)).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'К приглашению' })).toBeNull()
+    expect(screen.queryByLabelText(/Выбрать фото для альбома/)).toBeNull()
+
+    act(() => saveGuestToken('synthetic-album'))
+    expect(await screen.findByLabelText(/Выбрать фото для альбома/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'К приглашению' }).getAttribute('href')).toBe('/invite')
+    expect(calls.filter(call => call.path.endsWith('/album')).map(call => [
+      call.path, new URLSearchParams(call.url.split('?')[1]).get('card'),
+    ])).toEqual([[wrongAlbum, card], [allowedAlbum, card]])
+    expect(screen.queryByText(instruction)).toBeNull()
+  })
+
+  it('объясняет нечитаемый QR отдельно и не запрашивает альбом даже с действующим приглашением', async () => {
+    localStorage.clear()
+    localStorage.setItem('tt_guest_token', 'synthetic-album')
+    const calls = serve({ '/join/synthetic-album/album': { uploadEnabled: true, photos: [] } })
+    await open('/invite/album#album=short', 'Фотоальбом гостей')
+    expect(screen.getByRole('status').textContent).toContain('QR не удалось прочитать')
+    expect(screen.queryByRole('link', { name: 'К приглашению' })).toBeNull()
+    expect(screen.queryByLabelText(/Выбрать фото для альбома/)).toBeNull()
+    expect(calls.filter(call => call.path.endsWith('/album'))).toHaveLength(0)
+  })
+
   it('показывает форматы до выбора, а HEIC не отправляет на загрузку', async () => {
     localStorage.clear()
     localStorage.setItem('tt_guest_token', 'synthetic-album')
@@ -622,7 +665,7 @@ describe('гостевой альбом', () => {
 
     if (isCard) {
       await act(async () => release(withStatus(401, 'invalid_guest_token', 'Приглашение отозвано')))
-      expect(await screen.findByText('Откройте личное приглашение в этом браузере и отсканируйте код ещё раз.')).toBeTruthy()
+      expect(await screen.findByText('Откройте в этом браузере ссылку, которую прислала пара.')).toBeTruthy()
       expect(screen.queryByRole('img', { name: title })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Отправить фото' })).toBeNull()
     } else {
