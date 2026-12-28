@@ -534,10 +534,8 @@ export function Notifications() {
 }
 
 function SessionNotifications({ inCabinet }: { inCabinet: boolean }) {
-  const nav = useNavigate()
   const capture = useLegacyActionScope('notifications')
   const q = useApi(() => getNotifications(capture()), [capture])
-  const online = useProgramOnline(q.reload)
   const items = q.data ?? []
   /*
    * Роль решает ответ сервера, а не отсутствие свадьбы (ERR-0278/R-278):
@@ -558,12 +556,18 @@ function SessionNotifications({ inCabinet }: { inCabinet: boolean }) {
     throw e
   }), [capture])
   const isVendor = !!vendorProbe.data
-  const { region: inboxRegion, row: inboxRow, open: openInbox } = useVendorReturn('inbox', inCabinet && ready(q) && !q.refreshing)
+  const { reload: reloadInbox } = q
+  const { reload: reloadRole } = vendorProbe
+  const refreshInbox = useCallback(() => { reloadInbox(); reloadRole() }, [reloadInbox, reloadRole])
+  const online = useProgramOnline(inCabinet ? reloadInbox : refreshInbox, !inCabinet)
+  const roleReady = ready(vendorProbe) && !vendorProbe.refreshing
+  const { region: inboxRegion, row: inboxRow, open: openInbox } = useVendorReturn(inCabinet ? 'inbox' : 'pair-inbox',
+    online && ready(q) && !q.refreshing && (inCabinet || roleReady))
   // Прямая карточка и меню проверяют права самостоятельно. Обычные ссылки зависят от роли.
-  const allowed = (to: string | null) => !!to && (ready(vendorProbe) || isExplicitDealNotice(to)
+  const allowed = (to: string | null) => !!to && (roleReady || isExplicitDealNotice(to)
     || !!cateringNoticeWedding(to) || to === unscopedCateringNoticePath)
-  const waitingForRole = inCabinet && !ready(vendorProbe) && items.some(n => {
-    const to = notificationRoute(n.link, { vendor: true }) ?? notificationRoute(n.link)
+  const waitingForRole = !roleReady && items.some(n => {
+    const to = notificationRoute(n.link, { vendor: inCabinet }) ?? notificationRoute(n.link)
     return to && !allowed(to)
   })
   /* Отметка уже ушла на сервер, но список перечитывается не мгновенно.
@@ -584,10 +588,7 @@ function SessionNotifications({ inCabinet }: { inCabinet: boolean }) {
         setMarkErr(explainError(e))
       })
     }
-    if (to && allowed(to)) {
-      if (inCabinet) openInbox(id, to)
-      else nav(to)
-    }
+    if (to && allowed(to)) openInbox(id, to)
   }
 
   /* «Прочитать все» — один запрос `POST /notifications/read-all` (план
@@ -635,14 +636,14 @@ function SessionNotifications({ inCabinet }: { inCabinet: boolean }) {
   ]
   const unread = items.filter(n => !isRead(n)).length
   return (
-    <div ref={inboxRegion} tabIndex={inCabinet ? -1 : undefined} className="pb-28">
-      <TopBar back fallback={inCabinet ? '/vendor-app' : undefined} title={t('Уведомления')} right={unread > 0 ? (
-        <button onClick={markAll} disabled={marking || !online} className="press text-[11px] font-bold text-[var(--rose-deep)] disabled:opacity-50">{t('Прочитать все')}</button>
+    <div ref={inboxRegion} tabIndex={-1} className="pb-28">
+      <TopBar back fallback={inCabinet ? '/vendor-app' : undefined} title={t('Уведомления')} right={unread > 0 || marking ? (
+        <button type="button" onClick={markAll} aria-disabled={marking || !online} className="press min-h-11 px-2 text-sm font-bold text-[var(--rose-deep)] aria-disabled:opacity-50">{t('Прочитать все')}</button>
       ) : undefined} />
       <AsyncState q={q} />
       {!online && <p role="status" className="px-6 mt-3 text-[12px]">{t('Нет связи с сервером')}</p>}
       {waitingForRole && online && <div className="px-5 mt-3 text-sm text-[var(--ink2)]">
-        {vendorProbe.loading ? <p role="status">{t('Проверяем, какие разделы вам доступны…')}</p>
+        {vendorProbe.loading || vendorProbe.refreshing ? <p role="status">{t('Проверяем, какие разделы вам доступны…')}</p>
           : <><p>{t('Для перехода по части уведомлений нужно проверить доступ.')}</p>
             <AsyncState q={vendorProbe} forbiddenText={vendorProbe.forbiddenText} /></>}
       </div>}
@@ -653,7 +654,7 @@ function SessionNotifications({ inCabinet }: { inCabinet: boolean }) {
       {groups.filter(([, list]) => list.length > 0).map(([label, list]) => (
         <div key={label}>
           <div className="px-5 mt-3">
-            <span className="text-[10px] tracking-[.18em] uppercase text-[var(--soft)] font-semibold px-1">{label}</span>
+            <h2 className="px-1 text-sm font-semibold text-[var(--ink2)]">{label}</h2>
           </div>
           <div className="px-5 mt-2 space-y-2.5 stagger">
             {list.map(n => {
@@ -666,12 +667,12 @@ function SessionNotifications({ inCabinet }: { inCabinet: boolean }) {
                  не маршрутом приложения — переводим. Незнакомое место никуда
                  не ведёт: уведомление просто отмечается прочитанным. */
               const to = notificationRoute(n.link, { vendor: isVendor })
-              const canOpen = inCabinet && allowed(to)
+              const canOpen = allowed(to)
               const pushLabel = n.push?.confirmedDeliveryAt ? 'Доставка push подтверждена'
                 : n.push && PUSH_STATUS_LABEL[n.push.state]
               return (
-                <button key={n.id} type="button" ref={inCabinet ? button => inboxRow(n.id, button) : undefined} onClick={() => openNotice(n.id, to)} className="press w-full card-s p-4 flex gap-3 fade-up relative text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose)]">
-                  {!isRead(n) && <span className="absolute top-4 right-4 w-2 h-2 rounded-full bg-[var(--rose)]" />}
+                <button key={n.id} type="button" ref={button => inboxRow(n.id, button)} onClick={() => openNotice(n.id, to)} className="press w-full card-s p-4 flex gap-3 fade-up relative text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose)]">
+                  {!isRead(n) && <span aria-hidden="true" className="absolute top-4 right-4 w-2 h-2 rounded-full bg-[var(--rose)]" />}
                   <Tile icon={look.icon} tile={look.tile} size={42} />
                   <div className="min-w-0">
                     <b className="text-[13px]">{title}</b>
@@ -682,7 +683,7 @@ function SessionNotifications({ inCabinet }: { inCabinet: boolean }) {
                       {to === '/vendor-app/deals' ? t('Открыть сделки') : to?.startsWith('/vendor-app/deals/') ? t('Открыть заказ') : t('Открыть')}
                       <ChevronRight aria-hidden="true" size={16} />
                     </span>}
-                    <span className="sr-only">{isRead(n) ? t('Прочитано') : t('Не прочитано')}</span>
+                    <span className={inCabinet ? 'sr-only' : 'mt-1 block text-xs text-[var(--ink2)]'}>{isRead(n) ? t('Прочитано') : t('Не прочитано')}</span>
                   </div>
                 </button>
               )
@@ -845,14 +846,14 @@ function DevicePushRow({ top = true, inbox, assertOrigin, isOriginCurrent }: { t
     : t('Push на этом устройстве выключен')
   const canToggle = state === 'on' || state === 'unverified' || (state === 'off' && Boolean(key))
   const looksOn = state === 'on' || state === 'unverified'
-  const showInbox = state === 'unsupported' || state === 'denied' || (!channels.loading && !channels.refreshing && !key)
+  const showInbox = inbox === '/notifications' || state === 'unsupported' || state === 'denied' || (!channels.loading && !channels.refreshing && !key)
   return (
     <div className={cn('py-3.5', top && 'border-t border-[var(--track)]')}>
       <div className="flex items-center gap-3">
         <Smartphone size={16} className="text-[var(--ink2)]" />
         <span className="flex-1 text-[13px] font-medium">{t('Push на этом устройстве')}</span>
         {canToggle && (
-          <button disabled={busy} onClick={toggle} className={cn('w-[46px] h-[27px] rounded-full transition-colors relative disabled:opacity-50', looksOn ? 'grad' : 'bg-[var(--track)]')} aria-label={t('Push на этом устройстве')}>
+          <button type="button" disabled={busy} onClick={toggle} className={cn('w-[46px] h-[27px] rounded-full transition-colors relative disabled:opacity-50', looksOn ? 'grad' : 'bg-[var(--track)]')} aria-label={t('Push на этом устройстве')} aria-pressed={state === 'unverified' ? 'mixed' : looksOn}>
             <span className={cn('absolute top-[3px] w-[21px] h-[21px] rounded-full bg-[var(--card)] shadow transition-all', looksOn ? 'left-[22px]' : 'left-[3px]')} />
           </button>
         )}
@@ -927,8 +928,19 @@ export function Settings({ vendor = false }: { vendor?: boolean }) {
 
 function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: boolean } & SettingsOrigin) {
   const nav = useNavigate()
+  const { hash } = useLocation()
   const removalNoticeId = useId()
   const archiveNoticeId = useId()
+  const sessionLabelId = useId()
+  useEffect(() => {
+    if (vendor || !['#profile', '#notifications', '#devices'].includes(hash)) return
+    const frame = requestAnimationFrame(() => {
+      const heading = document.getElementById(hash.slice(1))
+      heading?.focus({ preventScroll: true })
+      heading?.scrollIntoView?.({ block: 'start' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [hash, vendor])
   const options = { assertCurrent: assertOrigin }
   const me = useApi(() => getMe(options), [])
   const sessions = useApi(() => getSessions(options), [])
@@ -1203,7 +1215,7 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
   }
   return (
     <div className="pb-28">
-      <TopBar back title={t('Настройки')} sub={vendor ? t('Кабинет подрядчика') : undefined} fallback={vendor ? '/vendor-app' : undefined} />
+      <TopBar back title={t('Настройки')} sub={vendor ? t('Кабинет подрядчика') : undefined} fallback={vendor ? '/vendor-app' : '/us'} />
       <div className="px-5 mt-3 space-y-3.5">
         <Link to="/delegated-tasks" className="press card flex items-center justify-between gap-3 px-4 py-3.5 text-sm font-semibold">
           {t('Мои поручения')}
@@ -1223,12 +1235,13 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
           </button>
         )}
         <div className="card px-4 py-1.5">
+          <h2 className="pt-2 text-sm font-semibold">{t('Экран и язык')}</h2>
           <Row label={t('🌙 Тёмная тема')} value={theme === 'dark'} onChange={v => setTheme(v ? 'dark' : 'light')} />
           <div className="flex items-center justify-between py-3.5">
             <span className="text-[13px] font-medium">{t('Язык интерфейса')}</span>
             <div className="flex bg-[var(--track)] rounded-full p-[3px]">
               {(['ru', 'en'] as const).map(l => (
-                <button key={l} onClick={() => { if (l !== lang) { setLang(l); reloadToRoot() } }}
+                <button key={l} type="button" aria-pressed={lang === l} onClick={() => { if (l !== lang) { setLang(l); reloadToRoot() } }}
                   className={cn('press px-3.5 py-1.5 rounded-full text-[11px] font-bold transition-all', lang === l ? 'grad text-[var(--on-grad)] shadow' : 'text-[var(--soft)]')}>
                   {l === 'ru' ? 'Русский' : 'English'}
                 </button>
@@ -1237,6 +1250,7 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
           </div>
         </div>
         <div className="card px-4 py-1.5">
+          <h2 id="profile" tabIndex={-1} className="scroll-mt-4 pt-2 text-sm font-semibold">{t('Профиль')}</h2>
           <AsyncState q={me} />
           {/* Профиль и тумблеры — только по ответу сервера. До него «Имя не
               указано» и включённые push — утверждения о профиле, которого
@@ -1270,19 +1284,6 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
             </div>
           </div>
           {saveErr && <p role="alert" className="text-[11px] text-[var(--rose-ink)] py-2">{saveErr}</p>}
-          {/* Это виды уведомлений в приложении (и push, когда он включён на
-              устройстве ниже). Подпись «Push: …» обещала push, которого
-              клиент до блока 8 аудита не умел вовсе. Подрядчику — «сообщения»
-              и «сделки»: ему приходят те же виды и держат их те же настройки
-              (фича 014, A4); «дедлайны задач» — про чек-лист пары. */}
-          {!vendor && <Row label={t('Push: дедлайны задач')} value={push.tasks} onChange={v => setPush('tasks', v)} />}
-          <Row label={t('Push: сообщения')} value={push.chats} onChange={v => setPush('chats', v)} />
-          <Row label={t('Push: сделки и оплаты')} value={push.deals} onChange={v => setPush('deals', v)} />
-          <p className="text-[10.5px] text-[var(--soft)] py-2">{t('Эти переключатели управляют push. Новости остаются во входящих; отправка на устройство требует включённой подписки.')}</p>
-          {/* Тумблер «Советы ИИ-координатора» убран: таких уведомлений никто не
-              шлёт (ни одной задачи с видом «совет» в бэкенде), а переключатель
-              для того, чего нет, — обещание (R-174). Поле `push.tips` в
-              контракте остаётся — вернётся вместе с советами. */}
           </>}
           {!vendor && (
           <button onClick={() => setCityPick(true)} className="press w-full flex items-center justify-between py-3.5 border-b border-[var(--track)] last:border-none text-left">
@@ -1292,6 +1293,14 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
           )}
         </div>
         <div className="card px-4 py-1.5">
+          <h2 id="notifications" tabIndex={-1} className="scroll-mt-4 pt-2 text-sm font-semibold">{t('Уведомления')}</h2>
+          <DevicePushRow top={false} inbox={vendor ? '/vendor-app/notifications' : '/notifications'} assertOrigin={assertOrigin} isOriginCurrent={isOriginCurrent} />
+          {ready(me) && <>
+            {!vendor && <Row label={t('Push: дедлайны задач')} value={push.tasks} onChange={v => setPush('tasks', v)} />}
+            <Row label={t('Push: сообщения')} value={push.chats} onChange={v => setPush('chats', v)} />
+            <Row label={t('Push: сделки и оплаты')} value={push.deals} onChange={v => setPush('deals', v)} />
+            <p className="py-2 text-xs text-[var(--ink2)]">{t('Эти переключатели управляют push. Новости остаются во входящих; отправка на устройство требует включённой подписки.')}</p>
+          </>}
           {/* Тихие часы — обеим ролям (фича 014, A4): сервер держит их у
               человека, а не у роли, и подрядчика ночью будит то же уведомление. */}
           <div className="flex items-center gap-3 py-3.5 border-b border-[var(--track)]">
@@ -1311,16 +1320,14 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
             {!ready(me)
               ? (me.loading ? t('Загружаем…') : t('Настройки не загрузились'))
               : quiet
-                ? `${prof?.quietHours?.from ?? '22:00'}–${prof?.quietHours?.to ?? '09:00'} — ${t('тихие часы действуют и в день свадьбы.')}`
+                ? [prof?.quietHours?.from && prof.quietHours.to ? `${prof.quietHours.from}–${prof.quietHours.to}` : null,
+                  t('тихие часы действуют и в день свадьбы.')].filter(Boolean).join(' · ')
                 : t('Тихих часов нет: уведомления приходят в любое время суток.')}
           </p>
           {ready(me) && <Row label={t('Срочные проблемы моего события вне тихих часов')}
             value={prof?.urgentIncidents ?? false}
             onChange={v => save({ urgentIncidents: v }, p => ({ ...p, urgentIncidents: v }))} />}
           <p className="text-[10.5px] text-[var(--soft)] py-2">{t('Только подтверждённые проблемы. Отключённые каналы остаются выключенными.')}</p>
-          {/* Push на устройстве — обеим ролям: без ключей сервер ответит 501
-              своими словами и подрядчику, и паре (R-174). */}
-          <DevicePushRow inbox={vendor ? '/vendor-app/notifications' : '/notifications'} assertOrigin={assertOrigin} isOriginCurrent={isOriginCurrent} />
         </div>
         {weddingId && iAmCouple && ready(wedding) && ready(me) && <AttentionSettings weddingId={weddingId}
           coordinators={(wedding.data?.members ?? []).flatMap(member => member.role==='coordinator' && member.user?.id
@@ -1337,21 +1344,22 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
           </Link>
         )}
         <div className="card px-4 py-1.5">
+          <h2 id="devices" tabIndex={-1} className="scroll-mt-4 pt-2 text-sm font-semibold">{t('Доступ и устройства')}</h2>
           <AsyncState q={sessions} />
           {/* Раньше здесь всегда стояли «iPhone · Safari» и «Android · Chrome ·
               2 дня назад», а «Завершить» убирало строку с экрана и ничего не
               делало с сессией. Теперь список настоящий, и кнопка гасит доступ. */}
-          {(sessions.data ?? []).map(d => (
+          {[...(sessions.data ?? [])].sort((a, b) => Number(!!b.current) - Number(!!a.current)).map(d => (
             <div key={d.id} className="flex items-center gap-3 py-3.5 border-b border-[var(--track)] last:border-none">
               <MonitorSmartphone size={16} className="text-[var(--ink2)]" />
               <div className="flex-1 min-w-0">
-                <b className="text-[13px]">{d.device ?? t('Неизвестное устройство')}</b>
+                <b id={d.id ? `${sessionLabelId}-${d.id}` : undefined} className="text-[13px]">{d.device ?? t('Неизвестное устройство')}</b>
                 <p className={cn('text-[10px]', d.current ? 'text-[var(--sage-deep)]' : 'text-[var(--soft)]')}>
                   {d.current ? t('● текущая сессия') : sessionSince(d.createdAt)}
                 </p>
               </div>
-              {!d.current && (
-                <button onClick={() => endOther(d.id ?? '')} className="text-[10.5px] font-bold text-[var(--rose-deep)] press">{t('Завершить')}</button>
+              {!d.current && d.id && (
+                <button type="button" aria-describedby={`${sessionLabelId}-${d.id}`} onClick={() => endOther(d.id!)} className="press min-h-11 px-2 text-xs font-bold text-[var(--rose-deep)]">{t('Завершить')}</button>
               )}
             </div>
           ))}
@@ -1366,10 +1374,12 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
         </button>
         <button onClick={() => void signOut()} disabled={leaving} className="press w-full card-s py-4 text-[13px] font-semibold text-[var(--rose-deep)] flex items-center justify-center gap-2 disabled:opacity-50"><LogOut size={15} />{leaving ? t('Секунду…') : t('Выйти со всех устройств')}</button>
         {signOutErr && <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] leading-relaxed px-1">{signOutErr}</p>}
+        <h2 className="text-sm font-semibold">{t('Договоры')}</h2>
         <Link to={vendor ? '/vendor-app/archived-contracts' : '/archived-contracts'}
           className="press flex min-h-11 items-center justify-between card-s px-4 text-[13px] font-semibold">
           {t('Архив договоров')}<ChevronRight size={16} aria-hidden="true" />
         </Link>
+        {!vendor && <h2 className="text-sm font-semibold">{t('Свадьба и аккаунт')}</h2>}
         {/* Отмена свадьбы: только паре и только по ответу сервера о роли. */}
         {cancelDone === 'cancelled' ? (
           <div className="card px-4 py-5 text-center">

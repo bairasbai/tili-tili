@@ -4657,4 +4657,9 @@ Object.assign(EN, {
   'Программа исполнителя': 'Vendor schedule',
   'Если личного приглашения пока нет, попросите пару прислать его вам.': 'If you don’t have a personal invitation yet, ask the couple to send you one.',
   'Общий QR-код сайта свадьбы. Для ответа нужно личное приглашение.': 'Shared QR code for the wedding website. A personal invitation is required to RSVP.',
+  'Профиль': 'Profile',
+  'Экран и язык': 'Appearance and language',
+  'Доступ и устройства': 'Access and devices',
+  'Договоры': 'Contracts',
+  'Свадьба и аккаунт': 'Wedding and account',
 })

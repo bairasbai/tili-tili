@@ -23,6 +23,7 @@ import { DatePicker } from '@/components/DatePicker'
 import { WeddingDateChange } from '@/components/WeddingDateChange'
 import { OrganizerSeasonBoard } from '@/components/OrganizerSeasonBoard'
 import { formatWeddingDate } from '@/lib/weddingDate'
+import { useVendorReturn } from './useVendorReturn'
 
 const profileRoles: Record<string, string> = { couple: 'Пара', helper: 'Помощник', coordinator: 'Координатор', vendor: 'Подрядчик' }
 
@@ -54,6 +55,7 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
   const wq = useApi(() => weddingId ? getWedding(weddingId, options) : Promise.resolve(null), [weddingId])
   const wedding = ready(wq) && !wq.refreshing ? wq.data : null
   const memberships = useApi(() => weddingId ? listMyWeddings(options) : Promise.resolve([]), [weddingId])
+  const profileReturn = useVendorReturn('profile', ready(memberships) && !memberships.refreshing)
   const role = ready(memberships) ? memberships.data?.find(item => item.id === weddingId)?.role : undefined
   const [dateErr, setDateErr] = useState<string | null>(null)
   const nav = useNavigate()
@@ -117,7 +119,7 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
   // Время в теле компонента запрещено (R-04) — снимаем один раз.
   const [today] = useState(() => new Date())
   return (
-    <div className="pb-28">
+    <div ref={profileReturn.region} tabIndex={-1} className="pb-28">
       <TopBar title={t('Мы')} sub={t('Профиль пары и настройки')} />
       <div className="px-5 mt-3">
         <div className="card p-5 text-center fade-up">
@@ -184,16 +186,17 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
 
         <div className="card px-4 py-1.5 mt-4">
           {[
-            { icon: Settings, label: t('Настройки'), tile: 'bg-[var(--peach)]', to: '/settings' },
+            { id: 'profile', icon: Settings, label: t('Настройки'), tile: 'bg-[var(--peach)]', to: '/settings#profile' },
             /* Подпись «22:00–09:00» отсюда убрана: она никогда не
                рисовалась (поле `badge` не читается), а тихие часы теперь
                настраиваются и могут быть выключены. */
-            { icon: Bell, label: t('Уведомления и тихие часы'), tile: 'bg-[var(--honey)]', to: '/settings' },
-            { icon: LifeBuoy, label: t('Поддержка и FAQ'), tile: 'bg-[var(--rose-soft)]', to: '/support' },
-            { icon: FileText, label: t('Оферта и конфиденциальность'), tile: 'bg-[var(--blue)]', to: '/legal/offer' },
-            { icon: Shield, label: t('Сессии и устройства'), tile: 'bg-[var(--sage-soft)]', to: '/settings' },
+            { id: 'notifications', icon: Bell, label: t('Уведомления и тихие часы'), tile: 'bg-[var(--honey)]', to: '/settings#notifications' },
+            { id: 'support', icon: LifeBuoy, label: t('Поддержка и FAQ'), tile: 'bg-[var(--rose-soft)]', to: '/support' },
+            { id: 'offer', icon: FileText, label: t('Оферта'), tile: 'bg-[var(--blue)]', to: '/legal/offer' },
+            { id: 'privacy', icon: FileText, label: t('Персональные данные'), tile: 'bg-[var(--blue)]', to: '/legal/privacy' },
+            { id: 'devices', icon: Shield, label: t('Сессии и устройства'), tile: 'bg-[var(--sage-soft)]', to: '/settings#devices' },
           ].map(it => (
-            <button key={it.label} onClick={() => nav(it.to)} className="press w-full flex items-center gap-3 py-3.5 text-left border-b border-[var(--track)] last:border-none">
+            <button key={it.id} ref={button => profileReturn.row(it.id, button)} onClick={() => profileReturn.open(it.id, it.to)} className="press w-full flex items-center gap-3 py-3.5 text-left border-b border-[var(--track)] last:border-none">
               <Tile icon={<it.icon aria-hidden="true" size={16} className="text-[var(--ink2)]" />} tile={it.tile} size={38} />
               <span className="flex-1 text-[13px] font-medium ml-1">{it.label}</span>
             </button>

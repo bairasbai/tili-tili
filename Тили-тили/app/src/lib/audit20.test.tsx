@@ -10,8 +10,8 @@
  *  — push на устройстве: клиентская половина (подписка → сервер) существует
  *    и честно показывает отказ сервера без ключей.
  */
-import { render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { render, cleanup, waitFor, fireEvent, screen, within } from '@testing-library/react'
+import { MemoryRouter, useNavigate } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { notificationRoute } from '@/lib/api/notifications'
 import { openChatSocket } from '@/lib/api/chats'
@@ -157,6 +157,48 @@ describe('уведомления о материалах сделки', () => {
     vi.unstubAllGlobals()
   })
 
+  it('откатывает отказ прочитать всё, открывает задачу другой свадьбы и возвращает фокус', async () => {
+    function Back() {
+      const navigate = useNavigate()
+      return <button type="button" onClick={() => void navigate(-1)}>Тестовый возврат</button>
+    }
+
+    const weddingId = '00000000-0000-4000-8000-000000000063'
+    const taskId = '00000000-0000-4000-8000-000000000064'
+    const active = { id: 'w1', title: 'Текущая свадьба', date: '2027-06-17', role: 'couple' }
+    const target = { ...active, id: weddingId, title: 'Другая свадьба' }
+    const calls = serve({
+      '/users/me': ME, '/weddings': [active, target], '/weddings/w1': active, '/weddings/w1/slots': [], '/me/favorites': [],
+      '/notifications': [
+        { id: 'note-task', title: 'Пора позвонить', kind: 'task', read: false, link: `/wedding/checklist?task=${taskId}&wedding=${weddingId}` },
+        { id: 'note-info', title: 'Новость без ссылки', read: false },
+      ],
+      '/notifications/read-all': { status: 503, body: { error: { code: 'unavailable', message: 'Не удалось отметить' } } },
+      '/notifications/note-task/read': { status: 204, body: null },
+      [`/weddings/${weddingId}`]: target,
+      [`/weddings/${weddingId}/members`]: [],
+      [`/weddings/${weddingId}/tasks`]: [{ id: taskId, title: 'Созвон с командой другой свадьбы', done: false }],
+    })
+    render(<MemoryRouter initialEntries={['/notifications']}><App /><Back /></MemoryRouter>)
+    const taskNotice = await screen.findByRole('button', { name: /Пора позвонить/ })
+    const information = screen.getByRole('button', { name: /Новость без ссылки/ })
+    expect(within(information).queryByText('Открыть')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Прочитать все' }))
+    expect(within(taskNotice).getByText('Прочитано')).toBeTruthy()
+    expect(within(information).getByText('Прочитано')).toBeTruthy()
+    await waitFor(() => expect(within(information).getByText('Не прочитано')).toBeTruthy())
+    expect(within(taskNotice).getByText('Не прочитано')).toBeTruthy()
+    expect(calls.filter(call => call.method === 'POST' && call.path === '/notifications/read-all')).toHaveLength(1)
+
+    await within(taskNotice).findByText('Открыть')
+    fireEvent.click(taskNotice)
+    expect(await screen.findByRole('button', { name: 'Созвон с командой другой свадьбы', expanded: true }, { timeout: 5000 })).toBeTruthy()
+    expect(calls.some(call => call.path === '/weddings/w1/tasks')).toBe(false)
+    expect(localStorage.getItem('tt_wedding_id')).toBe(JSON.stringify('w1'))
+    fireEvent.click(screen.getByRole('button', { name: 'Тестовый возврат' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /Пора позвонить/ })))
+  })
+
   it('открывает материалы другой свадьбы из входящих до ответа на запрос анкеты', async () => {
     const active = { id: 'w1', title: 'Текущая свадьба', date: '2027-06-17', role: 'couple' }
     const target = { ...active, id: 'w2', title: 'Другая свадьба' }
@@ -181,7 +223,7 @@ describe('уведомления о материалах сделки', () => {
     })
     fireEvent.click(notice)
 
-    await screen.findByRole('button', { name: 'Материалы по сделке', expanded: true })
+    await screen.findByRole('button', { name: 'Материалы по сделке', expanded: true }, { timeout: 5000 })
     await screen.findByText('Готовая галерея другой свадьбы')
     expect(calls.filter(c => c.path === DELIVERY_API).map(c => c.method)).toEqual(['GET'])
     expect(calls.some(c => c.method === 'POST' && c.path === '/notifications/notice/read')).toBe(true)

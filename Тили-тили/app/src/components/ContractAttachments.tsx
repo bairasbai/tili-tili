@@ -14,26 +14,40 @@ import { formatWeddingDate } from '@/lib/weddingDate'
 const contractFocus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose)]'
 const actionClass = `press min-h-11 px-3 rounded-lg border border-[var(--line)] text-[12px] disabled:opacity-50 ${contractFocus}`
 
-export function ContractAttachments({ dealId, documentId, weddingId, initiallyOpen = false, archivedOnly = false }: {
+export type ArchivedAttachmentPosition = { documentId: string; uploadId: string }
+type ArchiveReading = {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onDownload: (position: ArchivedAttachmentPosition, opener: HTMLButtonElement) => void
+  returnTo?: ArchivedAttachmentPosition
+  onReturn: () => void
+}
+
+export function ContractAttachments({ dealId, documentId, weddingId, initiallyOpen = false, archivedOnly = false, archiveReading }: {
   dealId: string; documentId?: string; weddingId?: string; initiallyOpen?: boolean; archivedOnly?: boolean
+  archiveReading?: ArchiveReading
 }) {
   const scope = useLegacySessionKey(JSON.stringify([dealId, documentId, weddingId, archivedOnly]))
   return <AttachmentDetails key={JSON.stringify([scope, initiallyOpen])} scope={scope} dealId={dealId} documentId={documentId}
-    weddingId={weddingId} initiallyOpen={initiallyOpen} archivedOnly={archivedOnly} />
+    weddingId={weddingId} initiallyOpen={initiallyOpen} archivedOnly={archivedOnly} archiveReading={archiveReading} />
 }
 
-function AttachmentDetails({ initiallyOpen, ...props }: {
+function AttachmentDetails({ initiallyOpen, archiveReading, ...props }: {
   scope: string; dealId: string; documentId?: string; weddingId?: string; initiallyOpen: boolean; archivedOnly: boolean
+  archiveReading?: ArchiveReading
 }) {
-  const [open, setOpen] = useState(initiallyOpen)
-  return <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+  const [localOpen, setOpen] = useState(initiallyOpen)
+  const open = archiveReading?.open ?? localOpen
+  const setDetailsOpen = archiveReading?.onOpenChange ?? setOpen
+  return <details open={open} onToggle={event => setDetailsOpen(event.currentTarget.open)}>
     <summary className={`cursor-pointer py-2.5 text-[12px] font-semibold ${contractFocus}`}>{t('Редакции и согласование')}</summary>
-    {open && <AttachmentList {...props} />}
+    {open && <AttachmentList {...props} archiveReading={archiveReading} />}
   </details>
 }
 
-function AttachmentList({ scope, dealId, documentId, weddingId, archivedOnly }: {
+function AttachmentList({ scope, dealId, documentId, weddingId, archivedOnly, archiveReading }: {
   scope: string; dealId: string; documentId?: string; weddingId?: string; archivedOnly: boolean
+  archiveReading?: ArchiveReading
 }) {
   const origin = useLegacyActionScope(scope, weddingId)
   const q = useApi(async () => {
@@ -45,10 +59,25 @@ function AttachmentList({ scope, dealId, documentId, weddingId, archivedOnly }: 
   const fresh = online && ready(q) && !q.refreshing && q.data !== null
   const operation = useRef<AbortController | null>(null)
   const region = useRef<HTMLDivElement>(null)
+  const returnedDownload = useRef<HTMLButtonElement>(null)
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState<MediaProgress | 'downloading' | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => () => operation.current?.abort(), [])
+  const returnTo = archiveReading?.returnTo
+  const onReturn = archiveReading?.onReturn
+  useEffect(() => {
+    if (!returnTo || !onReturn || !online || q.loading || q.refreshing) return
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === document.body) {
+        const target = returnedDownload.current ?? region.current
+        target?.focus({ preventScroll: true })
+        target?.scrollIntoView?.({ block: 'center' })
+      }
+      onReturn()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [returnTo, onReturn, online, q.loading, q.refreshing])
 
   async function run(action: (options: MediaActionOptions) => Promise<void>, refresh = true, uploadInput?: HTMLInputElement) {
     if (!navigator.onLine || !fresh || operation.current) return
@@ -153,15 +182,23 @@ function AttachmentList({ scope, dealId, documentId, weddingId, archivedOnly }: 
             <p className="text-[11px] text-[var(--soft)]">
               {attachment.authorName || t(attachment.authorSide === 'couple' ? 'Пара' : 'Подрядчик')} · {new Date(attachment.attachedAt).toLocaleString(locale)}
             </p>
-            <button type="button" className={`${actionClass} aria-disabled:opacity-50`} aria-disabled={disabled || undefined} onClick={() => void run(async options => {
-              setProgress('downloading')
-              const blob = await downloadContractAttachment({ ...target, uploadId: attachment.uploadId }, options)
-              options.assertCurrent()
-              const href = URL.createObjectURL(blob)
-              const link = document.createElement('a'); link.href = href; link.download = 'contract.pdf'
-              document.body.appendChild(link)
-              try { link.click() } finally { link.remove(); setTimeout(() => URL.revokeObjectURL(href), 1000) }
-            }, false)}>{t('Скачать PDF')}</button>
+            <button type="button" ref={returnTo?.documentId === version.id && returnTo.uploadId === attachment.uploadId ? returnedDownload : undefined}
+              className={`${actionClass} aria-disabled:opacity-50`} aria-disabled={disabled || undefined} onClick={event => {
+                const opener = event.currentTarget
+                void run(async options => {
+                  setProgress('downloading')
+                  const position = { documentId: version.id, uploadId: attachment.uploadId }
+                  const blob = await downloadContractAttachment({ ...target, uploadId: position.uploadId }, options)
+                  options.assertCurrent()
+                  const href = URL.createObjectURL(blob)
+                  const link = document.createElement('a'); link.href = href; link.download = 'contract.pdf'
+                  document.body.appendChild(link)
+                  try {
+                    link.click()
+                    archiveReading?.onDownload(position, opener)
+                  } finally { link.remove(); setTimeout(() => URL.revokeObjectURL(href), 1000) }
+                }, false)
+              }}>{t('Скачать PDF')}</button>
           </>}
           {version.pendingUploadId && !attachment && <button type="button" className={actionClass} disabled={disabled || !q.data?.uploadEnabled}
             onClick={() => void run(async options => {
