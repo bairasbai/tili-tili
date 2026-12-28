@@ -15,7 +15,7 @@ async function login(a, digits) {
   await a.settle(600)
   const code = await a.otp('+7' + digits)
   expect(code && code.length === 4, 'код в dev-логе для ' + digits)
-  for (let k = 0; k < 4; k++) await a.page.locator(`#otp-${k}`).fill(code[k])
+  await a.page.locator('#otp-code').fill(code)
   const [verified] = await Promise.all([
     a.page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/auth/otp/verify'),
     a.btn(/^Войти/),

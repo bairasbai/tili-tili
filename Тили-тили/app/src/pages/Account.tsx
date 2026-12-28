@@ -69,7 +69,9 @@ export function Auth() {
   const recovery = useApi(() => api.get('/auth/recovery/availability', { auth: false }), [])
   const [step, setStep] = useState<0 | 1 | 2>(0)
   const [phone, setPhone] = useState('')
-  const [code, setCode] = useState(['', '', '', ''])
+  const [code, setCode] = useState('')
+  const codeInput = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (step === 1) codeInput.current?.focus() }, [step])
   const [sec, setSec] = useState(0)
   const [busy, setBusy] = useState(false)
   /* Сюда привёл гейт согласия после смерти сессии (F4-F-G6r5-02): причина — словами `ErrorState`, первое действие её сменит. */
@@ -162,6 +164,7 @@ export function Auth() {
     setBusy(true); setErr(null)
     try {
       const r = await api.post('/auth/otp', { phone: `+7${phone}` })
+      setCode('')
       setSec(r?.resendAfter ?? 60)
       setStep(1)
     } catch (e) {
@@ -226,13 +229,12 @@ export function Auth() {
   }
 
   const submitCode = async () => {
-    const value = code.join('')
-    if (!consentIsCurrent() || !consent || !adult || value.length !== 4 || busy) return
+    if (!consentIsCurrent() || !consent || !adult || code.length !== 4 || busy) return
     setBusy(true); setErr(null)
     try {
       const r = await api.post('/auth/otp/verify', {
         phone: `+7${phone}`,
-        code: value,
+        code,
         device: navigator.userAgent.slice(0, 120),
       })
       if (!r?.accessToken || !r.refreshToken) throw new Error('нет токенов в ответе')
@@ -268,7 +270,7 @@ export function Auth() {
       void patchMe({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => undefined)
       setSignedIn(true)
     } catch (e) {
-      setCode(['', '', '', ''])
+      setCode('')
       setErr(explain(e))
       setBusy(false)
       return
@@ -280,6 +282,7 @@ export function Auth() {
   const back = () => {
     if (step === 0) { nav('/'); return }
     setConsent(false); setAdult(false)
+    setCode(''); setErr(null)
     setStep((step - 1) as 0 | 1)
   }
   /* Смена уже набранного номера снимает галочку: подпись стояла под другим
@@ -287,7 +290,7 @@ export function Auth() {
      не наказывается — это один и тот же человек и одно действие. */
   const changePhone = (value: string) => {
     const digits = value.replace(/[^\d]/g, '').slice(0, 10)
-    if (consent && phone.length === 10 && digits !== phone) { setConsent(false); setAdult(false) }
+    if (phone.length === 10 && digits !== phone) { setConsent(false); setAdult(false) }
     /* Срок из 429 относится к набранному номеру (лимиты — по номеру и паре
        номер+адрес): другой номер — другой запрос, ждать за него нечего. */
     if (step === 0 && digits !== phone) setSec(0)
@@ -299,12 +302,12 @@ export function Auth() {
   }
   /* Вошли, но не узнали, куда идти (список свадеб не пришёл): кнопка
      повторяет только этот шаг — код из SMS уже погашен. */
-  const primaryLocked = busy || (signedIn ? false : !canConsent || (step === 0 ? !consent || !adult || phone.length !== 10 || sec > 0 : code.join('').length !== 4))
+  const primaryLocked = busy || (!signedIn && (!canConsent || !consent || !adult || (step === 0 ? phone.length !== 10 || sec > 0 : code.length !== 4)))
 
   return (
     <div className="min-h-dvh flex flex-col mx-auto w-full max-w-md">
       <div className="flex items-center px-5 pt-7">
-        <button onClick={back} className="press w-11 h-11 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
+        <button onClick={back} disabled={busy} className="press w-11 h-11 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
           <ChevronLeft size={18} />
         </button>
       </div>
@@ -312,7 +315,7 @@ export function Auth() {
       {step === 0 && (
         <div className="flex-1 px-7 pt-10 fade-up">
           <div className="w-[72px] h-[72px] rounded-[24px] grad flex items-center justify-center text-[var(--on-grad)] text-[28px] font-serif-d" style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>{t('Тт')}</div>
-          <h1 className="font-serif-d text-[32px] mt-7">{t('С возвращением')}</h1>
+          <h1 className="font-serif-d text-[32px] mt-7">{t('Войти по телефону')}</h1>
           <p className="text-[15px] text-[var(--ink2)] mt-2">{t('Введите номер телефона — пришлём код из SMS')}</p>
           <p className="text-sm text-[var(--ink2)] mt-2">{t('Вы гость? Откройте ссылку от пары. Вход по SMS не нужен.')}</p>
           <div className="card-s flex items-center gap-3 px-5 py-4 mt-8">
@@ -358,20 +361,20 @@ export function Auth() {
       {step === 1 && (
         <div className="flex-1 px-7 pt-10 fade-up">
           <h1 className="font-serif-d text-[32px]">{t('Код из SMS')}</h1>
-          <p className="text-[13.5px] text-[var(--soft)] mt-2 font-light">{t('Отправили на +7')}{phone || '··· ···-··-··'}</p>
-          <div className="flex gap-3 mt-8">
-            {code.map((c, k) => (
-              <input key={k} value={c} inputMode="numeric" maxLength={1}
-                id={`otp-${k}`} aria-label={`${t('Код из SMS')} · ${k + 1}`}
-                onChange={e => {
-                  const v = e.target.value.replace(/\D/g, '')
-                  setCode(cc => cc.map((x, i) => (i === k ? v : x)))
-                  if (v && k < 3) document.getElementById(`otp-${k + 1}`)?.focus()
-                }}
-                className="card-s w-full min-w-0 aspect-square text-center text-[22px] font-bold focus:ring-2 focus:ring-[var(--rose)]" />
-            ))}
+          <p id="otp-phone" className="text-sm text-[var(--ink2)] mt-2">{t('Отправили на +7')}{phone || '··· ···-··-··'}</p>
+          <div className="mt-6">
+            <label htmlFor="otp-code" className="block text-sm font-semibold">{t('Четыре цифры из SMS')}</label>
+            <input ref={codeInput} id="otp-code" type="text" autoComplete="one-time-code" inputMode="numeric"
+              value={code} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 4))}
+              aria-describedby="otp-phone" disabled={busy || signedIn}
+              className="card-s mt-2 w-full min-h-14 px-4 text-2xl font-semibold tracking-widest" />
           </div>
-          <button onClick={() => { if (sec === 0) void requestCode() }} className={cn('text-[12px] font-semibold mt-6 press', sec > 0 ? 'text-[var(--soft2)]' : 'text-[var(--rose-ink)]')}>
+          <button type="button" onClick={back} disabled={busy || signedIn}
+            className="press min-h-11 mt-3 text-sm font-semibold text-[var(--rose-ink)] underline underline-offset-2 disabled:opacity-50">
+            {t('Изменить номер телефона')}
+          </button>
+          <button type="button" onClick={() => void requestCode()} disabled={busy || signedIn || sec > 0 || !canConsent || !consent || !adult}
+            className="press ml-3 min-h-11 mt-3 text-sm font-semibold text-[var(--rose-ink)] disabled:text-[var(--ink2)]">
             {sec > 0 ? `${t('Отправить код повторно · ')}${mmss(sec)}` : t('Отправить код повторно')}
           </button>
         </div>

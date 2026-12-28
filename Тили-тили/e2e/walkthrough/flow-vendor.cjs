@@ -16,7 +16,7 @@ const login = async (a) => {
   await a.settle(600)
   const code = await a.otp(phone)
   a.expect(code && code.length === 4, 'код в dev-логе')
-  for (let k = 0; k < 4; k++) await a.page.locator(`#otp-${k}`).fill(code[k])
+  await a.page.locator('#otp-code').fill(code)
   await a.btn(/^Войти/)
   await a.settle(800)
 }

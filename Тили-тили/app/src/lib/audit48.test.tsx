@@ -115,6 +115,27 @@ describe('обход ролей: главная помощника', () => {
   beforeEach(signedIn)
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+  it('показывает ближайшее открытое дело до бюджета со ссылкой на задачу этой свадьбы', async () => {
+    serve(base({
+      '/weddings/w1/tasks': [
+        { id: 'done', title: 'Закрытая задача', done: true, due: '2027-04-01' },
+        { id: 'later', title: 'Выбрать меню', done: false, due: '2027-06-01' },
+        { id: 'next', title: 'Забронировать зал', done: false, due: '2027-05-01' },
+      ],
+    }))
+    await open('/home', 'Забронировать зал')
+    const next = screen.getByRole('link', { name: /Забронировать зал/ })
+    expect(next.getAttribute('href')).toBe('/wedding/checklist?task=next&wedding=w1')
+    expect(next.compareDocumentPosition(screen.getByRole('button', { name: /Бюджет/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.queryByText('Выбрать меню')).toBeNull()
+  })
+
+  it('для старой задачи без идентификатора даёт открыть общий чек-лист', async () => {
+    serve(base({ '/weddings/w1/tasks': [{ title: 'Дело из старого плана', done: false }] }))
+    await open('/home', 'Дело из старого плана')
+    expect(screen.getByRole('link', { name: /Дело из старого плана.*Открыть чек-лист/ }).getAttribute('href')).toBe('/wedding/checklist')
+  })
+
   it.each(['helper', 'coordinator', 'vendor'])('Б1: роль %s не запрашивает бюджет и tips; переход к бюджету закрыт', async role => {
     const calls = serve(base({
       '/weddings': [{ ...WEDDING, role }],

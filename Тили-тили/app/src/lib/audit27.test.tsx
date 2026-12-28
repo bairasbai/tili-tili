@@ -476,8 +476,8 @@ async function signInThrough() {
   fireEvent.change(phoneInput(), { target: { value: '9171234567' } })
   fireEvent.click(checkbox()); fireEvent.click(adultBox())
   fireEvent.click(screen.getByText('Получить код').closest('button')!)
-  await waitFor(() => expect(document.getElementById('otp-0')).toBeTruthy())
-  for (let k = 0; k < 4; k++) fireEvent.change(document.getElementById(`otp-${k}`)!, { target: { value: String(k + 1) } })
+  await waitFor(() => expect(document.getElementById('otp-code')).toBeTruthy())
+  fireEvent.change(document.getElementById('otp-code')!, { target: { value: '1234' } })
   fireEvent.click(screen.getByText('Войти').closest('button')!)
 }
 
@@ -509,7 +509,7 @@ describe('D1-12: согласие — состояние экрана, не хр
     fireEvent.change(phoneInput(), { target: { value: '9171234567' } })
     fireEvent.click(checkbox()); fireEvent.click(adultBox())
     fireEvent.click(screen.getByText('Получить код').closest('button')!)
-    await waitFor(() => expect(document.getElementById('otp-0')).toBeTruthy())
+    await waitFor(() => expect(document.getElementById('otp-code')).toBeTruthy())
     fireEvent.click(screen.getByLabelText('Назад'))
     await waitFor(() => expect(checkbox()).toBeTruthy())
     expect(checkbox().getAttribute('aria-checked'), 'галочка пережила возврат на шаг 0').toBe('false')

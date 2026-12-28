@@ -31,7 +31,7 @@ run(name, async (step, a) => {
   await step('код из SMS (dev-лог) → «Войти» → выбор пути', async () => {
     const code = await a.otp(phone)
     a.expect(code && code.length === 4, 'код найден в логе')
-    for (let k = 0; k < 4; k++) await a.page.locator(`#otp-${k}`).fill(code[k])
+    await a.page.locator('#otp-code').fill(code)
     await a.btn(/^Войти/)
     await a.settle(800)
     a.expect(await a.has(/Мы планируем свадьбу/), 'шаг «кто вы» для нового номера')
@@ -105,7 +105,7 @@ run(name, async (step, a) => {
     await a.btn(/^Получить код$/)
     await a.settle(600)
     const code = await a.otp(phone)
-    for (let k = 0; k < 4; k++) await a.page.locator(`#otp-${k}`).fill(code[k])
+    await a.page.locator('#otp-code').fill(code)
     await a.btn(/^Войти/)
     await a.page.waitForURL('**/home', { timeout: 15000 })
     return { url: a.url() }

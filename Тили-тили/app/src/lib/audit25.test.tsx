@@ -446,6 +446,6 @@ describe('главная без свадьбы: «свадьбы нет» сло
     zeros(r.container.textContent ?? '')
     await neverShows(NO_WEDDING)
     fireEvent.click(screen.getByText('Войти'))
-    await waitFor(() => expect(r.container.textContent ?? '').toContain('С возвращением'))
+    await waitFor(() => expect(r.container.textContent ?? '').toContain('Войти по телефону'))
   })
 })

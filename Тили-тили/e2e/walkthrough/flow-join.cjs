@@ -50,7 +50,7 @@ run('flow-join', async (step, a) => {
     await a.settle(600)
     const otp = await a.otp(phone)
     expect(otp && otp.length === 4, 'код в dev-логе')
-    for (let k = 0; k < 4; k++) await a.page.locator(`#otp-${k}`).fill(otp[k])
+    await a.page.locator('#otp-code').fill(otp)
     await a.btn(/^Войти/)
     await a.settle(1000)
     expect(a.url().startsWith('/join/'), 'после входа — обратно на /join, получили ' + a.url())

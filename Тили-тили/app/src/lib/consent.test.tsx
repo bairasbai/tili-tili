@@ -235,9 +235,7 @@ describe('согласие не зафиксировано — значит и �
     fireEvent.change(screen.getByPlaceholderText('917 123-45-67'), { target: { value: '9171234567' } })
     fireEvent.click(screen.getByText('Получить код').closest('button')!)
     await waitFor(() => expect(transport.calls).toContain('/auth/otp'))
-    for (let k = 0; k < 4; k++) {
-      fireEvent.change(document.getElementById(`otp-${k}`)!, { target: { value: String(k + 1) } })
-    }
+    fireEvent.change(document.getElementById('otp-code')!, { target: { value: '1234' } })
     fireEvent.click(screen.getByText('Войти').closest('button')!)
   }
 
@@ -407,14 +405,14 @@ describe('Auth: свежая policy после reconnect', () => {
     await act(async () => { old.resolve(); await old.promise })
     expect(serverPolicy.calls).toBe(1)
     expect(transport.calls).toEqual([])
-    expect(screen.queryByText('С возвращением')).toBeNull()
+    expect(screen.queryByText('Войти по телефону')).toBeNull()
   })
 
   it('шаг OTP и четыре цифры сохраняются, но verify ждёт свежую policy', async () => {
     await checkedPhone()
     fireEvent.click(screen.getByText('Получить код').closest('button')!)
     await waitFor(() => expect(screen.getByText('Код из SMS')).toBeTruthy())
-    for (let k = 0; k < 4; k++) fireEvent.change(document.getElementById(`otp-${k}`)!, { target: { value: String(k + 1) } })
+    fireEvent.change(document.getElementById('otp-code')!, { target: { value: '1234' } })
     const fresh = policyReply(); serverPolicy.replies.push(fresh.promise)
     network(false)
     await act(async () => { await Promise.resolve() })
@@ -425,10 +423,10 @@ describe('Auth: свежая policy после reconnect', () => {
     await waitFor(() => expect(serverPolicy.calls).toBe(2))
     expect(screen.getByText('Войти').closest('button')!.hasAttribute('disabled')).toBe(true)
     expect(screen.getByText('Код из SMS')).toBeTruthy()
-    expect([0, 1, 2, 3].map(k => (document.getElementById(`otp-${k}`) as HTMLInputElement).value)).toEqual(['1', '2', '3', '4'])
+    expect((document.getElementById('otp-code') as HTMLInputElement).value).toBe('1234')
     await act(async () => { fresh.resolve(); await fresh.promise })
     await waitFor(() => expect(screen.getByText('Войти').closest('button')!.hasAttribute('disabled')).toBe(false))
-    expect([0, 1, 2, 3].map(k => (document.getElementById(`otp-${k}`) as HTMLInputElement).value)).toEqual(['1', '2', '3', '4'])
+    expect((document.getElementById('otp-code') as HTMLInputElement).value).toBe('1234')
     expect(transport.calls).toEqual(['/auth/otp'])
   })
 
