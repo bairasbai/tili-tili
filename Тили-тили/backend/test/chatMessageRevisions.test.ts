@@ -66,6 +66,35 @@ describe.skipIf(!databaseUrl)('message edits and complaint-only history', () => 
     }
   })
 
+  it('looks up team messages by id without a read receipt or access to a foreign chat', async () => {
+    await app.db!.query("insert into chats(id,wedding_id,kind) values($1,$2,'team') on conflict do nothing", [randomUUID(), weddingId])
+    const { rows: [team] } = await app.db!.query<{ id: string }>(
+      "select id from chats where wedding_id=$1 and kind='team'", [weddingId],
+    )
+    expect(team).toBeDefined()
+    const path = '/chats/' + team!.id + '/messages'
+    const sent = await app.inject({ method: 'POST', url: path, headers: owner.headers, payload: { text: 'Командное сообщение' } })
+    expect(sent.statusCode, sent.body).toBe(201)
+    const id = sent.json().id as string
+    const reads = async () => (await app.db!.query(
+      'select read_at from chat_reads where chat_id=$1 and user_id=$2', [team!.id, owner.id],
+    )).rows
+    const before = await reads()
+    const selected = await app.inject({ method: 'GET', url: path + '?ids=' + id, headers: owner.headers })
+    expect(selected.statusCode, selected.body).toBe(200)
+    expect(selected.json()).toMatchObject({ items: [{ id, text: 'Командное сообщение', editableUntil: null }], nextCursor: null })
+    expect(await reads()).toEqual(before)
+
+    await app.db!.query('delete from messages where id=$1', [id])
+    const removed = await app.inject({ method: 'GET', url: path + '?ids=' + id, headers: owner.headers })
+    expect(removed.statusCode).toBe(200)
+    expect(removed.json()).toEqual({ items: [], nextCursor: null })
+    const outsider = await actor('Outsider')
+    const hidden = await app.inject({ method: 'GET', url: path + '?ids=' + id, headers: outsider.headers })
+    expect(hidden.statusCode).toBe(404)
+    expect(await reads()).toEqual(before)
+  })
+
   it('keeps one message across a lost reply, version conflict and a recipient read of a saved ID', async () => {
     const profile = await app.inject({ method: 'PUT', url: '/vendor/profile', headers: vendor.headers, payload: {
       name: 'Synthetic message editor vendor', categoryId: 'photo', city: { name: 'Казань', region: 'Татарстан' },

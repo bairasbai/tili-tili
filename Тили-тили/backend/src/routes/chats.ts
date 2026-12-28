@@ -306,7 +306,7 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
       const query = request.query as { limit?: unknown; cursor?: unknown; ids?: unknown }
       const ids = parseMessageIds(query.ids)
       if (ids) {
-        if (!supportsMessageEditing(chat.kind)) throw notFound('Чат не найден')
+        if (chat.kind === 'tilly') throw notFound('Чат не найден')
         const rows = await messagePage(client, chatId, { limit: ids.length, cursor: null }, undefined, ids)
         await recheckToken()
         return { items: rows.map(row => toMessage(row, chat.kind, { userId })), nextCursor: null }

@@ -7,7 +7,7 @@
  * Проверяется то, что ушло на сервер и что осталось на устройстве, а не то,
  * что нарисовал обработчик (приём из `audit25.test.tsx`).
  */
-import { render, cleanup, waitFor, fireEvent, screen, act } from '@testing-library/react'
+import { render, cleanup, waitFor, fireEvent, screen, act, within } from '@testing-library/react'
 import type { Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
@@ -1099,18 +1099,131 @@ const chatRoutes = (kind: string, over: Routes = {}): Routes => ({
   ...over,
 })
 
-async function openChat(routes: Routes) {
+async function openChat(routes: Routes, home?: '/vendor-app') {
   const calls = serve(routes)
+  const base = (home ?? '/us') + '/chats'
   const r = render(
-    <MemoryRouter initialEntries={['/us/chats/ch1']}>
+    <MemoryRouter initialEntries={[base + '/ch1']}>
       <StoreProvider>
-        <Routes><Route path="/us/chats/:id" element={<Chat />} /></Routes>
+        <Routes><Route path={base + '/:id'} element={<Chat home={home} />} /></Routes>
       </StoreProvider>
     </MemoryRouter>,
   )
   await waitFor(() => expect(screen.getByText('Команда свадьбы')).toBeTruthy(), { timeout: 4000 })
   return { ...r, calls }
 }
+
+describe('жалоба относится к выбранной реплике', () => {
+  beforeEach(() => { signedIn(); localStorage.setItem('tt_wedding_id', JSON.stringify('w1')); socketEvents.length = 0 })
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  const chosen = { ...msg(2, 'u2', 'Первая реплика собеседника'), revision: 0 }
+  const received = { ...msg(3, 'u2', 'Новая реплика собеседника'), revision: 0 }
+  const composerDraft = 'Набранный ответ сохранён'
+  const reasonDraft = 'Описание именно первой реплики'
+  const startComplaint = async (home?: '/vendor-app') => {
+    const name = home ? 'Пожаловаться на последнее сообщение' : 'Пожаловаться на сообщение'
+    const trigger = await screen.findByRole('button', { name })
+    fireEvent.click(trigger)
+    const form = within(await screen.findByRole('dialog', { name: 'Жалоба на сообщение' }))
+    fireEvent.click(form.getByRole('radio', { name: /Спам/ }))
+    fireEvent.change(form.getByRole('textbox'), { target: { value: reasonDraft } })
+    return { trigger, form }
+  }
+
+  it.each([undefined, '/vendor-app'] as const)('после новой реплики сохраняет ID, автора и фрагмент в роли %s', async home => {
+    let items = [chosen]
+    const { calls, container } = await openChat(chatRoutes(home ? 'vendor' : 'team', {
+      '/chats/ch1/messages': (call: Call) => ({ items: call.url.includes('?ids=') ? [chosen] : items, nextCursor: null }),
+      '/chats/ch1/typing': { ok: true },
+      '/complaints': { status: 'new' },
+    }), home)
+    const composer = container.querySelector<HTMLInputElement>('input[placeholder="Сообщение…"]')
+    expect(composer).toBeTruthy()
+    fireEvent.change(composer!, { target: { value: composerDraft } })
+    const { trigger, form } = await startComplaint(home)
+    const excerpt = form.getByText(chosen.text, { exact: true })
+    expect(within(excerpt.parentElement!).getByText(home ? 'Команда свадьбы' : 'Участник', { exact: true })).toBeTruthy()
+    items = [received, chosen]
+    await act(async () => socketEvents.at(-1)!({ type: 'message', chatId: 'ch1' }))
+    await waitFor(() => expect(container.textContent).toContain(received.text))
+    expect(form.queryByText(received.text, { exact: true })).toBeNull()
+    expect(form.getByRole('textbox')).toHaveProperty('value', reasonDraft)
+    fireEvent.click(form.getByRole('button', { name: 'Отправить жалобу' }))
+    expect(await form.findByText('Жалоба принята')).toBeTruthy()
+    const reads = calls.filter(call => call.url.includes('?ids=')).map(call => call.url)
+    expect(reads).toEqual(['/chats/ch1/messages?ids=m2'])
+    expect(calls.filter(call => call.path === '/complaints')).toEqual([expect.objectContaining({
+      method: 'POST', body: { targetKind: 'message', targetId: chosen.id, category: 'spam', text: reasonDraft },
+    })])
+    fireEvent.click(form.getByRole('button', { name: 'Готово' }))
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    expect(composer).toHaveProperty('value', composerDraft)
+  })
+
+  it.each([
+    { source: [], notice: 'Сообщение больше недоступно. Жалоба не отправлена.' },
+    { source: [{ ...chosen, text: 'Отредактированная реплика', revision: 1 }], notice: 'Текст сообщения изменился. Закройте форму и проверьте реплику.' },
+  ])('блокирует отправку при недоступной или изменённой цели — $notice', async ({ source, notice }) => {
+    const { calls } = await openChat(chatRoutes('team', {
+      '/chats/ch1/messages': (call: Call) => ({ items: call.url.includes('?ids=') ? source : [chosen], nextCursor: null }),
+    }))
+    const { trigger, form } = await startComplaint()
+    const submit = form.getByRole<HTMLButtonElement>('button', { name: 'Отправить жалобу' })
+    fireEvent.click(submit)
+    expect(await form.findByRole('alert')).toHaveProperty('textContent', notice)
+    expect(submit.disabled).toBe(true)
+    expect(form.getByRole('textbox')).toHaveProperty('value', reasonDraft)
+    expect(calls.some(call => call.path === '/complaints')).toBe(false)
+    fireEvent.keyDown(form.getByRole('textbox'), { key: 'Escape' })
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
+
+  it('при потере доступа скрывает жалобу и переписку, жалоба не уходит', async () => {
+    const { calls, container } = await openChat(chatRoutes('vendor', {
+      '/chats/ch1/messages': (call: Call) => call.url.includes('?ids=')
+        ? withStatus(403, 'forbidden', 'Доступ отозван') : { items: [chosen], nextCursor: null },
+    }), '/vendor-app')
+    const { form } = await startComplaint('/vendor-app')
+    fireEvent.click(form.getByRole('button', { name: 'Отправить жалобу' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(container.textContent).not.toContain(chosen.text)
+    expect(calls.some(call => call.path === '/complaints')).toBe(false)
+  })
+
+  it('после временного сбоя сохраняет объяснение и повторяет целевую проверку', async () => {
+    let lookups = 0
+    const { calls } = await openChat(chatRoutes('team', {
+      '/chats/ch1/messages': (call: Call) => call.url.includes('?ids=') && ++lookups === 1
+        ? DOWN : { items: [chosen], nextCursor: null },
+      '/complaints': { status: 'new' },
+    }))
+    const { form } = await startComplaint()
+    fireEvent.click(form.getByRole('button', { name: 'Отправить жалобу' }))
+    expect(await form.findByText('Сервер недоступен. Попробуйте позже')).toBeTruthy()
+    expect(form.getByRole('textbox')).toHaveProperty('value', reasonDraft)
+    expect(calls.some(call => call.path === '/complaints')).toBe(false)
+    fireEvent.click(form.getByRole('button', { name: 'Отправить жалобу' }))
+    expect(await form.findByText('Жалоба принята')).toBeTruthy()
+    expect(lookups).toBe(2)
+    expect(calls.filter(call => call.path === '/complaints')).toHaveLength(1)
+  })
+
+  it('после закрытия формы ожидающее чтение не может отправить жалобу', async () => {
+    let answer: (value: unknown) => void = () => undefined
+    const reading = new Promise(resolve => { answer = resolve })
+    const { calls } = await openChat(chatRoutes('team', {
+      '/chats/ch1/messages': (call: Call) => call.url.includes('?ids=') ? reading : { items: [chosen], nextCursor: null },
+    }))
+    const { trigger, form } = await startComplaint()
+    fireEvent.click(form.getByRole('button', { name: 'Отправить жалобу' }))
+    await waitFor(() => expect(calls.some(call => call.url.includes('?ids='))).toBe(true))
+    fireEvent.click(form.getByRole('button', { name: 'Закрыть' }))
+    await act(async () => answer({ items: [chosen], nextCursor: null }))
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    expect(calls.some(call => call.path === '/complaints')).toBe(false)
+  })
+})
 
 describe('D4-08: «печатает» — только про собеседника', () => {
   beforeEach(() => { signedIn(); localStorage.setItem('tt_wedding_id', JSON.stringify('w1')); socketEvents.length = 0 })

@@ -62,11 +62,12 @@ export type ComplaintReasonDetail = components['schemas']['ComplaintReasonDetail
  */
 export const sendComplaint = (
   targetKind: ComplaintTarget, targetId: string, category: ComplaintCategory, text?: string, reasonDetail?: ComplaintReasonDetail,
+  scope?: Pick<EventWriteOptions, 'assertCurrent'>,
 ) => api.post('/complaints', {
   targetKind, targetId, category,
   ...(text?.trim() ? { text: text.trim() } : {}),
   ...(reasonDetail ? { reasonDetail } : {}),
-})
+}, scope)
 
 export const getOwnComplaints = (cursor: string | null, scope: Pick<EventWriteOptions, 'assertCurrent'>) =>
   api.get(cursor ? `/complaints?cursor=${encodeURIComponent(cursor)}` as '/complaints' : '/complaints', scope)

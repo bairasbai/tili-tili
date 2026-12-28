@@ -544,13 +544,10 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
     accessClosed.current = true
     setRefusal(knownFailure)
   }, [knownFailure])
-  /* Жалоба на собеседника (§18.2) — по его последней реплике: модератор откроет
-     этот чат по идентификатору сообщения. На свои, системные и реплики Тиля
-     жаловаться не на кого. */
-  const [complaint, setComplaint] = useState(false)
+  const [complaint, setComplaint] = useState<{ id: string; author: string; excerpt: string; revision: number } | null>(null)
   useLayoutEffect(() => {
     if (!refused) return
-    setHistory(NO_HISTORY); setText(''); setPeerTyping(false); setLive(false); setComplaint(false)
+    setHistory(NO_HISTORY); setText(''); setPeerTyping(false); setLive(false); setComplaint(null)
   }, [refused])
   /* Для обработчика канала: он создаётся один раз на чат, а свой идентификатор
      приходит позже. */
@@ -617,10 +614,11 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
      старых сообщений добавляет их сверху, и прыжок вниз отбросил бы человека
      от того места, куда он поднялся. */
   const lastId = messages[messages.length - 1]?.id
-  useEffect(() => {
+  const scrollToLatest = useEffectEvent(() => {
     const el = scrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [lastId, peerTyping])
+    if (el && !complaint) el.scrollTop = el.scrollHeight
+  })
+  useEffect(() => { scrollToLatest() }, [lastId, peerTyping])
 
   /* «Печатает…» уходит не на каждую букву: событие живёт секунды, а запросов
      на каждый символ было бы столько же, сколько нажатий. */
@@ -673,11 +671,21 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
     </div>
   )
 
-  /* Последняя реплика собеседника — цель жалобы; в чате Тиля жаловаться не на кого. */
-  const reportable = chat && chat.kind !== 'tilly'
-    ? [...messages].reverse().find(m => !m.system && m.mine !== true &&
-      (m.senderId ? m.senderId !== myId : !!m.guestName || chat.kind === 'external'))?.id ?? null
-    : null
+  const isReportable = (message: Message): message is Message & { id: string } =>
+    !!chat && chat.kind !== 'tilly' && !!message.id && !message.system && message.mine !== true &&
+    (message.senderId ? (myId ? message.senderId !== myId : message.mine === false)
+      : !!message.guestName || chat.kind === 'external')
+  const lastReportable = home && !refused && !locked ? [...messages].reverse().find(isReportable) : undefined
+  const openComplaint = (message: Message, button: HTMLButtonElement) => {
+    if (!isReaderCurrent() || !isReportable(message)) return
+    const author = message.guestName?.trim() || (chat?.kind === 'vendor' || chat?.kind === 'external' ? chat.title : null) || t('Участник')
+    const characters = Array.from(message.text?.trim().replace(/\s+/g, ' ') ?? '')
+    const excerpt = characters.length
+      ? characters.slice(0, 140).join('') + (characters.length > 140 ? '…' : '')
+      : t('Сообщение без текста')
+    button.focus({ preventScroll: true })
+    setComplaint({ id: message.id, author, excerpt, revision: message.revision ?? 0 })
+  }
   return (
     <div className="h-dvh flex flex-col">
       <div className="glass-tab border-t-0 border-b px-4 pt-6 pb-3 flex items-center gap-3 z-10">
@@ -702,9 +710,11 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
             </span>
           )}
         </div>
-        {reportable && (
-          <button onClick={() => setComplaint(true)} className="press w-9 h-9 rounded-full bg-[var(--card)] flex items-center justify-center shrink-0" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Пожаловаться на собеседника')}>
-            <Flag size={15} />
+        {lastReportable && (
+          <button type="button" onClick={event => openComplaint(lastReportable, event.currentTarget)}
+            className="press size-11 rounded-full bg-[var(--card)] flex items-center justify-center shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--rose-ink)]"
+            style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Пожаловаться на последнее сообщение')} title={t('Пожаловаться на последнее сообщение')}>
+            <Flag size={16} />
           </button>
         )}
       </div>
@@ -716,8 +726,27 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
           </Link>
         </div>
       )}
-      {complaint && reportable && (
-        <ComplaintSheet target="message" targetId={reportable} title={chat?.title ?? t('Чат')} onClose={() => setComplaint(false)} />
+      {complaint && !refused && (
+        <ComplaintSheet target="message" targetId={complaint.id} title={chat?.title ?? t('Чат')} onClose={() => setComplaint(null)}
+          message={{
+            author: complaint.author,
+            excerpt: complaint.excerpt,
+            assertCurrent: assertReader,
+            onAccessDenied: refuse,
+            showOwnComplaints: !home,
+            check: async assertCurrent => {
+              try {
+                const { items } = await getMessageRevisions(chatId, [complaint.id], { assertCurrent })
+                if (!Array.isArray(items)) throw new Error('Invalid message lookup response')
+                const current = items.find(item => item.id === complaint.id)
+                if (!current || !isReportable(current)) return 'removed'
+                return (current.revision ?? 0) === complaint.revision ? 'available' : 'changed'
+              } catch (error) {
+                if (isReaderCurrent()) refuse(error)
+                throw error
+              }
+            },
+          }} />
       )}
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-2.5">
@@ -778,7 +807,7 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
               )
               return (
                 <div key={m.id} className={cn('flex fade-up', mine ? 'justify-end' : 'justify-start')}>
-                  <div className={cn('max-w-[78%] px-4 py-3 text-[13px] leading-relaxed',
+                  <div className={cn('max-w-[78%] min-w-0 px-4 py-3 text-[13px] leading-relaxed [overflow-wrap:anywhere]',
                     mine ? 'grad text-[var(--on-grad)] rounded-br-[6px]' : 'card rounded-bl-[6px] text-[var(--ink)]')}
                     style={{ borderRadius: 18 }}>
                     {anonymous && <span className="block text-[9.5px] text-[var(--soft)] mb-1">{t('Участник вышел')}</span>}
@@ -810,6 +839,13 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
                       {m.editedAt && <> · <ChatMessageEditedMark editedAt={m.editedAt} /></>}
                     </span>
                   </div>
+                  {!home && isReportable(m) && (
+                    <button type="button" onClick={event => openComplaint(m, event.currentTarget)}
+                      className="press ml-1 size-11 self-end shrink-0 rounded-full flex items-center justify-center text-[var(--ink2)] hover:bg-[var(--card)] focus-visible:outline-2 focus-visible:outline-[var(--rose-ink)]"
+                      aria-label={t('Пожаловаться на сообщение')} title={t('Пожаловаться на сообщение')}>
+                      <Flag size={15} />
+                    </button>
+                  )}
                 </div>
               )
             })}
