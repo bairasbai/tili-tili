@@ -32,7 +32,7 @@ function ArchiveReader({ scope, vendor, before }: { scope: string; vendor: boole
     reload()
   }, [reload])
   const finishReturn = useCallback(() => { lastFileAction.current = null; setReturning(null) }, [])
-  const previewCheck = useRef<ReturnType<typeof window.setInterval> | null>(null)
+  const previewCheck = useRef<number | null>(null)
   const stopPreviewCheck = useCallback(() => {
     if (previewCheck.current === null) return
     window.clearInterval(previewCheck.current)
