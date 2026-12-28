@@ -241,7 +241,7 @@ describe('ревью 015: очередь консьержа в панели (V5)
   beforeEach(couple)
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-  it('список с телефоном пары, «Подобрано» — POST {status: done}, закрытая — 409 словами', async () => {
+  it('возврат из звонков не меняет заявку, только подтверждённое «Подобрано» отправляет done', async () => {
     const request = { id: 'c1', status: 'new', categoryId: 'firework', categoryName: 'Пиротехника', city: 'Уфа', budget: { amount: 3_000_000, currency: 'RUB' }, comment: 'Салют на 5 минут', phone: '+79170001122', name: 'Алина', createdAt: '2026-09-17T10:00:00.000Z' }
     let closed = false
     const calls = serve(base({
@@ -259,7 +259,21 @@ describe('ревью 015: очередь консьержа в панели (V5)
     expect(screen.getByRole('link', { name: 'Позвонить' }).getAttribute('href')).toBe('tel:+79170001122')
     expect(text(r)).toContain('Алина')
     expect(text(r)).toContain('Салют на 5 минут')
+    const link = screen.getByRole('link', { name: 'Позвонить' })
+    link.addEventListener('click', event => event.preventDefault(), { once: true })
+    link.focus()
+    fireEvent.click(link)
+    link.blur()
+    fireEvent(window, new Event('focus'))
+    expect(document.activeElement).toBe(link)
+    expect(screen.getByText('новая')).toBeTruthy()
+    expect(posts(calls, '/admin/concierge/c1')).toHaveLength(0)
     fireEvent.click(screen.getByText('Подобрано'))
+    const dialog = screen.getByRole('dialog', { name: 'Закрыть заявку с результатом подбора?' })
+    expect(dialog.textContent).toContain('Пиротехника · Алина · Уфа')
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Отмена' }))
+    expect(posts(calls, '/admin/concierge/c1')).toHaveLength(0)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Подтвердить' }))
     await waitFor(() => expect(posts(calls, '/admin/concierge/c1')).toHaveLength(1), { timeout: 4000 })
     expect(posts(calls, '/admin/concierge/c1')[0]!.body).toEqual({ status: 'done' })
     await waitFor(() => expect(text(r)).toContain('Открытых заявок нет'), { timeout: 4000 })
@@ -274,7 +288,32 @@ describe('ревью 015: очередь консьержа в панели (V5)
     }))
     const r = await open('/admin/concierge', 'Тестовая категория')
     expect(text(r)).toContain(request.phone)
+    expect(screen.getByText('Звонок недоступен')).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'Позвонить' })).toBeNull()
+  })
+
+  it('не снимает заявку после отмены, при чужом закрытии перечитывает очередь без второго POST', async () => {
+    const request = { id: 'c2', status: 'in_progress', categoryName: 'Свет', city: 'Уфа', createdAt: '2026-09-17T10:00:00.000Z' }
+    let reads = 0
+    const calls = serve(base({
+      '/users/me': { ...ME, isStaff: true },
+      '/admin/concierge': () => ({ items: ++reads === 1 ? [request] : [], nextCursor: null }),
+      '/admin/concierge/c2': withStatus(409, 'concierge_closed', 'Заявка уже закрыта'),
+    }))
+    const r = await open('/admin/concierge', 'в работе')
+    expect(screen.queryByRole('button', { name: 'В работу' })).toBeNull()
+    expect(text(r)).not.toContain('0 ₽')
+    const remove = screen.getByRole('button', { name: 'Снять заявку с подбора' })
+    fireEvent.click(remove)
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    await waitFor(() => expect(document.activeElement).toBe(remove))
+    expect(posts(calls, '/admin/concierge/c2')).toHaveLength(0)
+    fireEvent.click(remove)
+    fireEvent.click(screen.getByRole('button', { name: 'Подтвердить' }))
+    await screen.findByText('Открытых заявок нет')
+    expect(screen.getByRole('alert').textContent).toBe('Заявка уже закрыта')
+    expect(posts(calls, '/admin/concierge/c2').map(call => call.body)).toEqual([{ status: 'cancelled' }])
+    expect(reads).toBe(2)
   })
 })
 

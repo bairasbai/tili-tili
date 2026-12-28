@@ -576,14 +576,52 @@ describe('справочник категорий: словарь заменяе
     expect(dialog.getAttribute('aria-modal')).toBe('true')
     /* Число строк словаря названо: `PUT` заменит его целиком. */
     expect(dialog.textContent ?? '').toContain('1')
-    /* Фокус на подтверждении: диалог, до которого не добраться с клавиатуры,
-       на десктопе становится ловушкой (R-13). */
-    expect(document.activeElement).toBe(within(dialog).getByText('Сохранить'))
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Отмена' }))
     expect(calls.some(c => c.method === 'PUT'), 'запрос ушёл до подтверждения').toBe(false)
 
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Сохранить' })))
     expect(calls.some(c => c.method === 'PUT')).toBe(false)
+  })
+
+  it('отмена замены пустым словарём сохраняет черновик без записи и возвращает к сохранению', async () => {
+    const calls = serve({ '/admin/categories': ADMIN_CATEGORIES })
+    await open('/admin/categories', 'Словарь синонимов')
+    fireEvent.change(screen.getByDisplayValue('Фотограф'), { target: { value: 'Новый фотограф' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить слово' }))
+    const submit = screen.getByRole('button', { name: 'Сохранить' })
+    fireEvent.click(submit)
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.textContent).toContain('Уйдёт строк словаря: 0')
+    expect(dialog.textContent).toContain('Поиск будет работать только по названиям категорий.')
+    const cancel = within(dialog).getByRole('button', { name: 'Отмена' })
+    expect(document.activeElement).toBe(cancel)
+    fireEvent.click(cancel)
+    await waitFor(() => expect(document.activeElement).toBe(submit))
+    expect(screen.getByDisplayValue('Новый фотограф')).toBeTruthy()
+    expect(screen.queryByDisplayValue('тамада')).toBeNull()
+    expect(calls.filter(c => c.method === 'PUT')).toEqual([])
+  })
+
+  it('новая категория с существующим id остаётся редактируемой до исправления повтора', async () => {
+    const calls = serve({ '/admin/categories': ADMIN_CATEGORIES })
+    await open('/admin/categories', 'Словарь синонимов')
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить категорию' }))
+    const input = screen.getByRole('textbox', { name: 'Идентификатор категории' })
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить' })
+    fireEvent.change(screen.getAllByLabelText('Название категории').at(-1)!, { target: { value: 'Режиссёр' } })
+    input.focus()
+    fireEvent.change(input, { target: { value: ' PHOTO ' } })
+    expect(screen.getByDisplayValue('photo')).toBe(input)
+    expect(document.activeElement).toBe(input)
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByText('Такой идентификатор уже есть')).toBeTruthy()
+    expect(save.disabled).toBe(true)
+    fireEvent.change(input, { target: { value: 'photo-extra' } })
+    expect(screen.queryByText('Такой идентификатор уже есть')).toBeNull()
+    expect(save.disabled).toBe(false)
+    expect(calls.filter(c => c.method === 'PUT')).toHaveLength(0)
   })
 
   it('подтверждение шлёт полное тело: все категории и весь словарь', async () => {

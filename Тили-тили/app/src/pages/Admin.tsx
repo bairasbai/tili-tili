@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { useLocation, useNavigate, useParams } from 'react-router'
 import { ChevronRight, ClipboardCheck, ConciergeBell, Headset, Plus, Search, Tags, Trash2 } from 'lucide-react'
 import { Tile, TopBar } from '@/components/chrome'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { AsyncState, ErrorState, num, ready } from '@/components/AsyncState'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { ApiError, beginLocalSessionAction } from '@/lib/api/client'
@@ -1315,12 +1316,40 @@ type ConciergeStatus = 'in_progress' | 'done' | 'cancelled'
 const conciergeStatusLabel = (status: string | undefined) =>
   status === 'in_progress' ? t('в работе') : status === 'new' ? t('новая') : ''
 
+const adminPrimary = 'press min-h-12 rounded-[8px] px-4 py-2 text-sm font-semibold bg-[var(--primary-action)] text-[var(--primary-action-ink)] disabled:opacity-50'
+
 export function AdminConcierge() {
+  const session = useLegacySessionKey('admin-concierge')
+  return <ConciergeQueue key={session} />
+}
+
+function ConciergeQueue() {
   const q = useApi(() => getConcierge(), [])
   const [now] = useState(() => Date.now())
   const [pages, setPages] = useState<ConciergePage[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [closing, setClosing] = useState<{ id: string; status: 'done' | 'cancelled'; trigger: HTMLButtonElement } | null>(null)
+  const callLink = useRef<HTMLAnchorElement | null>(null)
+
+  useEffect(() => {
+    const resume = () => {
+      const link = callLink.current
+      if (!link || document.visibilityState === 'hidden') return
+      callLink.current = null
+      if (!link.isConnected || (document.activeElement !== document.body && document.activeElement !== link)) return
+      link.focus({ preventScroll: true })
+      link.closest('article')?.scrollIntoView?.({ block: 'nearest' })
+    }
+    window.addEventListener('focus', resume)
+    window.addEventListener('pageshow', resume)
+    document.addEventListener('visibilitychange', resume)
+    return () => {
+      window.removeEventListener('focus', resume)
+      window.removeEventListener('pageshow', resume)
+      document.removeEventListener('visibilitychange', resume)
+    }
+  }, [])
 
   const items = [...(q.data?.items ?? []), ...pages.flatMap(p => p.items ?? [])]
   const next = pages.length ? (pages[pages.length - 1]?.nextCursor ?? null) : (q.data?.nextCursor ?? null)
@@ -1336,7 +1365,10 @@ export function AdminConcierge() {
       reload()
     } catch (e) {
       /* Двое сотрудников взяли одну заявку: второй видит, что опоздал. */
-      if (e instanceof ApiError && (e.status === 409 || e.status === 404)) { setErr(t('Заявка уже закрыта')); reload() }
+      if (e instanceof ApiError && (e.status === 409 || e.status === 404)) {
+        setErr(e.status === 409 ? t('Заявка уже закрыта') : explainError(e))
+        reload()
+      }
       else setErr(explainError(e))
     } finally { setBusy(null) }
   })()
@@ -1366,45 +1398,45 @@ export function AdminConcierge() {
           const id = r.id ?? ''
           const phoneHref = storedPhoneHref(r.phone)
           return (
-            <div key={id} className="card p-4">
-              <div className="flex items-start gap-2">
-                <b className="text-[13px] flex-1">{r.categoryName ?? r.categoryId}</b>
+            <article key={id} className="card p-4 [overflow-wrap:anywhere]">
+              <div className="flex flex-wrap items-start gap-2">
+                <h2 className="text-base font-bold flex-1 min-w-[8rem]">{r.categoryName ?? r.categoryId}</h2>
                 {overdue(r.createdAt) && (
-                  <span className="text-[9px] font-bold px-2 py-1 rounded-full bg-[var(--rose-soft)] text-[var(--rose-ink)] shrink-0">{t('просрочено')}</span>
+                  <span className="text-xs font-bold px-2 py-1 rounded-full bg-[var(--rose-soft)] text-[var(--rose-ink)]">{t('просрочено')}</span>
                 )}
-                <span className="text-[9px] font-bold px-2 py-1 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)] shrink-0">{conciergeStatusLabel(r.status)}</span>
+                <span className="text-xs font-bold px-2 py-1 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)]">{conciergeStatusLabel(r.status)}</span>
               </div>
-              <span className="text-[10.5px] text-[var(--soft)] block mt-0.5">
+              <span className="text-sm text-[var(--soft)] block mt-1">
                 {[r.city, r.budget?.amount != null ? `${t('до')} ${fmt(r.budget.amount)}` : null, fmtDateTime(r.createdAt)].filter(Boolean).join(' · ')}
               </span>
-              {r.comment && <p className="text-[12.5px] text-[var(--ink2)] leading-relaxed mt-2">{r.comment}</p>}
+              {r.comment && <p className="text-sm text-[var(--ink2)] leading-relaxed whitespace-pre-wrap mt-2">{r.comment}</p>}
 
               {/* Кому звонить: пара попросила связаться — номер здесь по делу,
                   и чтение очереди сервер пишет в журнал. */}
-              <div className="flex items-center gap-3 mt-2.5">
-                <p className="text-[12.5px] flex-1 min-w-0 truncate">{r.name ? `${r.name} · ` : ''}<b className="tabular">{r.phone}</b></p>
-                {phoneHref && (
-                  <a href={phoneHref} className="press shrink-0 px-4 h-[34px] rounded-full grad text-[var(--on-grad)] text-[11px] font-semibold flex items-center">{t('Позвонить')}</a>
-                )}
+              <div className="flex flex-wrap items-center gap-3 my-4">
+                <p className="text-sm flex-[1_1_9rem] min-w-0">{r.name && <span className="block">{r.name}</span>}<b className="tabular">{r.phone}</b></p>
+                {phoneHref ? (
+                  <a href={phoneHref} onClick={event => { callLink.current = event.currentTarget }}
+                    className={adminPrimary + ' inline-flex items-center'}>{t('Позвонить')}</a>
+                ) : <span className="text-sm text-[var(--soft)]">{t('Звонок недоступен')}</span>}
               </div>
 
-              <div className="grid grid-cols-3 gap-2 mt-2.5">
-                {([
-                  ['in_progress', t('В работу')],
-                  ['done', t('Подобрано')],
-                  ['cancelled', t('Снять')],
-                ] as Array<[ConciergeStatus, string]>).filter(([status]) => !(status === 'in_progress' && r.status === 'in_progress')).map(([status, label]) => (
-                  <button
-                    key={status}
-                    disabled={busy === id}
-                    onClick={() => decide(id, status)}
-                    className="press h-10 rounded-full card-s text-[11.5px] font-semibold disabled:opacity-50"
-                  >
-                    {label}
-                  </button>
-                ))}
+              <div className="flex flex-wrap gap-2 border-t border-[var(--line)] pt-3 text-sm font-semibold">
+                {r.status !== 'in_progress' && <button type="button" disabled={busy === id} onClick={() => decide(id, 'in_progress')}
+                  className="press card-s grow px-3 min-h-11 disabled:opacity-50">{t('В работу')}</button>}
+                <button type="button" disabled={busy === id} onClick={event => setClosing({ id, status: 'done', trigger: event.currentTarget })}
+                  className="press card-s grow px-3 min-h-11 disabled:opacity-50">{t('Подобрано')}</button>
+                <button type="button" disabled={busy === id} onClick={event => setClosing({ id, status: 'cancelled', trigger: event.currentTarget })}
+                  className="press w-full px-3 min-h-11 text-[var(--soft)] disabled:opacity-50">{t('Снять заявку с подбора')}</button>
               </div>
-            </div>
+              {closing?.id === id && <AdminConfirmation trigger={closing.trigger} busy={busy === id}
+                title={closing.status === 'done' ? t('Закрыть заявку с результатом подбора?') : t('Закрыть заявку без подбора?')}
+                action={t('Подтвердить')} onCancel={() => setClosing(null)}
+                onConfirm={() => { setClosing(null); decide(id, closing.status) }}>
+                <b className="block mb-2">{[r.categoryName ?? r.categoryId, r.name, r.city].filter(Boolean).join(' · ')}</b>
+                {t('После подтверждения заявку нельзя открыть снова.')}
+              </AdminConfirmation>}
+            </article>
           )
         })}
         {ready(q) && next && (
@@ -1443,39 +1475,48 @@ type SynRow = { key: number; word: string; categoryId: string }
  * либо получало отказ на ровном месте, либо (что хуже) проходило поверх чужой
  * правки. Поля нет — сервер сохраняет без проверки (FR-006).
  */
-type CategoriesDraft = { categories: AdminCategory[]; synonyms: SynRow[]; version?: string }
+type CategoriesDraft = { categories: AdminCategory[]; originalCount: number; synonyms: SynRow[]; version?: string }
 
 /** Идентификатор новой категории: латиница, цифры, дефис, подчёркивание. */
 const CATEGORY_ID = /^[a-z0-9_-]{1,40}$/
 
-/** Подтверждение замены словаря. Свой оверлей: `window.confirm` в проекте не используется. */
-function ConfirmSave({ words, busy, onCancel, onConfirm }: { words: number; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
-  useEscape(onCancel)
-  return (
-    <div role="dialog" aria-modal="true" aria-label={t('Сохранение справочника')} className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center" onClick={onCancel}>
-      <div className="w-full max-w-[430px] bg-[var(--bg)] rounded-t-[32px] p-6 pb-[max(28px,env(safe-area-inset-bottom))] fade-up" onClick={e => e.stopPropagation()}>
-        <b className="font-serif-d text-[20px] block">{t('Сохранить справочник?')}</b>
-        <p className="text-[12px] text-[var(--soft)] leading-relaxed mt-2">
-          {t('Словарь синонимов заменится целиком: на сервере останутся только строки с этого экрана.')}
-        </p>
-        <p className="text-[12.5px] text-[var(--ink2)] mt-2">
-          {t('Уйдёт строк словаря:')} {words}
-        </p>
-        <div className="flex gap-2.5 mt-4">
-          <button onClick={onCancel} className="press flex-1 h-[46px] rounded-full card-s text-[12.5px] font-semibold">{t('Отмена')}</button>
-          <button autoFocus disabled={busy} onClick={onConfirm} className="press flex-1 h-[46px] rounded-full grad text-[var(--on-grad)] text-[12.5px] font-semibold disabled:opacity-50">
-            {busy ? t('Сохраняем…') : t('Сохранить')}
-          </button>
-        </div>
+function AdminConfirmation({ trigger, title, action, children, busy, onCancel, onConfirm }: {
+  trigger: HTMLButtonElement; title: string; action: string; children: ReactNode
+  busy: boolean; onCancel: () => void; onConfirm: () => void
+}) {
+  const cancel = useRef<HTMLButtonElement>(null)
+  useEscape(onCancel, !busy)
+  return <Dialog open onOpenChange={open => { if (!open && !busy) onCancel() }}>
+    <DialogContent aria-modal="true" showCloseButton={false} className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]"
+      onOpenAutoFocus={event => { event.preventDefault(); cancel.current?.focus() }}
+      onCloseAutoFocus={event => {
+        event.preventDefault()
+        if (trigger.isConnected && !trigger.disabled && document.activeElement === document.body) trigger.focus()
+      }}>
+      <DialogTitle className="leading-tight">{title}</DialogTitle>
+      <DialogDescription className="leading-relaxed">{children}</DialogDescription>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" ref={cancel} disabled={busy} onClick={onCancel}
+          className="press flex-1 min-h-12 card-s px-4 py-2 text-sm font-semibold disabled:opacity-50">{t('Отмена')}</button>
+        <button type="button" disabled={busy} onClick={onConfirm} className={adminPrimary + ' flex-1'}>
+          {busy ? t('Сохраняем…') : action}
+        </button>
       </div>
-    </div>
-  )
+    </DialogContent>
+  </Dialog>
 }
 
+const categoryField = 'mt-1 block min-h-11 w-full min-w-0 rounded-lg bg-[var(--bg)] px-3 text-base'
+
 export function AdminCategories() {
+  const session = useLegacySessionKey('admin-categories')
+  return <CategoriesEditor key={session} />
+}
+
+function CategoriesEditor() {
   const q = useApi(() => getAdminCategories(), [])
   const [draft, setDraft] = useState<CategoriesDraft | null>(null)
-  const [confirm, setConfirm] = useState(false)
+  const [confirm, setConfirm] = useState<HTMLButtonElement | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   /* Сервер называет виноватое слово (`synonyms.<слово>` в `error.fields`):
@@ -1497,6 +1538,7 @@ export function AdminCategories() {
     if (!q.data) return
     setDraft({
       categories: (q.data.categories ?? []).map(c => ({ ...c })),
+      originalCount: q.data.categories?.length ?? 0,
       synonyms: Object.entries(q.data.synonyms ?? {}).map(([word, categoryId]) => ({ key: nextKey.current++, word, categoryId })),
       version: q.data.version,
     })
@@ -1506,7 +1548,8 @@ export function AdminCategories() {
   const synonyms = draft?.synonyms ?? []
   /* Идентификатор правится только у новой категории: у существующей это ключ,
      на который ссылаются анкеты и слоты. */
-  const known = new Set((q.data?.categories ?? []).map(c => c.id))
+  // Строки только дописываются. Дубликат чужого id не делает новую строку исходной.
+  const originalCount = draft?.originalCount ?? 0
 
   /*
    * Ключ словаря на сервере — слово в нижнем регистре. «Тамада» и «тамада» —
@@ -1540,8 +1583,9 @@ export function AdminCategories() {
   const dropSynonym = (i: number) =>
     setDraft(d => d && { ...d, synonyms: d.synonyms.filter((_, j) => j !== i) })
 
-  const badId = categories.some(c => !known.has(c.id) && !CATEGORY_ID.test(c.id))
-  const duplicateId = new Set(categories.map(c => c.id)).size !== categories.length
+  const badId = categories.some((c, index) => index >= originalCount && !CATEGORY_ID.test(c.id))
+  const duplicateIds = new Set(categories.map(c => c.id).filter((id, i, all) => id && all.indexOf(id) !== i))
+  const duplicateId = duplicateIds.size > 0
   const badTitle = categories.some(c => !c.title.trim())
   /* Порядок в мозаике — целое: дробь поле пропускало, а сервер отвечал 422
      без указания поля, и человек не знал, что именно чинить. */
@@ -1572,12 +1616,12 @@ export function AdminCategories() {
         })),
         synonyms: synBody,
       })
-      setConfirm(false)
+      setConfirm(null)
       q.reload()
     } catch (e) {
       /* Сервер называет поле, на котором споткнулся (422 с `fields`), — его
          текст и показываем: «ошибка проверки» без слова не чинится. */
-      setConfirm(false)
+      setConfirm(null)
       setErr(explainError(e))
       if (e instanceof ApiError) {
         const bad: Record<string, string> = {}
@@ -1615,50 +1659,45 @@ export function AdminCategories() {
         {ready(q) && draft && (
           <>
             <div className="card px-4 py-1.5">
-              {categories.map((c, i) => (
-                <div key={known.has(c.id) ? c.id : `new-${i}`} className="flex flex-wrap items-center gap-2 py-2.5 border-b border-[var(--track)] last:border-none">
-                  <input
-                    value={c.icon ?? ''}
-                    onChange={e => editCategory(i, { icon: e.target.value })}
-                    maxLength={16}
-                    aria-label={t('Значок категории')}
-                    className="w-9 h-9 text-center rounded-[12px] bg-[var(--bg)] text-[16px] outline-none shrink-0"
-                  />
-                  <span className="flex-1 min-w-0">
-                    <input
-                      value={c.title}
-                      onChange={e => editCategory(i, { title: e.target.value })}
-                      maxLength={100}
-                      aria-label={t('Название категории')}
-                      placeholder={t('Название категории')}
-                      className="w-full h-9 px-3 rounded-full bg-[var(--bg)] text-[12.5px] outline-none placeholder:text-[var(--soft2)]"
-                    />
-                    {known.has(c.id) ? (
-                      <span className="text-[9.5px] text-[var(--soft2)] block mt-1 px-3">{c.id}</span>
-                    ) : (
-                      <input
-                        value={c.id}
-                        onChange={e => editCategory(i, { id: e.target.value.trim().toLowerCase() })}
-                        maxLength={40}
-                        aria-label={t('Идентификатор категории')}
-                        placeholder={t('Идентификатор латиницей')}
-                        className="w-full h-9 px-3 rounded-full bg-[var(--bg)] text-[11.5px] outline-none mt-1 placeholder:text-[var(--soft2)]"
-                      />
-                    )}
-                  </span>
-                  <input
-                    type="number"
-                    step={1}
-                    value={c.sort ?? ''}
-                    onChange={e => editCategory(i, { sort: e.target.value === '' ? undefined : Number(e.target.value) })}
-                    aria-label={t('Порядок в мозаике')}
-                    className="w-12 h-9 text-center rounded-full bg-[var(--bg)] text-[12px] outline-none shrink-0"
-                  />
-                  {c.sort != null && !Number.isInteger(c.sort) && (
-                    <p className="basis-full text-[11px] text-[var(--rose-ink)] pl-3 -mt-1">{t('порядок — целое число')}</p>
+              {categories.map((c, i) => {
+                const existing = i < originalCount
+                const duplicate = !existing && duplicateIds.has(c.id)
+                const badOrder = c.sort != null && !Number.isInteger(c.sort)
+                return <div key={existing ? `existing-${c.id}` : `new-${i}`}
+                  className="grid grid-cols-2 gap-3 py-4 text-sm border-b border-[var(--line)] last:border-none lg:grid-cols-[7rem_minmax(0,1fr)_minmax(0,1fr)_8rem]">
+                  <label className="min-w-0">{t('Значок категории')}
+                    <input value={c.icon ?? ''} onChange={e => editCategory(i, { icon: e.target.value })}
+                      maxLength={16} aria-label={t('Значок категории')} className={categoryField} />
+                  </label>
+                  <label className="col-span-2 min-w-0 lg:col-span-1">{t('Название категории')}
+                    <input value={c.title} onChange={e => editCategory(i, { title: e.target.value })}
+                      maxLength={100} aria-label={t('Название категории')} placeholder={t('Название категории')}
+                      aria-invalid={!c.title.trim()} className={categoryField} />
+                  </label>
+                  {existing ? (
+                    <div className="col-span-2 min-w-0 lg:col-span-1">{t('Идентификатор категории')}
+                      <span className="block mt-2 text-[var(--soft)] [overflow-wrap:anywhere]">{c.id}</span>
+                    </div>
+                  ) : (
+                    <div className="col-span-2 min-w-0 lg:col-span-1">
+                      <label htmlFor={`category-id-${i}`}>{t('Идентификатор категории')}</label>
+                      <input id={`category-id-${i}`} value={c.id} onChange={e => editCategory(i, { id: e.target.value.trim().toLowerCase() })}
+                        maxLength={40} placeholder={t('Идентификатор латиницей')}
+                        aria-invalid={duplicate || !CATEGORY_ID.test(c.id)}
+                        aria-describedby={duplicate ? `duplicate-category-${i}` : undefined} className={categoryField} />
+                      {duplicate && <span id={`duplicate-category-${i}`} className="block mt-1 text-[var(--rose-ink)]">{t('Такой идентификатор уже есть')}</span>}
+                    </div>
                   )}
+                  <div className="min-w-0 col-start-2 row-start-1 lg:col-start-auto lg:row-start-auto">
+                    <label htmlFor={`category-sort-${i}`}>{t('Порядок в мозаике')}</label>
+                    <input id={`category-sort-${i}`} type="number" step={1} value={c.sort ?? ''}
+                      onChange={e => editCategory(i, { sort: e.target.value === '' ? undefined : Number(e.target.value) })}
+                      aria-invalid={badOrder}
+                      aria-describedby={badOrder ? `category-order-${i}` : undefined} className={categoryField} />
+                    {badOrder && <span id={`category-order-${i}`} className="block mt-1 text-[var(--rose-ink)]">{t('порядок — целое число')}</span>}
+                  </div>
                 </div>
-              ))}
+              })}
             </div>
             {/* Удаления категорий нет и не будет: на них ссылаются анкеты и
                 слоты, и исчезнувшая категория — осиротевшая мозаика. */}
@@ -1671,35 +1710,32 @@ export function AdminCategories() {
               {synonyms.length === 0 && (
                 <p className="text-[12.5px] text-[var(--soft)] py-3">{t('Словарь пуст — поиск ищет только по названиям')}</p>
               )}
-              {synonyms.map((s, i) => (
-                <div key={s.key} className="flex flex-wrap items-center gap-2 py-2.5 border-b border-[var(--track)] last:border-none">
-                  <input
-                    value={s.word}
-                    onChange={e => editSynonym(i, { word: e.target.value })}
-                    maxLength={40}
-                    aria-label={t('Слово поиска')}
-                    placeholder={t('тамада')}
-                    className="flex-1 min-w-0 h-9 px-3 rounded-full bg-[var(--bg)] text-[12.5px] outline-none placeholder:text-[var(--soft2)]"
-                  />
-                  <select
-                    value={s.categoryId}
-                    onChange={e => editSynonym(i, { categoryId: e.target.value })}
-                    aria-label={t('Категория слова')}
-                    className="h-9 px-2 rounded-full bg-[var(--bg)] text-[11.5px] outline-none max-w-[42%]"
-                  >
-                    {categories.map(c => <option key={c.id} value={c.id}>{c.title || c.id}</option>)}
-                  </select>
-                  <button onClick={() => dropSynonym(i)} aria-label={t('Удалить слово')} className="press w-8 h-8 rounded-full bg-[var(--bg)] flex items-center justify-center shrink-0">
-                    <Trash2 size={14} className="text-[var(--soft)]" />
+              {synonyms.map((s, i) => {
+                const word = synKey(s.word)
+                const duplicate = repeats.has(word)
+                const issue = Object.hasOwn(rowErr, word) ? rowErr[word] : undefined
+                return <div key={s.key} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 border-b border-[var(--line)] py-3 text-sm last:border-none md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+                  <div className="min-w-0 col-span-2 md:col-span-1">
+                    <label htmlFor={`search-word-${s.key}`}>{t('Слово поиска')}</label>
+                    <input id={`search-word-${s.key}`} value={s.word} onChange={e => editSynonym(i, { word: e.target.value })}
+                      maxLength={40} placeholder={t('тамада')} className={categoryField}
+                      aria-invalid={!word || duplicate || !!issue} aria-describedby={duplicate || issue ? `word-error-${s.key}` : undefined} />
+                    {(duplicate || issue) && <span id={`word-error-${s.key}`} className="block mt-1 text-[var(--rose-ink)]">
+                      {duplicate && <span>{t('повторяется')}</span>}
+                      {issue && <span className="block" role="alert">{issue}</span>}
+                    </span>}
+                  </div>
+                  <label className="min-w-0">{t('Категория слова')}
+                    <select value={s.categoryId} onChange={e => editSynonym(i, { categoryId: e.target.value })}
+                      aria-label={t('Категория слова')} aria-invalid={!s.categoryId} className={categoryField}>
+                      {categories.map((c, index) => <option key={index} value={c.id}>{c.title || c.id}</option>)}
+                    </select>
+                  </label>
+                  <button onClick={() => dropSynonym(i)} aria-label={t('Удалить слово')} className="press mt-6 size-11 rounded-lg bg-[var(--bg)] flex items-center justify-center">
+                    <Trash2 size={16} className="text-[var(--soft)]" />
                   </button>
-                  {repeats.has(synKey(s.word)) && (
-                    <p className="basis-full text-[11px] text-[var(--rose-ink)] pl-3 -mt-1">{t('повторяется')}</p>
-                  )}
-                  {rowErr[synKey(s.word)] && (
-                    <p role="alert" className="basis-full text-[11px] text-[var(--rose-ink)] pl-3 -mt-1">{rowErr[synKey(s.word)]}</p>
-                  )}
                 </div>
-              ))}
+              })}
             </div>
             <button onClick={addSynonym} className="press w-full card-s h-11 text-[12px] font-semibold flex items-center justify-center gap-1.5">
               <Plus size={14} /> {t('Добавить слово')}
@@ -1714,9 +1750,9 @@ export function AdminCategories() {
               </p>
             )}
             <button
-              disabled={invalid || busy}
-              onClick={() => setConfirm(true)}
-              className="press w-full h-[50px] rounded-full grad text-[var(--on-grad)] text-[13px] font-semibold disabled:opacity-50"
+              disabled={invalid || busy || q.refreshing}
+              onClick={event => setConfirm(event.currentTarget)}
+              className={adminPrimary + ' w-full'}
             >
               {t('Сохранить')}
             </button>
@@ -1736,7 +1772,14 @@ export function AdminCategories() {
       {/* Число в диалоге — размер собранного тела, а не длина черновика:
           обещать надо ровно то, что уйдёт на сервер. */}
       {confirm && (
-        <ConfirmSave words={Object.keys(synBody).length} busy={busy} onCancel={() => setConfirm(false)} onConfirm={save} />
+        <AdminConfirmation trigger={confirm} title={t('Сохранить справочник?')} action={t('Сохранить')}
+          busy={busy} onCancel={() => setConfirm(null)} onConfirm={save}>
+          {t('Словарь синонимов заменится целиком: на сервере останутся только строки с этого экрана.')}
+          <b className="block mt-2 text-[var(--ink)]">{t('Уйдёт строк словаря:')} {Object.keys(synBody).length}</b>
+          {synonyms.length === 0 && <strong className="block mt-2 text-[var(--rose-ink)]">
+            {t('Поиск будет работать только по названиям категорий.')}
+          </strong>}
+        </AdminConfirmation>
       )}
     </div>
   )
