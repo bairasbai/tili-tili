@@ -10,7 +10,7 @@ import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 
 type Props = { weddingId: string; dealId: string; vendorId: string; vendorName: string }
 
-const primary = 'press min-h-[52px] rounded-[6px] border border-[#AD656E] bg-[#7B2031] px-5 font-semibold text-[#FBF6F1] enabled:hover:bg-[#752337] disabled:border-[var(--line)] disabled:bg-[var(--track)] disabled:text-[var(--track-ink)]'
+const primary = 'press min-h-[52px] rounded-[6px] border border-[#AD656E] bg-[var(--burgundy-action)] px-5 font-semibold text-[var(--burgundy-action-paper-ink)] enabled:hover:bg-[var(--burgundy-action-hover)] disabled:border-[var(--line)] disabled:bg-[var(--track)] disabled:text-[var(--track-ink)]'
 const secondary = 'press card-s min-h-11 rounded-[6px] px-4 text-sm font-semibold disabled:opacity-50'
 
 export function DealReview(props: Props) {
@@ -69,7 +69,7 @@ function DealReviewView({ weddingId, dealId, vendorId, vendorName }: Props) {
     {error && !reviewed && <p role="alert" className="text-sm text-[var(--rose-ink)]">{error}</p>}
     {reviewed && <p role="status" className="text-sm">{t(sent ? 'Отзыв отправлен' : 'По этому заказу уже оставлен отзыв.')}</p>}
     {data?.status === 'expired' && <p className="text-sm text-[var(--soft)]">
-      {t('Окно для отзыва закрылось')}{deadline && ' · ' + deadline}
+      {t('Окно для отзыва закрылось') + (deadline ? ' · ' + deadline : '')}
     </p>}
     {data?.status === 'unavailable' && !error && <p className="text-sm text-[var(--soft)]">
       {t('По этому заказу сейчас нельзя оставить отзыв.')}

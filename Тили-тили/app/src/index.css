@@ -162,6 +162,13 @@
   --bg: #FBF6F1;
   --primary-action: #7B2031;
   --primary-action-ink: #FFFAF5;
+  --burgundy-action: #7B2031;
+  --burgundy-action-hover: #752337;
+  --burgundy-action-ink: #FFFAF5;
+  --burgundy-action-paper-ink: #FBF6F1;
+  --velvet-bg: #210303;
+  --velvet-title: #F5E0BD;
+  --velvet-copy: #EDDBD0;
   --card: #FFFFFF;
   --ink: #2E2A26;
   --ink2: #5C554B;

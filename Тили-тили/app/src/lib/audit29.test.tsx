@@ -1416,15 +1416,15 @@ describe('калькулятор алкоголя', () => {
 
   it('ориентир по бюджету — рубли на гостя, не копейки: 80 гостей → 60 000 ₽', async () => {
     serve(BASE)
-    const r = await open('/tools/alcohol', 'Ориентир по бюджету')
-    const text = plain(r.container.textContent ?? '')
-    expect(text).toContain('60 000 ₽')
-    expect(text).not.toContain('600 ₽')
+    await open('/tools/alcohol', 'Ориентир по выбранным настройкам')
+    expect(screen.getByText('60 000 ₽')).toBeTruthy()
+    expect(screen.queryByText('600 ₽')).toBeNull()
   })
 
   it('нормы не приписаны Тилю: у координатора нет модели', async () => {
     serve(BASE)
-    const r = await open('/tools/alcohol', 'Ориентир по бюджету')
+    const r = await open('/tools/alcohol', 'Калькулятор алкоголя')
+    expect(screen.getByText('Нормы банкетного формата')).toBeTruthy()
     const text = r.container.textContent ?? ''
     expect(text).not.toContain('Тилю')
     expect(text).not.toContain('Тиля')

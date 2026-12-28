@@ -578,7 +578,7 @@ function QuizView({ resetView }: { resetView: () => void }) {
         </p>}
         <button type="button" onClick={next}
           disabled={(!canNext && !checking) || busy || (final && !online)}
-          className="press w-full min-h-[52px] rounded-xl bg-[#7b2031] px-4 py-3 font-semibold text-[#fffaf5] disabled:opacity-50">
+          className="press w-full min-h-[52px] rounded-xl bg-[var(--burgundy-action)] px-4 py-3 font-semibold text-[var(--burgundy-action-ink)] disabled:opacity-50">
           {busy ? (busyPhase === 'check' ? t('Загружаем…') : t('Создаём…'))
             : checking ? t('Проверить, создана ли свадьба')
             : final ? t('Создать мою свадьбу ✨')

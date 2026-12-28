@@ -25,7 +25,8 @@ import type { components } from '@/lib/api/schema'
 import { useStore } from '@/lib/store'
 import { cn, copyText, currentMonth, plural } from '@/lib/utils'
 import { chatRouteForVendor } from '@/lib/api/chats'
-import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired, SIGN_IN_REQUIRED, type ProgramEventPrecondition } from '@/lib/api/client'
+import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired, SESSION_EXPIRED, SIGN_IN_REQUIRED, type ProgramEventPrecondition } from '@/lib/api/client'
+import { SESSION_EXPIRED_STATE } from '@/lib/api/auth'
 import { listMyWeddings } from '@/lib/api/wedding'
 import { t } from '@/lib/i18n'
 import { OfferRequestComposer } from '@/components/OfferRequestComposer'
@@ -270,9 +271,22 @@ function rememberCatalogHome(key: string, query: string, target: CatalogHomeTarg
 
 export function SearchCategories() {
   const location = useLocation()
-  const { weddingId, city, weddingDate } = useStore()
+  const { sessionRevision, weddingId, city, weddingDate } = useStore()
+  const [sessionExpired, setSessionExpired] = useState(false)
+  // Причина истечения переживает очистку каталога при смене сеанса.
+  useLayoutEffect(() => {
+    const stopChanged = onSessionChanged(() => setSessionExpired(false))
+    const stopExpired = onSessionExpired(() => setSessionExpired(true))
+    return () => { stopChanged(); stopExpired() }
+  }, [])
   const returnKey = JSON.stringify([location.key, weddingId, city, weddingDate])
-  const scope = useLegacySessionKey(returnKey)
+  const scope = useLegacySessionKey(JSON.stringify([sessionRevision, returnKey]))
+  if (sessionExpired && !isAuthorized()) {
+    return <div className="pb-28">
+      <TopBar title={t('Все специалисты')} />
+      <CatalogAccess message={t(SESSION_EXPIRED)} sessionExpired />
+    </div>
+  }
   return <SearchCatalogHome key={scope} scope={scope} returnKey={returnKey} />
 }
 
@@ -358,10 +372,11 @@ function SearchCatalogField({ initialQuery, onQuery }: { initialQuery: string; o
   )
 }
 
-function CatalogAccess({ message }: { message?: string }) {
+function CatalogAccess({ message, sessionExpired = false }: { message?: string; sessionExpired?: boolean }) {
   return <div className="py-5 text-center">
     <p role="alert" className="text-sm text-[var(--rose-ink)]">{message ?? t('Войдите, чтобы продолжить')}</p>
-    <Link to="/auth" className="press mt-3 inline-flex min-h-11 items-center rounded-[8px] bg-[var(--primary-action)] px-5 text-sm font-semibold text-[var(--primary-action-ink)]">{t('Войти')}</Link>
+    <Link to="/auth" replace={sessionExpired} state={sessionExpired ? SESSION_EXPIRED_STATE : undefined}
+      className="press mt-3 inline-flex min-h-11 items-center rounded-[8px] bg-[var(--primary-action)] px-5 text-sm font-semibold text-[var(--primary-action-ink)]">{t('Войти')}</Link>
   </div>
 }
 

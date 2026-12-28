@@ -199,7 +199,7 @@ function GuestAlbumContent({ token, generation, card }: { token: string; generat
             className="mt-0.5 size-4 shrink-0 accent-[#7B2031]" onChange={event => setConsent(event.target.checked)} />
           {t('Согласен на публикацию этой фотографии в альбоме свадьбы')}
         </label>
-        <button type="submit" disabled={!canUpload || !file || !consent || !!progress} className="press min-h-[52px] w-full rounded-[6px] border border-[#AD656E] bg-[#7B2031] px-4 text-sm font-semibold text-[#FBF6F1] enabled:hover:bg-[#752337] disabled:border-[var(--line)] disabled:bg-[var(--track)] disabled:text-[var(--track-ink)] sm:w-auto">
+        <button type="submit" disabled={!canUpload || !file || !consent || !!progress} className="press min-h-[52px] w-full rounded-[6px] border border-[#AD656E] bg-[var(--burgundy-action)] px-4 text-sm font-semibold text-[var(--burgundy-action-paper-ink)] enabled:hover:bg-[var(--burgundy-action-hover)] disabled:border-[var(--line)] disabled:bg-[var(--track)] disabled:text-[var(--track-ink)] sm:w-auto">
           {progress === 'uploading' ? t('Загружаем фотографию…') : progress === 'scanning' ? t('Проверяем фотографию…') : t('Отправить фото')}
         </button>
         {error && <p role="alert" className="text-[13px] text-[var(--rose-ink)]">{error}</p>}

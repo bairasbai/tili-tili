@@ -50,7 +50,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 describe('contractor offline program lifecycle', () => {
   it('registered reader opts into a complete wrapped heading instead of ellipsis', async () => {
     serve(); open(); const heading = await screen.findByRole('heading', { name: 'Программа свадьбы' })
-    expect(heading.className).toContain('break-words')
+    expect(heading.className).toContain('[overflow-wrap:anywhere]')
     expect(heading.className).not.toContain('truncate')
   })
   it.each(['registered', 'external'] as const)('%s keeps its permitted version read-only after actual offline event', async kind => {

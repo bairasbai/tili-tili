@@ -141,7 +141,7 @@ function VendorDashboardContent() {
         <span className="block text-sm text-[var(--soft)]">{[l.weddingDate ? formatWeddingDate(l.weddingDate) : t('дата не назначена'), l.city].filter(Boolean).join(' · ')}</span>
       </span>
       {l === firstNew
-        ? <span className="rounded-[8px] bg-[var(--primary-action)] px-4 py-3 text-sm font-semibold text-[var(--primary-action-ink)]"><span className="sr-only">{t('Новая')} · </span>{t('Ответить')}</span>
+        ? <span className="rounded-[8px] bg-[var(--primary-action)] px-4 py-3 text-sm font-semibold text-[var(--primary-action-ink)]"><span className="sr-only">{t('Новая')} ·</span>{' '}{t('Ответить')}</span>
         : <span className={cn('text-xs font-semibold px-2.5 py-1.5 rounded-[8px]', LEAD_TILE[l.status ?? ''])}>{t(LEAD_LABEL[l.status ?? ''] ?? '')}</span>}
     </button>
   )

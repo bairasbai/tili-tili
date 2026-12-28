@@ -112,13 +112,14 @@ describe('F4-F: гейт устаревшего согласия', () => {
 
   it('F-T2: гейт закрывает несвободные пути и не трогает свободные', async () => {
     withGate()
-    serve({ '/legal/policy': POLICY })
-    const gated = ['/', '/auth', '/home', '/notifications', '/us/chats/c1', '/vendor-app/deals/d1', '/admin', '/нет-такого']
+    const calls = serve({ '/legal/policy': POLICY })
+    const gated = ['/', '/auth', '/home', '/search', '/notifications', '/us/chats/c1', '/vendor-app/deals/d1', '/admin', '/нет-такого']
     for (const p of gated) {
       render(<MemoryRouter initialEntries={[p]}><App /></MemoryRouter>)
       await waitFor(() => expect(screen.getAllByText(t('Мы обновили документы')).length).toBeGreaterThan(0))
       cleanup()
     }
+    expect(calls.some(call => call.path.startsWith('/catalog/'))).toBe(false)
     const free = ['/legal/offer', '/legal/privacy', '/invite', '/guest-vendor/tok1', '/gifts']
     for (const p of free) {
       render(<MemoryRouter initialEntries={[p]}><App /></MemoryRouter>)

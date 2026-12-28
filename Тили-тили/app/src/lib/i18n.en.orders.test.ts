@@ -16,20 +16,27 @@ function source(relative: string): ts.SourceFile {
  * import EN_ORDERS after integration and could hide a missing new entry. */
 function existingTranslations(): Record<string, string> {
   const translations: Record<string, string> = {}
-  for (const path of ['./i18n.en.ts', './i18n.en.data.ts']) {
-    const visit = (node: ts.Node) => {
-      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && /^EN(?:_DATA.*)?$/.test(node.name.text)
-        && node.initializer && ts.isObjectLiteralExpression(node.initializer)) {
-        for (const property of node.initializer.properties) {
-          if (ts.isPropertyAssignment(property) && ts.isStringLiteral(property.name) && ts.isStringLiteral(property.initializer)) {
-            translations[property.name.text] = property.initializer.text
-          }
-        }
+  function collectLiteralPairs(value: ts.Expression | undefined) {
+    if (!value || !ts.isObjectLiteralExpression(value)) return
+    for (const property of value.properties) {
+      if (ts.isPropertyAssignment(property) && ts.isStringLiteral(property.name) && ts.isStringLiteral(property.initializer)) {
+        translations[property.name.text] = property.initializer.text
       }
-      ts.forEachChild(node, visit)
     }
-    visit(source(path))
   }
+  const visit = (node: ts.Node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && /^EN(?:_DATA.*)?$/.test(node.name.text)) {
+      collectLiteralPairs(node.initializer)
+    }
+    if (ts.isExpressionStatement(node) && ts.isSourceFile(node.parent) && ts.isCallExpression(node.expression)) {
+      const call = node.expression
+      if (call.expression.getText() === 'Object.assign' && call.arguments[0]?.getText() === 'EN') {
+        call.arguments.slice(1).forEach(collectLiteralPairs)
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  for (const path of ['./i18n.en.ts', './i18n.en.data.ts']) visit(source(path))
   return translations
 }
 
@@ -107,6 +114,8 @@ describe('English order wording follows the actual catalog and UI', () => {
   it.skipIf(!existsSync(termsPath))('covers the current OrderTerms component once its owned source exists', () => {
     const labels = componentLabels(source('../components/OrderTerms.tsx'))
     expect(labels.length, 'Terms controls must have identifiable translated wording').toBeGreaterThan(0)
+    expect(labels).toContain('Редакция условий')
+    expect(combined['Редакция условий']).toBe('Terms version')
     requireEnglish(labels)
   })
 

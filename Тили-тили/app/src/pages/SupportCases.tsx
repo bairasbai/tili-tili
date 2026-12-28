@@ -16,7 +16,7 @@ import { useLegacyActionScope, type LegacyAction } from '@/lib/useLegacyActionSc
 import { forgetSupportAnswer, readSupportAnswer, saveSupportAnswer } from '@/lib/supportAnswerDraft'
 
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]'
-const primary = `press min-h-[52px] rounded-[6px] border border-[#AD656E] bg-[#7B2031] px-5 font-semibold text-[#FBF6F1] enabled:hover:bg-[#752337] disabled:border-[var(--line)] disabled:bg-[var(--track)] disabled:text-[var(--track-ink)] ${focus}`
+const primary = `press min-h-[52px] rounded-[6px] border border-[#AD656E] bg-[var(--burgundy-action)] px-5 font-semibold text-[var(--burgundy-action-paper-ink)] enabled:hover:bg-[var(--burgundy-action-hover)] disabled:border-[var(--line)] disabled:bg-[var(--track)] disabled:text-[var(--track-ink)] ${focus}`
 const secondary = `press min-h-12 rounded-md card-s px-4 font-semibold disabled:opacity-50 ${focus}`
 const inputClass = `block w-full mt-1 rounded-[10px] border border-[var(--soft)] bg-[var(--card)] p-2 font-normal ${focus}`
 const ownerUrl = '/support/cases', staffUrl = '/admin/support'

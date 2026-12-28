@@ -7,8 +7,8 @@
  *
  * Проверка идёт по отрисованному компоненту, а не по чистой функции: именно
  * так тест падал бы на прежнем коде, где никакой функции не было вовсе.
- * Признак подсветки — цвет активной вкладки из токенов (`--rose-deep`), тот
- * же, по которому её видит человек.
+ * aria-current помечает текущую вкладку для вспомогательных технологий
+ * и служит селектором её подсветки.
  */
 import { describe, it, expect, afterEach } from 'vitest'
 import { render, cleanup } from '@testing-library/react'
@@ -16,8 +16,6 @@ import { MemoryRouter } from 'react-router'
 import { TabBar, VendorTabBar } from '@/components/chrome'
 import { setI18nLang } from '@/lib/i18n'
 import { StoreProvider } from '@/lib/store'
-
-const ACTIVE = 'text-[var(--rose-deep)]'
 
 const litTabs = (path: string) => {
   const r = render(
@@ -27,7 +25,9 @@ const litTabs = (path: string) => {
       </StoreProvider>
     </MemoryRouter>,
   )
-  return [...r.container.querySelectorAll('button')].filter((b) => b.className.includes(ACTIVE))
+  const current = r.queryAllByRole('button', { current: 'page' })
+  for (const tab of current) expect(tab.classList.contains('tab-bar-item')).toBe(true)
+  return current
 }
 
 describe('F-RL-8-05: нижняя навигация пары подсвечивает ровно одну вкладку', () => {
@@ -57,8 +57,10 @@ describe('F-RL-8-05: нижняя навигация пары подсвечив
     expect(lit[0]!.textContent).toContain('Главная')
   })
 
-  it('на подэкране свадьбы ни одна вкладка не горит — там центральная кнопка', () => {
-    expect(litTabs('/wedding/planb')).toHaveLength(0)
+  it('на подэкране свадьбы текущая вкладка одна, «Свадьба»', () => {
+    const lit = litTabs('/wedding/planb')
+    expect(lit).toHaveLength(1)
+    expect(lit[0]?.textContent).toBe('Свадьба')
   })
 })
 

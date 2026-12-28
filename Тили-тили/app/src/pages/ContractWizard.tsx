@@ -26,7 +26,7 @@ import { formatWeddingDate } from '@/lib/weddingDate'
 export type ContractFacts = ContractPdfFacts
 
 const documentsPath = '/wedding/documents'
-const actionColors = 'bg-[#7b2031] text-[#fffaf5] dark:bg-[#f5e0bd] dark:text-[#280d18]'
+const actionColors = 'bg-[var(--primary-action)] text-[var(--primary-action-ink)]'
 const inputClass = 'mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--bg)] px-4 py-3 text-sm'
 const retryWindow = 24 * 60 * 60 * 1000
 

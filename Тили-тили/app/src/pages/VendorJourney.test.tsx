@@ -100,7 +100,7 @@ it('возвращает к заявке после чата, перечитыв
     '/vendor/leads': () => leads,
     'POST /vendor/leads/l1': () => hold.promise,
   })
-  const start = await button(/Саша и Женя.*Ответить/)
+  const start = await button(/Саша и Женя.*Новая · Ответить/)
   expect(screen.getAllByText(lead.coupleName)).toHaveLength(1)
   fireEvent.click(start)
   await screen.findByText('Нажатие сразу отправит текст паре.')

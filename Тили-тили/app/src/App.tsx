@@ -277,6 +277,7 @@ function Shell() {
           <Route path="/gifts" element={<GiftPick />} />
           <Route path="/legal/offer" element={<Offer />} />
           <Route path="/legal/privacy" element={<Privacy />} />
+          <Route path="/search" element={<SearchCategories />} />
           {/* Данные, формы и подписки открытого экрана принадлежат текущей сессии. */}
           <Route element={<Outlet key={sessionRevision} />}>
           <Route path="/delegated-tasks" element={<DelegatedTasks />} />
@@ -291,7 +292,6 @@ function Shell() {
           <Route path="/support/complaints" element={<OwnComplaints />} />
           <Route path="/support/complaints/:complaintId/appeal" element={<OwnerAppeal />} />
           <Route path="/support/moderation" element={<AffectedDecisions />} />
-          <Route path="/search" element={<SearchCategories />} />
           <Route path="/search/:catId" element={<VendorList />} />
           <Route path="/vendor/:id" element={<VendorDetail />} />
           <Route path="/compare" element={<Compare />} />

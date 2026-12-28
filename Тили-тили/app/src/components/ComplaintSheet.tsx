@@ -28,7 +28,7 @@ const CATEGORIES: { id: ComplaintCategory; label: string; hint: string }[] = [
   { id: 'spam', label: 'Спам', hint: 'реклама, массовые сообщения, навязывание услуг' },
 ]
 
-const primaryAction = 'bg-[#7b2031] text-[#fffaf5] dark:bg-[#f5e0bd] dark:text-[#280d18]'
+const primaryAction = 'bg-[var(--primary-action)] text-[var(--primary-action-ink)]'
 
 type SourceCheck = 'available' | 'removed' | 'changed'
 type MessageSource = {

@@ -370,9 +370,21 @@ describe('current authority wins over late policy replies', () => {
 })
 
 describe('existing financial and journal paths retain their meaning', () => {
+  const reviewEligibility = `${PATCH}/review-eligibility`
+  const completedReview: Network = { [`GET ${reviewEligibility}`]: { status: 'unavailable', deadline: null } }
+
   it.each([['candidate', 'Написали', 'contacted'], ['contacted', 'Переговоры', 'negotiating'], ['paid_deposit', 'Выполнено', 'done']] as const)('ordinary %s advances to %s without querying booking policy', async (initial, label, next) => {
-    const h = mount({}, initial); fireEvent.click(await action(label)); await waitFor(() => expect(screen.getByLabelText('Текущая сделка').textContent).toBe(next))
-    expect(writes(h.calls).map(c => ({ path: c.path, body: c.body }))).toEqual([{ path: PATCH, body: { state: next } }]); expect(policyCalls(h.calls)).toEqual([])
+    const h = mount(next === 'done' ? completedReview : {}, initial)
+    const advance = await action(label)
+    expect(h.calls.some(c => c.path === reviewEligibility)).toBe(false)
+    fireEvent.click(advance)
+    await waitFor(() => expect(screen.getByLabelText('Текущая сделка').textContent).toBe(next))
+    if (next === 'done') await screen.findByText('По этому заказу сейчас нельзя оставить отзыв.')
+    expect(h.calls.filter(c => c.path === reviewEligibility).map(c => c.method)).toEqual(next === 'done' ? ['GET'] : [])
+    expect(writes(h.calls).map(c => ({ method: c.method, path: c.path, body: c.body }))).toEqual([
+      { method: 'PATCH', path: PATCH, body: { state: next } },
+    ])
+    expect(policyCalls(h.calls)).toEqual([])
   })
   it('booked payment uses the real pay endpoint, preserves price and never rebooks resources', async () => {
     const h = mount({}, 'booked'); fireEvent.click(await action('✓ Отметить оплату')); await action('Выполнено')
@@ -443,8 +455,14 @@ describe('existing financial and journal paths retain their meaning', () => {
     expect(writes(h.calls).map(c => ({ path: c.path, body: c.body }))).toEqual([{ path: `/weddings/${W}/slots/${S}/cancel`, body: { expectedSelectedDealId: D } }]); expect(policyCalls(h.calls)).toEqual([])
   })
   it('done exposes neither cancellation nor a second completion action', async () => {
-    const h = mount({}, 'done'); await screen.findByText('Работа выполнена — отмена невозможна')
-    expect(screen.queryByRole('button', { name: 'Отменить сделку' })).toBeNull(); expect(screen.queryByRole('button', { name: 'Выполнено' })).toBeNull(); expect(writes(h.calls)).toEqual([])
+    const h = mount(completedReview, 'done')
+    await screen.findByText('Работа выполнена — отмена невозможна')
+    await screen.findByText('По этому заказу сейчас нельзя оставить отзыв.')
+    expect(h.calls.filter(c => c.path === reviewEligibility).map(c => c.method)).toEqual(['GET'])
+    expect(screen.queryByRole('button', { name: 'Отменить сделку' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Выполнено' })).toBeNull()
+    expect(writes(h.calls)).toEqual([])
+    expect(policyCalls(h.calls)).toEqual([])
   })
   it.each(['negotiating', 'booked', 'paid_deposit'].flatMap(state => ['helper', 'coordinator'].map(role => [state as NonNullable<SlotDeal['state']>, role] as const)))('a %s deal with current %s projection hides money, policy, payment and cancel actions', async (state, role) => {
     const f = fixtures(state); delete f.financial.price; delete f.financial.paid

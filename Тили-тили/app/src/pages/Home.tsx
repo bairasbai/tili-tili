@@ -223,10 +223,10 @@ export default function Home() {
         <NotificationBell key={tipScope} />
       </div>
 
-      <header className="mx-5 mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center overflow-hidden rounded-[20px] bg-[#210303] shadow-[var(--shadow)]">
+      <header className="mx-5 mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center overflow-hidden rounded-[20px] bg-[var(--velvet-bg)] shadow-[var(--shadow)]">
         <div className="min-w-0 px-4 py-3">
-          <h1 className="font-serif-d text-[clamp(1.5rem,5vw,1.875rem)] leading-tight text-[#F5E0BD] [overflow-wrap:anywhere]">{title}</h1>
-          <p className="mt-1 text-xs leading-5 text-[#EDDBD0] [overflow-wrap:anywhere]">
+          <h1 className="font-serif-d text-[clamp(1.5rem,5vw,1.875rem)] leading-tight text-[var(--velvet-title)] [overflow-wrap:anywhere]">{title}</h1>
+          <p className="mt-1 text-xs leading-5 text-[var(--velvet-copy)] [overflow-wrap:anywhere]">
             {[confirmedWedding ? weddingDate ? formatWeddingDate(weddingDate) : tr('Дата не выбрана') : '—', cityName].filter(Boolean).join(' · ')}
           </p>
         </div>
