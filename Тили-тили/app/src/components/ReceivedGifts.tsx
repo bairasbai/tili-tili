@@ -20,7 +20,8 @@ type Draft = {
   archived: boolean
 }
 
-const actionClass = 'press rounded-full border border-[var(--line)] px-3 py-2 font-semibold disabled:opacity-50'
+const actionClass = 'press min-h-11 rounded-[8px] border border-[var(--line)] px-3 py-2 font-semibold disabled:opacity-50'
+const primaryClass = 'press min-h-12 rounded-[8px] bg-[var(--primary-action)] text-[var(--primary-action-ink)] px-4 py-2 font-semibold disabled:opacity-50'
 const inputClass = 'block w-full rounded-xl border border-[var(--line)] bg-transparent p-2'
 
 function draftOf(gift?: ReceivedGift): Draft {
@@ -59,7 +60,7 @@ function GiftJournal({ weddingId, checkingAccess, onAccessReady }: JournalProps)
   const [triggerGiftId, setTriggerGiftId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [status, setStatus] = useState<string | null>(null)
+  const [status, setStatus] = useState<{ text: string; id: string; version: number } | null>(null)
   const pending = useRef(false)
   const retry = useRef<{ fingerprint: string; operationId: string } | null>(null)
   const journal = useRef<HTMLDivElement>(null)
@@ -130,12 +131,12 @@ function GiftJournal({ weddingId, checkingAccess, onAccessReady }: JournalProps)
       }
       const fingerprint = JSON.stringify([next.id, values])
       if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, operationId: crypto.randomUUID() }
-      await saveReceivedGift(weddingId, next.id, { ...values, operationId: retry.current.operationId }, scope)
+      const saved = await saveReceivedGift(weddingId, next.id, { ...values, operationId: retry.current.operationId }, scope)
       if (!scope.isCurrent()) return
       retry.current = null
       focusAfterSave.current = !!startedWithFocus
       setDraft(null)
-      setStatus(t('Запись о подарке сохранена'))
+      setStatus({ text: t('Запись о подарке сохранена'), id: saved.id, version: saved.version })
       q.reload()
     })
   }
@@ -150,24 +151,31 @@ function GiftJournal({ weddingId, checkingAccess, onAccessReady }: JournalProps)
         return
       }
       const copied = await copyText(t('Спасибо за подарок и за то, что разделили с нами этот день!'), scope.isCurrent)
-      if (scope.isCurrent()) setStatus(t(copied ? 'Текст благодарности скопирован' : 'Не удалось скопировать текст благодарности'))
+      if (scope.isCurrent()) setStatus({
+        text: t(copied ? 'Текст благодарности скопирован' : 'Не удалось скопировать текст благодарности'),
+        id: gift.id, version: gift.version,
+      })
     })
   }
 
   if (checkingAccess) return null
   const latestDraft = draft && data?.items.find(item => item.id === draft.id)
   const staleDraft = !!draft && draft.version > 0 && latestDraft?.version !== draft.version
+  const statusGift = show && status && data.items.find(gift => gift.id === status.id && gift.version === status.version)
 
   function renderGift(gift: ReceivedGift) {
+    const context = fieldId + '-entry-' + gift.id
     return <li key={gift.id} className="border-t border-[var(--line)] py-3">
-      <p className="break-words font-semibold">{gift.giverName}</p>
-      <p className="break-words">{[gift.giftName, gift.cash ? fmt(gift.cash.amount) : null].filter(Boolean).join(' · ')}</p>
+      <div id={context} className="[overflow-wrap:anywhere]">
+        <p className="font-semibold">{gift.giverName}</p>
+        <p>{[gift.giftName, gift.cash ? fmt(gift.cash.amount) : null].filter(Boolean).join(' · ')}</p>
+      </div>
       <p>{t(gift.thanked ? 'Благодарность отмечена' : 'Благодарность не отмечена')}</p>
       <div className="mt-2 flex flex-wrap gap-2">
-        <button ref={triggerGiftId === gift.id ? triggerRef : undefined} type="button" className={actionClass} disabled={disabled || !!draft} onClick={() => openDraft(gift)}>{t('Редактировать')}</button>
-        <button type="button" className={actionClass} disabled={disabled || !!draft}
+        <button ref={triggerGiftId === gift.id ? triggerRef : undefined} aria-describedby={context} type="button" className={actionClass} disabled={disabled || !!draft} onClick={() => openDraft(gift)}>{t('Редактировать')}</button>
+        <button type="button" aria-describedby={context} className={actionClass} disabled={disabled || !!draft}
           onClick={() => save({ ...draftOf(gift), archived: !gift.archived })}>{t(gift.archived ? 'Вернуть запись' : 'В архив')}</button>
-        {!gift.archived && <button type="button" className={actionClass} disabled={disabled || !!draft}
+        {!gift.archived && <button type="button" aria-describedby={context} className={actionClass} disabled={disabled || !!draft}
           onClick={() => copyThanks(gift)}>{t('Скопировать благодарность')}</button>}
       </div>
     </li>
@@ -176,7 +184,10 @@ function GiftJournal({ weddingId, checkingAccess, onAccessReady }: JournalProps)
   return <div ref={journal} className="mt-3 space-y-3" aria-busy={q.refreshing}>
     <AsyncState q={q} forbiddenText={q.forbiddenText} />
     {error && <p role="alert">{error}</p>}
-    {status && <p ref={statusTarget} tabIndex={-1} role="status">{status}</p>}
+    {status && <p ref={statusTarget} tabIndex={-1} role="status" className="rounded-lg bg-[var(--sage-soft)] p-3 [overflow-wrap:anywhere]">
+      {status.text}
+      {statusGift && <span className="block text-sm">{[statusGift.giverName, statusGift.giftName, statusGift.cash ? fmt(statusGift.cash.amount) : null].filter(Boolean).join(' · ')}</span>}
+    </p>}
     {show && <>
       <dl className="grid gap-2 sm:grid-cols-3">
         <div><dt>{t('Получено подарков')}</dt><dd className="font-semibold">{data.activeCount}</dd></div>
@@ -195,11 +206,11 @@ function GiftJournal({ weddingId, checkingAccess, onAccessReady }: JournalProps)
             onChange={event => setDraft({ ...draft, thanked: event.target.checked })} />{t('Уже поблагодарили')}</label>
           {staleDraft && <p role="alert">{t('Запись о подарке изменилась. Выберите её снова.')}</p>}
           <div className="flex flex-wrap gap-2">
-            <button type="submit" className={actionClass} disabled={disabled || staleDraft}>{t('Сохранить подарок')}</button>
+            <button type="submit" className={primaryClass} disabled={disabled || staleDraft}>{t('Сохранить подарок')}</button>
             <button type="button" className={actionClass} disabled={busy} onClick={() => { setDraft(null); setError(null) }}>{t('Отмена')}</button>
           </div>
         </form>
-      ) : <button ref={triggerGiftId === null ? triggerRef : undefined} type="button" className={actionClass} disabled={disabled} onClick={() => openDraft()}>{t('Записать подарок')}</button>}
+      ) : <button ref={triggerGiftId === null ? triggerRef : undefined} type="button" className={primaryClass} disabled={disabled} onClick={() => openDraft()}>{t('Записать подарок')}</button>}
       {data.activeCount === 0 && <p>{t('Полученные подарки пока не записаны')}</p>}
       <ul>{data.items.filter(gift => !gift.archived).map(renderGift)}</ul>
       {data.items.some(gift => gift.archived) && <details>
