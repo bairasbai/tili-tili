@@ -7,6 +7,18 @@ import { EN_MEDIA } from './i18n.en.media'
 
 /* Английский словарь. Ключ = русская строка-источник. */
 export const EN: Record<string, string> = {
+  'Спланируйте свадьбу вместе': 'Plan your wedding together',
+  'Выберите специалистов, пригласите гостей и соберите план свадьбы в одном месте.': 'Find wedding professionals, invite guests and make your wedding plan in one place.',
+  'Войти по телефону': 'Sign in with your phone',
+  'Как это работает': 'How it works',
+  'Соберите команду': 'Build your team',
+  'Посмотрите работы фотографов, ведущих и других специалистов.': 'Explore the work of photographers, hosts and other wedding professionals.',
+  'Составьте план дня': 'Plan your wedding day',
+  'Соберите события по времени и укажите, кто за что отвечает.': 'Put events in order and record who is responsible for each one.',
+  'Узнайте, кто придёт': 'See who’s coming',
+  'Гости ответят по своей ссылке. Вы увидите ответы в списке.': 'Guests reply through their own link. Their replies appear in the guest list.',
+  'Держите дела в одном месте': 'Keep everything in one place',
+  'Сверяйте расходы, договоры и ближайшие задачи.': 'Track costs, contracts and upcoming tasks.',
   'Бюджет доступен только паре': 'Only the couple can access the budget',
   'Выбирайте фотографов, ведущих и других специалистов для свадьбы. В каталоге 35 категорий.': 'Find photographers, hosts and other wedding professionals across 35 categories.',
   'Составьте расписание свадьбы и запасной план на случай дождя. Сообщите команде, если время изменится.': 'Plan your wedding day and have a backup for rain. Let your team know if the schedule changes.',

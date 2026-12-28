@@ -5,13 +5,10 @@ const digits = process.argv[2] || ph('090')
 const name = process.argv[3] || 'flow-onboard'
 const phone = '+7' + digits
 run(name, async (step, a) => {
-  await step('онбординг: слайды → «Начать» → /auth', async () => {
+  await step('первый экран: прямой вход → /auth', async () => {
     await a.goto('/')
-    for (let i = 0; i < 6; i++) {
-      const start = a.page.getByRole('button', { name: /^Начать/ })
-      if (await start.count()) { await a.tap(start); break }
-      await a.btn(/^Далее/)
-    }
+    a.expect(await a.page.getByRole('heading', { name: 'Спланируйте свадьбу вместе' }).isVisible(), 'первый экран открылся')
+    await a.tap(a.page.getByRole('link', { name: 'Войти по телефону' }))
     await a.settle()
     a.expect(a.url() === '/auth', '/auth, получили ' + a.url())
   })

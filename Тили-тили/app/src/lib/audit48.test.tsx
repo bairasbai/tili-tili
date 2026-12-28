@@ -2,7 +2,7 @@
 /*
  * Живой обход ролей и кнопок (2026-09-19) — фронт.
  *
- *  О1 онбординг: декоративные пятна не перехватывают нажатия — на 390 px «Далее» и «Пропустить» лежали под ними (ERR-0269).
+ *  О1 знакомство: первый кадр декоративный, прямой вход доступен сразу (ERR-0269).
  *  Б1 главная помощника: бюджет закрыт матрицей (403) — «ведёт пара», а не «не загрузился».
  *  В1 анкета подрядчика, который уже в слоте: CTA «открыть сделку» вместо «Забронировать» (409 slot_taken).
  *  В2 «Поделиться» без Web Share подтверждает копирование словом «Скопировано».
@@ -101,17 +101,13 @@ describe('обход ролей: онбординг', () => {
   beforeEach(() => localStorage.clear())
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-  it('О1: декоративные пятна первого экрана не ловят нажатия (pointer-events-none, aria-hidden)', async () => {
+  it('О1: первый экран открывает вход сразу и предоставляет необязательное знакомство', async () => {
     serve({})
-    const r = await open('/', 'Далее')
-    const blobs = [...r.container.querySelectorAll('div.blur-3xl')]
-    expect(blobs.length).toBe(2)
-    for (const b of blobs) {
-      expect(b.className).toContain('pointer-events-none')
-      expect(b.getAttribute('aria-hidden')).toBe('true')
-    }
-    fireEvent.click(screen.getByRole('button', { name: /Далее/ }))
-    await waitFor(() => expect(text(r)).toContain('Один день'), { timeout: 4000 })
+    const r = await open('/', 'Спланируйте свадьбу вместе')
+    expect(r.container.querySelector('.welcome-art img')?.getAttribute('alt')).toBe('')
+    expect(screen.getByRole('link', { name: 'Войти по телефону' }).getAttribute('href')).toBe('/auth')
+    fireEvent.click(screen.getByRole('button', { name: 'Как это работает' }))
+    await waitFor(() => expect(text(r)).toContain('Соберите команду'), { timeout: 4000 })
   })
 })
 

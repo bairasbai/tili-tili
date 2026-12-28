@@ -85,10 +85,8 @@ describe('FL-02 · /guest-vendor/:token — кабинет гостя-подря
       '/guest-vendor/tok1/timeline': PROGRAM,
     })
     const r = await open('/guest-vendor/tok1', 'Церемония')
-    /* Реальные строки онбординга (Onboarding.tsx:10,35) — не заголовок вкладки
-       (тот `document.title`, никогда не текст DOM, ERR-0251 класс). */
-    expect(text(r)).not.toContain('Пропустить')
-    expect(text(r)).not.toContain('Все специалисты')
+    expect(text(r)).not.toContain('Спланируйте свадьбу вместе')
+    expect(text(r)).not.toContain('Как это работает')
     /* Сообщение — из отдельного запроса чата (`GuestVendorChat`), он может
        прийти чуть позже основного «Церемония» — ждём отдельно. */
     await waitFor(() => expect(text(r)).toContain('Здравствуйте, ждём вас'), { timeout: 4000 })
