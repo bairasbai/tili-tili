@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { Heart, Plus, Trash2, Wine, Users } from 'lucide-react'
+import { Heart, Trash2, Wine, Users } from 'lucide-react'
 import { fmt, rub } from '@/lib/money'
 import { CATEGORY_TILE, DEFAULT_TILE } from '@/lib/categoryTiles'
 import { getCategories, getFavorites } from '@/lib/api/catalog'
@@ -116,6 +116,7 @@ export function Notes() {
 
 const noteLimit = 2000
 let legacyTransferInProgress = false
+const legacyNotesUpdates = new EventTarget()
 
 function WeddingNotes({ weddingId, scope }: { weddingId: string | null; scope: string }) {
   const nav = useNavigate()
@@ -124,12 +125,24 @@ function WeddingNotes({ weddingId, scope }: { weddingId: string | null; scope: s
   const notes = q.data ?? []
   const [text, setText] = useState('')
   const editor = useRef<HTMLTextAreaElement>(null)
+  const focusComparison = useRef(false)
+  useLayoutEffect(() => {
+    if (!focusComparison.current || !editor.current) return
+    focusComparison.current = false
+    editor.current.focus()
+    editor.current.setSelectionRange(text.length, text.length)
+  }, [text])
   const [busy, setBusy] = useState<'add' | 'move' | string | null>(null)
   const pending = useRef(false)
   const [err, setErr] = useState<string | null>(null)
   /* Заметки прежней версии читаются один раз, на монтировании: хранилище — не
      состояние экрана, и перечитывать его на каждом рендере незачем. */
   const [legacy, setLegacy] = useState<string[]>(() => readLegacyNotes())
+  useEffect(() => {
+    const changed = () => setLegacy(readLegacyNotes())
+    legacyNotesUpdates.addEventListener('change', changed)
+    return () => legacyNotesUpdates.removeEventListener('change', changed)
+  }, [])
 
   const run = async (key: string, action: (origin: LegacyAction) => Promise<unknown>) => {
     if (pending.current) return
@@ -161,14 +174,16 @@ function WeddingNotes({ weddingId, scope }: { weddingId: string | null; scope: s
     })
   }
   const appendComparison = (summary: string) => {
-    if (text.trim() === summary || text.trimEnd().endsWith('\n\n' + summary)) {
+    const current = text.trim()
+    if (`\n\n${current}\n\n`.includes(`\n\n${summary}\n\n`)) {
       editor.current?.focus()
+      editor.current?.setSelectionRange(text.length, text.length)
       return true
     }
-    const draft = [text.trim(), summary].filter(Boolean).join('\n\n')
+    const draft = [current, summary].filter(Boolean).join('\n\n')
     if ([...draft].length > noteLimit) return false
+    focusComparison.current = true
     setText(draft)
-    editor.current?.focus()
     return true
   }
   const remove = (id: string) => { if (weddingId) void run(id, origin => deleteNote(weddingId, id, origin)) }
@@ -186,12 +201,15 @@ function WeddingNotes({ weddingId, scope }: { weddingId: string | null; scope: s
         const rest = readLegacyNotes()
         if (origin.isCurrent()) setLegacy([...rest])
         for (const item of [...rest].reverse()) {
+          // An acknowledged request still updates the old queue, but leaving the screen stops the next send.
+          if (!origin.isCurrent()) break
           await createNote(weddingId, item, transfer)
           transfer.assertCurrent()
           rest.splice(rest.indexOf(item), 1)
           try {
             if (rest.length) localStorage.setItem(LEGACY_NOTES_KEY, JSON.stringify(rest.map(t => ({ text: t }))))
             else localStorage.removeItem(LEGACY_NOTES_KEY)
+            legacyNotesUpdates.dispatchEvent(new Event('change'))
           } catch { /* приватный режим */ }
           if (origin.isCurrent()) setLegacy([...rest])
         }
@@ -216,11 +234,18 @@ function WeddingNotes({ weddingId, scope }: { weddingId: string | null; scope: s
           </div>
         ) : (
           <>
-            <div className="card-s flex items-center gap-2.5 px-4 py-2">
-              <textarea ref={editor} rows={2} aria-label={t('Новая заметка…')} value={text} onChange={e => setText(e.target.value)}
+            <div className="card-s px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <p id="note-audience">{t('Заметки видит вся команда свадьбы')}</p>
+                {text.trim() && <span className="font-semibold text-[var(--rose-ink)]">{t('Черновик')}</span>}
+              </div>
+              <div className="mt-1 flex flex-wrap items-end gap-2.5">
+              <textarea ref={editor} rows={2} aria-label={t('Новая заметка…')} aria-describedby="note-audience" value={text} onChange={e => setText(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); add() } }}
-                placeholder={t('Новая заметка…')} className="min-w-0 flex-1 bg-transparent outline-none text-[13.5px] py-2.5 placeholder:text-[var(--soft2)]" />
-              <button onClick={add} disabled={!!busy || !text.trim() || [...text.trim()].length > noteLimit} className="press w-9 h-9 rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0 disabled:opacity-50" aria-label={t('Добавить')}><Plus size={16} /></button>
+                placeholder={t('Новая заметка…')} className="min-w-0 flex-[1_1_10rem] rounded-md bg-transparent py-2.5 text-[13.5px] placeholder:text-[var(--soft2)] focus-visible:outline-2 focus-visible:outline-[var(--rose-ink)]" />
+                <button type="button" onClick={add} aria-describedby="note-audience" disabled={!!busy || !text.trim() || [...text.trim()].length > noteLimit}
+                  className={favoritesAction + ' disabled:opacity-50'}>{t('Добавить')}</button>
+              </div>
             </div>
             {[...text.trim()].length > noteLimit && <p role="alert" className="mt-2 text-[12px] text-[var(--rose-ink)]">
               {t('В заметке должно быть не больше 2000 символов.')}
@@ -244,7 +269,7 @@ function WeddingNotes({ weddingId, scope }: { weddingId: string | null; scope: s
                   <div key={n.id} className="card-s p-4 flex items-center gap-3 fade-up">
                     <Tile icon="📌" tile="bg-[var(--honey)]" size={40} />
                     <div className="flex-1 min-w-0">
-                      <p className="text-[12.5px] leading-relaxed whitespace-pre-wrap break-words">{n.text}</p>
+                      <p className="text-[12.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{n.text}</p>
                       <p className="text-[10px] text-[var(--soft2)] mt-1">{by}</p>
                     </div>
                     <button onClick={() => remove(n.id)} disabled={!!busy} className="press text-[var(--soft2)] disabled:opacity-50" aria-label={t('Удалить')}><Trash2 size={15} /></button>
@@ -252,7 +277,6 @@ function WeddingNotes({ weddingId, scope }: { weddingId: string | null; scope: s
                 )
               })}
               {ready(q) && notes.length === 0 && <p className="text-center text-[12px] text-[var(--soft2)] py-10">{t('Заметок пока нет — запишите первую идею')}</p>}
-              {ready(q) && <p className="text-center text-[10px] text-[var(--soft2)] pt-4">{t('Заметки видит вся команда свадьбы')}</p>}
             </div>
             {q.data && ready(q) && <WeddingMoodboard weddingId={weddingId} />}
           </>
@@ -282,18 +306,26 @@ export function AlcoholCalc() {
       <TopBar back title={t('Калькулятор алкоголя')} sub={t('Нормы банкетного формата')} />
       <div className="px-5 mt-3 space-y-3.5">
         <div className="card p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-[13px] font-medium flex items-center gap-2"><Users size={15} className="text-[var(--rose-deep)]" />{t('Гостей')}</span>
-            <div className="flex items-center gap-3">
-              <button type="button" aria-label={t('Уменьшить число гостей')} onClick={() => setGuestsN(g => Math.max(10, g - 10))} className="press w-9 h-9 rounded-full bg-[var(--bg)] font-bold">−</button>
-              <b className="tabular text-[18px] w-10 text-center">{guestsN}</b>
-              <button type="button" aria-label={t('Увеличить число гостей')} onClick={() => setGuestsN(g => Math.min(300, g + 10))} className="press w-9 h-9 rounded-full bg-[var(--bg)] font-bold">+</button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span id="drink-guest-count" className="flex items-center gap-2 text-sm font-semibold"><Users size={15} aria-hidden="true" className="text-[var(--rose-deep)]" />{t('Гостей для расчёта')}</span>
+            <div role="group" aria-labelledby="drink-guest-count" aria-describedby="drink-guest-step" className="flex items-center gap-2">
+              <button type="button" aria-label={t('Уменьшить число гостей')} disabled={guestsN === 10}
+                onClick={() => setGuestsN(g => Math.max(10, g - 10))} className="press size-11 rounded-full bg-[var(--bg)] font-bold disabled:opacity-50">−</button>
+              <output aria-labelledby="drink-guest-count" className="w-10 text-center text-xl font-semibold tabular">{guestsN}</output>
+              <button type="button" aria-label={t('Увеличить число гостей')} disabled={guestsN === 300}
+                onClick={() => setGuestsN(g => Math.min(300, g + 10))} className="press size-11 rounded-full bg-[var(--bg)] font-bold disabled:opacity-50">+</button>
             </div>
           </div>
+          <p id="drink-guest-step" className="mt-2 text-xs text-[var(--soft)]">{t('От 10 до 300 гостей с шагом 10')}</p>
+          <p className="mt-1 text-xs text-[var(--soft)]" role="status">
+            {guestsN === 10 ? t('Достигнут минимум: 10 гостей.') : guestsN === 300 ? t('Достигнут максимум: 300 гостей.') : ''}
+          </p>
           <div className="flex items-center justify-between mt-4">
             <span className="text-[13px] font-medium flex items-center gap-2"><Wine size={15} className="text-[var(--rose-deep)]" />{t('Крепкие напитки')}</span>
-            <button type="button" role="switch" aria-checked={strong} onClick={() => setStrong(!strong)} className={cn('w-[46px] h-[27px] rounded-full transition-colors relative', strong ? 'grad' : 'bg-[var(--track)]')} aria-label={t('Крепкие напитки')}>
-              <span className={cn('absolute top-[3px] w-[21px] h-[21px] rounded-full bg-[var(--card)] shadow transition-all', strong ? 'left-[22px]' : 'left-[3px]')} />
+            <button type="button" role="switch" aria-checked={strong} onClick={() => setStrong(value => !value)} className="grid min-h-11 min-w-11 shrink-0 place-items-center" aria-label={t('Крепкие напитки')}>
+              <span aria-hidden="true" className={cn('relative h-[27px] w-[46px] rounded-full transition-colors', strong ? 'grad' : 'bg-[var(--track)]')}>
+                <span className={cn('absolute top-[3px] size-[21px] rounded-full bg-[var(--card)] shadow transition-all', strong ? 'left-[22px]' : 'left-[3px]')} />
+              </span>
             </button>
           </div>
         </div>
@@ -313,18 +345,14 @@ export function AlcoholCalc() {
               </div>
             )
           })}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--track)] py-3.5">
+            <span className="text-sm text-[var(--soft)]">{t('Ориентир по выбранным настройкам')}</span>
+            <b className="font-serif-d text-[18px] tabular">{fmt(rub(guestsN * (strong ? 750 : 500)))}</b>
+          </div>
         </div>
-
+        <p className="text-xs text-[var(--soft)]">{t('Число гостей задаётся вручную. Расчёт не меняет смету.')}</p>
         <div className="card-s p-4 text-[11.5px] text-[var(--ink2)] leading-relaxed">
           ✦ <b>{t('Совет:')}</b> {t('закладывайте +10% запаса. Для усадьбы уточните пробковый сбор — иногда выгоднее закупаться самим. Берите с чеком: невскрытое часто принимают обратно.')}
-        </div>
-
-        <div className="card p-4 flex justify-between items-center">
-          <span className="text-[12.5px] text-[var(--soft)]">{t('Ориентир по бюджету')}</span>
-          {/* 750/500 — рубли на гостя, а `fmt` печатает копейки: без `rub()`
-              80 гостей давали «600 ₽» вместо «60 000 ₽» (ревью D5-06,
-              правило `money.ts`: литерал в рублях оборачивается в rub()). */}
-          <b className="font-serif-d text-[18px] tabular">{fmt(rub(guestsN * (strong ? 750 : 500)))}</b>
         </div>
       </div>
     </div>

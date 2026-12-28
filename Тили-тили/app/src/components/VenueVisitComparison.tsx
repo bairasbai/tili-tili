@@ -86,7 +86,7 @@ export function VenueVisitComparison({ disabled, onDraft }: { disabled: boolean;
             <ol role="list" aria-label={t('Рейтинг площадок')} className="space-y-1">
               {ranking.map(({ venue, confirmed }) => (
                 <li key={venue.id} className="flex flex-wrap items-baseline justify-between gap-x-3">
-                  <span className="min-w-0 break-words">{venue.name.trim()}</span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{venue.name.trim()}</span>
                   <span className="text-[var(--soft)] tabular-nums">{confirmedText(confirmed)}</span>
                 </li>
               ))}

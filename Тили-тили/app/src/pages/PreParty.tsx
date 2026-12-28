@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
 import { Button } from '@/components/ui/button'
@@ -42,6 +42,8 @@ function PrePartyEditor({ weddingId }: { weddingId: string | null }) {
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const writing = useRef(false)
+  const savedNotice = useRef<HTMLParagraphElement>(null)
+  const focusSavedNotice = useRef(false)
   const capture = useLegacyActionScope('pre-party', weddingId)
   const q = useApi(async () => {
     if (!weddingId) return noWedding()
@@ -63,6 +65,13 @@ function PrePartyEditor({ weddingId }: { weddingId: string | null }) {
   const liveDraft = !showLatest && draft?.membershipRevision === snapshot?.membershipRevision ? draft : null
   const liveFeedback = !showLatest && feedback?.membershipRevision === snapshot?.membershipRevision ? feedback : null
   const form = snapshot ? liveDraft ?? draftOf(snapshot) : null
+  const confirmedKind = snapshot?.plan?.kind
+  const saved = !!form && !!liveFeedback?.saved
+  useLayoutEffect(() => {
+    if (!saved || !focusSavedNotice.current) return
+    focusSavedNotice.current = false
+    if (document.activeElement === document.body) savedNotice.current?.focus({ preventScroll: true })
+  }, [saved])
   const budget = form?.budget.trim() ? parsePaymentRubles(form.budget, true) : null
   const count = form?.participants && /^[1-9]\d{0,9}$/.test(form.participants) ? Number(form.participants) : null
   const participants = count !== null && count <= 2_147_483_647 ? count : null
@@ -81,6 +90,7 @@ function PrePartyEditor({ weddingId }: { weddingId: string | null }) {
     event.preventDefault()
     if (!form || !liveDraft || !weddingId || writing.current || liveFeedback?.conflict || invalidBudget || invalidCount || !navigator.onLine) return
     const origin = capture()
+    focusSavedNotice.current = event.currentTarget.contains(document.activeElement)
     writing.current = true
     setBusy(true)
     setFeedback(null)
@@ -118,14 +128,21 @@ function PrePartyEditor({ weddingId }: { weddingId: string | null }) {
       {form && <form className="card space-y-4 p-4" onSubmit={save}>
         <p className="text-sm text-[var(--soft)]">{t('Этот план виден только в вашем аккаунте.')}</p>
         <fieldset disabled={busy || liveFeedback?.conflict} className="grid min-w-0 gap-3 min-[420px]:grid-cols-2">
-          <label className="block min-w-0 space-y-1 text-sm min-[420px]:col-span-2">
-            <span>{t('Вид вечеринки')}</span>
-            <select className="block min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg)] px-3"
-              value={form.kind} onChange={event => change({ kind: event.target.value === 'bachelor' ? 'bachelor' : 'bachelorette' })}>
-              <option value="bachelorette">{t('Девичник')}</option>
-              <option value="bachelor">{t('Мальчишник')}</option>
-            </select>
-          </label>
+          <div className="min-w-0 space-y-1 text-sm min-[420px]:col-span-2">
+            <label className="block space-y-1">
+              <span>{t('Вид вечеринки')}</span>
+              <select className="block min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg)] px-3"
+                aria-describedby={`${formId}-saved-kind`} value={form.kind}
+                onChange={event => change({ kind: event.target.value === 'bachelor' ? 'bachelor' : 'bachelorette' })}>
+                <option value="bachelorette">{t('Девичник')}</option>
+                <option value="bachelor">{t('Мальчишник')}</option>
+              </select>
+            </label>
+            <p id={`${formId}-saved-kind`} className="text-xs text-[var(--soft)]">
+              {confirmedKind ? <>{t('Сохранённый вид вечеринки')} · {t(confirmedKind === 'bachelor' ? 'Мальчишник' : 'Девичник')}</>
+                : t('Личный план ещё не сохранён')}
+            </p>
+          </div>
           <label className="block min-w-0 space-y-1 text-sm">
             <span>{t('Дата')}</span>
             <Input className="min-h-11 min-w-0" type="date" value={form.date} onChange={event => change({ date: event.target.value })} />
@@ -151,15 +168,19 @@ function PrePartyEditor({ weddingId }: { weddingId: string | null }) {
         </fieldset>
         {shares && <output className="block rounded-xl bg-[var(--bg)] p-3 text-sm">
           <span className="font-semibold">{t('Доли участников')}</span>
-          <span className="mt-1 block">{shares.map(share => `${share.people} × ${fmt(share.amount)}`).join(' · ')}</span>
+          <span className="mt-1 block break-words">{shares.map(share => `${share.people} × ${fmt(share.amount)}`).join(' · ')}</span>
+          <span className="mt-1 block text-xs text-[var(--soft)]">{t('Справочное деление бюджета')}</span>
         </output>}
         {liveFeedback?.error && <p role="alert" className="text-sm text-[var(--rose-ink)]">{liveFeedback.error}</p>}
-        {liveFeedback?.saved && <p role="status" className="text-sm">{t('Личный план сохранён.')}</p>}
-        {liveFeedback?.conflict ? <Button type="button" variant="outline" disabled={busy} onClick={() => {
-          setReplaceOnRead(liveDraft)
-          q.reload()
-        }}>{t('Загрузить актуальную версию')}</Button>
-          : <Button type="submit" disabled={!liveDraft || busy || invalidBudget || invalidCount}>{t('Сохранить личный план')}</Button>}
+        {saved && <p ref={savedNotice} tabIndex={-1} role="status" className="text-sm">{t('Личный план сохранён.')}</p>}
+        {liveFeedback?.conflict ? <div className="space-y-2">
+          <p className="text-sm">{t('Загрузка актуального плана заменит введённые данные.')}</p>
+          <Button type="button" variant="outline" className="min-h-11" disabled={busy} onClick={() => {
+            setReplaceOnRead(liveDraft)
+            q.reload()
+          }}>{t('Загрузить актуальную версию')}</Button>
+        </div> : <Button type="submit" className="min-h-11 rounded-[8px] bg-[var(--primary-action)] text-[var(--primary-action-ink)] hover:bg-[var(--primary-action)]"
+          disabled={!liveDraft || busy || invalidBudget || invalidCount}>{t('Сохранить личный план')}</Button>}
       </form>}
     </div>
   </div>

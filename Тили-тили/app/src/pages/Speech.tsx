@@ -1,8 +1,11 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router'
 import { TopBar } from '@/components/chrome'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { key, t } from '@/lib/i18n'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { goBack } from '@/lib/utils'
 
 const vowPrompts = [
   key('Как вы познакомились'), key('Момент, который хочется вспомнить'),
@@ -28,14 +31,38 @@ export default function Speech() {
 }
 
 function SpeechDraft({ scope }: { scope: string }) {
+  const navigate = useNavigate()
   const [speaker, setSpeaker] = useState<Speaker>('bride')
   const [drafts, setDrafts] = useState<Partial<Record<Speaker, string[]>>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
+  const [askLeave, setAskLeave] = useState(false)
+  const [downloaded, setDownloaded] = useState<Partial<Record<Speaker, boolean>>>({})
+  const lastField = useRef<HTMLTextAreaElement>(null)
+  const exitTrigger = useRef<HTMLElement>(null)
   const saving = useRef(false)
   const revision = useRef(0)
   const capture = useLegacyActionScope(scope)
-  const { prompts, kind } = speakers[speaker]
+  const { prompts, kind, name } = speakers[speaker]
+  const speakerTitle = `${t(kind)} · ${t(name)}`
+  const hasUnsavedDraft = choices.some(choice => !downloaded[choice] && drafts[choice]?.some(part => part.trim()))
+  useEffect(() => {
+    if (!hasUnsavedDraft) return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [hasUnsavedDraft])
+
+  const leave = () => goBack(navigate, navigate, '/us')
+
+  function back() {
+    if (!hasUnsavedDraft) { leave(); return }
+    exitTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setAskLeave(true)
+  }
   const draft = drafts[speaker] ?? []
   const text = draft.map(part => part.trim()).filter(Boolean).join('\n\n')
   const words = text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0
@@ -45,6 +72,7 @@ function SpeechDraft({ scope }: { scope: string }) {
   function edit(index: number, value: string) {
     revision.current++
     setError(false)
+    setDownloaded(current => current[speaker] ? { ...current, [speaker]: false } : current)
     setDrafts(current => {
       const fields = prompts.map((_, at) => at === index ? value : current[speaker]?.[at] ?? '')
       return { ...current, [speaker]: fields }
@@ -62,7 +90,9 @@ function SpeechDraft({ scope }: { scope: string }) {
     setError(false)
     try {
       const { downloadTextPdf } = await import('@/lib/localPdf')
-      if (isCurrent()) await downloadTextPdf({ title: t(kind), body: text, filename: 'tili-speech.pdf', isCurrent })
+      if (isCurrent() && await downloadTextPdf({ title: t(kind), body: text, filename: 'tili-speech.pdf', isCurrent }) && isCurrent()) {
+        setDownloaded(current => ({ ...current, [speaker]: true }))
+      }
     } catch {
       if (isCurrent()) setError(true)
     } finally {
@@ -80,7 +110,10 @@ function SpeechDraft({ scope }: { scope: string }) {
     link.download = 'tili-speech.txt'
     link.hidden = true
     document.body.appendChild(link)
-    try { link.click() } finally {
+    try {
+      link.click()
+      setDownloaded(current => ({ ...current, [speaker]: true }))
+    } finally {
       link.remove()
       window.setTimeout(() => URL.revokeObjectURL(url), 1000)
     }
@@ -88,7 +121,7 @@ function SpeechDraft({ scope }: { scope: string }) {
 
   return (
     <div className="pb-28">
-      <TopBar back fallback="/us" title={t('Клятвы и тосты')} />
+      <TopBar back={back} title={t('Клятвы и тосты')} />
       <div className="space-y-4 px-5 pt-3">
         <fieldset className="min-w-0">
           <legend className="text-sm font-semibold">{t('Кто говорит')}</legend>
@@ -105,10 +138,15 @@ function SpeechDraft({ scope }: { scope: string }) {
             ))}
           </div>
         </fieldset>
+        <div>
+          <h2 className="break-words text-base font-semibold">{speakerTitle}</h2>
+          <p className="mt-1 text-xs text-[var(--soft)]">{t('Скачайте речь перед выходом из редактора.')}</p>
+        </div>
         {prompts.map((prompt, index) => (
           <label key={prompt} className="block text-[13px] font-medium">
             {t(prompt)}
-            <textarea rows={3} maxLength={20_000} value={draft[index] ?? ''} onChange={e => edit(index, e.target.value)}
+            <textarea rows={3} maxLength={20_000} value={draft[index] ?? ''} onFocus={event => { lastField.current = event.currentTarget }}
+              onChange={e => edit(index, e.target.value)}
               className="mt-1 block w-full rounded-xl border border-[var(--line)] bg-[var(--bg)] p-3 text-sm font-normal" />
           </label>
         ))}
@@ -121,7 +159,7 @@ function SpeechDraft({ scope }: { scope: string }) {
               <DialogTitle>{t('Телесуфлёр')}</DialogTitle>
               <DialogDescription>{duration}</DialogDescription>
               <div tabIndex={0} aria-label={t('Текст для репетиции')} role="region"
-                className="max-h-[55dvh] overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-[var(--card)] p-4 text-xl leading-relaxed">
+                className="max-h-[55dvh] overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xl bg-[var(--card)] p-4 text-xl leading-relaxed">
                 {text}
               </div>
               <DialogClose asChild><button type="button" className={secondaryButton}>{t('Вернуться к тексту')}</button></DialogClose>
@@ -134,6 +172,23 @@ function SpeechDraft({ scope }: { scope: string }) {
         </div>
         {error && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{t('Не удалось сохранить PDF. Повторите.')}</p>}
       </div>
+      <AlertDialog open={askLeave} onOpenChange={setAskLeave}>
+        <AlertDialogContent className="bg-[var(--card)] text-[var(--ink)]" onCloseAutoFocus={event => {
+          event.preventDefault()
+          const target = lastField.current?.isConnected ? lastField.current : exitTrigger.current
+          target?.focus({ preventScroll: true })
+        }}>
+          <AlertDialogTitle>{t('Черновик речи не скачан')}</AlertDialogTitle>
+          <AlertDialogDescription>{t('После выхода черновики исчезнут. Скачайте текст выбранного говорящего или продолжите редактирование.')}</AlertDialogDescription>
+          <p className="text-sm font-semibold">{speakerTitle}</p>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="min-h-11">{t('Продолжить редактирование')}</AlertDialogCancel>
+            <button type="button" className={secondaryButton} disabled={!text} onClick={saveText}>{t('Скачать TXT')}</button>
+            <AlertDialogAction className="min-h-11 rounded-[8px] bg-[var(--primary-action)] text-[var(--primary-action-ink)]"
+              onClick={leave}>{t('Выйти из редактора')}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

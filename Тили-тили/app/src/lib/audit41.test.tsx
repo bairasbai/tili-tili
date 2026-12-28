@@ -115,7 +115,7 @@ describe('фича 014: заметки на сервере (B1)', () => {
     expect(text(r)).not.toContain('хранятся только на этом устройстве')
 
     fireEvent.change(screen.getByPlaceholderText('Новая заметка…'), { target: { value: '  Флорист: пионы  ' } })
-    fireEvent.click(screen.getByLabelText('Добавить'))
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить', description: 'Заметки видит вся команда свадьбы' }))
     await waitFor(() => expect(posts(calls, NOTES)).toHaveLength(1), { timeout: 4000 })
     expect(posts(calls, NOTES)[0]!.body).toEqual({ text: 'Флорист: пионы' })
     await waitFor(() => expect(text(r)).toContain('Флорист: пионы'), { timeout: 4000 })
