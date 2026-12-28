@@ -10,15 +10,16 @@ import { parsePaymentRubles, paymentRubles } from '@/lib/paymentAmount'
 const field = 'mt-1 w-full min-w-0 rounded-xl bg-[var(--bg)] px-3 py-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--rose)]'
 const button = 'press min-h-11 rounded-xl px-3 py-2.5 text-sm font-semibold disabled:opacity-50'
 const methods = { cash: 'Наличные', bank_transfer: 'Банковский перевод', card: 'Карта', other: 'Другое' } as const
-export type PaymentCorrectionAttempt = { body: PaymentCorrectionWrite; key: string }
+export type PaymentCorrectionAttempt = { body: PaymentCorrectionWrite; key: string; readAfter: number | null }
 export type PaymentCorrectionDraft = { version:number; amountKnown:boolean; amount:string; paidOn:string;
   method:PaymentRecord['paymentMethod']; reason:string; stale:boolean }
 type Props = { weddingId: string; payment: PaymentRecord; disabled: boolean; reload: () => void; denied: () => void;
   attempt: PaymentCorrectionAttempt | null; onAttempt: (attempt: PaymentCorrectionAttempt | null) => void;
+  confirmedRead: number; startedRead: () => number;
   savedDraft:PaymentCorrectionDraft|null; onDraft:(draft:PaymentCorrectionDraft|null)=>void }
 
 /** The uncertain attempt survives collapse and current-data refresh. Editing requires its outcome first. */
-export function PaymentCorrectionEditor({ weddingId, payment, disabled, reload, denied, attempt, onAttempt, savedDraft, onDraft }: Props) {
+export function PaymentCorrectionEditor({ weddingId, payment, disabled, reload, denied, attempt, onAttempt, confirmedRead, startedRead, savedDraft, onDraft }: Props) {
   const initial=attempt?.body??payment
   const [open, setOpen] = useState(false)
   const draft=savedDraft??{version:initial.version,amountKnown:initial.amountKnown,amount:initial.amount?paymentRubles(initial.amount.amount):'',paidOn:initial.paidOn,method:initial.paymentMethod,reason:attempt?.body.reason??'',stale:false}
@@ -30,6 +31,7 @@ export function PaymentCorrectionEditor({ weddingId, payment, disabled, reload, 
   const writing = useRef(false), alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   const locked = busy || disabled || !!uncertain
+  const canRetry = uncertain?.readAfter != null && confirmedRead > uncertain.readAfter
   function edit() {
     if (!savedDraft && !uncertain) onDraft({...draft,version:payment.version})
     setError(null); setNotice(null)
@@ -37,7 +39,7 @@ export function PaymentCorrectionEditor({ weddingId, payment, disabled, reload, 
   }
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (writing.current || disabled || stale || (!uncertain && payment.canCorrect !== true)) return
+    if (writing.current || disabled || stale || (uncertain ? !canRetry : payment.canCorrect !== true)) return
     let body: PaymentCorrectionWrite, key: string
     if (uncertain) ({ body, key } = uncertain)
     else {
@@ -48,23 +50,26 @@ export function PaymentCorrectionEditor({ weddingId, payment, disabled, reload, 
       key = newIdempotencyKey()
     }
     writing.current = true; setBusy(true); setError(null); setNotice(null)
-    setUncertain({body,key})
+    setUncertain({ body, key, readAfter: null })
     try {
-      await correctPaymentRecord(weddingId, payment.id, body, key)
+      const saved = await correctPaymentRecord(weddingId, payment.id, body, key)
+      if (saved?.id !== payment.id) throw new Error('Missing payment correction confirmation')
       setUncertain(null); onDraft(null); reload()
       if (!alive.current) return
       setOpen(false); setNotice(t('Исправление сохранено'))
     } catch (e) {
-      if (e instanceof ApiError && (e.status === 401 || e.status === 403 || e.status === 404)) { denied(); return }
+      if (e instanceof ApiError && [401,403,404,410].includes(e.status)) { denied(); return }
       if(e instanceof ApiError&&e.code==='stale_payment_plan'){
         setUncertain(null); onDraft({...draft,stale:true}); reload()
         if(alive.current)setError(t('Отметка изменилась. Проверьте текущие сведения перед повторной записью.'))
         return
       }
-      if (!alive.current) return
       if (!(e instanceof ApiError) || e.isDown || e.code === 'idempotency_in_progress') {
-        setUncertain({ body, key }); setError(t('Ответ не получен. Повторите ту же попытку, чтобы узнать результат.'))
-      } else { setUncertain(null); setError(explainError(e)) }
+        setUncertain({ body, key, readAfter: startedRead() })
+      } else {
+        setUncertain(null)
+        if (alive.current) setError(explainError(e))
+      }
     } finally { writing.current = false; if (alive.current) setBusy(false) }
   }
   return <div className="min-w-0">
@@ -88,8 +93,12 @@ export function PaymentCorrectionEditor({ weddingId, payment, disabled, reload, 
         <button type="button" className={button} disabled={disabled || payment.canCorrect !== true} onClick={() => { onDraft({...draft,version:payment.version,stale:false}); setError(null) }}>{t('Принять текущую версию')}</button>
       </div>}
       {error && <p role="alert" className="text-xs break-words text-[var(--rose-deep)]">{error}</p>}
+      {uncertain?.readAfter != null && <p role="status" className="text-xs leading-relaxed">
+        {t(canRetry ? 'График обновлён. Повтор использует те же данные.' : 'Ответ не получен. Обновите график перед повтором.')}
+      </p>}
       <div className="flex flex-wrap gap-2">
-        <button className={button+' grad text-[var(--on-grad)]'} type="submit" disabled={busy || disabled || stale || (!uncertain && payment.canCorrect !== true)}>{t(uncertain ? 'Повторить ту же попытку' : 'Сохранить исправление')}</button>
+        {uncertain?.readAfter != null && !canRetry && <button type="button" className={button} disabled={disabled || busy} onClick={reload}>{t('Перечитать график')}</button>}
+        <button className={button+' grad text-[var(--on-grad)]'} type="submit" disabled={busy || disabled || stale || (uncertain ? !canRetry : payment.canCorrect !== true)}>{t(uncertain ? 'Повторить ту же попытку' : 'Сохранить исправление')}</button>
         <button className={button} type="button" disabled={busy} onClick={() => setOpen(false)}>{t('Закрыть')}</button>
       </div>
     </form>}
