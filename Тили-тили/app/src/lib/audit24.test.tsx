@@ -423,6 +423,21 @@ describe('анкета и документы — разные решения', (
     expect(screen.getByText('Подтвердить документы')).toBeTruthy()
   })
 
+  it('после решения по анкете перечитывает именно исходную заявку на документы', async () => {
+    const calls = serve({
+      '/admin/verifications/r1': card(),
+      '/catalog/vendors/v1': { id: 'v1', name: 'Фотостудия Свет', city: 'Уфа' },
+      '/users/me': { id: 'operator', name: 'Учебный оператор', isStaff: true },
+      '/admin/moderation/vendors/v1': { vendorId: 'v1', action: 'approve' },
+    })
+    await open('/admin/verifications/r1', 'Подтвердить документы')
+    fireEvent.click(screen.getByText('Открыть анкету →'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Одобрить' }))
+    await screen.findByRole('button', { name: 'Подтвердить документы' })
+    expect(calls.filter(call => call.path === '/admin/verifications/r1' && call.method === 'GET')).toHaveLength(2)
+    expect(calls.filter(call => call.method === 'POST').map(call => call.path)).toEqual(['/admin/moderation/vendors/v1'])
+  })
+
   it('анкета в каталоге — переход к ней есть', async () => {
     serve({ '/admin/verifications/r1': card() })
     await open('/admin/verifications/r1', 'Подтвердить документы')

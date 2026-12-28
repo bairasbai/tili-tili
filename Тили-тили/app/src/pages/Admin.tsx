@@ -238,6 +238,57 @@ function AdminHomeContent() {
  * Страницы копятся, а не сменяют друг друга: «Показать ещё» не должна уносить
  * с экрана то, что модератор уже просмотрел глазами.
  */
+const moderationQueuePath = '/admin/moderation'
+
+type QueuePosition = {
+  kind: 'moderation' | 'complaints'
+  vendorId: string
+  rowId: string
+  index: number
+  loadedPages: number
+}
+type VendorOrigin = QueuePosition | { kind: 'verification'; vendorId: string; requestId: string }
+
+function readVendorOrigin(state: unknown): VendorOrigin | null {
+  if (!state || typeof state !== 'object' || !('vendorOrigin' in state)) return null
+  const origin = state.vendorOrigin
+  if (!origin || typeof origin !== 'object' || !('kind' in origin) ||
+    !('vendorId' in origin) || typeof origin.vendorId !== 'string' || !origin.vendorId) return null
+  if (origin.kind === 'verification') {
+    return 'requestId' in origin && typeof origin.requestId === 'string' && origin.requestId ? origin as VendorOrigin : null
+  }
+  if ((origin.kind !== 'moderation' && origin.kind !== 'complaints') ||
+    !('rowId' in origin) || typeof origin.rowId !== 'string' || !origin.rowId ||
+    !('index' in origin) || typeof origin.index !== 'number' || !Number.isSafeInteger(origin.index) || origin.index < 0 ||
+    !('loadedPages' in origin) || typeof origin.loadedPages !== 'number' || !Number.isSafeInteger(origin.loadedPages) || origin.loadedPages < 0) return null
+  return origin as QueuePosition
+}
+
+function useQueuePosition(kind: QueuePosition['kind'], visible: boolean, loadedPages: number,
+  next: string | null, busy: boolean, requestFailed: boolean, more: () => void) {
+  const location = useLocation()
+  const origin = readVendorOrigin(location.state)
+  const position = origin?.kind === kind ? origin : null
+  const region = useRef<HTMLDivElement>(null)
+  const restored = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!position || !visible || busy || restored.current === location.key || !region.current) return
+    const rows = Array.from(region.current.querySelectorAll<HTMLElement>('[data-admin-queue-row]'))
+    const previous = rows.find(row => row.dataset.adminQueueRow === position.rowId)
+    if (!previous && next && loadedPages < position.loadedPages) {
+      if (!requestFailed) more()
+      return
+    }
+    restored.current = location.key
+    const closest = rows[Math.min(position.index, rows.length - 1)]
+    const target = previous ?? closest ?? region.current
+    target.focus()
+  }, [position, visible, busy, loadedPages, next, requestFailed, more, location.key])
+
+  return region
+}
+
 type QueuePage = Awaited<ReturnType<typeof getModerationQueue>>
 
 export function AdminModeration() {
@@ -247,6 +298,7 @@ export function AdminModeration() {
 
 function AdminModerationQueue() {
   const nav = useNavigate()
+  const location = useLocation()
   const capture = useLegacyActionScope('admin-moderation')
   const q = useApi(() => getModerationQueue(null, capture()), [capture])
   /* Названия категорий живут в справочнике каталога: очередь отдаёт `photo`,
@@ -307,18 +359,26 @@ function AdminModerationQueue() {
     }
   })()
 
+  const region = useQueuePosition('moderation', visible, pages.length, next, busy, !!pageFailure, more)
+  function openVendor(vendorId: string, index: number) {
+    const vendorOrigin: QueuePosition = { kind: 'moderation', vendorId, rowId: vendorId, index, loadedPages: pages.length }
+    nav(location.pathname + location.search, { replace: true, state: { vendorOrigin } })
+    nav(`${moderationQueuePath}/${encodeURIComponent(vendorId)}`, { state: { vendorOrigin } })
+  }
+
   return (
     <div className="pb-10">
       <TopBar back fallback="/admin" title={t('Модерация анкет')} sub={t('Опубликованные и ещё не проверенные')} />
-      <div className="px-5 mt-3 space-y-2.5">
+      <div ref={region} tabIndex={-1} role="region" aria-label={t('Модерация анкет')} className="px-5 mt-3 space-y-2.5">
         {online ? <AsyncState q={state} forbiddenText={denied()} /> : <p role="status">{t('Нет связи с сервером')}</p>}
         {visible && items.length === 0 && (
           <p className="text-[12.5px] text-[var(--soft)] py-6 text-center">{t('Очередь пуста — все анкеты проверены')}</p>
         )}
-        {visible && items.map(v => (
-          <button key={v.id} onClick={() => nav(`/admin/moderation/${v.id ?? ''}`)} className="press w-full card p-4 text-left flex items-center gap-3">
+        {visible && items.map((v, index) => (
+          <button key={v.id} data-admin-queue-row={v.id} disabled={!v.id} onClick={() => v.id && openVendor(v.id, index)}
+            className="press w-full card p-4 text-left flex items-center gap-3">
             <span className="flex-1 min-w-0">
-              <b className="font-serif-d text-[15px] block truncate">{v.name}</b>
+              <b className="font-serif-d text-[15px] block break-words">{v.name}</b>
               <span className="text-[10.5px] text-[var(--soft)] block mt-0.5">
                 {[catTitle(v.categoryId), v.city, fmtDate(v.publishedAt)].filter(Boolean).join(' · ')}
               </span>
@@ -359,7 +419,15 @@ function AdminModerationQueue() {
  */
 export function AdminVendorDecision() {
   const nav = useNavigate()
+  const location = useLocation()
   const { vendorId } = useParams()
+  const capture = useLegacyActionScope(`admin-vendor-decision:${vendorId ?? ''}`)
+  const origin = readVendorOrigin(location.state)
+  const source = origin?.vendorId === vendorId ? origin : null
+  const returnToSource = () => {
+    if (source) nav(-1)
+    else nav(moderationQueuePath, { replace: true })
+  }
   /* Право здесь спрашивает экран, а не сервер: карточку отдаёт публичный
      `GET /catalog/vendors/{id}`, 403 на нём не наступает, и посторонний по
      прямой ссылке видел бы три модераторские кнопки. Остальные адреса панели
@@ -387,19 +455,24 @@ export function AdminVendorDecision() {
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const deciding = useRef(false)
 
   const decide = (action: 'approve' | 'reject' | 'verify') => void (async () => {
-    if (!vendorId) return
+    const scope = capture()
+    if (!vendorId || deciding.current || !scope.isCurrent()) return
+    deciding.current = true
     setBusy(true)
     setErr(null)
     try {
       await decideVendor(vendorId, action, action === 'reject' ? reason.trim() : undefined)
-      nav('/admin/moderation')
+      scope.assertCurrent()
+      returnToSource()
     } catch (e) {
-      /* 422 называет поле: текст сервера про причину точнее общего «не прошёл проверку». */
-      setErr((e instanceof ApiError && e.field('reason')) || explainError(e))
+      if (scope.isCurrent()) setErr((e instanceof ApiError && e.field('reason')) || explainError(e))
+    } finally {
+      deciding.current = false
+      if (scope.isCurrent()) setBusy(false)
     }
-    finally { setBusy(false) }
   })()
 
   /* Пока право не подтверждено — ни карточки, ни решений, ни имени анкеты:
@@ -420,7 +493,7 @@ export function AdminVendorDecision() {
     <div className="pb-10">
       {/* «Назад» ведёт в очередь, а не на главную панели: при прямом заходе по
           ссылке истории нет, и без fallback человек вылетал бы из раздела. */}
-      <TopBar back fallback="/admin/moderation" title={v?.name ?? t('Анкета')} sub={t('Решение модератора')} />
+      <TopBar back={source ? returnToSource : true} wrapTitle fallback={moderationQueuePath} title={v?.name ?? t('Анкета')} sub={t('Решение модератора')} />
       <div className="px-5 mt-3 space-y-3">
         <AsyncState q={q} forbiddenText={denied()} />
         {gone && (
@@ -758,7 +831,9 @@ function AdminVerificationView({ requestId }: { requestId?: string }) {
         {ready(q) && r && (
           <div className="card p-4">
             {r.vendorPublished && r.vendorId ? (
-              <button onClick={() => nav(`/admin/moderation/${r.vendorId ?? ''}`)} className="press text-[12px] font-bold text-[var(--sage-deep)]">{t('Открыть анкету →')}</button>
+              <button onClick={() => nav(`${moderationQueuePath}/${encodeURIComponent(r.vendorId ?? '')}`, {
+                state: { vendorOrigin: { kind: 'verification', vendorId: r.vendorId ?? '', requestId: requestId ?? '' } satisfies VendorOrigin },
+              })} className="press text-[12px] font-bold text-[var(--sage-deep)]">{t('Открыть анкету →')}</button>
             ) : (
               <p className="text-[11.5px] text-[var(--soft)] leading-relaxed">{t('Анкета не опубликована — решение по документам это не задерживает')}</p>
             )}
@@ -881,6 +956,7 @@ export function AdminComplaints() {
 
 function AdminComplaintQueue() {
   const nav = useNavigate()
+  const location = useLocation()
   const capture = useLegacyActionScope('admin-complaints')
   const q = useApi(() => getComplaints(null, capture()), [capture])
   /* Время снимаем один раз: `Date.now()` в теле компонента запрещён (R-04),
@@ -892,6 +968,7 @@ function AdminComplaintQueue() {
   const [busy, setBusy] = useState<string | null>(null)
   const pending = useRef(false)
   const [err, setErr] = useState<string | null>(null)
+  const [pageDenied, setPageDenied] = useState(false)
   const [history, setHistory] = useState<ComplaintMessageHistory | null>(null)
   const historyRequest = useRef<symbol | null>(null)
   const closeHistory = useCallback(() => {
@@ -930,7 +1007,8 @@ function AdminComplaintQueue() {
     return () => window.clearTimeout(timer)
   }, [history])
 
-  const reload = () => { closeHistory(); setPages([]); q.reload() }
+  const reload = () => { closeHistory(); setPages([]); setPageDenied(false); q.reload() }
+  const visible = ready(q) && !q.refreshing && !pageDenied
 
   const loadHistory = async (complaintId: string, checking = false) => {
     const scope = capture()
@@ -994,7 +1072,7 @@ function AdminComplaintQueue() {
 
   const more = () => void (async () => {
     const scope = capture()
-    if (!next || pending.current || !scope.isCurrent()) return
+    if (!visible || !next || pending.current || !scope.isCurrent()) return
     pending.current = true
     setBusy('more')
     setErr(null)
@@ -1004,7 +1082,11 @@ function AdminComplaintQueue() {
       setPages(p => [...p, page])
     } catch (e) {
       if (scope.isCurrent()) {
-        if (e instanceof ApiError && e.status === 403) closeHistory()
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+          closeHistory()
+          setPageDenied(true)
+          setPages([])
+        }
         setErr(explainError(e))
       }
     } finally {
@@ -1013,22 +1095,29 @@ function AdminComplaintQueue() {
     }
   })()
 
+  const region = useQueuePosition('complaints', visible, pages.length, next, !!busy, !!err, more)
+  function openComplaintVendor(vendorId: string, rowId: string, index: number) {
+    const vendorOrigin: QueuePosition = { kind: 'complaints', vendorId, rowId, index, loadedPages: pages.length }
+    nav(location.pathname + location.search, { replace: true, state: { vendorOrigin } })
+    nav(`${moderationQueuePath}/${encodeURIComponent(vendorId)}`, { state: { vendorOrigin } })
+  }
+
   return (
     <div className="pb-10">
       <TopBar back fallback="/admin" title={t('Жалобы')} sub={t('Нерассмотренные, старейшие сверху')} />
-      <div className="px-5 mt-3 space-y-2.5">
+      <div ref={region} tabIndex={-1} role="region" aria-label={t('Жалобы')} className="px-5 mt-3 space-y-2.5">
         <AsyncState q={{ ...q, reload }} forbiddenText={denied()} />
-        {ready(q) && items.length === 0 && (
+        {visible && items.length === 0 && (
           <p className="text-[12.5px] text-[var(--soft)] py-6 text-center">{t('Нерассмотренных жалоб нет')}</p>
         )}
         {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{err}</p>}
-        {ready(q) && items.map(c => {
+        {visible && items.map((c, index) => {
           const id = c.id ?? ''
           const shownHistory = history?.complaintId === id ? history : null
           const historyRegion = `complaint-message-history-${id}`
           const historyButton = `${historyRegion}-toggle`
           return (
-            <div key={id} className="card p-4">
+            <div key={id} data-admin-queue-row={id} tabIndex={-1} className="card p-4">
               <div className="flex items-start gap-2">
                 <b className="text-[13px] flex-1">{reasonLabel(c.category)}</b>
                 {overdue(c.createdAt) && (
@@ -1044,7 +1133,7 @@ function AdminComplaintQueue() {
               {/* Жалоба на подрядчика разбирается по его анкете: без неё
                   решение принимается вслепую. */}
               {c.targetKind === 'vendor' && c.targetId && (
-                <button onClick={() => nav(`/admin/moderation/${c.targetId ?? ''}`)} className="press text-[11px] font-bold text-[var(--sage-deep)] mt-2.5">{t('Открыть анкету →')}</button>
+                <button onClick={() => c.targetId && openComplaintVendor(c.targetId, id, index)} className="press text-[11px] font-bold text-[var(--sage-deep)] mt-2.5">{t('Открыть анкету →')}</button>
               )}
               {id && c.status === 'new' && (c.targetKind === 'message' || c.hasRelatedMessage) && (
                 <div className="mt-2">
@@ -1105,7 +1194,7 @@ function AdminComplaintQueue() {
             </div>
           )
         })}
-        {ready(q) && next && (
+        {visible && next && (
           <div className="text-center pt-1">
             <button disabled={busy !== null} onClick={more} className="press px-5 h-[40px] rounded-full card-s text-[12px] font-semibold disabled:opacity-50">
               {busy === 'more' ? t('Загружаем…') : t('Показать ещё')}

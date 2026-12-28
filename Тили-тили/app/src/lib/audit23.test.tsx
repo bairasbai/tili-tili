@@ -184,6 +184,34 @@ describe('очередь модерации: карточка очереди г�
     expect(screen.getAllByText(warning)).toHaveLength(1)
   })
 
+  it.each(['back', 'approve'] as const)('возвращает к строке на заново прочитанной странице после %s', async method => {
+    let starts = 0
+    let decided = false
+    const second = { ...QUEUE.items[0]!, id: 'v2', name: 'Учебная анкета второй страницы' }
+    const neighbor = { ...QUEUE.items[0]!, id: 'v3', name: 'Соседняя анкета' }
+    const calls = serve({
+      '/admin/moderation/vendors': (call: Call) => {
+        if (call.url.includes('cursor=')) return { items: decided ? [neighbor] : [second, neighbor], nextCursor: null }
+        starts++
+        return { ...QUEUE, nextCursor: starts === 1 ? 'original-page' : 'fresh-page' }
+      },
+      '/catalog/vendors/v2': { ...VENDOR, id: 'v2', name: 'Учебная анкета второй страницы' },
+      '/admin/moderation/vendors/v2': () => { decided = true; return { vendorId: 'v2', action: 'approve' } },
+      '/catalog/categories': CATEGORIES,
+      '/users/me': ME_STAFF,
+    })
+    await open('/admin/moderation', 'Фотостудия Свет')
+    fireEvent.click(screen.getByRole('button', { name: 'Показать ещё' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Учебная анкета второй страницы/ }))
+    await screen.findByRole('heading', { name: 'Учебная анкета второй страницы' })
+    fireEvent.click(screen.getByRole('button', { name: method === 'approve' ? 'Одобрить' : 'Назад' }))
+
+    const row = await screen.findByRole('button', { name: method === 'approve' ? /^Соседняя анкета/ : /^Учебная анкета второй страницы/ })
+    await waitFor(() => expect(document.activeElement).toBe(row))
+    expect(calls.some(call => call.url.includes('cursor=fresh-page'))).toBe(true)
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(method === 'approve' ? 1 : 0)
+  })
+
   it('скрывает загруженную очередь после 403 при подгрузке', async () => {
     const page = { items: [{ ...QUEUE.items[0]!, possibleDuplicate: true }], nextCursor: 'c2' }
     serve({
@@ -375,6 +403,21 @@ describe('жалобы: экран предлагает только то, чт�
     expect(screen.getAllByText('Скрыть отзыв')).toHaveLength(1)
     /* Сообщение — только две, и экран объясняет почему. */
     expect(text).toContain('Иных санкций к сообщениям и сделкам сервер не применяет')
+  })
+
+  it('из анкеты возвращает к той же жалобе после нового чтения', async () => {
+    const calls = serve({
+      '/admin/complaints': { items: [complaint({ text: 'Учебная жалоба на анкету' })], nextCursor: null },
+      '/catalog/vendors/v1': VENDOR,
+      '/users/me': ME_STAFF,
+    })
+    await open('/admin/complaints', 'Учебная жалоба на анкету')
+    fireEvent.click(screen.getByText('Открыть анкету →'))
+    await screen.findByRole('heading', { name: 'Фотостудия Свет' })
+    fireEvent.click(screen.getByRole('button', { name: 'Назад' }))
+    const complaintText = await screen.findByText('Учебная жалоба на анкету')
+    await waitFor(() => expect(document.activeElement?.contains(complaintText)).toBe(true))
+    expect(calls.filter(call => call.path === '/admin/complaints' && call.method === 'GET')).toHaveLength(2)
   })
 
   it('решение требует пояснение для автора и отправляет заметку отдельно', async () => {
