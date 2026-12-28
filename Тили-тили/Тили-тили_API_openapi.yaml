@@ -9293,6 +9293,9 @@ paths:
                     nullable: true
                   arrival:
                     $ref: '#/components/schemas/VenueArrival'
+                  arrivalNeedsReview:
+                    type: boolean
+                    description: Инструкции по приезду к выбранному мероприятию ожидают подтверждения пары.
                   planB:
                     type: object
                     description: Только гостевая информация действующей активации. Не сохраняется офлайн.
@@ -25330,6 +25333,9 @@ components:
           nullable: true
         arrival:
           $ref: '#/components/schemas/VenueArrival'
+        arrivalNeedsReview:
+          type: boolean
+          description: Инструкции дополнительного мероприятия требуют проверки после смены места. Гостевые ответы скрывают прежний текст.
         isMain:
           type: boolean
         rsvpDeadline:
@@ -25396,6 +25402,9 @@ components:
           nullable: true
         arrival:
           $ref: '#/components/schemas/VenueArrival'
+        arrivalNeedsReview:
+          type: boolean
+          description: Пара ещё не подтвердила инструкции для нового места.
         isMain:
           type: boolean
         guestIds:

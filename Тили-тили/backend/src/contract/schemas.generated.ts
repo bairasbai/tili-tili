@@ -3806,6 +3806,10 @@ export const CONTRACT_SCHEMAS = {
               "arrival": {
                   "$ref": "contract#/definitions/VenueArrival"
               },
+              "arrivalNeedsReview": {
+                  "type": "boolean",
+                  "description": "Пара ещё не подтвердила инструкции для нового места."
+              },
               "isMain": {
                   "type": "boolean"
               },
@@ -18097,6 +18101,10 @@ export const CONTRACT_SCHEMAS = {
               },
               "arrival": {
                   "$ref": "contract#/definitions/VenueArrival"
+              },
+              "arrivalNeedsReview": {
+                  "type": "boolean",
+                  "description": "Инструкции дополнительного мероприятия требуют проверки после смены места. Гостевые ответы скрывают прежний текст."
               },
               "isMain": {
                   "type": "boolean"

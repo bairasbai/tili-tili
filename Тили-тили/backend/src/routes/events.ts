@@ -18,11 +18,14 @@ interface EventRow {
   id: string; name: string; kind: string; date: string | null; time_zone: string | null; location: string | null; is_main: boolean
   rsvp_deadline: string | null
   arrival: VenueArrival | null
+  arrival_needs_review: boolean
 }
 type EventPatch = { name?: string; kind?: string; date?: string | null; timeZone?: string | null; location?: string | null; rsvpDeadline?: string | null; arrival?: VenueArrival | null }
-const columns = 'id,name,kind,date::text,time_zone,location,is_main,rsvp_deadline::text,arrival'
+const columns = `id,name,kind,date::text,time_zone,location,is_main,rsvp_deadline::text,arrival,
+  exists(select 1 from wedding_event_arrival_pending pending where pending.event_id=wedding_events.id) as arrival_needs_review`
 const project = (r: EventRow) => ({ id: r.id, name: r.name, kind: r.kind, date: r.date,
-  timeZone: r.time_zone, location: r.location, isMain: r.is_main, rsvpDeadline: r.rsvp_deadline, ...(r.arrival ? { arrival: r.arrival } : {}) })
+  timeZone: r.time_zone, location: r.location, isMain: r.is_main, rsvpDeadline: r.rsvp_deadline,
+  ...(r.arrival ? { arrival: r.arrival } : {}), ...(r.arrival_needs_review ? { arrivalNeedsReview: true } : {}) })
 const properties = {
   name: { type: 'string', minLength: 1, maxLength: 200 },
   kind: { type: 'string', enum: ['registration', 'nikah', 'ceremony', 'banquet', 'second_day', 'other'] },
@@ -193,14 +196,18 @@ export async function eventRoutes(app: FastifyInstance): Promise<void> {
       }
       const current = await event(client, weddingId, id)
       await client.query(`update wedding_events set name=$3,kind=$4,date=$5,time_zone=$6,location=$7,rsvp_deadline=$8,arrival=$9
-         where wedding_id=$1 and id=$2 and row(name,kind,date,time_zone,location,rsvp_deadline,arrival)
-           is distinct from row($3::text,$4::text,$5::date,$6::text,$7::text,$8::date,$9::jsonb)`,
+         where wedding_id=$1 and id=$2 and ($10::boolean or row(name,kind,date,time_zone,location,rsvp_deadline,arrival)
+           is distinct from row($3::text,$4::text,$5::date,$6::text,$7::text,$8::date,$9::jsonb))`,
         [weddingId, id, patch.name?.trim() ?? current.name, patch.kind ?? current.kind,
           before.is_main || patch.date === undefined ? current.date : patch.date,
           before.is_main || patch.timeZone === undefined ? current.time_zone : patch.timeZone,
           before.is_main || patch.location === undefined ? current.location : patch.location,
           patch.rsvpDeadline !== undefined ? patch.rsvpDeadline : current.rsvp_deadline,
-          patch.arrival !== undefined ? normalizeArrival(patch.arrival) : current.arrival])
+          patch.arrival !== undefined ? normalizeArrival(patch.arrival) : current.arrival,
+          current.arrival_needs_review && patch.arrival !== undefined])
+      if (!before.is_main && patch.arrival !== undefined) {
+        await client.query('delete from wedding_event_arrival_pending where event_id=$1', [id])
+      }
       if (dayChange) await finishMainDayChange(client, dayChange)
       sendTimelineVersion(reply, await lockTimeline(client, weddingId, true))
       return project(await event(client, weddingId, id))

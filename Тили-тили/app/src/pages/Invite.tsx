@@ -381,7 +381,7 @@ function GuestEventProgramme({ selector }: { selector: GuestEventSelector }) {
           <dt className="text-xs text-[var(--soft)]">{t('Место мероприятия')}</dt>
           <dd className="mt-1 text-sm font-semibold [overflow-wrap:anywhere]">{live.venue?.trim() || t('Место пока не указано')}</dd>
         </dl>}
-        <ArrivalDetails arrival={live?.arrival} />
+        <ArrivalDetails arrival={live?.arrival} needsReview={live?.arrivalNeedsReview} />
         <h2 className="text-[13px] font-semibold mt-6">{t('Программа')}</h2>
         {programme.timeline.length ? <ul className="mt-3 space-y-3">
           {programme.timeline.map(block => <li key={block.id} className="flex gap-3 text-[13px]">
@@ -1188,7 +1188,7 @@ function GuestEventRsvpCardInner({ token, ev, online, refreshing, onChanged, onA
         <h3 id={titleId} className="text-[15px] font-semibold break-words [overflow-wrap:anywhere]">{ev.event.name}</h3>
         <p style={{ color: T.softInk }}>{ev.event.date ? formatWeddingDate(ev.event.date) : t('Дата не задана')}</p>
         <p style={{ color: T.softInk }}>{ev.event.location ?? t('Место не задано')}</p>
-        <ArrivalDetails arrival={ev.event.arrival} />
+        <ArrivalDetails arrival={ev.event.arrival} needsReview={ev.event.arrivalNeedsReview} />
         <p style={{ color: T.softInk }}>{ev.event.timeZone ? zoneLabel(ev.event.timeZone, ev.event.date) : t('Часовой пояс не задан')}</p>
         <p className="font-medium mt-1" style={{ color: closed ? T.accentInk : T.ink }}>{deadlineLine}</p>
       </div>

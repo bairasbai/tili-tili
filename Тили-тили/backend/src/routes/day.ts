@@ -1385,8 +1385,10 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
     const pinned = await guestOfDay(client, guestToken)
     if (pinned.weddingId !== guest.weddingId || pinned.partyId !== guest.partyId || pinned.guestId !== guest.guestId) throw guestDayLinkGone()
     if (selected) {
-      const event = await client.query<{ date: string | null; time_zone: string | null; location: string | null; arrival: VenueArrival | null }>(
-        'select date::text,time_zone,location,arrival from wedding_events where id=$1 and wedding_id=$2 and not is_main for share',
+      const event = await client.query<{ date: string | null; time_zone: string | null; location: string | null; arrival: VenueArrival | null; arrival_needs_review: boolean }>(
+        `select e.date::text,e.time_zone,e.location,e.arrival,
+           exists(select 1 from wedding_event_arrival_pending pending where pending.event_id=e.id) as arrival_needs_review
+         from wedding_events e where e.id=$1 and e.wedding_id=$2 and not e.is_main for share`,
         [selected.eventId, guest.weddingId],
       )
       if (!event.rows[0]) throw notFound('Программа недоступна')
@@ -1408,7 +1410,8 @@ export async function dayRoutes(app: FastifyInstance): Promise<void> {
         date: event.rows[0].date,
         tz: event.rows[0].time_zone,
         venue: event.rows[0].location,
-        ...(event.rows[0].arrival ? { arrival: event.rows[0].arrival } : {}),
+        ...(event.rows[0].arrival_needs_review ? { arrivalNeedsReview: true }
+          : event.rows[0].arrival ? { arrival: event.rows[0].arrival } : {}),
         dressCode: null,
         dressNote: null,
         timeline: timeline.map(toEvent),

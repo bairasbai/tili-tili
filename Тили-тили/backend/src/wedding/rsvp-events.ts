@@ -106,6 +106,7 @@ export interface EventSummary {
   isMain: boolean
   rsvpDeadline: string | null
   arrival?: VenueArrival
+  arrivalNeedsReview?: boolean
 }
 export interface GuestRsvpEvent {
   event: EventSummary
@@ -227,8 +228,9 @@ export async function lockGuestEventMenu(
 /** `GET /rsvp/{guestToken}/events` — только доп. мероприятия с приглашённой персоной семьи, только эти персоны. */
 export async function guestRsvpEvents(client: Queryable, scope: GuestScope): Promise<GuestRsvpEvent[]> {
   await lockAndRecheckGuestParty(client, scope, false)
-  const events = await client.query<{ id: string; name: string; kind: string; date: string | null; time_zone: string | null; location: string | null; rsvp_deadline: string | null; arrival: VenueArrival | null; has_banquet_menu: boolean }>(
+  const events = await client.query<{ id: string; name: string; kind: string; date: string | null; time_zone: string | null; location: string | null; rsvp_deadline: string | null; arrival: VenueArrival | null; arrival_needs_review: boolean; has_banquet_menu: boolean }>(
     `select distinct e.id,e.name,e.kind,e.date::text,e.time_zone,e.location,e.rsvp_deadline::text,e.arrival,
+            exists(select 1 from wedding_event_arrival_pending pending where pending.event_id=e.id) as arrival_needs_review,
             exists(select 1 from event_banquet_options o where o.wedding_id=e.wedding_id and o.event_id=e.id) as has_banquet_menu
        from wedding_events e join guest_event_invitations i on i.wedding_id=e.wedding_id and i.event_id=e.id
        join guests g on g.wedding_id=i.wedding_id and g.id=i.guest_id
@@ -245,7 +247,8 @@ export async function guestRsvpEvents(client: Queryable, scope: GuestScope): Pro
     const participation = await participationByGuest(client, scope.weddingId, e.id, ids)
     const requests = await latestRequestsByGuest(client, scope.weddingId, e.id, ids)
     result.push({
-      event: { id: e.id, name: e.name, kind: e.kind, date: e.date, timeZone: e.time_zone, location: e.location, isMain: false, rsvpDeadline: e.rsvp_deadline, ...(e.arrival ? { arrival: e.arrival } : {}) },
+      event: { id: e.id, name: e.name, kind: e.kind, date: e.date, timeZone: e.time_zone, location: e.location, isMain: false, rsvpDeadline: e.rsvp_deadline,
+        ...(e.arrival_needs_review ? { arrivalNeedsReview: true } : e.arrival ? { arrival: e.arrival } : {}) },
       deadline: rsvpWindow(e.rsvp_deadline, e.time_zone, at),
       people: people.map((p) => projectPerson(p, participation.get(p.id), requests.get(p.id) ?? null)),
       hasBanquetMenu: e.has_banquet_menu,

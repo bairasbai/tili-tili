@@ -151,6 +151,8 @@ const TELEGRAM_GUEST_LATEST = 1765680000000
 const TELEGRAM_GUEST_MIGRATION = '1765680000000_telegram_guest_notices'
 const RESCHEDULE_DATE_PREVIEW_LATEST = 1765910000000
 const RESCHEDULE_DATE_PREVIEW_MIGRATION = '1765910000000_wedding_reschedule_date_preview'
+const EVENT_ARRIVAL_PENDING_LATEST = 1765920000000
+const EVENT_ARRIVAL_PENDING_MIGRATION = '1765920000000_event_arrival_pending'
 
 async function runServicePlanManualCycle(fixture) {
   const before = await snapshot()
@@ -760,6 +762,52 @@ async function runEventCoordinationScopeCycle({ wedding, deal, owner }) {
   await expectAtomicRefusal('event_coordination_scope_preserving_down', EVENT_COORDINATION_MIGRATION, true)
 }
 
+async function runEventArrivalPendingCycle(weddingId) {
+  const table = 'wedding_event_arrival_pending'
+  const before = await snapshot()
+  await migrate('up', EVENT_ARRIVAL_PENDING_LATEST)
+  const installed = await snapshot()
+  const { pgmigrations, [table]: pending, ...priorRows } = installed.data
+  const { pgmigrations: beforeJournal, ...beforeRows } = before.data
+  assert.deepEqual(pending, [], 'No earlier move qualifies for recovery in these fixtures')
+  assert.deepEqual(priorRows, beforeRows, 'Install preserves all prior rows and signed move snapshots')
+  assert.deepEqual(pgmigrations.filter(row => row.name !== EVENT_ARRIVAL_PENDING_MIGRATION), beforeJournal)
+  assert.deepEqual(installed.schema.columns.filter(row => row.table_name === 'wedding_events'),
+    before.schema.columns.filter(row => row.table_name === 'wedding_events'), 'Signed whole-row event shape stays stable')
+  assert.deepEqual(installed.schema.constraints.filter(row => row.table_name === table)
+    .map(row => [row.contype, row.definition]), [
+    ['f', 'FOREIGN KEY (event_id) REFERENCES wedding_events(id) ON DELETE CASCADE'],
+    ['p', 'PRIMARY KEY (event_id)'],
+  ])
+  await migrate('up', EVENT_ARRIVAL_PENDING_LATEST)
+  assert.deepEqual(await snapshot(), installed, 'Repeated up leaves rows, schema and journal untouched')
+
+  await migrate('down', EVENT_ARRIVAL_PENDING_MIGRATION, undefined, true)
+  assert.deepEqual(await snapshot(), before, 'Empty down restores the exact schema165 and historical data')
+  await migrate('up', EVENT_ARRIVAL_PENDING_LATEST)
+
+  const eventId = randomUUID()
+  const oldDirections = { entrance: 'Synthetic north door', parking: 'Synthetic lot A', accessibleRoute: null }
+  const newDirections = { ...oldDirections, entrance: 'Synthetic east door', parking: 'Synthetic lot B' }
+  const pendingForEvent = () => db.query('select event_id from wedding_event_arrival_pending where event_id=$1', [eventId])
+  await write(`insert into wedding_events(id,wedding_id,name,kind,date,time_zone,location,arrival)
+    values($1,$2,'Synthetic arrival instructions','other','2027-06-16','Europe/Moscow','Synthetic venue A',$3::jsonb)`,
+    [eventId, weddingId, JSON.stringify(oldDirections)])
+  assert.equal((await pendingForEvent()).rowCount, 0)
+  await write("update wedding_events set location='Synthetic venue B' where id=$1", [eventId])
+  assert.deepEqual((await pendingForEvent()).rows, [{ event_id: eventId }])
+  assert.deepEqual((await db.query('select arrival from wedding_events where id=$1', [eventId])).rows, [{ arrival: oldDirections }])
+  await write("update wedding_events set name='Synthetic renamed event' where id=$1", [eventId])
+  assert.equal((await pendingForEvent()).rowCount, 1, 'An unrelated edit cannot confirm old directions')
+  await expectAtomicRefusal('refusing rollback with unconfirmed arrival directions', EVENT_ARRIVAL_PENDING_MIGRATION, true)
+  await write('update wedding_events set arrival=$2::jsonb where id=$1', [eventId, JSON.stringify(newDirections)])
+  assert.equal((await pendingForEvent()).rowCount, 0, 'New directions clear the pending marker')
+  await write("update wedding_events set location='Synthetic venue C' where id=$1", [eventId])
+  assert.equal((await pendingForEvent()).rowCount, 1)
+  await write('update wedding_events set arrival=null where id=$1', [eventId])
+  assert.equal((await pendingForEvent()).rowCount, 0, 'Removing directions clears the pending marker')
+}
+
 async function runExternalChatRetryCycle({ wedding, vendor }) {
   const chat = randomUUID()
   await write("insert into chats(id,wedding_id,kind,vendor_id) values($1,$2,'vendor',$3)", [chat, wedding, vendor])
@@ -938,6 +986,7 @@ const expectedOwn = [
   RESOURCE_VENDOR_REPLACEMENT_MIGRATION,
   CHAT_MESSAGE_REVISIONS_MIGRATION,
   RESCHEDULE_DATE_PREVIEW_MIGRATION,
+  EVENT_ARRIVAL_PENDING_MIGRATION,
 ]
 function validateUrl(raw) {
   assert(raw, 'Both explicit database URLs are required')
@@ -1514,6 +1563,7 @@ const APPROVED_MIGRATION_INPUTS = [
   {"name":"1765890000000_resource_vendor_replacement.cjs","kind":"migration","sha256":"52d0336cecf39eb710a23f3a5f7909bacc3b7c9fc6f956c168c234a7371de2e5"},
   {"name":"1765900000000_chat_message_revisions.cjs","kind":"migration","sha256":"d7105b0d5a559f26425c688e616e4d3d720d9e4a0dea9c545af088cf8bb93dd3"},
   {"name":"1765910000000_wedding_reschedule_date_preview.cjs","kind":"migration","sha256":"5af3328a22779f2d822438b9b05761e4978a4f203e99e037845896e9d8776a87"},
+  {"name":"1765920000000_event_arrival_pending.cjs","kind":"migration","sha256":"db390ab93985f53f9b7fc0ee6ae9a4e2de3fdb7389c2686c0b79a3a1e665719b"},
   {
     "name": "data/categories.json",
     "kind": "data",
@@ -1526,12 +1576,13 @@ const APPROVED_MIGRATION_INPUTS = [
   }
 ]
 function assertMigrationInventory(entries, approved) {
-  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 165 regular CJS files and data/ with exactly two pinned regular JSON inputs')
-  assert.equal(entries.filter(row => row.kind === 'migration').length, 165)
+  assert.deepEqual(entries, approved, 'Migration directory must have the exact reviewed 166 regular CJS files and data/ with exactly two pinned regular JSON inputs')
+  assert.equal(entries.filter(row => row.kind === 'migration').length, 166)
   assert.equal(entries.filter(row => row.kind === 'data').length, 2)
   const files = entries.filter(row => row.kind === 'migration')
-  assert.equal(files.at(-1).name, `${RESCHEDULE_DATE_PREVIEW_MIGRATION}.cjs`)
-  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= RESCHEDULE_DATE_PREVIEW_LATEST))
+  assert.equal(files.at(-2).name, `${RESCHEDULE_DATE_PREVIEW_MIGRATION}.cjs`)
+  assert.equal(files.at(-1).name, `${EVENT_ARRIVAL_PENDING_MIGRATION}.cjs`)
+  assert(files.every(row => /^\d{13}_.+\.cjs$/.test(row.name) && Number(row.name.slice(0, 13)) <= EVENT_ARRIVAL_PENDING_LATEST))
 }
 function migrationManifest() {
   assert(lstatSync(migrationsDir).isDirectory() && !lstatSync(migrationsDir).isSymbolicLink())
@@ -4526,6 +4577,7 @@ try {
   assert.deepEqual(reschedulePreviewJournal.filter(row => row.name !== RESCHEDULE_DATE_PREVIEW_MIGRATION), beforeReschedulePreviewJournal)
   await migrate('up', RESCHEDULE_DATE_PREVIEW_LATEST)
   assert.deepEqual(await snapshot(), reschedulePreview)
+  await runEventArrivalPendingCycle(f.wedding)
   // Current application erasure requires the complete schema.
   await eraseCurrentVendorFixture()
   assert.equal((await db.query(`${totalSql} and deal_id=$1`, [f.deal])).rows[0].paid, '24000000', 'Original 20m + 7m - 3m remains intact after the additional erasure fixture')
@@ -4538,7 +4590,7 @@ try {
   console.log(`Resource-plan checks passed: ${planNegativeCount} actual SQL refusals including deferred orphan COMMIT; immutable bytes, safe projection, scoped heads/schema2 terms, no inferred/reserved capacity and rollback-contained whole-wedding cascade`)
   console.log(`Resource-commitment checks passed: ${commitmentNegativeCount} actual SQL refusals; distinct synthetic historical proof, immutable origin/replacement/member/allocation facts, inherited baseline/shared whole-window counters, one-way matching release, foreign conflict and rollback-contained complete wedding cascade; no real human or public booking acceptance claim`)
   console.log(`Guarded-down checks passed: ${atomicDownCount} actual CLI failures with exact guard messages and complete row/journal/schema preservation`)
-  console.log(`Verified ${expectedOwn.length} own migrations through ${RESCHEDULE_DATE_PREVIEW_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
+  console.log(`Verified ${expectedOwn.length} own migrations through ${EVENT_ARRIVAL_PENDING_LATEST}; all actual clean/upgrade/repeat/empty-down/guarded-down checks passed`)
   console.log(`Evidence source SHA-256: ${createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex')}; migration manifest SHA-256: ${createHash('sha256').update(JSON.stringify(manifest)).digest('hex')}`)
   console.log('Snapshot covers public rows/journal and relation/column/type/constraint/index/trigger/function/sequence-definition metadata, extension ownership/members/operator classes/families/operators, ACLs and comments; runtime sequence counters are nontransactional and excluded')
   console.log('ECOSYSTEM_MIGRATION_DRILL_PASSED')

@@ -316,11 +316,18 @@ describe('additional event move: exact per-root agreement before one atomic effe
 
   it('M2 TZ-only and then location-only require fresh exact agreements while preserving DATE UUID', async () => {
     const m = await setup(), original = (await h.scope(m.f, m.roots[0]!.deal))[0]!, money = await financial(m.roots[0]!.deal)
-    for (const to of [target({ date: m.f.event.date!, timeZone: 'Asia/Novosibirsk', location: null }),
+    const arrival = { entrance: 'Synthetic prior entrance', parking: null, accessibleRoute: null }
+    ok(await h.call('M2_SETUP_EVENT_ARRIVAL', m.f.pair, { method: 'PATCH',
+      url: `/weddings/${m.f.wedding}/events/${m.f.event.id}`, headers: { 'if-match': await version(m.f) }, payload: { arrival } }))
+    const originalLocation = (await readEvent(m.f)).location
+    for (const to of [target({ date: m.f.event.date!, timeZone: 'Asia/Novosibirsk', location: originalLocation }),
       target({ date: m.f.event.date!, timeZone: 'Asia/Novosibirsk', location: 'Synthetic location-only agreement' })]) {
       m.f.event = await readEvent(m.f)
       const p = await propose(m, to); await agreed(m, p); expect(ok<Proposal>(await apply(m, p)).status).toBe('applied')
-      expect(await readEvent(m.f)).toMatchObject(to)
+      const currentEvent = await readEvent(m.f)
+      expect(currentEvent).toMatchObject({ ...to, arrival })
+      if (to.location === originalLocation) expect(currentEvent).not.toHaveProperty('arrivalNeedsReview')
+      else expect(currentEvent).toMatchObject({ arrivalNeedsReview: true })
       const current = (await h.scope(m.f, m.roots[0]!.deal))[0]!
       expect(current.day_id).toBe(original.day_id); expect(current.operation).toBe('move'); expect(current.matches_current).toBe(true)
       expect(BigInt(current.revision as string)).toBeGreaterThan(BigInt(original.revision as string))

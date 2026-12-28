@@ -12314,6 +12314,8 @@ export interface paths {
                             };
                             venue?: string | null;
                             arrival?: components["schemas"]["VenueArrival"];
+                            /** @description Инструкции по приезду к выбранному мероприятию ожидают подтверждения пары. */
+                            arrivalNeedsReview?: boolean;
                             /** @description Только гостевая информация действующей активации. Не сохраняется офлайн. */
                             planB?: {
                                 reserveAddress: string | null;
@@ -27547,6 +27549,8 @@ export interface components {
             timeZone: string | null;
             location: string | null;
             arrival?: components["schemas"]["VenueArrival"];
+            /** @description Инструкции дополнительного мероприятия требуют проверки после смены места. Гостевые ответы скрывают прежний текст. */
+            arrivalNeedsReview?: boolean;
             isMain: boolean;
             /**
              * Format: date
@@ -27576,6 +27580,8 @@ export interface components {
             timeZone: string | null;
             location: string | null;
             arrival?: components["schemas"]["VenueArrival"];
+            /** @description Пара ещё не подтвердила инструкции для нового места. */
+            arrivalNeedsReview?: boolean;
             isMain: boolean;
             /** @description Только приглашённые люди своей семьи; без чужих ответов и полного состава события. */
             guestIds: string[];

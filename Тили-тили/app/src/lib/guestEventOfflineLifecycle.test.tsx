@@ -104,6 +104,26 @@ describe('selected invited person programme through real Invite and API client',
     expect(screen.queryByText('Updated event location')).toBeNull()
     expect(screen.queryByText('Permitted block hall')).toBeNull()
   })
+  it('does not show directions needing review and keeps the live notice out of the offline copy', async () => {
+    const control = serve()
+    const oldDirections = { venue: 'PRIVATE EVENT LOCATION', arrival: { entrance: 'Old entrance', parking: 'Old parking', accessibleRoute: null } }
+    control.replace(NAME, SOURCE, oldDirections)
+    await warm()
+    await screen.findByText('Old entrance')
+    control.offline()
+
+    const moved = { ...oldDirections, venue: 'Updated event location', arrivalNeedsReview: true }
+    control.replace(NAME, '9007199254740994', moved)
+    control.online()
+    await screen.findByText('Уточните детали приезда у организаторов')
+    expect(screen.getByText('Updated event location')).toBeTruthy()
+    expect(screen.queryByText('Old entrance')).toBeNull()
+    expect(screen.queryByText('Old parking')).toBeNull()
+    control.offline()
+    await screen.findByText('Офлайн-копия')
+    expect(screen.queryByText('Уточните детали приезда у организаторов')).toBeNull()
+  })
+
   it('a valid uppercase UUID deep-link reads and reloads the same canonical selected programme', async () => {
     const upper = { eventId: selector.eventId.toUpperCase(), guestId: selector.guestId.toUpperCase() }
     const control = serve(); open(route(upper)); await screen.findByText(NAME)

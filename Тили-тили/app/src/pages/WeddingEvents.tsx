@@ -98,7 +98,9 @@ function EventList({ weddingId }: { weddingId: string | null }) {
               <div><dt className="inline text-[var(--soft)]">{t('Часовой пояс')}: </dt><dd className="inline">{event.timeZone ?? t('Часовой пояс не задан')}</dd></div>
               <div className="flex gap-1"><MapPin size={14} className="shrink-0 mt-0.5" /><dt className="sr-only">{t('Место мероприятия')}</dt><dd>{event.location ?? t('Место не задано')}</dd></div>
             </dl>
-            <ArrivalDetails arrival={event.arrival} />
+            {event.arrivalNeedsReview
+              ? <p className="mt-2 text-sm font-semibold">{t('Проверьте инструкции по приезду')}</p>
+              : <ArrivalDetails arrival={event.arrival} />}
             <div className="mt-3 flex flex-wrap items-center gap-4">
               {couple && !event.isMain && <Link to={`/wedding/events/${event.id}/moves`} className={`inline-flex min-h-11 items-center text-[13px] font-semibold underline ${eventFocus}`}>{t('Согласовать перенос')}</Link>}
               {couple && <Link to={`/wedding/events/${event.id}/invitations`} className={`inline-flex min-h-11 items-center gap-2 text-[13px] font-semibold ${eventFocus}`}><Users size={16} />{t('Приглашённые')}</Link>}
@@ -125,12 +127,14 @@ function EventDialog({ weddingId, opened, enabled, stale, canReopen, onReopen, o
   const original = opened.event
   const [fields, setFields] = useState<Fields>(() => ({ name: original?.name ?? '', kind: original?.kind ?? 'other', date: original?.date ?? '', timeZone: original?.timeZone ?? '', location: original?.location ?? '',
     entrance: original?.arrival?.entrance ?? '', parking: original?.arrival?.parking ?? '', accessibleRoute: original?.arrival?.accessibleRoute ?? '' }))
+  const [arrivalConfirmed, setArrivalConfirmed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [blocked, setBlocked] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [templateId, setTemplateId] = useState<CeremonyTemplateId | ''>('')
   const manuallyEdited = useRef({ name: false, kind: false })
   const templateHint = useId()
+  const arrivalHint = useId()
   const template = templateId ? ceremonyTemplates[templateId] : null
   const locked = busy || !enabled || blocked || stale
   const alive = useRef(false)
@@ -144,15 +148,19 @@ function EventDialog({ weddingId, opened, enabled, stale, canReopen, onReopen, o
     || arrivalFields.parking !== (original?.arrival?.parking ?? null)
     || arrivalFields.accessibleRoute !== (original?.arrival?.accessibleRoute ?? null)
   const payload: CreateWeddingEvent = { name: fields.name.trim(), kind: fields.kind, date: fields.date || null, timeZone: fields.timeZone || null, location: fields.location.trim() || null, ...(arrival ? { arrival } : {}) }
+  const reviewRequired = !!original && !original.isMain
+    && (original.arrivalNeedsReview === true || (!!original.arrival && payload.location !== original.location))
   const patch: PatchWeddingEvent = original ? {
     ...(fields.name !== original.name ? { name: payload.name } : {}),
     ...(payload.kind !== original.kind ? { kind: payload.kind } : {}),
     ...(!original.isMain && payload.date !== original.date ? { date: payload.date } : {}),
     ...(payload.timeZone !== original.timeZone ? { timeZone: payload.timeZone } : {}),
     ...(fields.location !== (original.location ?? '') ? { location: payload.location } : {}),
-    ...(arrivalChanged ? { arrival } : {}),
+    ...(arrivalChanged || (reviewRequired && arrivalConfirmed) ? { arrival } : {}),
   } : {}
-  const valid = opened.mode === 'delete' ? !!original && !original.isMain : !!payload.name && (!original || Object.keys(patch).length > 0)
+  const valid = opened.mode === 'delete' ? !!original && !original.isMain
+    : !!payload.name && (!original || Object.keys(patch).length > 0)
+      && (!reviewRequired || !arrivalChanged || !arrival || arrivalConfirmed)
   const submit = async () => {
     if (!enabled || stale || blocked || submitting.current || !valid || !opened.version) return
     submitting.current = true; setBusy(true); setError(null)
@@ -172,6 +180,7 @@ function EventDialog({ weddingId, opened, enabled, stale, canReopen, onReopen, o
   const update = <K extends keyof Fields>(field: K, value: Fields[K]) => {
     if (field === 'name') manuallyEdited.current.name = value.trim().length > 0
     if (field === 'kind') manuallyEdited.current.kind = true
+    if (field === 'location' || field === 'entrance' || field === 'parking' || field === 'accessibleRoute') setArrivalConfirmed(false)
     setFields(old => ({ ...old, [field]: value }))
     setError(null)
   }
@@ -215,6 +224,14 @@ function EventDialog({ weddingId, opened, enabled, stale, canReopen, onReopen, o
           <label className="text-[12px] sm:col-span-2">{t('Вход на площадку')}<input maxLength={300} value={fields.entrance} onChange={e => update('entrance', e.target.value)} className={fieldClass} /></label>
           <label className="text-[12px] sm:col-span-2">{t('Парковка')}<input maxLength={300} value={fields.parking} onChange={e => update('parking', e.target.value)} className={fieldClass} /></label>
           <label className="text-[12px] sm:col-span-2">{t('Доступный путь')}<textarea rows={2} maxLength={600} value={fields.accessibleRoute} onChange={e => update('accessibleRoute', e.target.value)} className={fieldClass} /></label>
+          {reviewRequired && arrival && <div className="rounded-lg bg-[var(--bg)] p-3 text-sm sm:col-span-2">
+            <p id={arrivalHint} className="text-[13px] leading-5">{t('Гости увидят инструкции после подтверждения.')}</p>
+            <label className="mt-1 flex min-h-11 items-center gap-2 font-semibold">
+              <input type="checkbox" checked={arrivalConfirmed} aria-describedby={arrivalHint}
+                onChange={e => setArrivalConfirmed(e.target.checked)} className={eventFocus} />
+              {t('Инструкции подходят для указанного места')}
+            </label>
+          </div>}
         </fieldset>}
         {error && <p role="alert" className="text-[12px] text-[var(--rose-ink)] break-words">{error}</p>}
         {(blocked || stale) && <div className="space-y-2"><p role="alert" className="text-[12px] text-[var(--rose-ink)]">{t('Перед повторным изменением откройте свежую версию')}</p><button type="button" disabled={!canReopen || busy} onClick={onReopen} className={`inline-flex min-h-11 items-center gap-2 text-[12px] font-semibold disabled:opacity-50 ${eventFocus}`}><RefreshCw size={16} />{t('Открыть свежую версию')}</button></div>}
