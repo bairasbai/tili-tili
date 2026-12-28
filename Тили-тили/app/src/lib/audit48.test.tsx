@@ -130,6 +130,22 @@ describe('обход ролей: главная помощника', () => {
     expect(screen.queryByText('Выбрать меню')).toBeNull()
   })
 
+  it('сохраняет длинное название рядом с H01 и показывает ближайшее дело перед бюджетом', async () => {
+    const longTitle = 'Александра-Елизавета Константинопольская ♥ Константин Александр-Сергеевич'
+    serve(base({
+      '/weddings/w1': { ...WEDDING, title: longTitle },
+      '/weddings/w1/tasks': [{ id: 'first', title: 'Уточнить меню', done: false }],
+    }))
+    await open('/home', 'Уточнить меню')
+    const title = await screen.findByRole('heading', { name: longTitle })
+    const art = screen.getByTestId('home-couple-art')
+    const next = screen.getByRole('link', { name: /Уточнить меню/ })
+    expect(art.getAttribute('aria-hidden')).toBe('true')
+    expect(title.closest('header')?.contains(art)).toBe(true)
+    expect(next.getAttribute('href')).toBe('/wedding/checklist?task=first&wedding=w1')
+    expect(next.compareDocumentPosition(screen.getByRole('button', { name: /Бюджет/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('для старой задачи без идентификатора даёт открыть общий чек-лист', async () => {
     serve(base({ '/weddings/w1/tasks': [{ title: 'Дело из старого плана', done: false }] }))
     await open('/home', 'Дело из старого плана')
@@ -535,9 +551,11 @@ describe('обход ролей: главная помощника', () => {
     await waitFor(() => expect(text(r)).toContain('PRIVATE_BUDGET_TIP'))
     await waitFor(() => expect(counters(r.container)).toEqual(['100%', '1']))
     expect(await screen.findByRole('heading', { name: 'Инструменты по этапам подготовки' })).toBeTruthy()
+    expect(screen.getByTestId('home-couple-art')).toBeTruthy()
     switching = true
     fireEvent.click(screen.getByRole('button', { name: 'Switch wedding' }))
     expect(firstNewFrame).toEqual(['—', '—'])
+    expect(screen.queryByTestId('home-couple-art')).toBeNull()
     await waitFor(() => expect(calls.some(c => c.path === '/weddings/w2')).toBe(true))
     expect(text(r)).not.toContain('PRIVATE_BUDGET_TIP')
     expect(text(r)).not.toContain(WEDDING.title)
@@ -556,6 +574,7 @@ describe('обход ролей: главная помощника', () => {
     expect(text(r)).not.toContain(WEDDING.title)
     expect(text(r)).not.toContain(formatWeddingDate(WEDDING.date))
     expect(screen.queryByRole('heading', { name: 'Инструменты по этапам подготовки' })).toBeNull()
+    expect(screen.queryByTestId('home-couple-art')).toBeNull()
     expect(calls.filter(c => /\/weddings\/w2\/(budget|tips)$/.test(c.path))).toHaveLength(0)
   })
 
@@ -568,6 +587,92 @@ describe('обход ролей: главная помощника', () => {
 
 describe('обход ролей: команда и бюджет', () => {
   beforeEach(signedIn)
+
+  const emptyPlanImage = (root: HTMLElement) => root.querySelector<HTMLImageElement>('img[src*="empty-plan-w02"]')
+
+  it('показывает W02 после ссылки на чек-лист только после ответа о пустых задачах', async () => {
+    const calls = serve(base())
+    const respond = globalThis.fetch
+    let readStarted = false
+    let finishTasks!: (response: Response) => void
+    const tasks = new Promise<Response>(resolve => { finishTasks = resolve })
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/tasks?includeExcluded=true')) return respond(input, init)
+      readStarted = true
+      return tasks
+    }))
+    const view = render(<MemoryRouter><StoreProvider><WeddingTeam /></StoreProvider></MemoryRouter>)
+    await waitFor(() => expect(readStarted).toBe(true))
+    expect(emptyPlanImage(view.container)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Открыть чек-лист' })).toBeNull()
+    finishTasks(new Response('[]', { headers: { 'Content-Type': 'application/json' } }))
+    const start = await screen.findByRole('link', { name: 'Открыть чек-лист' })
+    const image = emptyPlanImage(view.container)
+    expect(image?.alt).toBe('')
+    expect(image && start.compareDocumentPosition(image) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(start.getAttribute('href')).toBe('/wedding/checklist')
+    expect(calls.some(call => call.path === '/weddings/w1/slots' && call.method === 'GET')).toBe(true)
+  })
+
+  it.each([
+    ['работа в плане', [{ id: 't1', title: 'Найти площадку', done: false }]],
+    ['выполненные задачи', [{ id: 't1', title: 'Найти площадку', done: true }]],
+    ['исключённые задачи', [{ id: 't1', title: 'Найти площадку', done: false, excludedReason: 'Выбрали сами' }]],
+    ['отказ', withStatus(403, 'forbidden', 'Нет доступа к чек-листу')],
+    ['сбой', withStatus(500, 'unavailable', 'Чек-лист недоступен')],
+    ['успешный ответ без тела', withStatus(204, 'empty', '')],
+  ])('состояние задач «%s» не показывает иллюстрацию пустого плана', async (_label, tasks) => {
+    const calls = serve(base({ '/weddings/w1/tasks': tasks }))
+    const view = await open('/wedding', 'Команда собрана')
+    await waitFor(() => expect(calls.some(call => call.url === '/weddings/w1/tasks?includeExcluded=true')).toBe(true))
+    expect(emptyPlanImage(view.container)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Открыть чек-лист' })).toBeNull()
+  })
+
+  it.each([
+    ['занята', [{ id: 's1', categoryId: 'photo', label: 'Фотограф', deal: DEAL, tileState: 'booked' }], VENDOR.name],
+    ['недоступна', withStatus(403, 'forbidden', 'Нет доступа к слотам'), 'Сервер недоступен — команда не загрузилась'],
+  ])('не показывает W02, если команда %s', async (_label, slots, visible) => {
+    const calls = serve(base({ '/weddings/w1/slots': slots }))
+    const view = await open('/wedding', visible === VENDOR.name ? 'забронирован' : visible)
+    expect(emptyPlanImage(view.container)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Открыть чек-лист' })).toBeNull()
+    expect(calls.filter(call => call.path === '/weddings/w1/tasks')).toEqual([])
+  })
+
+  it('сразу убирает W02 при смене свадьбы и не показывает его поверх нового плана с задачами', async () => {
+    const nextWedding = { ...WEDDING, id: 'w2', title: 'Галя ♥ Дима' }
+    serve(base({
+      '/weddings': [{ ...WEDDING, role: 'couple' }, { ...nextWedding, role: 'couple' }],
+      '/weddings/w2': nextWedding,
+      '/weddings/w2/slots': [],
+    }))
+    const respond = globalThis.fetch
+    let readStarted = false
+    let finishNextTasks!: (response: Response) => void
+    const nextTasks = new Promise<Response>(resolve => { finishNextTasks = resolve })
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/w2/tasks?includeExcluded=true')) return respond(input, init)
+      readStarted = true
+      return nextTasks
+    }))
+    function SwitchWedding() {
+      const { setWeddingId } = useStore()
+      return <><button onClick={() => setWeddingId('w2')}>Сменить свадьбу</button><WeddingTeam /></>
+    }
+    const view = render(<MemoryRouter><StoreProvider><SwitchWedding /></StoreProvider></MemoryRouter>)
+    await screen.findByRole('link', { name: 'Открыть чек-лист' })
+    expect(emptyPlanImage(view.container)).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Сменить свадьбу' }))
+    expect(emptyPlanImage(view.container)).toBeNull()
+    await waitFor(() => expect(readStarted).toBe(true))
+    expect(emptyPlanImage(view.container)).toBeNull()
+    await act(async () => {
+      finishNextTasks(new Response('[{"id":"t2","title":"Заказать торт","done":false}]', { headers: { 'Content-Type': 'application/json' } }))
+    })
+    expect(emptyPlanImage(view.container)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Открыть чек-лист' })).toBeNull()
+  })
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
   it.each(['helper', 'coordinator', 'vendor'].flatMap(role => ['/wedding', '/wedding/budget'].map(route => ({ role, route }))))('$role на $route не запрашивает бюджет и tips', async ({ role, route }) => {

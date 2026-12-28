@@ -25,6 +25,7 @@ import { rub } from '@/lib/money'
 import { AiTip, Bar, SectionHead, Tile, TopBar } from '@/components/chrome'
 import { PrebookedSlotCard } from '@/components/PrebookedSlot'
 import { useSlotsForRole, useStore } from '@/lib/store'
+import emptyPlanArt from '@/assets/empty-plan-w02.webp'
 import { committedTotal } from '@/lib/budget'
 import { useBusy } from '@/lib/useBusy'
 import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
@@ -108,6 +109,13 @@ export function WeddingTeam() {
   /* «Уже забронировано вне приложения» (фича 018) считается бронью в счётчиках. */
   const booked = slots.filter(s => s.state === 'booked' || s.state === 'prebooked').length
   const progress = slots.filter(s => s.state !== 'empty').length
+  const checkEmptyPlan = isCouple === true && slotsReady && progress === 0
+  // Исключённые и завершённые задачи тоже означают, что план уже заполняли.
+  const planTasks = useApi(() => weddingId && checkEmptyPlan
+    ? getTasks(weddingId, true, captureMembership())
+    : Promise.resolve(null), [weddingId, checkEmptyPlan, captureMembership])
+  const emptyPlan = checkEmptyPlan && ready(planTasks) && !planTasks.refreshing
+    && Array.isArray(planTasks.data) && planTasks.data.length === 0
   /* Общий бюджет — с сервера. Здесь стояло `couple.budgetTotal` из мока:
      полоса «забронировано на сумму» считалась от чужого миллиона двухсот и
      врала у каждой пары, кроме выдуманной. */
@@ -141,6 +149,13 @@ export function WeddingTeam() {
           : membershipChecked ? <p role="status">{t('Доступ к этой свадьбе закрыт')}</p>
           : membership.refreshing ? <p role="status">{t('Проверяем доступ…')}</p> : <AsyncState q={membership} />}
       </div>}
+      {emptyPlan && <div className="mx-5 mt-3 space-y-3">
+        <Link to="/wedding/checklist" className="press inline-flex min-h-11 max-w-full items-center rounded-[8px] bg-[var(--primary-action)] px-4 py-2 text-sm font-semibold text-[var(--primary-action-ink)]">
+          {t('Открыть чек-лист')}
+        </Link>
+        <img src={emptyPlanArt} alt="" loading="lazy" decoding="async"
+          className="hidden h-32 w-48 max-w-full rounded-[12px] object-cover [@media(min-height:700px)]:block" />
+      </div>}
       <WeddingNav canSeeBudget={isCouple === true} canDelegate={isCouple === true || role === 'coordinator'} />
       <div className="px-5 mt-3.5">
         {/* Контрастная карточка токенами: в тёмной теме «чернила» светлеют,
@@ -171,7 +186,7 @@ export function WeddingTeam() {
               <span className={cn('w-9 h-9 rounded-[12px] flex items-center justify-center', s.state === 'empty' ? '' : s.tile)}>
                 {s.state === 'empty' ? <Plus size={20} className="text-[var(--rose-ink)]" /> : createElement(catIcon(s.categoryId), { size: 18, className: 'text-[var(--ink2)]' })}
               </span>
-              <b className="text-[10.5px] text-center leading-tight">{s.label}</b>
+              <b className="text-[10.5px] text-center leading-tight">{s.label ? t(s.label) : t('Подрядчик')}</b>
               {s.state === 'booked' && <span className="text-[7.5px] font-bold uppercase tracking-wide text-[var(--sage-deep)]">{t('забронирован')}</span>}
               {s.state === 'hold' && <span className="text-[7.5px] font-bold uppercase tracking-wide text-[var(--honey-deep)]">{s.status && t(s.status)}</span>}
               {s.state === 'candidate' && <span className="text-[7.5px] font-bold uppercase tracking-wide text-[var(--rose-deep)]">{t('Не связывались')}</span>}
@@ -187,7 +202,7 @@ export function WeddingTeam() {
           if (urgent) return <div className="mt-4"><AiTip text={`${urgent.title}. ${urgent.body}`} onPress={() => nav(urgent.link ?? '/search')} /></div>
           const empty = slots.filter(s => s.state === 'empty')
           if (!empty.length) return null
-          const names = empty.slice(0, 2).map(s => `«${t(s.label)}»`).join(t(' и '))
+          const names = empty.slice(0, 2).map(s => `«${s.label ? t(s.label) : t('Подрядчик')}»`).join(t(' и '))
           return <div className="mt-4"><AiTip text={`${t('Пустой слот')} ${names}${t(' — подобрать свободных под ваш бюджет?')}`} onPress={() => nav(`/search/${empty[0]!.categoryId}?${new URLSearchParams({ slotId: empty[0]!.id })}`)} /></div>
         })()}
       </div>

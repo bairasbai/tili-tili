@@ -23,6 +23,7 @@ import { taskPeriodLabel } from '@/lib/checklistPlan'
 import { countdownInWeddingZone, hasWeddingCountdownZone, HOME_COUNTDOWN_TIME, weddingCountdownTarget } from '@/lib/homeWeddingCountdown'
 import { useWeddingStageClock } from '@/lib/useWeddingStageClock'
 import { recommendWeddingStage, weddingCalendarDaysUntil } from '@/lib/weddingStage'
+import homeCoupleArt from '@/assets/home-couple-h01.webp'
 
 const TIP_PRIORITIES = {
   blocks_timeline: { order: 0, explanation: key('Сначала закройте этот слот, чтобы блок тайминга состоялся.') },
@@ -222,18 +223,17 @@ export default function Home() {
         <NotificationBell key={tipScope} />
       </div>
 
-      {/* Hero-карточка пары */}
-      <div className="px-5 mt-3 fade-up">
-        <div className="grad-anim sheen rounded-[32px] p-6 text-[var(--on-grad)] relative overflow-hidden" style={{ boxShadow: '0 24px 60px -20px rgba(201,138,138,.55)' }}>
-          <div className="absolute w-56 h-56 rounded-full bg-[var(--card)]/15 -top-24 -right-16" />
-          <div className="absolute w-40 h-40 rounded-full bg-[var(--card)]/10 -bottom-16 -left-10" />
-          <div className="absolute inset-0 rounded-[32px]" style={{ border: '1px solid rgba(255,255,255,.35)' }} />
-          <h1 className="font-serif-d text-[28px] relative">{title}</h1>
-          {/* Площадка и час брались из мока — «Усадьба «Липовый сад» · 16:00» стояли
-              у всех. Площадка появится, когда её забронируют; час дня — в тайминге. */}
-          <p className="text-[12px] opacity-90 mt-1.5 relative">💍 {[confirmedWedding ? weddingDate ? formatWeddingDate(weddingDate) : tr('Дата не выбрана') : '—', cityName].filter(Boolean).join(' · ')}</p>
+      <header className="mx-5 mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center overflow-hidden rounded-[20px] bg-[#210303] shadow-[var(--shadow)]">
+        <div className="min-w-0 px-4 py-3">
+          <h1 className="font-serif-d text-[clamp(1.5rem,5vw,1.875rem)] leading-tight text-[#F5E0BD] [overflow-wrap:anywhere]">{title}</h1>
+          <p className="mt-1 text-xs leading-5 text-[#EDDBD0] [overflow-wrap:anywhere]">
+            {[confirmedWedding ? weddingDate ? formatWeddingDate(weddingDate) : tr('Дата не выбрана') : '—', cityName].filter(Boolean).join(' · ')}
+          </p>
         </div>
-      </div>
+        {isCouple === true && confirmedWedding && <div aria-hidden="true" data-testid="home-couple-art"
+          className="hidden min-h-24 w-[min(34vw,152px)] self-stretch bg-cover bg-right [@media(min-width:390px)_and_(min-height:700px)]:block"
+          style={{ backgroundImage: `linear-gradient(90deg, #210303, transparent 46%), url(${homeCoupleArt})` }} />}
+      </header>
 
       {/* Без свадьбы: причина словами и одно действие, которое её меняет. Нули
           в бюджете, RSVP и команде тут не факты, поэтому этих блоков нет. */}
