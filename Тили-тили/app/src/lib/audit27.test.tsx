@@ -20,6 +20,7 @@ import { privateReturnState, readPrivateReturn } from './privateReturn'
 import { Auth, Settings } from '@/pages/Account'
 import { Join, Team } from '@/pages/Team'
 import { Chat, Us } from '@/pages/Us'
+import * as clipboard from '@/lib/utils'
 import type { ChatEvent } from '@/lib/api/chats'
 
 /*
@@ -759,7 +760,10 @@ async function openTeam(routes: Routes) {
   const r = render(
     <MemoryRouter initialEntries={['/us/team']}>
       <StoreProvider>
-        <Routes><Route path="/us/team" element={<Team />} /></Routes>
+        <Routes>
+          <Route path="/us/team" element={<Team />} />
+          <Route path="/us/chats" element={<p>ЭКРАН ЧАТОВ</p>} />
+        </Routes>
       </StoreProvider>
     </MemoryRouter>,
   )
@@ -810,6 +814,28 @@ describe('D1-14: пара может сменить роль участника 
     fireEvent.click(screen.getByText('Да, убрать'))
     expect(await screen.findByText('Нельзя убрать последнего участника с ролью «пара» — свадьба останется ничьей')).toBeTruthy()
   })
+
+  it('после 403 убирает прежний состав и подтверждение, а повтор читает новый состав', async () => {
+    let access: 'couple' | 'denied' | 'helper' = 'couple'
+    const denied = withStatus(403, 'forbidden', 'Доступ к составу закрыт')
+    const { calls } = await openTeam(teamRoutes('couple', {
+      '/weddings': () => [{ id: 'w1', title: 'Аня ♥ Боря', role: access === 'couple' ? 'couple' : 'helper' }],
+      '/weddings/w1/members': () => access === 'denied' ? denied : [teamMember('u2', access === 'couple' ? 'Мама' : 'Новый помощник', 'helper')],
+      '/weddings/w1/members/u2': () => { access = 'denied'; return denied },
+    }))
+    fireEvent.click(memberAction('Мама', 'Убрать из команды'))
+    fireEvent.click(screen.getByRole('button', { name: 'Да, убрать' }))
+    const retry = await screen.findByRole('button', { name: 'Повторить' })
+    expect(screen.getByRole('alert').textContent).toBe('Доступ к составу закрыт')
+    expect(screen.queryByText('Мама')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Да, убрать' })).toBeNull()
+    access = 'helper'
+    fireEvent.click(retry)
+    expect(await screen.findByText('Новый помощник')).toBeTruthy()
+    expect(await screen.findByText('Ваша роль · Помощник')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Пригласить' })).toBeNull()
+    expect(calls.filter(call => call.method === 'DELETE')).toHaveLength(1)
+  })
 })
 
 describe('D1-25: помощнику и координатору не показывают то, что им запрещено', () => {
@@ -833,6 +859,46 @@ describe('D1-25: помощнику и координатору не показ�
     expect(await screen.findByText('Пригласить')).toBeTruthy()
     expect(screen.getByText('Копия')).toBeTruthy()
   })
+
+  it('отзыв ссылки перечитывает состав и убирает только ссылку', async () => {
+    let revoked = false
+    const initial = teamRoutes('couple')
+    const { calls } = await openTeam({
+      ...initial,
+      '/weddings/w1/invites': () => revoked ? [] : initial['/weddings/w1/invites'],
+      '/invites/ДРУГ-7F3K': () => { revoked = true; return withStatus(204, '', '') },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Отозвать ссылку' }))
+    expect(await screen.findByText('Активных ссылок нет.')).toBeTruthy()
+    expect(screen.getByText('Мама')).toBeTruthy()
+    expect(calls.filter(call => call.method === 'DELETE').map(call => call.path)).toEqual(['/invites/ДРУГ-7F3K'])
+  })
+})
+
+it('оставляет серверную ссылку приглашения в шторке при отказе копирования и открывает чаты после успешного повтора', async () => {
+  signedIn()
+  localStorage.setItem('tt_wedding_id', JSON.stringify('w1'))
+  const link = 'https://tili-tili.ru/join/ДРУГ-9M7A'
+  const copy = vi.spyOn(clipboard, 'copyText').mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  try {
+    const { calls } = await openTeam(teamRoutes('couple', {
+      '/weddings/w1/invites': ({ method }: Call) => method === 'POST' ? { code: 'ДРУГ-9M7A', url: link } : [],
+    }))
+    fireEvent.click(await screen.findByRole('button', { name: /Помощник/ }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.click(dialog.getByRole('button', { name: 'Скопировать и открыть чаты' }))
+    expect(await dialog.findByText('Копирование недоступно. Выделите текст и скопируйте вручную.')).toBeTruthy()
+    expect((dialog.getByRole('textbox') as HTMLInputElement).value).toBe(link)
+    expect(screen.queryByText('ЭКРАН ЧАТОВ')).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: 'Скопировать и открыть чаты' }))
+    expect(await screen.findByText('ЭКРАН ЧАТОВ')).toBeTruthy()
+    expect(copy.mock.calls.map(([value]) => value)).toEqual([link, link])
+    expect(calls.filter(call => call.method === 'POST' && call.path === '/weddings/w1/invites')).toHaveLength(1)
+  } finally {
+    copy.mockRestore()
+    cleanup()
+    vi.unstubAllGlobals()
+  }
 })
 
 describe('D1-17: срок ссылки считается один раз при открытии, а не в каждой отрисовке', () => {

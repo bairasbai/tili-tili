@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { BrowserRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DelegatedTasks, WeddingTaskDelegations } from './TaskDelegations'
 import { StaffDuties } from './VendorStaff'
-import { getDelegatedTasks, getWeddingTaskDelegations, issueTaskDelegation, leaveDelegatedWedding } from '@/lib/api/taskDelegations'
+import { getDelegatedTasks, getWeddingTaskDelegations, issueTaskDelegation, leaveDelegatedWedding, setDelegatedTaskDone } from '@/lib/api/taskDelegations'
 import * as clipboard from '@/lib/utils'
 import { getOwnStaffDuties } from '@/lib/api/vendorStaff'
 
@@ -18,6 +18,7 @@ vi.mock('@/lib/api/taskDelegations', async importOriginal => ({
   getWeddingTaskDelegations: vi.fn(),
   issueTaskDelegation: vi.fn(),
   leaveDelegatedWedding: vi.fn(),
+  setDelegatedTaskDone: vi.fn(),
 }))
 vi.mock('@/lib/api/vendorStaff', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/api/vendorStaff')>(),
@@ -40,6 +41,7 @@ afterEach(() => {
   vi.mocked(getWeddingTaskDelegations).mockReset()
   vi.mocked(issueTaskDelegation).mockReset()
   vi.mocked(leaveDelegatedWedding).mockReset()
+  vi.mocked(setDelegatedTaskDone).mockReset()
   localStorage.removeItem('tt_wedding_id')
   window.history.replaceState(null, '', '/')
 })
@@ -73,6 +75,8 @@ it('restores focus to the same wedding on cancel and keeps focus while leaving',
   const trigger = (await screen.findAllByRole('button', { name: 'Выйти из поручений свадьбы' }))[1]!
   trigger.focus()
   fireEvent.click(trigger)
+  expect(screen.getByText('Выйти из поручений свадьбы · Вторая свадьба')).toBeTruthy()
+  expect(screen.queryByText('Выйти из поручений свадьбы · Первая свадьба')).toBeNull()
   const cancel = screen.getByRole('button', { name: 'Отмена' })
   expect(document.activeElement).toBe(cancel)
   fireEvent.click(cancel)
@@ -95,6 +99,30 @@ it('restores focus to the same wedding on cancel and keeps focus while leaving',
   expect(await screen.findByText(first.title)).toBeTruthy()
   expect(screen.queryByText(second.title)).toBeNull()
   expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Мои поручения' }))
+})
+
+it('changes only the completed assignment in the first wedding and never submits the blocked assignment in the second', async () => {
+  const first = { id: 'first', weddingId: 'wedding-first', weddingTitle: 'Первая свадьба',
+    title: 'Созвон с ведущим', due: null, revision: '1', done: true, blocked: false }
+  const second = { ...first, id: 'second', weddingId: 'wedding-second', weddingTitle: 'Вторая свадьба', done: false, blocked: true }
+  vi.mocked(getDelegatedTasks).mockResolvedValueOnce([first, second]).mockResolvedValueOnce([{ ...first, done: false }, second])
+  window.history.replaceState(null, '', '/delegated-tasks')
+  render(<BrowserRouter><DelegatedTasks /></BrowserRouter>)
+
+  const secondWedding = within((await screen.findByRole('heading', { name: second.weddingTitle })).closest('section')!)
+  const blocked = secondWedding.getByRole('button', { name: 'Отметить выполненной' })
+  expect(blocked.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(blocked)
+  expect(setDelegatedTaskDone).not.toHaveBeenCalled()
+
+  const firstWedding = within(screen.getByRole('heading', { name: first.weddingTitle }).closest('section')!)
+  expect(firstWedding.getByText('Выполнено')).toBeTruthy()
+  fireEvent.click(firstWedding.getByRole('button', { name: 'Вернуть в работу' }))
+  expect(setDelegatedTaskDone).toHaveBeenCalledExactlyOnceWith(first, expect.anything())
+  await waitFor(() => {
+    const updatedWedding = within(screen.getByRole('heading', { name: first.weddingTitle }).closest('section')!)
+    expect(updatedWedding.getByText('В работе')).toBeTruthy()
+  })
 })
 
 it('checks revoked staff assignments when connectivity returns before showing any old card', async () => {

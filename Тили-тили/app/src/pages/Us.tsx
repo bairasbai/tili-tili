@@ -16,11 +16,15 @@ import { explainError, useApi } from '@/lib/api/useApi'
 import { api, ApiError, beginLocalSessionAction, isAuthorized, onSessionChanged, onSessionExpired, url } from '@/lib/api/client'
 import { editMessage, getChats, getMessages, getMessageRevisions, openChatSocket, sendMessage, sendTyping } from '@/lib/api/chats'
 import { getWedding } from '@/lib/api/weddingData'
+import { listMyWeddings } from '@/lib/api/wedding'
+import { getVendorProfile } from '@/lib/api/vendor'
 import { applyReferralCode, getMe, getReferral, signOutEverywhere } from '@/lib/api/auth'
 import { DatePicker } from '@/components/DatePicker'
 import { WeddingDateChange } from '@/components/WeddingDateChange'
 import { OrganizerSeasonBoard } from '@/components/OrganizerSeasonBoard'
 import { formatWeddingDate } from '@/lib/weddingDate'
+
+const profileRoles: Record<string, string> = { couple: 'Пара', helper: 'Помощник', coordinator: 'Координатор', vendor: 'Подрядчик' }
 
 /* «Мы» — профиль пары */
 export function Us() {
@@ -48,7 +52,9 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
   /* Своя свадьба, а не «Алина Козлова & Тимур Волков» из моков: имя, город и
      площадка хранятся у неё. Экран профиля показывал чужую пару каждому. */
   const wq = useApi(() => weddingId ? getWedding(weddingId, options) : Promise.resolve(null), [weddingId])
-  const wedding = wq.data
+  const wedding = ready(wq) && !wq.refreshing ? wq.data : null
+  const memberships = useApi(() => weddingId ? listMyWeddings(options) : Promise.resolve([]), [weddingId])
+  const role = ready(memberships) ? memberships.data?.find(item => item.id === weddingId)?.role : undefined
   const [dateErr, setDateErr] = useState<string | null>(null)
   const nav = useNavigate()
   const [datePicker, setDatePicker] = useState(false)
@@ -104,6 +110,10 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
      сюда не годится: код `forbidden` не отличает «не сотрудник» от «нет
      согласия», и меню ходило бы в админку при каждом открытии экрана. */
   const me = useApi(() => getMe(options), [])
+  const vendor = useApi(() => getVendorProfile(options).catch(error => {
+    if (error instanceof ApiError && error.status === 404) return null
+    throw error
+  }), [])
   // Время в теле компонента запрещено (R-04) — снимаем один раз.
   const [today] = useState(() => new Date())
   return (
@@ -121,14 +131,15 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
             ))}
           </div>
           <b className="font-serif-d text-[20px] block mt-3">{wedding?.title ?? t('Ваша свадьба')}</b>
+          {role && <p className="mt-1 text-sm text-[var(--ink2)]">{t('Ваша роль')} · {t(profileRoles[role] ?? role)}</p>}
           {/* Отказ на своей свадьбе раньше не показывался: карточка молча
               стояла с «Ваша свадьба» вместо названия. */}
           {wq.error && <p role="alert" className="text-[11px] text-[var(--rose-ink)] mt-1 leading-relaxed">{wq.error}</p>}
           <button ref={dateButtonRef} onClick={() => setDatePicker(true)} className="press text-[11.5px] text-[var(--soft)] mt-1 underline decoration-dotted underline-offset-4">
             {[weddingDate ? formatWeddingDate(weddingDate) : t('Выбрать дату свадьбы'), wedding?.city?.name].filter(Boolean).join(' · ')}
           </button>
-          <button onClick={() => nav('/us/team')} className="press mt-4 px-5 h-[42px] rounded-full bg-[var(--bg)] text-[12px] font-semibold text-[var(--rose-deep)]">
-            {t('+ Пригласить в команду (партнёр, помощники, подрядчики)')}
+          <button onClick={() => nav('/us/team')} className="press mt-4 px-5 min-h-11 rounded-full bg-[var(--bg)] text-sm font-semibold text-[var(--rose-deep)]">
+            {t('Люди и доступ')}
           </button>
         </div>
 
@@ -205,11 +216,8 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
             { icon: FileText, label: t('Заметки и идеи'), tile: 'bg-[var(--peach)]', to: '/notes' },
             { icon: Mic, label: t('Клятвы и тосты'), tile: 'bg-[var(--lav)]', to: '/tools/speech' },
             { icon: PartyPopper, label: t('После свадьбы'), tile: 'bg-[var(--honey)]', to: '/after' },
-            /* Плашка «демо» снята: кабинет настоящий, и всё, что там нажимается,
-               меняет данные. Пара, у которой анкеты нет, увидит там честное
-               «Анкеты ещё нет» и предложение её завести — это вторая роль, а
-               не витрина. */
-            { icon: Store, label: t('Кабинет подрядчика'), tile: 'bg-[var(--sage-soft)]', to: '/vendor-app' },
+            ...(ready(vendor) && !vendor.refreshing && (vendor.data === null || vendor.data?.id) ? [{ icon: Store,
+              label: t(vendor.data ? 'Кабинет специалиста' : 'Стать специалистом'), tile: 'bg-[var(--sage-soft)]', to: '/vendor-app' }] : []),
             /* Панель платформы — только сотруднику и только по ответу сервера.
                Пока ответа нет, пункта нет вовсе: показывать его всем и ловить
                403 на входе значит обещать раздел, которого у человека не будет. */
@@ -227,6 +235,7 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
         <button onClick={() => void signOut()} disabled={leaving} className="press w-full card-s mt-4 py-4 text-[13px] font-semibold text-[var(--rose-deep)] flex items-center justify-center gap-2 disabled:opacity-50">
           <LogOut size={15} /> {leaving ? t('Секунду…') : t('Выйти из аккаунта')}
         </button>
+        <p className="mt-2 px-1 text-xs text-[var(--ink2)]">{t('Выйти со всех устройств')}</p>
         {leaveErr && <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] leading-relaxed mt-2 px-1">{leaveErr}</p>}
         <p className="text-center text-[10px] text-[var(--soft2)] mt-4">{t('Тили-тили v0.1 · MVP · сделано с любовью в Уфе')}</p>
       </div>

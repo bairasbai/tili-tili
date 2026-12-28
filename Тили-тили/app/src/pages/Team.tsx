@@ -17,6 +17,7 @@ import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/
 import { usePersist } from '@/lib/usePersist'
 import { useRowCopyFeedback } from '@/lib/useRowCopyFeedback'
 import { usePrivateRead } from '@/lib/usePrivateRead'
+import { staffCopyOutcome } from '@/lib/staffCopyOutcome'
 
 /* «Наша команда» — единое пространство свадьбы: роли и приглашения.
  * Бэкенд-модель: Wedding 1—n Member(userId, role: couple|helper|vendor|guest, joinedAt).
@@ -49,6 +50,7 @@ const SERVER_ROLE = { partner: 'couple', helper: 'helper', coordinator: 'coordin
 
 type Member = { user?: { id?: string; name?: string | null }; role?: string; isOwner?: boolean }
 type Invite = { code?: string; url?: string; role?: string; label?: string | null; expiresAt?: string; used?: boolean }
+const inviteUrl = (code: string) => `https://tili-tili.ru/join/${code}`
 
 const ROLE_NAME: Record<string, string> = {
   couple: key('Пара'), helper: key('Помощник'), coordinator: key('Координатор'), vendor: key('Подрядчик'),
@@ -75,20 +77,19 @@ function daysLeft(iso: string | undefined, now: number): string {
 const ASSIGNABLE_ROLES = ['couple', 'helper', 'coordinator'] as const
 
 export function Team() {
-  const { city, weddingId } = useStore()
+  const { weddingId } = useStore()
   const scope = useLegacySessionKey(JSON.stringify(weddingId))
-  return <TeamContent key={scope} city={city} weddingId={weddingId} scope={scope} />
+  return <TeamContent key={scope} weddingId={weddingId} scope={scope} />
 }
 
-function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore>, 'city' | 'weddingId'> & { scope: string }) {
+function TeamContent({ weddingId, scope }: { weddingId: string | null; scope: string }) {
   const nav = useNavigate()
   const capture = useLegacyActionScope(scope, weddingId)
   const teamMembersId = useId()
   const [storedLargeText, setLargeText] = usePersist(`tt_family_team_text:${weddingId ?? ''}`, false)
   const largeText = storedLargeText === true
-  const [invite, setInvite] = useState<typeof ROLES[number] | null>(null)
-  const [inviteCode, setInviteCode] = useState('')
-  const [copied, setCopied] = useState(false)
+  const [invite, setInvite] = useState<{ role: typeof ROLES[number]; link: string } | null>(null)
+  const inviteTrigger = useRef<HTMLButtonElement | null>(null)
   const rowCopy = useRowCopyFeedback()
   const [members, setMembers] = useState<Member[]>([])
   const [membersCurrent, setMembersCurrent] = useState(false)
@@ -104,7 +105,12 @@ function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore
   const [openedAt] = useState(() => Date.now())
   /* Закрыли до ответа — значит, открывать уже нечего (см. `openInvite`). */
   const cancelled = useRef(false)
-  const closeInvite = () => { cancelled.current = true; setInvite(null) }
+  const closeInvite = () => {
+    cancelled.current = true
+    setInvite(null)
+    inviteTrigger.current?.focus()
+    inviteTrigger.current = null
+  }
   useEscape(closeInvite, true)
 
   /*
@@ -117,7 +123,6 @@ function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore
   const mine = useApi(() => listMyWeddings(capture()), [capture])
   const myWedding = mine.data?.find(w => w.id === weddingId)
   const myRole = myWedding?.role ?? null
-  const iAmCouple = myRole === 'couple'
   /* В списке участников действия с чужим участием отделены от выхода из своей роли. */
   const me = useApi(() => getMe(), [])
   const myId = me.data?.id ?? null
@@ -149,13 +154,36 @@ function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore
       setLoaded(true)
       setMembersCurrent(true)
       setMemberReadError(null)
-    } catch (e) { if (current()) setMemberReadError(explain(e)) }
+    } catch (e) {
+      if (!current()) return
+      setMembers([])
+      setInvites([])
+      setLoaded(false)
+      setInvite(null)
+      setRoleFor(null)
+      setRemoveFor(null)
+      setMemberReadError(explain(e))
+    }
   }, [capture, explain, weddingId])
 
   useEffect(() => { void load() }, [load])
   const { reload: reloadRole } = mine
   const refresh = useCallback(() => { reloadRole(); void load() }, [load, reloadRole])
   const online = useLiveAccess(refresh)
+  const iAmCouple = online && membersCurrent && !mine.refreshing && myRole === 'couple'
+  if (invite && (!online || myRole !== 'couple')) setInvite(null)
+  const handleWriteError = (e: unknown) => {
+    setErr(explain(e))
+    if (e instanceof ApiError && (e.status === 403 || e.status === 404)) {
+      setMembers([])
+      setInvites([])
+      setLoaded(false)
+      setRoleFor(null)
+      setRemoveFor(null)
+      closeInvite()
+      refresh()
+    }
+  }
 
   /*
    * Смена роли и удаление участника (D1-14). Контракт и сервер умели это
@@ -164,23 +192,28 @@ function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore
    * навсегда. 409 `last_couple` показывается словами сервера.
    */
   const changeRole = async (userId: string, role: typeof ASSIGNABLE_ROLES[number]) => {
-    if (!weddingId || memberBusy) return
+    if (!weddingId || !iAmCouple || memberBusy) return
+    const origin = capture()
     setMemberBusy(true); setErr(null)
     try {
-      await api.patch(url('/weddings/{weddingId}/members/{userId}', { weddingId, userId }), { role })
+      await api.patch(url('/weddings/{weddingId}/members/{userId}', { weddingId, userId }), { role }, origin)
+      if (!origin.isCurrent()) return
       setRoleFor(null)
       await load()
-    } catch (e) { setErr(explain(e)) } finally { setMemberBusy(false) }
+    } catch (e) { if (origin.isCurrent()) handleWriteError(e) } finally { setMemberBusy(false) }
   }
   const removeMember = async (userId: string) => {
-    if (!weddingId || memberBusy) return
+    if (!weddingId || !iAmCouple || memberBusy) return
+    const origin = capture()
     setMemberBusy(true); setErr(null)
     try {
-      await api.delete(url('/weddings/{weddingId}/members/{userId}', { weddingId, userId }))
+      await api.delete(url('/weddings/{weddingId}/members/{userId}', { weddingId, userId }), origin)
+      if (!origin.isCurrent()) return
       setRemoveFor(null)
       await load()
     } catch (e) {
-      setErr(explain(e))
+      if (!origin.isCurrent()) return
+      handleWriteError(e)
       /* Подтверждение начинается заново: взведённая кнопка рядом с отказом —
          необратимое действие под пальцем (тот же приём, что в отмене свадьбы). */
       setRemoveFor(null)
@@ -196,38 +229,44 @@ function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore
    * человек только что закрыл. Ссылка при этом создана и видна в списке
    * активных — отменять выпуск задним числом было бы хуже.
    */
-  const openInvite = async (r: typeof ROLES[number]) => {
-    if (!weddingId || busy) return
+  const openInvite = async (r: typeof ROLES[number], trigger: HTMLButtonElement) => {
+    if (!weddingId || !iAmCouple || busy) return
+    const origin = capture()
     setBusy(true); setErr(null)
+    inviteTrigger.current = trigger
     cancelled.current = false
     try {
       const created = await api.post(url('/weddings/{weddingId}/invites', { weddingId }), {
         role: SERVER_ROLE[r.id], label: t(r.name),
-      })
+      }, origin)
+      if (!origin.isCurrent()) return
       void load()
       if (cancelled.current) return
-      setInviteCode(created?.code ?? '')
-      setInvite(r)
-    } catch (e) { setErr(explain(e)) } finally { setBusy(false) }
+      if (!created?.code) throw new Error('Server did not return an invitation code')
+      setInvite({ role: r, link: created.url || inviteUrl(created.code) })
+    } catch (e) { if (origin.isCurrent()) handleWriteError(e) } finally { setBusy(false) }
   }
 
   const revoke = async (code?: string) => {
-    if (!code) return
-    try { await api.delete(url('/invites/{code}', { code })) } catch (e) { setErr(explain(e)); return }
-    setInvites(list => list.filter(x => x.code !== code))
+    if (!code || !iAmCouple || memberBusy) return
+    const origin = capture()
+    setMemberBusy(true); setErr(null)
+    try {
+      await api.delete(url('/invites/{code}', { code }), origin)
+      if (origin.isCurrent()) await load()
+    } catch (e) { if (origin.isCurrent()) handleWriteError(e) } finally { setMemberBusy(false) }
   }
 
-  const copy = (text: string) => { copyText(text); setCopied(true); setTimeout(() => setCopied(false), 1800) }
-  const inviteUrl = (code: string) => `tili-tili.ru/join/${code}`
   const rowValue = (iv: Invite) => iv.url ?? inviteUrl(iv.code ?? '')
   const rowCopyId = (iv: Invite) => JSON.stringify([iv.code, rowValue(iv)])
   const pageError = err ?? memberReadError
 
   return (
     <div className="pb-28">
-      <TopBar back title={t('Наша команда')} sub={`${t('единое пространство · ')}${city}`} />
+      <TopBar back title={t('Наша команда')} sub={myWedding?.title} />
       <div className="px-5 mt-3 space-y-3.5">
-        {pageError && <p role="alert" className="text-[12px] text-[var(--rose-ink)] leading-relaxed px-1">{pageError}</p>}
+        {pageError && <p role="alert" className="text-sm text-[var(--rose-ink)] leading-relaxed px-1">{pageError}</p>}
+        {memberReadError && <button type="button" className="press card-s min-h-11 px-4 text-sm font-semibold" onClick={() => { setErr(null); refresh() }}>{t('Повторить')}</button>}
         {/* Без свадьбы приглашать некуда — но «свадьбы нет» не факт о вышедшем
             человеке (ERR-0278/R-278): не вошёл — зовём войти, а не заводить
             свадьбу заново. Молчащая кнопка хуже объяснения: человек жмёт и не
@@ -242,15 +281,19 @@ function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore
             <button onClick={() => nav('/auth')} className="press mt-3 px-5 h-[40px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
           </div>
         ))}
-        {loaded && myRole && <div role="group" aria-label={t('Режим для родителей')}
+        {myRole && <div role="group" aria-label={t('Режим для родителей')}
           className="card flex flex-wrap items-center justify-between gap-2 px-4 py-2">
-          {online && membersCurrent && !mine.refreshing && <p className={cn('text-[var(--soft)]', largeText ? 'text-sm' : 'text-xs')}>{t('Участников в команде')} · {members.length}</p>}
+          {online && !mine.refreshing && <div className="space-y-1">
+            <p className="text-sm">{t('Ваша роль')} · {t(ROLE_NAME[myRole] ?? myRole)}</p>
+            {membersCurrent && <p className={cn('text-[var(--ink2)]', largeText ? 'text-sm' : 'text-xs')}>{t('Участников в команде')} · {members.length}</p>}
+          </div>}
           <button type="button" aria-controls={teamMembersId} aria-pressed={largeText} onClick={() => setLargeText(value => value !== true)}
             className="min-h-11 rounded-lg border border-[var(--line)] px-3 text-sm font-semibold aria-pressed:bg-[var(--sage-soft)]">
             {t('Крупный шрифт')}
           </button>
         </div>}
         {/* Кто уже внутри */}
+        <h2 className="font-serif-d text-lg">{t('Кто уже помогает')}</h2>
         <div id={teamMembersId} className="card px-4 py-1.5">
           {/* Утверждение о составе команды — только когда состав известен.
               При отказе сервера «Пока только вы» врало бы о том, что
@@ -279,15 +322,15 @@ function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore
                   {m.role === 'couple' && <Crown size={14} className="text-[var(--gold-soft)]" />}
                   {actions && (
                     <>
-                      <button onClick={() => { setRemoveFor(null); setRoleFor(roleFor === uid ? null : uid) }} disabled={memberBusy} className="press text-[10.5px] font-bold text-[var(--sage-deep)] disabled:opacity-50" aria-label={t('Сменить роль')}>{t('Роль')}</button>
-                      <button onClick={() => { setRoleFor(null); setRemoveFor(removeFor === uid ? null : uid) }} disabled={memberBusy} className="press text-[var(--soft)] disabled:opacity-50" aria-label={t('Убрать из команды')}><X size={14} /></button>
+                      <button onClick={() => { setRemoveFor(null); setRoleFor(roleFor === uid ? null : uid) }} disabled={memberBusy} className={cn('press min-h-11 font-bold text-[var(--rose-deep)] disabled:opacity-50', largeText ? 'text-sm' : 'text-xs')} aria-label={t('Сменить роль')}>{t('Роль')}</button>
+                      <button onClick={() => { setRoleFor(null); setRemoveFor(removeFor === uid ? null : uid) }} disabled={memberBusy} className="press min-h-11 min-w-11 grid place-items-center text-[var(--rose-deep)] disabled:opacity-50" aria-label={t('Убрать из команды')}><X size={16} /></button>
                     </>
                   )}
                 </div>
                 {actions && roleFor === uid && (
                   <div className="flex flex-wrap gap-1.5 mt-2.5 pl-[54px]">
                     {ASSIGNABLE_ROLES.filter(r => r !== m.role).map(r => (
-                      <button key={r} onClick={() => void changeRole(uid, r)} disabled={memberBusy} className="press text-[10.5px] font-semibold px-3 py-1.5 rounded-full bg-[var(--card)] text-[var(--ink2)] disabled:opacity-50" style={{ boxShadow: 'var(--shadow)' }}>
+                      <button key={r} onClick={() => void changeRole(uid, r)} disabled={memberBusy} className={cn('press min-h-11 font-semibold px-3 rounded-full bg-[var(--card)] text-[var(--ink2)] disabled:opacity-50', largeText ? 'text-sm' : 'text-xs')} style={{ boxShadow: 'var(--shadow)' }}>
                         {t(ROLE_NAME[r])}
                       </button>
                     ))}
@@ -296,9 +339,10 @@ function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore
                 {/* Первое нажатие — только вопрос; убрать из команды можно одним тапом,
                     а вернуть — только новой ссылкой. */}
                 {actions && removeFor === uid && (
-                  <div className="flex items-center gap-3 mt-2.5 pl-[54px]">
-                    <span className="text-[11px] text-[var(--ink2)] flex-1">{t('Убрать из команды? Доступ к свадьбе пропадёт сразу.')}</span>
-                    <button onClick={() => void removeMember(uid)} disabled={memberBusy} className="press text-[11px] font-bold text-[var(--rose-deep)] disabled:opacity-50">{t('Да, убрать')}</button>
+                  <div className={cn('flex flex-wrap items-center gap-3 mt-2.5 pl-[54px]', largeText ? 'text-sm' : 'text-xs')}>
+                    <p className="w-full text-[var(--ink2)]">{m.user?.name || t('Без имени')} · {myWedding?.title}<br />{t('Убрать из команды? Доступ к свадьбе пропадёт сразу.')}</p>
+                    <button onClick={() => setRemoveFor(null)} disabled={memberBusy} className="press min-h-11 font-semibold">{t('Отмена')}</button>
+                    <button onClick={() => void removeMember(uid)} disabled={memberBusy} className="press min-h-11 font-bold text-[var(--rose-deep)] disabled:opacity-50">{t('Да, убрать')}</button>
                   </div>
                 )}
               </div>
@@ -320,13 +364,13 @@ function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore
             «приглашать нельзя» (R-179). Без свадьбы приглашать некуда —
             и спрашивать не о чем. */}
         {weddingId && <AsyncState q={mine} />}
-        {iAmCouple && <>
+        {online && myRole === 'couple' && !memberReadError && <>
           <div className="flex justify-between items-baseline px-1 mt-2">
             <h2 className="font-serif-d text-[18px]">{t('Пригласить')}</h2>
           </div>
           <div className="space-y-2.5">
             {ROLES.map(r => (
-              <button key={r.id} onClick={() => void openInvite(r)} disabled={!weddingId || busy} className={cn('press w-full card p-4 flex items-center gap-3.5 text-left', (!weddingId || busy) && 'opacity-40')}>
+              <button key={r.id} onClick={event => void openInvite(r, event.currentTarget)} aria-disabled={busy || !iAmCouple} className="press w-full card p-4 flex items-center gap-3.5 text-left aria-disabled:opacity-50">
                 <Tile icon={r.icon} tile={r.tile} size={46} />
                 <div className="flex-1">
                   <b className="text-[14px]">{t(r.name)}</b>
@@ -354,19 +398,19 @@ function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore
               <Link2 size={15} className="text-[var(--sage-deep)] shrink-0" />
               <div className="flex-1 min-w-0">
                 {/* Код сервер отдаёт только паре; остальным — роль и срок. */}
-                <b className="text-[12.5px] tabular">{iv.code ?? t(ROLE_NAME[iv.role ?? ''] ?? iv.role)}</b>
-                <p className="text-[10px] text-[var(--soft)]">{iv.code ? `${ROLE_NAME[iv.role ?? ''] ?? iv.role} · ` : ''}{daysLeft(iv.expiresAt, openedAt)}</p>
+                <b className="text-[12.5px] tabular">{(iAmCouple && iv.code) || t(ROLE_NAME[iv.role ?? ''] ?? iv.role)}</b>
+                <p className="text-[10px] text-[var(--soft)]">{iAmCouple && iv.code && <>{t(ROLE_NAME[iv.role ?? ''] ?? iv.role)} · </>}{daysLeft(iv.expiresAt, openedAt)}</p>
               </div>
               {/* Копировать и отзывать может только тот, кому сервер отдал код. */}
               {iAmCouple && !!iv.code && <>
                 <div className="min-w-0 max-w-[42%] shrink-0 text-right">
-                  <button type="button" disabled={rowCopy.busy} aria-busy={rowCopy.feedback?.id === rowCopyId(iv) && rowCopy.feedback.status === 'pending'}
+                  <button type="button" disabled={memberBusy || rowCopy.busy} aria-busy={rowCopy.feedback?.id === rowCopyId(iv) && rowCopy.feedback.status === 'pending'}
                     onClick={() => void rowCopy.copy(rowCopyId(iv), rowValue(iv))} className="press text-[10.5px] font-bold text-[var(--sage-deep)] disabled:opacity-50">{t('Копия')}</button>
                   <p role="status" className="break-words text-xs">{rowCopy.feedback?.id === rowCopyId(iv)
                     ? rowCopy.feedback.status === 'copied' ? t('Скопировано')
                       : rowCopy.feedback.status === 'failed' ? t('Не получилось скопировать ссылку') : '' : ''}</p>
                 </div>
-                <button onClick={() => void revoke(iv.code)} className="press text-[var(--soft)]" aria-label={t('Отозвать ссылку')}><X size={14} /></button>
+                <button disabled={memberBusy || rowCopy.busy} onClick={() => void revoke(iv.code)} className="press text-[var(--rose-deep)] disabled:opacity-50" aria-label={t('Отозвать ссылку')}><X size={14} /></button>
               </>}
             </div>
           ))}
@@ -382,47 +426,63 @@ function TeamContent({ city, weddingId, scope }: Pick<ReturnType<typeof useStore
           title={myWedding?.title || t('Свадьба')} checking={!online || mine.refreshing} onAccessChanged={mine.reload} />}
       </div>
 
-      {/* Шторка приглашения */}
-      {invite && (
-        <div role="dialog" aria-modal="true" aria-label={t('Пригласить в команду')} className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center" onClick={closeInvite}>
-          <div className="w-full max-w-[430px] bg-[var(--bg)] rounded-t-[32px] p-6 pb-[max(28px,env(safe-area-inset-bottom))] fade-up" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center gap-3">
-              <Tile icon={invite.icon} tile={invite.tile} size={46} />
-              <div className="flex-1">
-                <b className="font-serif-d text-[19px]">{t('Пригласить:')}{invite.name}</b>
-                <p className="text-[10.5px] text-[var(--soft)]">{t('ссылка одноразовая · живёт 7 дней')}</p>
-              </div>
-              <button type="button" aria-label={t('Закрыть')} onClick={closeInvite} className="press w-9 h-9 rounded-full bg-[var(--card)] flex items-center justify-center"><X size={15} aria-hidden="true" /></button>
-            </div>
-            <div className="flex flex-wrap gap-1.5 mt-4">
-              {invite.rights.map(r => (
-                <span key={r} className="text-[10px] font-semibold px-2.5 py-1.5 rounded-full bg-[var(--card)] text-[var(--ink2)] flex items-center gap-1"><Check size={10} className="text-[var(--sage-deep)]" />{t(r)}</span>
-              ))}
-            </div>
-            {/* Значок QR отсюда убран вместе с обещанием «покажите QR»:
-                это была иконка, а не код — показывать было нечего.
-                Генератора QR в приложении нет (тот же случай, что в альбоме
-                и в приглашениях). */}
-            <div className="card-s p-4 mt-4 flex items-center gap-3">
-              <Link2 size={22} className="text-[var(--ink2)] shrink-0" />
-              <div className="flex-1 min-w-0">
-                <p className="text-[11px] font-bold tabular truncate">{inviteUrl(inviteCode)}</p>
-                <p className="text-[9.5px] text-[var(--soft)]">{t('одноразовая ссылка — отправьте её лично')}</p>
-              </div>
-              <button type="button" aria-label={t('Копировать ссылку без закрытия')} onClick={() => copy(inviteUrl(inviteCode))} className="press w-10 h-10 rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0">{copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}</button>
-            </div>
-            <button onClick={() => { copy(inviteUrl(inviteCode)); setInvite(null) }} className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px] mt-4" style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>
-              {copied ? t('✓ Скопировано!') : t('Скопировать ссылку')}
-            </button>
-            {/* Кнопка называлась «Отправить в чат» и просто открывала список
-                чатов: ссылка оставалась здесь, отправлять было нечего.
-                Теперь она кладёт ссылку в буфер и ведёт туда, где её вставить. */}
-            <button onClick={() => { copy(inviteUrl(inviteCode)); nav('/us/chats') }} className="press w-full h-[48px] rounded-full bg-[var(--card)] font-semibold text-[13px] mt-2" style={{ boxShadow: 'var(--shadow)' }}>{t('Скопировать и открыть чаты')}</button>
-          </div>
-        </div>
-      )}
+      {invite && online && myRole === 'couple' && <InviteSheet
+        key={invite.link} role={invite.role} link={invite.link} capture={capture}
+        onClose={closeInvite} onOpenChats={() => nav('/us/chats')} />}
     </div>
   )
+}
+
+function InviteSheet({ role, link, capture, onClose, onOpenChats }: {
+  role: typeof ROLES[number]; link: string; capture: () => LegacyAction; onClose: () => void; onOpenChats: () => void
+}) {
+  const field = useRef<HTMLInputElement>(null)
+  const close = useRef<HTMLButtonElement>(null)
+  const copying = useRef(false)
+  const [status, setStatus] = useState<'idle' | 'pending' | 'copied' | 'failed'>('idle')
+  useLayoutEffect(() => { close.current?.focus() }, [])
+
+  const copy = async (openChats: boolean) => {
+    if (copying.current || !field.current) return
+    const origin = capture()
+    const input = field.current
+    const isCurrent = () => field.current === input && origin.isCurrent()
+    copying.current = true
+    setStatus('pending')
+    const outcome = await staffCopyOutcome(() => copyText(link, isCurrent))
+    if (!isCurrent()) return
+    copying.current = false
+    setStatus(outcome)
+    if (outcome === 'copied' && openChats) onOpenChats()
+  }
+
+  return <div role="dialog" aria-modal="true" aria-label={t('Пригласить в команду')} className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center" onClick={onClose}>
+    <div className="w-full max-w-[430px] max-h-[95dvh] overflow-y-auto bg-[var(--bg)] rounded-t-[32px] p-6 pb-[max(28px,env(safe-area-inset-bottom))] fade-up" onClick={event => event.stopPropagation()}>
+      <div className="flex items-center gap-3">
+        <Tile icon={role.icon} tile={role.tile} size={46} />
+        <div className="flex-1">
+          <h2 className="font-serif-d text-lg">{t(role.name)}</h2>
+          <p className="text-sm text-[var(--ink2)]">{t('ссылка одноразовая · живёт 7 дней')}</p>
+        </div>
+        <button ref={close} type="button" aria-label={t('Закрыть')} onClick={onClose} className="press min-w-11 min-h-11 rounded-full bg-[var(--card)] grid place-items-center"><X size={16} aria-hidden="true" /></button>
+      </div>
+      <div className="flex flex-wrap gap-1.5 mt-4">
+        {role.rights.map(right => <span key={right} className="text-xs font-semibold px-2.5 py-1.5 rounded-full bg-[var(--card)] text-[var(--ink2)] flex items-center gap-1"><Check size={12} aria-hidden="true" />{t(right)}</span>)}
+      </div>
+      <div className="flex items-center gap-2 mt-4">
+        <input ref={field} aria-label={t('Ссылка приглашения')} readOnly value={link} onFocus={event => event.target.select()}
+          className="min-w-0 flex-1 min-h-11 card-s px-3 text-sm" />
+        <button type="button" aria-label={t('Копировать ссылку без закрытия')} aria-disabled={status === 'pending'} onClick={() => void copy(false)}
+          className="press min-w-11 min-h-11 rounded-full card grid place-items-center aria-disabled:opacity-50"><Copy size={16} aria-hidden="true" /></button>
+      </div>
+      <p role="status" className="text-sm mt-2">{status === 'copied' ? t('Скопировано')
+        : status === 'failed' ? t('Копирование недоступно. Выделите текст и скопируйте вручную.') : ''}</p>
+      <button type="button" aria-disabled={status === 'pending'} onClick={() => void copy(false)}
+        className="press w-full min-h-12 rounded-full grad text-[var(--on-grad)] font-semibold text-sm mt-2 aria-disabled:opacity-50">{t('Скопировать ссылку')}</button>
+      <button type="button" aria-disabled={status === 'pending'} onClick={() => void copy(true)}
+        className="press w-full min-h-12 rounded-full card font-semibold text-sm mt-2 aria-disabled:opacity-50">{t('Скопировать и открыть чаты')}</button>
+    </div>
+  </div>
 }
 
 /* Принятие приглашения: /join/:code */
@@ -449,7 +509,7 @@ function JoinInvitation({ code }: { code: string }) {
     ? api.get(url('/invites/{code}', { code }), { auth: false }) : Promise.resolve(null), [code])
   const { data, online, checking, region, refresh, keepFocus } = usePrivateRead(invitation, undefined, true)
   const getAction = useLegacyActionScope(code)
-  const [joined, setJoined] = useState<{ role: string; inviterName?: string } | null>(null)
+  const [joined, setJoined] = useState<{ role: string; weddingTitle?: string; inviterName?: string } | null>(null)
   const [busy, setBusy] = useState<'accept' | 'check' | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [withdrawn, setWithdrawn] = useState(false)
@@ -519,7 +579,7 @@ function JoinInvitation({ code }: { code: string }) {
         throw new Error(t(ACCEPTANCE_UNCONFIRMED))
       }
       setWeddingId(accepted.weddingId)
-      setJoined({ role: accepted.role, inviterName: mode === 'accept' ? preview?.inviterName : undefined })
+      setJoined({ role: accepted.role, ...(mode === 'accept' && { weddingTitle: preview?.weddingTitle, inviterName: preview?.inviterName }) })
     } catch (e) {
       if (attempt.signal.aborted || !action.isCurrent()) return
       /* Без входа принять нельзя — ведём на вход, а код запоминаем (D1-21):
@@ -552,14 +612,9 @@ function JoinInvitation({ code }: { code: string }) {
     <div className="min-h-dvh flex flex-col items-center justify-center px-8 text-center fade-up">
       <div className="w-[92px] h-[92px] rounded-full grad flex items-center justify-center text-[var(--on-grad)] pop" style={{ boxShadow: '0 20px 44px -14px rgba(201,138,138,.6)' }}><Heart size={36} fill="#fff" /></div>
       <h1 ref={joinedHeading} tabIndex={-1} className="font-serif-d text-[28px] mt-7">{t('Вы в команде!')}</h1>
-      <p className="text-[13px] text-[var(--soft)] mt-3 font-light leading-relaxed">
-        {/* В восстановленном подтверждении есть текущая роль, имя приглашающего берётся только из прямого сценария. */}
-        {joined.role === 'couple'
-          ? t('Теперь свадьба у вас общая: бюджет, команда, гости — всё синхронизировано.')
-          : joined.inviterName
-            ? `${joined.inviterName} ${t('добавил(а) вас в пространство свадьбы. Организуем вместе!')}`
-            : `${t('Ваша роль')} · ${t(ROLE_CARD[joined.role]!.name)}`}
-      </p>
+      {joined.weddingTitle && <p className="text-lg mt-3 break-words">{joined.weddingTitle}</p>}
+      <p className="text-sm text-[var(--ink2)] mt-2">{t('Ваша роль')} · {t(ROLE_CARD[joined.role]!.name)}</p>
+      {joined.inviterName && <p className="text-sm text-[var(--ink2)] mt-2">{joined.inviterName} {t('добавил(а) вас в пространство свадьбы. Организуем вместе!')}</p>}
       <button onClick={() => { finishOnboarding(); nav('/home') }} className="press w-full h-[54px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px] mt-8" style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>{t('Открыть нашу свадьбу ✨')}</button>
     </div>
   )

@@ -20,7 +20,7 @@ import { copyText } from '@/lib/utils'
 import { shortWeddingDate } from '@/lib/weddingDate'
 
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]'
-const button = `press min-h-11 rounded-xl bg-[var(--sage-soft)] px-4 py-2 text-sm font-semibold disabled:opacity-50 aria-disabled:opacity-50 ${focus}`
+const button = `press min-h-11 rounded-xl bg-[var(--rose-soft)] px-4 py-2 text-sm font-semibold text-[var(--rose-deep)] disabled:opacity-50 aria-disabled:opacity-50 ${focus}`
 const field = `min-h-11 w-full rounded-xl border border-[var(--line)] bg-transparent px-3 py-2 text-sm ${focus}`
 const inviteCode = /^[A-Za-z0-9_-]{32}$/
 const employeeCodeFormat = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
@@ -45,7 +45,7 @@ function useTaskDelegationAction(capture: () => LegacyAction, reload: () => void
     } catch (cause) {
       if (origin.isCurrent()) {
         setError(explainError(cause))
-        if (cause instanceof ApiError && [404, 409].includes(cause.status)) reload()
+        if (cause instanceof ApiError && [403, 404, 409].includes(cause.status)) reload()
       }
     } finally {
       pending.current = false
@@ -167,8 +167,8 @@ function WeddingBoard({ scope, weddingId, onSelectWedding }: { scope: string; we
   const targetReady = target === undefined || employeeCodeFormat.test(target)
   const employees = new Map(data?.items.flatMap(item => item.employeeId ? [[item.employeeId, item] as const] : []))
   const reassign = available.filter(task => task.needsReassignment)
-  const pendingInvitation = online && !invitationSuspended && !disabled && invitation
-    && data?.items.some(item => item.id === invitation.id && !item.accepted) ? invitation : null
+  const pendingItem = data?.items.find(item => item.id === invitation?.id && !item.accepted)
+  const pendingInvitation = online && !invitationSuspended && !disabled && pendingItem ? invitation : null
   const link = pendingInvitation ? new URL(appRoot() + 'delegated-tasks#' + pendingInvitation.code, window.location.origin).href : ''
   useLayoutEffect(() => {
     canCopy.current = Boolean(link)
@@ -221,6 +221,7 @@ function WeddingBoard({ scope, weddingId, onSelectWedding }: { scope: string; we
           </form>
           {link && <div ref={invitationPanel} className="card space-y-2 p-4">
             <label className="block text-sm font-semibold" htmlFor={linkId}>{t('Ссылка для помощника')}</label>
+            <p className="break-words text-sm text-[var(--ink2)]">{[data.weddingTitle, pendingItem?.taskTitle].filter(Boolean).join(' · ')}</p>
             <input ref={invitationField} id={linkId} className={field} value={link} readOnly onFocus={event => event.target.select()} />
             <p className="text-sm">{t(data.requiresEmployeeCode
               ? 'Ссылку может принять только указанный сотрудник в течение семи дней.'
@@ -249,6 +250,7 @@ function WeddingBoard({ scope, weddingId, onSelectWedding }: { scope: string; we
               setConfirmRemoval({ employeeId: id, delegationId: item.id })
             }}>{t('Отозвать доступ сотрудника')}</button>
             {confirmRemoval?.employeeId === id && <div ref={removalConfirmation} className="flex flex-wrap gap-2">
+              <p className="basis-full break-words text-sm">{item.recipientName || t('Сотрудник')} · {data.weddingTitle}</p>
               <button type="button" className={button} disabled={disabled} onClick={() => void run(
                 origin => removeDelegatedEmployee(weddingId, id, confirmRemoval.delegationId, origin), () => {
                   removalTrigger.current = null
@@ -365,6 +367,7 @@ function RecipientBoard({ scope, initialCode }: { scope: string; initialCode: st
         </div>
         <form className="card space-y-3 p-4" onSubmit={accept}>
           <label className="block text-sm font-semibold" htmlFor={codeId}>{t('Код поручения')}</label>
+          <p className="text-sm text-[var(--ink2)]">{t('Получите код у организатора.')}</p>
           <input id={codeId} className={field} value={code} onChange={event => setCode(event.target.value)} autoComplete="off" spellCheck={false} required />
           <button className={button} aria-disabled={busy || !inviteCode.test(code.trim())}>{t('Принять поручение')}</button>
         </form>
@@ -374,12 +377,14 @@ function RecipientBoard({ scope, initialCode }: { scope: string; initialCode: st
           {weddingTasks.map(task => <article key={task.id} className="card space-y-2 p-4">
             <h3 className="break-words font-bold">{task.title}</h3>
             {task.due && <p className="text-sm">{shortWeddingDate(task.due)}</p>}
+            <p className="text-sm text-[var(--ink2)]">{t(task.done ? 'Выполнено' : 'В работе')}</p>
             {task.blocked && <p className="text-sm">{t('Сначала должны быть выполнены условия задачи')}</p>}
             <button type="button" className={button} aria-disabled={busy || q.refreshing || task.blocked} onClick={() => {
               if (!busy && !q.refreshing && !task.blocked) void run(origin => setDelegatedTaskDone(task, origin))
             }}>{t(task.done ? 'Вернуть в работу' : 'Отметить выполненной')}</button>
           </article>)}
           {weddingId && (confirmLeave === weddingId ? <div className="flex flex-wrap gap-2">
+            <p className="basis-full break-words text-sm">{t('Выйти из поручений свадьбы')} · {weddingTasks[0]?.weddingTitle || t('Свадьба')}</p>
             <button type="button" className={button} aria-disabled={busy || q.refreshing} onClick={() => {
               if (!busy && !q.refreshing) void run(
                 origin => leaveDelegatedWedding(weddingTasks[0]!.id, origin), () => setConfirmLeave(null))

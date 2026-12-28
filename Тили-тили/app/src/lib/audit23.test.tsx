@@ -354,15 +354,14 @@ describe('пункт «Админка» в меню «Мы» — только п
     expect(container.textContent ?? '').toContain('Админка')
   })
 
-  it('не сотруднику пункта нет', async () => {
+  it('подтверждённый профиль специалиста не даёт доступ к админке', async () => {
     serve({
       '/users/me': { id: 'u1', name: 'Аня', isStaff: false },
       '/users/me/referral': { code: 'ТИЛИ-КОД-1', invited: 0 },
+      '/vendor/profile': { id: 'v1' },
     })
-    /* Ждём код рефералки: его запрос уходит перед профилем, значит признак
-       сотрудника к этому моменту уже разобран. */
-    const { container } = await open('/us', 'ТИЛИ-КОД-1')
-    expect(container.textContent ?? '').toContain('Кабинет подрядчика')
+    const { container } = await open('/us', 'Кабинет специалиста')
+    expect(screen.queryByText('Стать специалистом')).toBeNull()
     expect(container.textContent ?? '').not.toContain('Админка')
   })
 })
