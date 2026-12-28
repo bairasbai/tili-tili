@@ -208,6 +208,20 @@
 
 .search-catalog-results .fade-up { animation: none; }
 
+.search-category-grid {
+  --category-gap: .625rem;
+  display: grid;
+  gap: var(--category-gap);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(8.25rem, calc((100% - 2 * var(--category-gap)) / 3))), 1fr));
+}
+
+.search-category-grid > li { container-type: inline-size; }
+.search-category-tile { flex-direction: column; }
+
+@container (min-width: 12rem) {
+  .search-category-tile { flex-direction: row; }
+}
+
 /* Свет поиска не участвует в отрисовке текста, курсора и выделения. */
 .search-catalog-field {
   --search-ray: rgba(230, 192, 136, .62);
@@ -434,7 +448,9 @@ body {
   display: inline-flex;
   align-items: center;
   min-height: 3rem;
-  padding: .25rem 1rem;
+  max-inline-size: calc(100% - 2rem);
+  padding: .25rem min(1rem, 5vw);
+  overflow-wrap: anywhere;
   border-radius: .5rem;
   background: var(--primary-action);
   color: var(--primary-action-ink);
@@ -539,8 +555,9 @@ nav.tab-bar {
 .tab-bar-entry {
   position: relative;
   display: flex;
-  flex: 1 1 0;
+  flex: 1 1 max-content;
   min-width: max(3rem, 48px);
+  max-width: 100%;
 }
 
 .tab-bar-item {

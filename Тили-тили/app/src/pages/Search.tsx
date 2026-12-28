@@ -416,13 +416,13 @@ function SearchCatalogResults({ query, cats, city, scope, weddingId, weddingDate
       {categories.length > 0 && (
         <section aria-label={t('Категории')}>
           <h2 className="mb-2 text-sm font-semibold">{t('Категории')}</h2>
-          <ul className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          <ul className="search-category-grid">
             {categories.map(cat => {
               const id = cat.id ?? ''
               const Icon = catIcon(id)
               const status = slots.find(slot => slot.categoryId === id)?.state
               return <li key={id}>
-                <button type="button" className="press card-s flex min-h-20 w-full items-start gap-2 p-2.5 text-left" data-search-catalog-category={id}
+                <button type="button" className="search-category-tile press card-s flex h-full min-h-20 w-full items-start gap-2 p-2.5 text-left" data-search-catalog-category={id}
                   onClick={() => open(`/search/${encodeURIComponent(id)}`, { kind: 'category', id })}>
                   <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-[8px]', CATEGORY_TILE[id] ?? DEFAULT_TILE)}>
                     <Icon size={18} aria-hidden="true" />
