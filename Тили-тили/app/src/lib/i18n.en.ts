@@ -2028,6 +2028,8 @@ Object.assign(EN, {
   'Добавить в свадьбу': 'Add to wedding',
   'Бронируем…': 'Booking…',
   'Бронь держится 72 часа': 'Hold lasts 72 hours',
+  'К списку сделок': 'Back to deals',
+  'Вернуться к сделке': 'Return to the deal',
   'Сделка не найдена': 'Deal not found',
   'Слот не найден': 'Slot not found',
   '✓ Зафиксирована': '✓ Recorded',

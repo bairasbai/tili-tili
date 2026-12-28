@@ -592,6 +592,20 @@ describe('D2-14 документы: заголовок не обещает по�
     expect(calls.every(call => call.method === 'GET')).toBe(true)
   })
 
+  it.each(['link', 'header'] as const)('неверные условия исполнителя возвращают в его сделки через %s', async method => {
+    const calls = serve(base({
+      '/vendor/deals': { items: [], expected: { amount: 0, currency: 'RUB' } },
+    }))
+    await open('/vendor-app/deals/not-a-deal/terms', 'Сделка не найдена')
+    const link = screen.getByRole('link', { name: 'К списку сделок' })
+    expect(link.getAttribute('href')).toBe('/vendor-app/deals')
+    const back = method === 'link' ? link : screen.getByRole('button', { name: 'Назад' })
+    fireEvent.click(back)
+    expect(await screen.findByRole('heading', { name: 'Сделки' })).toBeTruthy()
+    expect(calls.some(call => call.path.includes('/deals/not-a-deal'))).toBe(false)
+    expect(calls.every(call => call.method === 'GET')).toBe(true)
+  })
+
   it('FR-055 оставляет отказ сервера видимым и возвращает в карточку подрядчика', async () => {
     const dealId = '00000000-0000-4000-8000-000000000101'
     const path = `/deals/${dealId}`
@@ -605,7 +619,7 @@ describe('D2-14 документы: заголовок не обещает по�
     }))
     await open(`/vendor-app/deals/${dealId}/terms`, 'Доступ к истории отозван')
     expect(screen.queryByText('Пока ничего не происходило')).toBeNull()
-    expect(screen.getByRole('link', { name: 'Вернуться к редакциям договора' }).getAttribute('href')).toBe(`/vendor-app/deals/${dealId}`)
+    expect(screen.getByRole('link', { name: 'Вернуться к сделке' }).getAttribute('href')).toBe(`/vendor-app/deals/${dealId}`)
     fireEvent.click(screen.getByRole('button', { name: 'Показать предложения переноса' }))
     await waitFor(() => expect(calls.some(call => call.path === `${path}/event-moves`)).toBe(true))
     expect(screen.queryByText('Предложений переноса пока нет')).toBeNull()
