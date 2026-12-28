@@ -216,7 +216,7 @@ export function VenuesMap() {
   const { city } = useStore()
   const q = useApi(() => getVendors({ categoryId: 'venue', city, limit: 20 }), [city])
   const fresh = ready(q) && !q.refreshing
-  const venues = fresh ? (q.data?.items ?? []).filter((venue): venue is Vendor & { id: string } => !!venue.id) : []
+  const venues = fresh ? (q.data?.items ?? []).filter((venue): venue is typeof venue & { id: string } => !!venue.id) : []
 
   return (
     <div className="pb-28">
