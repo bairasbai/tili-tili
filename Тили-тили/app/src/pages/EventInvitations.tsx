@@ -128,7 +128,7 @@ function RosterForm({ weddingId, eventId, opened, enabled, stale, familyGuestIds
     <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--line)] pt-3">
       <p className="mr-auto min-w-0 break-words text-[12px] text-[var(--soft)] [overflow-wrap:anywhere]">{opened.roster.event.name}</p>
       <button type="button" disabled={busy} onClick={onCancel} className="min-h-11 px-3 text-[13px] rounded-lg disabled:opacity-50">{t('Отмена')}</button>
-      <button type="submit" disabled={!enabled || !changed || busy || blocked || stale} className="inline-flex min-h-11 items-center gap-2 px-3 rounded-lg bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[13px] font-semibold disabled:opacity-50"><Save size={16} />{busy ? t('Сохраняем…') : t('Сохранить')}</button>
+      <button type="submit" disabled={!enabled || !changed || busy || blocked || stale} className="inline-flex min-h-11 items-center gap-2 px-3 rounded-[8px] bg-[var(--primary-action)] text-[var(--primary-action-ink)] text-[13px] font-semibold disabled:opacity-50"><Save size={16} />{busy ? t('Сохраняем…') : t('Сохранить')}</button>
     </div>
   </form>
 }

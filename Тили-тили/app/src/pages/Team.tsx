@@ -11,6 +11,7 @@ import { api, ApiError, isAuthorized, onSessionExpired, url } from '@/lib/api/cl
 import { getMe, JOIN_CODE_KEY } from '@/lib/api/auth'
 import { listMyWeddings } from '@/lib/api/wedding'
 import { explainError, useApi } from '@/lib/api/useApi'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { useEscape } from '@/lib/useEscape'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { useLegacyActionScope, useLegacySessionKey, type LegacyAction } from '@/lib/useLegacyActionScope'
@@ -108,10 +109,10 @@ function TeamContent({ weddingId, scope }: { weddingId: string | null; scope: st
   const closeInvite = () => {
     cancelled.current = true
     setInvite(null)
-    inviteTrigger.current?.focus()
+    if (!invite) inviteTrigger.current?.focus()
     inviteTrigger.current = null
   }
-  useEscape(closeInvite, true)
+  useEscape(closeInvite, !invite)
 
   /*
    * Своя роль — из списка свадеб (D1-25). Помощнику и координатору
@@ -428,19 +429,20 @@ function TeamContent({ weddingId, scope }: { weddingId: string | null; scope: st
 
       {invite && online && myRole === 'couple' && <InviteSheet
         key={invite.link} role={invite.role} link={invite.link} capture={capture}
-        onClose={closeInvite} onOpenChats={() => nav('/us/chats')} />}
+        trigger={inviteTrigger.current} onClose={closeInvite} onOpenChats={() => nav('/us/chats')} />}
     </div>
   )
 }
 
-function InviteSheet({ role, link, capture, onClose, onOpenChats }: {
-  role: typeof ROLES[number]; link: string; capture: () => LegacyAction; onClose: () => void; onOpenChats: () => void
+function InviteSheet({ role, link, capture, trigger, onClose, onOpenChats }: {
+  role: typeof ROLES[number]; link: string; capture: () => LegacyAction; trigger: HTMLButtonElement | null
+  onClose: () => void; onOpenChats: () => void
 }) {
   const field = useRef<HTMLInputElement>(null)
   const close = useRef<HTMLButtonElement>(null)
   const copying = useRef(false)
   const [status, setStatus] = useState<'idle' | 'pending' | 'copied' | 'failed'>('idle')
-  useLayoutEffect(() => { close.current?.focus() }, [])
+
 
   const copy = async (openChats: boolean) => {
     if (copying.current || !field.current) return
@@ -456,13 +458,20 @@ function InviteSheet({ role, link, capture, onClose, onOpenChats }: {
     if (outcome === 'copied' && openChats) onOpenChats()
   }
 
-  return <div role="dialog" aria-modal="true" aria-label={t('Пригласить в команду')} className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center" onClick={onClose}>
-    <div className="w-full max-w-[430px] max-h-[95dvh] overflow-y-auto bg-[var(--bg)] rounded-t-[32px] p-6 pb-[max(28px,env(safe-area-inset-bottom))] fade-up" onClick={event => event.stopPropagation()}>
+  return <Dialog open onOpenChange={open => { if (!open) onClose() }}>
+    <DialogContent showCloseButton={false}
+      onOpenAutoFocus={event => { event.preventDefault(); close.current?.focus() }}
+      onCloseAutoFocus={event => {
+        event.preventDefault()
+        if (trigger?.isConnected) trigger.focus()
+      }}
+      className="top-auto bottom-0 translate-y-0 max-w-[430px] sm:max-w-[430px] gap-0 max-h-[95dvh] overflow-y-auto rounded-b-none rounded-t-[32px] pb-[max(28px,env(safe-area-inset-bottom))]">
+      <DialogTitle className="sr-only">{t('Пригласить в команду')}</DialogTitle>
       <div className="flex items-center gap-3">
         <Tile icon={role.icon} tile={role.tile} size={46} />
         <div className="flex-1">
           <h2 className="font-serif-d text-lg">{t(role.name)}</h2>
-          <p className="text-sm text-[var(--ink2)]">{t('ссылка одноразовая · живёт 7 дней')}</p>
+          <DialogDescription className="text-sm text-[var(--ink2)]">{t('ссылка одноразовая · живёт 7 дней')}</DialogDescription>
         </div>
         <button ref={close} type="button" aria-label={t('Закрыть')} onClick={onClose} className="press min-w-11 min-h-11 rounded-full bg-[var(--card)] grid place-items-center"><X size={16} aria-hidden="true" /></button>
       </div>
@@ -478,11 +487,11 @@ function InviteSheet({ role, link, capture, onClose, onOpenChats }: {
       <p role="status" className="text-sm mt-2">{status === 'copied' ? t('Скопировано')
         : status === 'failed' ? t('Копирование недоступно. Выделите текст и скопируйте вручную.') : ''}</p>
       <button type="button" aria-disabled={status === 'pending'} onClick={() => void copy(false)}
-        className="press w-full min-h-12 rounded-full grad text-[var(--on-grad)] font-semibold text-sm mt-2 aria-disabled:opacity-50">{t('Скопировать ссылку')}</button>
+        className="press w-full min-h-12 rounded-[8px] bg-[var(--primary-action)] text-[var(--primary-action-ink)] px-4 py-2 font-semibold text-sm mt-2 aria-disabled:opacity-50">{t('Скопировать ссылку')}</button>
       <button type="button" aria-disabled={status === 'pending'} onClick={() => void copy(true)}
         className="press w-full min-h-12 rounded-full card font-semibold text-sm mt-2 aria-disabled:opacity-50">{t('Скопировать и открыть чаты')}</button>
-    </div>
-  </div>
+    </DialogContent>
+  </Dialog>
 }
 
 /* Принятие приглашения: /join/:code */
@@ -615,7 +624,7 @@ function JoinInvitation({ code }: { code: string }) {
       {joined.weddingTitle && <p className="text-lg mt-3 break-words">{joined.weddingTitle}</p>}
       <p className="text-sm text-[var(--ink2)] mt-2">{t('Ваша роль')} · {t(ROLE_CARD[joined.role]!.name)}</p>
       {joined.inviterName && <p className="text-sm text-[var(--ink2)] mt-2">{joined.inviterName} {t('добавил(а) вас в пространство свадьбы. Организуем вместе!')}</p>}
-      <button onClick={() => { finishOnboarding(); nav('/home') }} className="press w-full h-[54px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px] mt-8" style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>{t('Открыть нашу свадьбу ✨')}</button>
+      <button onClick={() => { finishOnboarding(); nav('/home') }} className="press w-full min-h-14 rounded-[8px] bg-[var(--primary-action)] text-[var(--primary-action-ink)] px-4 py-3 font-semibold text-sm mt-8">{t('Открыть нашу свадьбу ✨')}</button>
     </div>
   )
 
@@ -642,7 +651,7 @@ function JoinInvitation({ code }: { code: string }) {
       <span role="status" className={visibleStatus ? 'mt-3 text-[12px] text-[var(--soft)]' : 'sr-only'}>
         {busy ? t('Секунду…') : readingStatus ? t('Проверяем доступ…') : ''}
       </span>
-      {role && <button onClick={() => void resolveInvitation('accept')} disabled={busy !== null} className={cn('press w-full h-[54px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px] mt-5', busy && 'opacity-40')} style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>{busy ? t('Секунду…') : t('Принять приглашение')}</button>}
+      {role && <button onClick={() => void resolveInvitation('accept')} disabled={busy !== null} className={cn('press w-full min-h-14 rounded-[8px] bg-[var(--primary-action)] text-[var(--primary-action-ink)] px-4 py-3 font-semibold text-sm mt-5', busy && 'opacity-50')}>{busy ? t('Секунду…') : t('Принять приглашение')}</button>}
       {canCheck && busy !== 'accept' && (
         <button ref={checkButton} onClick={() => void resolveInvitation('check')} disabled={busy === 'check'} className="press w-full p-2 text-center text-[12px] text-[var(--soft)] mt-4">{t('Проверить принятие')}</button>
       )}

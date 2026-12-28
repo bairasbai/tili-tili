@@ -369,7 +369,7 @@ function RecipientBoard({ scope, initialCode }: { scope: string; initialCode: st
           <label className="block text-sm font-semibold" htmlFor={codeId}>{t('Код поручения')}</label>
           <p className="text-sm text-[var(--ink2)]">{t('Получите код у организатора.')}</p>
           <input id={codeId} className={field} value={code} onChange={event => setCode(event.target.value)} autoComplete="off" spellCheck={false} required />
-          <button className={button} aria-disabled={busy || !inviteCode.test(code.trim())}>{t('Принять поручение')}</button>
+          <button className={`press min-h-11 rounded-[8px] bg-[var(--primary-action)] px-4 py-2 text-sm font-semibold text-[var(--primary-action-ink)] aria-disabled:opacity-50 ${focus}`} aria-disabled={busy || !inviteCode.test(code.trim())}>{t('Принять поручение')}</button>
         </form>
         {!tasks.length && <p className="text-sm text-[var(--soft)]">{t('Поручений пока нет')}</p>}
         {[...grouped].map(([weddingId, weddingTasks]) => <section key={weddingId} className="space-y-2">
