@@ -230,12 +230,12 @@ describe('FR018 · actual condition DOM and accepted projection (unit seams)', (
         steps: [{ revision: 2, kind: 'changes_requested', comment: 'Добавьте снимки гостей', summary: null, materialUrl: null,
           dueOn: null, files: [], createdAt: '2027-06-14T12:00:00Z' }] },
     })
-    await screen.findByRole('button', { name: 'Ждём приёмки результата' })
+    await screen.findByRole('button', { name: 'Пара проверяет результат' })
     expect(page.calls.filter(call => call.path.endsWith('/order/delivery'))).toEqual([])
     action = 'revise_delivery'
     fireEvent(window, new Event('focus'))
     const step = await screen.findByRole('button', { name: 'Посмотреть правки и сдать результат повторно' })
-    expect(screen.queryByRole('button', { name: 'Ждём приёмки результата' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Пара проверяет результат' })).toBeNull()
     fireEvent.click(step)
     await screen.findByText('Добавьте снимки гостей')
     expect(screen.getByRole('button', { name: 'Материалы по сделке' }).getAttribute('aria-expanded')).toBe('true')

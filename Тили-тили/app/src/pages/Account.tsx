@@ -21,6 +21,7 @@ import { explainError, useApi } from '@/lib/api/useApi'
 import { getPolicy } from '@/lib/api/legal'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { useVendorReturn } from './useVendorReturn'
 import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { LEGAL_TEXT_VERSION } from '@/lib/legal'
 import { endSession, getMe, getPushSubscriptions, getSessions, patchMe, signOutEverywhere, signOutHere, forgetLocally, withdrawConsent, JOIN_CODE_KEY, SESSION_EXPIRED_STATE } from '@/lib/api/auth'
@@ -527,11 +528,12 @@ const PUSH_STATUS_LABEL: Record<NotificationPush['state'], string> = {
 }
 
 export function Notifications() {
-  const sessionKey = useLegacySessionKey('notifications')
-  return <SessionNotifications key={sessionKey} />
+  const { pathname } = useLocation()
+  const sessionKey = useLegacySessionKey(pathname)
+  return <SessionNotifications key={sessionKey} inCabinet={pathname === '/vendor-app/notifications'} />
 }
 
-function SessionNotifications() {
+function SessionNotifications({ inCabinet }: { inCabinet: boolean }) {
   const nav = useNavigate()
   const capture = useLegacyActionScope('notifications')
   const q = useApi(() => getNotifications(capture()), [capture])
@@ -556,6 +558,14 @@ function SessionNotifications() {
     throw e
   }), [capture])
   const isVendor = !!vendorProbe.data
+  const { region: inboxRegion, row: inboxRow, open: openInbox } = useVendorReturn('inbox', inCabinet && ready(q) && !q.refreshing)
+  // Прямая карточка и меню проверяют права самостоятельно. Обычные ссылки зависят от роли.
+  const allowed = (to: string | null) => !!to && (ready(vendorProbe) || isExplicitDealNotice(to)
+    || !!cateringNoticeWedding(to) || to === unscopedCateringNoticePath)
+  const waitingForRole = inCabinet && !ready(vendorProbe) && items.some(n => {
+    const to = notificationRoute(n.link, { vendor: true }) ?? notificationRoute(n.link)
+    return to && !allowed(to)
+  })
   /* Отметка уже ушла на сервер, но список перечитывается не мгновенно.
      Держим её здесь, чтобы точка гасла под пальцем, а не через круг. */
   const [readNow, setReadNow] = useState<string[]>([])
@@ -574,8 +584,10 @@ function SessionNotifications() {
         setMarkErr(explainError(e))
       })
     }
-    // Карточка конкретной сделки и меню проверяют доступ на своём экране.
-    if (to && (ready(vendorProbe) || isExplicitDealNotice(to) || cateringNoticeWedding(to) || to === unscopedCateringNoticePath)) nav(to)
+    if (to && allowed(to)) {
+      if (inCabinet) openInbox(id, to)
+      else nav(to)
+    }
   }
 
   /* «Прочитать все» — один запрос `POST /notifications/read-all` (план
@@ -623,12 +635,17 @@ function SessionNotifications() {
   ]
   const unread = items.filter(n => !isRead(n)).length
   return (
-    <div className="pb-28">
-      <TopBar back title={t('Уведомления')} right={unread > 0 ? (
+    <div ref={inboxRegion} tabIndex={inCabinet ? -1 : undefined} className="pb-28">
+      <TopBar back fallback={inCabinet ? '/vendor-app' : undefined} title={t('Уведомления')} right={unread > 0 ? (
         <button onClick={markAll} disabled={marking || !online} className="press text-[11px] font-bold text-[var(--rose-deep)] disabled:opacity-50">{t('Прочитать все')}</button>
       ) : undefined} />
       <AsyncState q={q} />
       {!online && <p role="status" className="px-6 mt-3 text-[12px]">{t('Нет связи с сервером')}</p>}
+      {waitingForRole && online && <div className="px-5 mt-3 text-sm text-[var(--ink2)]">
+        {vendorProbe.loading ? <p role="status">{t('Проверяем, какие разделы вам доступны…')}</p>
+          : <><p>{t('Для перехода по части уведомлений нужно проверить доступ.')}</p>
+            <AsyncState q={vendorProbe} forbiddenText={vendorProbe.forbiddenText} /></>}
+      </div>}
       {markErr && <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] leading-relaxed px-6 mt-3">{markErr}</p>}
       {ready(q) && !items.length && (
         <p className="text-[12px] text-[var(--soft)] text-center py-10 px-8 leading-relaxed">{t('Пока тихо. Здесь появятся новости по сделкам, задачам и гостям.')}</p>
@@ -649,10 +666,11 @@ function SessionNotifications() {
                  не маршрутом приложения — переводим. Незнакомое место никуда
                  не ведёт: уведомление просто отмечается прочитанным. */
               const to = notificationRoute(n.link, { vendor: isVendor })
+              const canOpen = inCabinet && allowed(to)
               const pushLabel = n.push?.confirmedDeliveryAt ? 'Доставка push подтверждена'
                 : n.push && PUSH_STATUS_LABEL[n.push.state]
               return (
-                <button key={n.id} onClick={() => openNotice(n.id, to)} className="press w-full card-s p-4 flex gap-3 fade-up relative text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose)]">
+                <button key={n.id} type="button" ref={inCabinet ? button => inboxRow(n.id, button) : undefined} onClick={() => openNotice(n.id, to)} className="press w-full card-s p-4 flex gap-3 fade-up relative text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose)]">
                   {!isRead(n) && <span className="absolute top-4 right-4 w-2 h-2 rounded-full bg-[var(--rose)]" />}
                   <Tile icon={look.icon} tile={look.tile} size={42} />
                   <div className="min-w-0">
@@ -660,6 +678,10 @@ function SessionNotifications() {
                     <p className="text-[11.5px] text-[var(--soft)] leading-relaxed mt-0.5 pr-4">{body}</p>
                     <span className="text-[10px] text-[var(--soft2)]">{when(n.createdAt)}</span>
                     {pushLabel && <p className="mt-0.5 text-[10px] text-[var(--soft)]">{t(pushLabel)}</p>}
+                    {canOpen && <span className="mt-2 flex items-center gap-1 text-sm font-semibold text-[var(--rose-ink)]">
+                      {to === '/vendor-app/deals' ? t('Открыть сделки') : to?.startsWith('/vendor-app/deals/') ? t('Открыть заказ') : t('Открыть')}
+                      <ChevronRight aria-hidden="true" size={16} />
+                    </span>}
                     <span className="sr-only">{isRead(n) ? t('Прочитано') : t('Не прочитано')}</span>
                   </div>
                 </button>

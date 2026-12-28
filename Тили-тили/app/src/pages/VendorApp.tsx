@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { Check, ChevronRight, MessageCircle, CalendarDays, Plus, Star } from 'lucide-react'
+import { Bell, Check, ChevronRight, MessageCircle, CalendarDays, Plus, Star } from 'lucide-react'
 import { Tile, TopBar } from '@/components/chrome'
 import { catIcon } from '@/lib/icons'
 import { AsyncState, CabinetDenied, num, ready } from '@/components/AsyncState'
@@ -43,6 +43,7 @@ import { getCategories } from '@/lib/api/catalog'
 import { getChats } from '@/lib/api/chats'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { useVendorReturn } from './useVendorReturn'
 import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { cn, currentMonth, plural } from '@/lib/utils'
 import { getI18nLang, t } from '@/lib/i18n'
@@ -70,8 +71,10 @@ function VendorDashboardContent() {
   const [month, setMonth] = useState(currentMonth)
 
   const profile = useApi(() => getVendorProfile().catch(noProfile), [])
-  const online = useLiveAccess(profile.reload, true)
   const leads = useApi(() => getVendorLeads(), [])
+  const reloadProfile = profile.reload, reloadLeads = leads.reload
+  const recheck = useCallback(() => { reloadProfile(); reloadLeads() }, [reloadProfile, reloadLeads])
+  const online = useLiveAccess(recheck, true)
   const reviews = useApi(() => getVendorReviews(), [])
   const calendar = useApi(async () => online ? {
     month, days: await getVendorCalendar(month), checkedAt: new Date().toISOString(),
@@ -93,6 +96,10 @@ function VendorDashboardContent() {
      ERR-0012). Null — прочерк, а не ноль (R-178). */
   const rating = p?.rating ?? null
   const newLeads = leadList.filter(l => l.status === 'new').length
+  const leadsCurrent = online && ready(profile) && !profile.refreshing && !!p && ready(leads) && !leads.refreshing
+  const { region: incomingRegion, row: incomingRow, open: openIncoming } = useVendorReturn('leads', leadsCurrent)
+  const firstNew = leadsCurrent && p?.published === true && p.blocked === false
+    ? leadList.find(l => l.status === 'new' && l.id) : undefined
   const updateInFlight = useRef(false)
   const [updateAck, setUpdateAck] = useState<VendorUpdateAcknowledgment>({
     pendingId: null, revision: 0, error: null,
@@ -121,14 +128,40 @@ function VendorDashboardContent() {
       <AsyncState q={profile} forbiddenText={profile.forbiddenText} />
     </div>
   )
-  if (!p) return <VendorNoProfile />
+  if (!p) return profile.refreshing || !online
+    ? <p role="status" className="px-5 py-6 text-sm">{t(online ? 'Проверяем статус анкеты…' : 'Нет связи с сервером')}</p>
+    : <VendorNoProfile />
+
+  const leadRow = (l: typeof leadList[number]) => (
+    <button type="button" key={l.id} ref={button => incomingRow(l.id, button)} disabled={!leadsCurrent || !l.id}
+      onClick={() => openIncoming(l.id, `/vendor-app/leads/${l.id}`)}
+      className="press w-full card-s p-4 flex flex-wrap items-center gap-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
+      <span className="flex-1 basis-36 min-w-0 [overflow-wrap:anywhere]">
+        <b className="block text-base">{l.coupleName}</b>
+        <span className="block text-sm text-[var(--soft)]">{[l.weddingDate ? formatWeddingDate(l.weddingDate) : t('дата не назначена'), l.city].filter(Boolean).join(' · ')}</span>
+      </span>
+      {l === firstNew
+        ? <span className="rounded-[8px] bg-[var(--primary-action)] px-4 py-3 text-sm font-semibold text-[var(--primary-action-ink)]"><span className="sr-only">{t('Новая')} · </span>{t('Ответить')}</span>
+        : <span className={cn('text-xs font-semibold px-2.5 py-1.5 rounded-[8px]', LEAD_TILE[l.status ?? ''])}>{t(LEAD_LABEL[l.status ?? ''] ?? '')}</span>}
+    </button>
+  )
 
   return (
     <div className="pb-28">
       <TopBar title={p?.name ?? t('Кабинет подрядчика')} sub={p?.city ?? ''} right={
-        <button onClick={() => nav('/vendor-app/profile')} className="press h-10 px-4 rounded-full grad text-[var(--on-grad)] text-[11.5px] font-bold">{t('Анкета')}</button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" ref={button => incomingRow('inbox', button)} onClick={() => openIncoming('inbox', '/vendor-app/notifications')}
+            className="press inline-flex min-h-11 items-center gap-2 rounded-[8px] bg-[var(--card)] px-3 text-sm font-semibold">
+            <Bell aria-hidden="true" size={17} />{t('Уведомления')}
+          </button>
+          <button type="button" onClick={() => nav('/vendor-app/profile')} className="press min-h-11 px-4 rounded-[8px] bg-[var(--card)] text-sm font-semibold">{t('Анкета')}</button>
+        </div>
       } />
       <div className="px-5 mt-2">
+        {firstNew && <div className="mb-4">
+          <h2 className="font-serif-d mb-2 text-xl">{t('Новая заявка')}</h2>
+          {leadRow(firstNew)}
+        </div>}
         <VendorQuickStartCard profile={p} online={online} refreshing={profile.refreshing} />
 
         {p.id && <VendorProfileShare vendorId={p.id} published={p.published === true} blocked={p.blocked === true} online={online} />}
@@ -247,27 +280,16 @@ function VendorDashboardContent() {
           <VendorResources vendorId={p.id} />
         </div>}
 
-        <div className="flex justify-between items-baseline px-1 mt-6 mb-2">
+        <div ref={incomingRegion} tabIndex={-1} className="flex flex-wrap justify-between items-baseline px-1 mt-6 mb-2">
           <h2 className="font-serif-d text-[19px]">{t('Входящие заявки')}</h2>
-          <button onClick={() => nav('/vendor-app/deals')} className="press text-[10.5px] font-bold text-[var(--sage-deep)]">{t('Сделки →')}</button>
+          <button type="button" ref={button => incomingRow('orders', button)} onClick={() => openIncoming('orders', '/vendor-app/deals')} className="press min-h-11 text-sm font-semibold text-[var(--sage-deep)]">{t('Сделки →')}</button>
         </div>
-        <AsyncState q={leads} />
-        {!leadList.length && ready(leads) && (
+        <AsyncState q={leads} forbiddenText={leads.forbiddenText} />
+        {!leadList.length && leadsCurrent && (
           <p className="text-[12px] text-[var(--soft)] py-3">{t('Заявок пока нет. Они приходят из каталога, когда пара пишет или бронирует.')}</p>
         )}
         <div className="space-y-2.5 stagger">
-          {leadList.map(l => (
-            <button key={l.id} onClick={() => nav(`/vendor-app/leads/${l.id}`)} className="press w-full card-s p-4 flex items-center gap-3 text-left fade-up">
-              <div className="w-11 h-11 rounded-full grad flex items-center justify-center text-[var(--on-grad)] font-serif-d text-[15px] shrink-0">{(l.coupleName ?? '?')[0]}</div>
-              <div className="flex-1 min-w-0">
-                <b className="text-[13.5px]">{l.coupleName}</b>
-                <p className="text-[10.5px] text-[var(--soft)] mt-0.5 truncate">
-                  {[l.weddingDate ? formatWeddingDate(l.weddingDate) : t('дата не назначена'), l.city].filter(Boolean).join(' · ')}
-                </p>
-              </div>
-              <span className={cn('text-[9px] font-bold px-2.5 py-1.5 rounded-full shrink-0', LEAD_TILE[l.status ?? 'new'])}>{t(LEAD_LABEL[l.status ?? 'new'] ?? '')}</span>
-            </button>
-          ))}
+          {leadList.filter(l => l !== firstNew).map(leadRow)}
         </div>
       </div>
     </div>
@@ -595,7 +617,7 @@ function VendorNoProfile() {
       <p className="text-[12.5px] text-[var(--soft)] mt-3 leading-relaxed">
         {t('Заполните её — категория, город, пакеты и цены. После публикации вы появитесь в каталоге и в фильтре «свободен на дату».')}
       </p>
-      <button onClick={() => nav('/vendor-app/profile')} className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px] mt-6">{t('Заполнить анкету')}</button>
+      <button type="button" onClick={() => nav('/vendor-app/profile')} className="press w-full min-h-[52px] rounded-[8px] bg-[var(--primary-action)] text-[var(--primary-action-ink)] font-semibold text-base mt-6">{t('Заполнить анкету')}</button>
     </div>
   )
 }
@@ -1190,15 +1212,21 @@ function ScopedVendorProfileWizard() {
  * Поэтому здесь только сделки, а заявки живут в кабинете отдельным списком.
  */
 export function VendorDeals() {
-  const nav = useNavigate()
-  const q = useApi(() => getVendorDeals(), [])
+  const scope = useLegacySessionKey('vendor-deals')
+  return <VendorDealsList key={scope} />
+}
+
+function VendorDealsList() {
+  const capture = useLegacyActionScope('vendor-deals')
+  const q = useApi(() => getVendorDeals(capture()), [capture])
+  const { region: orderRegion, row: orderRow, open: openOrder } = useVendorReturn('deals', ready(q) && !q.refreshing)
   const items = q.data?.items ?? []
   const expected = q.data?.expected?.amount ?? 0
   const active = items.filter(d => d.state !== 'cancelled' && d.state !== 'done').length
 
   return (
     <div className="pb-28">
-      <TopBar back title={t('Сделки')} sub={t('Активные и архив')} />
+      <TopBar back fallback="/vendor-app" title={t('Сделки')} sub={t('Активные и архив')} />
       {ready(q) && <Link to="/vendor-app/archived-contracts" className="press mx-5 mt-3 flex min-h-11 items-center justify-between card-s px-4 text-[13px] font-semibold">
         {t('Архив договоров')}<ChevronRight size={16} aria-hidden="true" />
       </Link>}
@@ -1238,19 +1266,20 @@ export function VendorDeals() {
       {!items.length && ready(q) && (
         <p className="px-5 mt-4 text-[12px] text-[var(--soft)]">{t('Сделок пока нет. Они появляются, когда пара бронирует вас из каталога.')}</p>
       )}
-      <div className="px-5 mt-3 space-y-2.5 stagger">
+      <div ref={orderRegion} role="region" aria-label={t('Сделки')} tabIndex={-1} className="px-5 mt-3 space-y-2.5 stagger">
         {items.map(d => (
           /* Строка открывает карточку сделки (План §8.2): журнал, оплаты, договор, чат. */
-          <button key={d.id} onClick={() => nav(`/vendor-app/deals/${d.id}`)} className="press w-full card-s p-4 flex items-center gap-3 fade-up text-left">
+          <button type="button" key={d.id} ref={button => orderRow(d.id, button)} disabled={!d.id} onClick={() => openOrder(d.id, `/vendor-app/deals/${d.id}`)}
+            className="press w-full card-s p-4 flex flex-wrap items-center gap-3 fade-up text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
             <Tile icon={DEAL_ICON[d.state ?? ''] ?? '💬'} tile="bg-[var(--rose-soft)]" size={44} />
-            <div className="flex-1 min-w-0">
-              <b className="text-[13.5px]">{d.coupleName}</b>
-              <p className="text-[10.5px] text-[var(--soft)]">
+            <div className="flex-1 basis-36 min-w-0 [overflow-wrap:anywhere]">
+              <b className="text-base">{d.coupleName}</b>
+              <p className="text-sm text-[var(--soft)]">
                 {(d.programEvent !== undefined ? d.programEvent?.date : d.weddingDate)
                   ? formatWeddingDate((d.programEvent !== undefined ? d.programEvent?.date : d.weddingDate)!) : t('дата не назначена')}
                 {d.price ? <> · <b className="text-[var(--rose-deep)]">{fmt(d.price.amount ?? 0)}</b></> : null}
               </p>
-              {d.programEvent && <p className="text-[10.5px] text-[var(--soft)]">{[d.programEvent.name, d.programEvent.timeZone, d.programEvent.location].filter(Boolean).join(' · ')}</p>}
+              {d.programEvent && <p className="text-sm text-[var(--ink2)]">{[d.programEvent.name, d.programEvent.timeZone, d.programEvent.location].filter(Boolean).join(' · ')}</p>}
               {/* Что именно продано — пакет с витрины; без пакета строки нет. */}
               {d.packageName && <p className="text-[10.5px] text-[var(--soft)]">{t('Пакет:')} {d.packageName}</p>}
               {!!d.unknownAmountPayments && <p className="text-[10.5px] text-[var(--honey-deep)]">{t('Есть оплаты с неизвестной суммой')}</p>}
@@ -1268,7 +1297,7 @@ export function VendorDeals() {
                   подтвердить сделку, после он сгорает сам. */}
               {d.holdUntil && <p className="text-[10px] text-[var(--honey-deep)] mt-0.5">{t('держим до')} {new Date(d.holdUntil).toLocaleString(getI18nLang() === 'en' ? 'en-GB' : 'ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</p>}
             </div>
-            <span className={cn('text-[9px] font-bold px-2.5 py-1.5 rounded-full whitespace-nowrap', DEAL_TILE[d.state ?? ''] ?? 'bg-[var(--track)] text-[var(--track-ink)]')}>
+            <span className={cn('text-xs font-semibold px-2.5 py-1.5 rounded-[8px] [overflow-wrap:anywhere]', DEAL_TILE[d.state ?? ''] ?? 'bg-[var(--track)] text-[var(--track-ink)]')}>
               {t(d.state === 'candidate' && d.acceptedOffer ? 'Согласование времени и ресурсов' : DEAL_STATE_LABEL[d.state ?? ''] ?? d.state ?? '')}
             </span>
           </button>

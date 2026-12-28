@@ -32,6 +32,7 @@ import { ContractAttachments } from '@/components/ContractAttachments'
 import type { components } from '@/lib/api/schema'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
+import { useVendorReturn } from './useVendorReturn'
 
 /** Локаль дат — по языку интерфейса, а не «ru-RU» навсегда (R-07). */
 const dateLocale = () => (getI18nLang() === 'en' ? 'en-GB' : 'ru-RU')
@@ -71,7 +72,7 @@ const orderNextAction: Record<components['schemas']['VendorOrderNextAction']['ac
   terms_unavailable: { label: 'Согласование условий сейчас недоступно', section: 'order-terms' },
   wait_booking: { label: 'Ждём подтверждения брони' },
   submit_delivery: { label: 'Передать результат', section: 'vendor-order-delivery' },
-  wait_delivery: { label: 'Ждём приёмки результата', section: 'vendor-order-delivery' },
+  wait_delivery: { label: 'Пара проверяет результат', section: 'vendor-order-delivery' },
   revise_delivery: { label: 'Посмотреть правки и сдать результат повторно', section: 'vendor-order-delivery' },
   delivered: { label: 'Результат принят', section: 'vendor-order-delivery' },
   closed: { label: 'Заказ отменён' },
@@ -197,13 +198,13 @@ function VendorDealCardReader({ id }: { id: string }) {
         {checked && !d && <p className="text-[12px] text-[var(--soft)] py-6 text-center">{t('Сделка не найдена')}</p>}
         {d && (
           <>
-            {d.programEvent && <p className="text-[11px] text-[var(--soft)]">{[d.programEvent.name, d.programEvent.timeZone, d.programEvent.location].filter(Boolean).join(' · ')}</p>}
+            {d.programEvent && <p className="text-sm text-[var(--ink2)] [overflow-wrap:anywhere]">{[d.programEvent.name, d.programEvent.timeZone, d.programEvent.location].filter(Boolean).join(' · ')}</p>}
             <section className="card p-4 text-sm" aria-label={t('Следующий шаг по заказу')} aria-live="polite" aria-busy={next.loading || next.refreshing}>
               <h2 className="text-xs font-semibold mb-1">{t('Следующий шаг по заказу')}</h2>
                {replacement?.stale ? <p>{t('Прежняя бронь пары изменилась. Пара может закрыть согласование.')}</p>
                  : !showOrderActions ? <p>{t(catalog.loading || catalog.refreshing ? 'Проверяем состояние заказа…' : 'Следующий шаг пока неизвестен')}</p>
                  : action ? action.section
-                ? <button type="button" className="underline text-left min-h-11" onClick={() => openOrderSection(action.section)}>{t(action.label)}</button>
+                ? <button type="button" className="press min-h-12 w-full rounded-[8px] bg-[var(--primary-action)] px-4 py-3 text-left text-base font-semibold text-[var(--primary-action-ink)]" onClick={() => openOrderSection(action.section)}>{t(action.label)}</button>
                 : <p>{t(action.label)}</p>
                 : <p>{t(next.loading || next.refreshing ? 'Проверяем состояние заказа…' : 'Следующий шаг пока неизвестен')}</p>}
             </section>
@@ -314,10 +315,10 @@ export function VendorLead() {
 }
 
 function VendorLeadView({ id }: { id?: string }) {
-  const nav = useNavigate()
   const capture = useLegacyActionScope(id ?? 'vendor-lead')
   const q = useApi(() => getVendorLeads({ assertCurrent: capture().assertCurrent }), [capture])
   const lead = (q.data ?? []).find(l => l.id === id)
+  const { region: leadRegion, row: leadRow, open: openLead } = useVendorReturn('lead', !!lead && ready(q) && !q.refreshing)
   const [reply, setReply] = useState('')
   const [declineReason, setDeclineReason] = useState('')
   const [busy, setBusy] = useState(false)
@@ -354,7 +355,7 @@ function VendorLeadView({ id }: { id?: string }) {
 
   if (!lead) return (
     <div className="pb-28">
-      <TopBar back title={t('Заявка')} />
+      <TopBar back fallback="/vendor-app" title={t('Заявка')} />
       <AsyncState q={q} denied={<CabinetDenied />} />
       {ready(q) && <p className="px-5 mt-6 text-[13px] text-[var(--soft)]">{t('Заявка не найдена')}</p>}
     </div>
@@ -369,8 +370,8 @@ function VendorLeadView({ id }: { id?: string }) {
 
   return (
     <div className="min-h-dvh flex flex-col pb-28">
-      <TopBar back title={lead.coupleName ?? t('Заявка')} sub={lead.weddingDate ? formatWeddingDate(lead.weddingDate) : t('дата не назначена')} />
-      <div className="flex-1 px-5 mt-3 space-y-3">
+      <TopBar back fallback="/vendor-app" title={lead.coupleName ?? t('Заявка')} sub={lead.weddingDate ? formatWeddingDate(lead.weddingDate) : t('дата не назначена')} />
+      <div ref={leadRegion} tabIndex={-1} className="flex-1 px-5 mt-3 space-y-3">
         <div className="card p-4">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-full grad flex items-center justify-center text-[var(--on-grad)] font-serif-d text-[17px]">{(lead.coupleName ?? '?')[0]}</div>
@@ -385,15 +386,17 @@ function VendorLeadView({ id }: { id?: string }) {
           {lead.message && <div className="card-s p-3.5 mt-3 text-[12.5px] text-[var(--ink2)] leading-relaxed">{lead.message}</div>}
           {/* Срок — ваш собственный: сервер держит его у заявки и ничего не
               бронирует. Бронь появляется только со сделкой. */}
-          {lead.holdUntil && (
-            <p className="text-[10.5px] text-[var(--honey-deep)] mt-2.5">{t('Держите до')} {new Date(lead.holdUntil).toLocaleString(dateLocale(), { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</p>
+          {status === 'hold' && lead.holdUntil && (
+            <p className="text-sm font-semibold text-[var(--ink)] mt-2.5">{t('Держите до')}{' '}
+              <time dateTime={lead.holdUntil}>{new Date(lead.holdUntil).toLocaleString(dateLocale(), { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })}</time>
+            </p>
           )}
           {/* Переписка по заявке (`Lead.chatId`, контракт v0.30.1, фича 007):
               ответ ложится в чат пары, и продолжить разговор можно там же.
               Чат называет сервер — это переход в существующий, не создание;
               у заявки без чата (выигранной без переписки) кнопки нет. */}
           {lead.chatId && (
-            <button onClick={() => nav(`/vendor-app/chats/${lead.chatId}`)} className="press w-full h-10 mt-3 rounded-full bg-[var(--bg)] text-[11.5px] font-bold text-[var(--rose-deep)] flex items-center justify-center gap-1.5">
+            <button type="button" ref={button => leadRow(lead.chatId, button)} onClick={() => openLead(lead.chatId ?? undefined, `/vendor-app/chats/${lead.chatId}`)} className="press w-full min-h-11 mt-3 rounded-[8px] bg-[var(--bg)] text-sm font-semibold text-[var(--rose-ink)] flex items-center justify-center gap-1.5">
               <MessageCircle size={13} />{t('Открыть чат')}
             </button>
           )}
@@ -403,7 +406,10 @@ function VendorLeadView({ id }: { id?: string }) {
 
         {(status === 'new' || status === 'replied') && (
           <>
-            <span className="text-[10px] tracking-[.16em] uppercase text-[var(--soft)] font-semibold px-1">{t('Быстрые ответы')}</span>
+            <div>
+              <h2 className="text-base font-semibold">{t('Быстрые ответы')}</h2>
+              <p className="text-sm text-[var(--ink2)]">{t('Нажатие сразу отправит текст паре.')}</p>
+            </div>
             <div className="space-y-2">
               {templates.map(x => (
                 <button key={x} disabled={disabled} onClick={() => act('reply', x)} className="press w-full card-s px-4 py-3 text-left text-[12px] text-[var(--ink2)] disabled:opacity-50">{x}</button>
@@ -420,9 +426,10 @@ function VendorLeadView({ id }: { id?: string }) {
                   disabled={disabled} value={declineReason} onChange={event => setDeclineReason(event.target.value)} />
               </label>
             )}
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
-              <button disabled={disabled} onClick={() => act('hold')} className="press h-11 rounded-full bg-[var(--honey)] text-[var(--honey-ink)] text-[11.5px] font-bold flex items-center justify-center gap-1 disabled:opacity-50"><Clock size={13} />{t('Hold 72 ч')}</button>
-              <button disabled={disabled} onClick={() => act('decline', declineReason.trim() || undefined)} className="press h-11 rounded-full bg-[var(--rose-soft)] text-[var(--rose-ink)] text-[11.5px] font-bold flex items-center justify-center gap-1 disabled:opacity-50"><X size={13} />{t('Отклонить')}</button>
+            <p className="text-sm text-[var(--ink2)]">{t('Пометка действует 72 часа. Бронь появится, когда пара подтвердит сделку.')}</p>
+            <div className="flex flex-wrap gap-2.5">
+              <button type="button" disabled={disabled} onClick={() => act('hold')} className="press min-h-12 flex-1 basis-48 rounded-[8px] bg-[var(--honey)] text-[var(--honey-ink)] px-3 py-2 text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"><Clock aria-hidden="true" size={16} />{t('Держать дату 72 часа')}</button>
+              <button type="button" disabled={disabled} onClick={() => act('decline', declineReason.trim() || undefined)} className="press min-h-12 flex-1 basis-28 rounded-[8px] bg-[var(--rose-soft)] text-[var(--rose-ink)] px-3 py-2 text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"><X aria-hidden="true" size={16} />{t('Отклонить')}</button>
             </div>
           </>
         )}
@@ -433,12 +440,12 @@ function VendorLeadView({ id }: { id?: string }) {
           <div className="card-s p-4 text-center">
             <b className="text-[13px]">{t('Заявка стала сделкой')}</b>
             <p className="text-[11px] text-[var(--soft)] mt-1">{t('Пара забронировала вас — дальше всё в разделе «Сделки»: сумма, аванс и состояние.')}</p>
-            <button onClick={() => nav('/vendor-app/deals')} className="press mt-3 text-[11px] font-bold text-[var(--sage-deep)]">{t('Открыть сделки →')}</button>
+            <button type="button" ref={button => leadRow('orders', button)} onClick={() => openLead('orders', '/vendor-app/deals')} className="press mt-3 min-h-12 rounded-[8px] bg-[var(--primary-action)] px-4 text-sm font-semibold text-[var(--primary-action-ink)]">{t('Открыть сделки →')}</button>
           </div>
         )}
         {(status === 'hold' || status === 'declined') && (
           <div className="card-s p-4 text-center">
-            <b className="text-[13px]">{status === 'hold' ? t('Держим дату 72 часа') : t('Заявка отклонена')}</b>
+            <b role="status" className="text-base">{status === 'hold' ? t('Ждём решения пары') : t('Заявка отклонена')}</b>
             {(status === 'hold' || lead.chatId) && (
               <p className="text-[11px] text-[var(--soft)] mt-1">{status === 'hold' ? t('Это ваша пометка со сроком. Бронь даты появится, когда пара подтвердит сделку — напишите ей, чтобы не потерять время.') : t('Пара видит отказ в чатах.')}</p>
             )}
@@ -448,8 +455,8 @@ function VendorLeadView({ id }: { id?: string }) {
       </div>
       {(status === 'new' || status === 'replied') && (
         <div className="px-5 pt-3 flex gap-2">
-          <input aria-label={t('Написать паре…')} value={reply} onChange={e => setReply(e.target.value)} onKeyDown={e => e.key === 'Enter' && reply.trim() && act('reply', reply.trim())} placeholder={t('Написать паре…')} className="flex-1 h-12 px-5 rounded-full bg-[var(--card)] text-[13px] outline-none" style={{ boxShadow: 'var(--shadow)' }} />
-          <button type="button" aria-label={t('Отправить')} disabled={disabled || !reply.trim()} onClick={() => act('reply', reply.trim())} className="press w-12 h-12 rounded-full grad text-[var(--on-grad)] flex items-center justify-center shrink-0 disabled:opacity-50"><Send size={16} aria-hidden="true" /></button>
+          <input aria-label={t('Написать паре…')} value={reply} onChange={e => setReply(e.target.value)} onKeyDown={e => e.key === 'Enter' && reply.trim() && act('reply', reply.trim())} placeholder={t('Написать паре…')} className="flex-1 min-w-0 h-12 px-4 rounded-[8px] bg-[var(--card)] text-base" style={{ boxShadow: 'var(--shadow)' }} />
+          <button type="button" aria-label={t('Отправить')} disabled={disabled || !reply.trim()} onClick={() => act('reply', reply.trim())} className="press w-12 h-12 rounded-[8px] bg-[var(--primary-action)] text-[var(--primary-action-ink)] flex items-center justify-center shrink-0 disabled:opacity-50"><Send size={16} aria-hidden="true" /></button>
         </div>
       )}
     </div>
