@@ -276,6 +276,81 @@ describe('список категории: «Показать ещё» по ку
     }
   })
 
+
+
+  it('показывает только полученное фото анкеты и сохраняет данные строки при недоступном изображении', async () => {
+    const cover = '/proof/authorized-portfolio.webp'
+    serve({
+      ...BASE,
+      '/catalog/categories': CATS,
+      '/catalog/vendors': { items: [
+        vendor({ id: 'v-photo', name: 'Анкета с фото', photoUrl: cover }),
+        vendor({ id: 'v-text', name: 'Анкета без фото', photoUrl: null, city: 'Казань' }),
+      ], nextCursor: null },
+    })
+    const { container } = await open('/search/photo', 'Анкета с фото')
+    const images = container.querySelectorAll<HTMLImageElement>('img[src]')
+    expect(Array.from(images).map(image => image.getAttribute('src'))).toEqual([cover])
+    const plainRow = screen.getByRole('button', { name: /^Анкета без фото/ })
+    expect(plainRow.textContent).toContain('Казань')
+    fireEvent.error(images[0]!)
+    expect(container.querySelector('img')).toBeNull()
+    expect(screen.getByRole('button', { name: /^Анкета с фото/ })).toBeTruthy()
+  })
+
+  it('показывает согласованные с запросом город, дату и условия при свёрнутых фильтрах', async () => {
+    const calls = serve({ ...BASE, '/catalog/categories': CATS, '/catalog/vendors': paged })
+    await open('/search/photo', 'Анкета 30')
+    fireEvent.click(screen.getByRole('button', { name: 'С видео' }))
+    fireEvent.click(screen.getByRole('button', { name: 'до 100 тыс ₽' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Фильтры' }))
+    const summary = screen.getByRole('region', { name: 'Условия поиска' })
+    const latest = calls.filter(call => call.path === '/catalog/vendors').at(-1)!
+    const actual = new URL(latest.url, 'http://fixture.invalid').searchParams
+    expect(actual.get('city')).toBe('Уфа')
+    expect(actual.get('date')).toBe(WEDDING.date)
+    expect(actual.get('hasVideo')).toBe('true')
+    expect(actual.get('priceMax')).toBe('10000000')
+    expect(summary.textContent).toMatch(/Уфа.*14 июня/)
+    expect(summary.textContent).toContain('С видео')
+    expect(summary.textContent).toContain('до 100 тыс ₽')
+    expect(screen.queryByRole('button', { name: 'С видео' })).toBeNull()
+  })
+
+  it.each([true, false])('восстанавливает место после свежего чтения второй страницы, исходная анкета ещё есть: %s', async stays => {
+    let firstLoads = 0
+    const selected = page(1, 31)[0]!
+    const replacement = page(1, 32)[0]!
+    const calls = serve({
+      ...detailRoutes(),
+      '/catalog/vendors/v31': { ...DETAIL, ...selected },
+      '/catalog/vendors': (call: Call) => {
+        const query = new URL(call.url, 'http://fixture.invalid').searchParams
+        if (query.get('hasVideo') !== 'true') return { items: [], nextCursor: null }
+        const cursor = query.get('cursor')
+        if (cursor === 'original-tail') return { items: [selected], nextCursor: null }
+        if (cursor === 'fresh-tail') return { items: stays ? [selected] : [replacement], nextCursor: null }
+        return { items: page(2, 1), nextCursor: ++firstLoads === 1 ? 'original-tail' : 'fresh-tail' }
+      },
+    })
+    await open('/search/photo?video=1', 'Анкета 2')
+    fireEvent.click(screen.getByRole('button', { name: 'Фильтры' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Показать ещё' }))
+    fireEvent.click(await screen.findByText('Анкета 31'))
+    await screen.findByText('Снимаем свадьбы')
+    const historyState = vi.spyOn(window.history, 'state', 'get').mockReturnValue({ idx: 1 })
+    try { fireEvent.click(screen.getByRole('button', { name: 'Назад' })) }
+    finally { historyState.mockRestore() }
+    await screen.findByText(stays ? 'Анкета 31' : 'Анкета 32')
+    const target = stays ? screen.getByRole('button', { name: /^Анкета 31/ })
+      : screen.getByRole('region', { name: 'Результаты поиска' })
+    await waitFor(() => expect(document.activeElement).toBe(target))
+    const listQueries = calls.filter(call => call.path === '/catalog/vendors').map(call =>
+      new URL(call.url, 'http://fixture.invalid').searchParams).filter(query => query.get('hasVideo') === 'true')
+    expect(listQueries.map(query => query.get('cursor'))).toEqual([null, 'original-tail', null, 'fresh-tail'])
+    expect(screen.queryByRole('button', { name: 'С видео' })).toBeNull()
+  })
+
   it('recovers an empty combined search with one reset including radius and video', async () => {
     const calls = serve({ ...BASE, '/catalog/categories': CATS, '/catalog/vendors': (call: Call) => {
       const query = new URL(call.url, 'http://fixture.invalid').searchParams
@@ -333,7 +408,7 @@ describe('список категории: «Показать ещё» по ку
     let finishOldPage!: (data: unknown) => void
     const oldPage = new Promise(resolve => { finishOldPage = resolve })
     let vocalReads = 0
-    const artist = (name: string, artistGenre: string) => vendor({ name, categoryId: 'show', artistGenre })
+    const artist = (name: string, artistGenre: string) => vendor({ id: 'artist-' + name, name, categoryId: 'show', artistGenre })
     const calls = serve({
       ...BASE, '/catalog/categories': [{ id: 'show', title: 'Шоу-программа / Артисты' }],
       '/catalog/vendors': (call: Call) => {

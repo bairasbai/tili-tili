@@ -188,20 +188,21 @@ export function VendorCard({ v, categoryTitle, categoryIcon, tile, candidateActi
   const { favorites, toggleFav } = useStore()
   const id = v.id ?? ''
   const fav = favorites.includes(id)
+  const [failedPhoto, setFailedPhoto] = useState<string | null>(null)
+  const photo = v.photoUrl !== failedPhoto ? v.photoUrl : null
   return (
-    <div className="card overflow-hidden fade-up group">
-      <button className="w-full text-left" onClick={onOpen}>
-        <div className={cn('h-[104px] relative transition-transform duration-700 group-hover:scale-[1.03]', tile ?? 'bg-[var(--rose-soft)]')} style={{ transitionTimingFunction: 'var(--ease)' }}>
-          <div className="absolute inset-0" style={{ background: 'radial-gradient(circle at 70% 25%, rgba(255,255,255,.65), transparent 55%)' }} />
-          <span className="absolute top-3 left-3 text-[26px]">{categoryIcon}</span>
-          {v.hasVideo && <span className="absolute bottom-3 right-3 text-[9px] font-bold px-2.5 py-1.5 rounded-full bg-black/45 text-white">{t('▶ Видео')}</span>}
-        </div>
-      </button>
-      <div className="p-3.5 flex items-start justify-between gap-2">
-        <button className="text-left min-w-0" onClick={onOpen}>
-          <b className="font-serif-d text-[15px] block truncate">{v.name}</b>
-          <span className="text-[10.5px] text-[var(--soft)] block mt-0.5">
-            {categoryTitle}
+    <div className="card overflow-hidden fade-up">
+      <div className="flex items-start justify-between gap-3 p-3.5">
+        {!photo && categoryIcon && <span aria-hidden="true" className={cn('flex size-10 shrink-0 items-center justify-center rounded-[10px] text-xl',
+          tile ?? 'bg-[var(--rose-soft)]')}>{categoryIcon}</span>}
+        <button type="button" disabled={!id}
+          className="flex-1 min-w-0 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]"
+          data-catalog-vendor-open={id || undefined} onClick={onOpen}>
+          {photo && <img src={photo} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
+            className="mb-3 h-36 w-full rounded-[10px] object-cover sm:h-44" onError={() => setFailedPhoto(photo)} />}
+          <b className="font-serif-d text-[15px] block break-words">{v.name}</b>
+          <span className="mt-1 block text-xs text-[var(--soft)]">
+            {[categoryTitle, v.city].filter(Boolean).join(' · ')}
             {v.artistGenre && <span> · {artistGenreLabel(v.artistGenre)}</span>}
             {v.rating != null
               ? ` · ★ ${v.rating}${v.reviewsCount != null ? ` (${v.reviewsCount})` : ''}`
@@ -212,13 +213,15 @@ export function VendorCard({ v, categoryTitle, categoryIcon, tile, candidateActi
             {/* Анкета из другого города — с городом и километрами от города
                 поиска (фича 011): расстояние считает сервер от центров городов;
                 ноль и null (свой город, нет координат) не показываем. */}
-            {v.distanceKm != null && v.distanceKm > 0 && <span> · {v.city} · {v.distanceKm} {t('км')}</span>}
+            {v.distanceKm != null && v.distanceKm > 0 && <span> · {v.distanceKm} {t('км')}</span>}
+            {v.hasVideo && <span> · {t('▶ Видео')}</span>}
           </span>
           {v.priceFrom?.amount != null && (
             <span className="font-serif-d text-[14px] text-[var(--rose-ink)] font-semibold block mt-1">{t('от')} {fmt(v.priceFrom.amount)}</span>
           )}
         </button>
-        <button onClick={() => toggleFav(id)} className="press w-9 h-9 rounded-full bg-[var(--bg)] flex items-center justify-center shrink-0" aria-label={t('В избранное')}>
+        <button type="button" disabled={!id} onClick={() => toggleFav(id)} aria-pressed={fav} aria-label={t('В избранное')}
+          className="press size-11 rounded-full bg-[var(--bg)] flex items-center justify-center shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--rose-ink)]">
           <Heart size={16} className={fav ? 'fill-[#C98A8A] text-[var(--rose-ink)]' : 'text-[var(--soft)]'} />
         </button>
       </div>

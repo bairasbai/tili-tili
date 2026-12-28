@@ -6,7 +6,7 @@ import { CATEGORY_TILE, DEFAULT_TILE } from '@/lib/categoryTiles'
 import { getAvailability, getCategories, getVendors, getVendor, requestConcierge, reviewsPendingRating, type Vendor, type VendorFilters } from '@/lib/api/catalog'
 import { useApi, explainError } from '@/lib/api/useApi'
 import { ARTIST_CATEGORY_ID, artistGenreLabel, artistGenres } from '@/lib/artistProfile'
-import { CATALOG_RADII, DEFAULT_CATALOG_RADIUS, catalogSearchContext, readCatalogSearchFilters, type CatalogFilterKey } from '@/lib/catalogSearchFilters'
+import { CATALOG_RADII, DEFAULT_CATALOG_RADIUS, catalogSearchContext, readCatalogReturnPosition, readCatalogSearchFilters, type CatalogFilterKey } from '@/lib/catalogSearchFilters'
 import { PublishedVenueHalls } from '@/components/VenueHallPlans'
 import { formatWeddingDate } from '@/lib/weddingDate'
 import { readReplacementSearch, replacementSearchQuery } from '@/lib/replacementSearch'
@@ -348,10 +348,9 @@ function VendorListView() {
   const replacement = readReplacementSearch(intent)
   const replacementDate = replacement?.date
   const detailsQuery = replacement ? replacementSearchQuery(replacement) : explicitSlot ? slotQuery(location.search) : ''
-  const { city: currentCity, weddingDate, weddingId, slots, slotsState, refreshSlots } = useStore()
+  const { city: currentCity, weddingDate, weddingId, slots, slotsState, refreshSlots, sessionRevision } = useStore()
   const city = replacement?.city ?? currentCity
   const connection = useCandidateConnection()
-  const [showFilters, setShowFilters] = useState(true)
   const { onDate, budget, rating, video, radius, artistGenre } = readCatalogSearchFilters(intent)
   const updateSearch = (params: URLSearchParams) => {
     if (params.toString() === intent.toString()) return
@@ -422,7 +421,14 @@ function VendorListView() {
     limit: 30,
     radiusKm: radius,
   }), [catId, artistGenre, city, date, video, rating, budget, radius])
+  const returnKey = JSON.stringify([sessionRevision, weddingId, context.toString(), slot?.programEvent, filters])
+  const previous = readCatalogReturnPosition(location.state)
+  const position = previous?.key === returnKey ? previous : null
+  const [showFilters, setShowFilters] = useState(() => position?.showFilters ?? true)
+  const results = useRef<HTMLDivElement>(null)
+  const restoredEntry = useRef<string | null>(null)
   const list = useApi(() => getVendors(filters), [filters])
+  const visibleList = ready(list) && !list.refreshing ? list.data : null
 
   /*
    * Страницы после первой.
@@ -433,7 +439,7 @@ function VendorListView() {
    * запроса: сменился фильтр или город — первая страница едет заново, а
    * хвост прошлого запроса к ней не пришивается.
    */
-  const pageScope = useMemo(() => ({ filters, pending: false }), [filters])
+  const pageScope = useMemo(() => ({ filters, head: visibleList, pending: false }), [filters, visibleList])
   const currentPageScope = useRef<typeof pageScope | null>(null)
   useLayoutEffect(() => {
     currentPageScope.current = pageScope
@@ -442,6 +448,7 @@ function VendorListView() {
   const [more, setMore] = useState<{
     scope: typeof pageScope
     items: Vendor[]
+    pages: number
     next: string | null
     busy: boolean
     error: string | null
@@ -477,27 +484,55 @@ function VendorListView() {
       setCz({ step: 'sent' })
     } catch (e) { setCzErr(explainError(e)) } finally { setCzBusy(false) }
   }
-  const visibleList = ready(list) && !list.refreshing ? list.data : null
-  const tail = visibleList && more?.scope === pageScope ? more : null
+  const tail = pageScope.head && more?.scope === pageScope ? more : null
   const nextCursor = tail ? tail.next : (visibleList?.nextCursor ?? null)
-  const shown = [...(visibleList?.items ?? []), ...(tail?.items ?? [])]
+  const shownIds = new Set<string>()
+  const shown = [...(visibleList?.items ?? []), ...(tail?.items ?? [])].filter(item => {
+    if (!item.id) return true
+    if (shownIds.has(item.id)) return false
+    shownIds.add(item.id)
+    return true
+  })
   const moreBusy = !!tail?.busy
   const moreErr = tail?.error
 
-  const loadMore = async () => {
+  const loadMore = useCallback(async () => {
     if (!nextCursor || pageScope.pending || currentPageScope.current !== pageScope) return
     pageScope.pending = true
-    const pending = { scope: pageScope, items: tail?.items ?? [], next: nextCursor, busy: true, error: null }
+    const pending = { scope: pageScope, items: tail?.items ?? [], pages: tail?.pages ?? 0,
+      next: nextCursor, busy: true, error: null }
     setMore(pending)
     try {
       const page = await getVendors({ ...pageScope.filters, cursor: nextCursor })
       if (currentPageScope.current !== pageScope) return
-      setMore({ ...pending, items: [...pending.items, ...(page?.items ?? [])], next: page?.nextCursor ?? null, busy: false })
+      setMore({ ...pending, items: [...pending.items, ...(page?.items ?? [])], pages: pending.pages + 1,
+        next: page?.nextCursor ?? null, busy: false })
     } catch (e) {
       if (currentPageScope.current === pageScope) setMore({ ...pending, busy: false, error: explainError(e) })
     } finally {
       pageScope.pending = false
     }
+  }, [nextCursor, pageScope, tail])
+
+  useEffect(() => {
+    if (!position || !visibleList || !explicitValid || moreBusy || restoredEntry.current === location.key || !results.current) return
+    const vendor = Array.from(results.current.querySelectorAll<HTMLButtonElement>('[data-catalog-vendor-open]'))
+      .find(button => button.dataset.catalogVendorOpen === position.vendorId)
+    if (!vendor && nextCursor && (tail?.pages ?? 0) < position.pages) {
+      if (!moreErr) void loadMore()
+      return
+    }
+    restoredEntry.current = location.key
+    const target = vendor ?? results.current
+    target.focus({ preventScroll: true })
+    target.scrollIntoView?.({ block: 'center', behavior: 'auto' })
+  }, [position, visibleList, explicitValid, moreBusy, location.key, nextCursor, tail?.pages, moreErr, loadMore])
+
+  function openVendor(vendorId: string | undefined) {
+    if (!vendorId) return
+    const catalogReturn = { key: returnKey, vendorId, pages: tail?.pages ?? 0, showFilters }
+    nav(location.pathname + location.search + location.hash, { replace: true, state: { ...location.state, catalogReturn } })
+    nav(`/vendor/${encodeURIComponent(vendorId)}${detailsQuery ? `?${detailsQuery}` : ''}`)
   }
 
   /* Подпись — по фактическому параметру запроса, а не «рекомендованные»:
@@ -517,19 +552,32 @@ function VendorListView() {
     { key: 'rating', label: t('Рейтинг 4.8+'), pressed: rating, next: rating ? undefined : '1' },
     { key: 'budget', label: t('до 100 тыс ₽'), pressed: budget, next: budget ? undefined : '1' },
   ]
+  const activeConditions = toggles.filter(item => item.pressed && item.key !== 'dateFilter').map(item => item.label)
+  if (catId === ARTIST_CATEGORY_ID && artistGenre) activeConditions.push(artistGenreLabel(artistGenre))
 
   return (
     <div className="pb-28">
-      <TopBar back title={cat?.title ?? t('Категория')} sub={sub} right={
-        <button onClick={() => setShowFilters(s => !s)} className={cn('press w-11 h-11 shrink-0 rounded-full flex items-center justify-center', showFilters ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)]')} style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Фильтры')}>
+      <TopBar back wrapTitle title={cat?.title ?? t('Категория')} sub={sub} right={
+        <button onClick={() => setShowFilters(s => !s)} className={cn('press w-11 h-11 shrink-0 rounded-full flex items-center justify-center', showFilters ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)]')} style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Фильтры')} aria-expanded={showFilters}>
           <SlidersHorizontal size={16} />
         </button>
       } />
       {/* Описание категории — из справочника (миграция 39): что делает
           подрядчик и что у него спросить. Нет описания — нет строки. */}
       {cat?.description && <p className="px-5 mt-1 text-[11.5px] text-[var(--soft)] leading-relaxed">{cat.description}</p>}
+      <section aria-label={t('Условия поиска')} className="mx-4 sm:mx-5 mt-2 rounded-[10px] border border-[var(--line)] bg-[var(--card)] px-3 py-2.5 text-sm">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <MapPin size={16} aria-hidden="true" className="text-[var(--rose-ink)]" />
+          <strong className="font-semibold">{city || t('Все города')}</strong>
+          <span aria-hidden="true">·</span>
+          <span>{date ? formatWeddingDate(date) : t('Любая дата')}</span>
+        </p>
+        {!showFilters && activeConditions.length > 0 && <p className="mt-1 text-xs text-[var(--soft)]">
+          {activeConditions.join(' · ')}
+        </p>}
+      </section>
       {replacement && <p className="px-5 mt-3 text-[12px] text-[var(--soft)]">
-        {replacement.city} · {formatWeddingDate(replacement.date)}. {t('Подтвердите время у подрядчика перед бронированием.')}
+        {t('Подтвердите время у подрядчика перед бронированием.')}
       </p>}
       {showFilters && <div className="px-5 flex gap-2 mt-2 overflow-x-auto no-scrollbar">
         {toggles.map(({ key, label, pressed, next }) => (
@@ -572,7 +620,8 @@ function VendorListView() {
       </div>
       {showFilters && <button type="button" onClick={resetFilters} aria-disabled={!canResetFilters}
         className="press min-h-11 mx-5 text-xs underline aria-disabled:opacity-50">{t('Сбросить фильтры')}</button>}
-      <div className="px-5 mt-4 space-y-3.5 stagger">
+      <div ref={results} role="region" aria-label={t('Результаты поиска')} tabIndex={-1}
+        className="px-5 mt-4 space-y-3.5 stagger focus-visible:outline-2 focus-visible:outline-[var(--rose-ink)]">
         {(list.loading || list.refreshing) && <p className="text-[12px] text-[var(--soft)] py-6 text-center">{t('Загружаем каталог…')}</p>}
         {/* Перезапрашиваем оба: при недоступном сервере падает и список, и
             справочник категорий, а без второго у экрана нет даже названия. */}
@@ -604,7 +653,7 @@ function VendorListView() {
               onSettled={() => { shortlist.reload(); refreshSlots() }}
             /> : undefined}
             candidateStatus={candidateAccessReady && role === 'helper' && !slot ? t('Сначала пара должна добавить это место в свадьбу') : undefined}
-            onOpen={() => nav(`/vendor/${v.id}${detailsQuery ? `?${detailsQuery}` : ''}`)} />
+            onOpen={() => openVendor(v.id)} />
         ))}
         {/* Кнопка стоит, пока сервер отдаёт курсор: без него список дочитан. */}
         {ready(list) && nextCursor && (
