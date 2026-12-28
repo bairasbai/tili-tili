@@ -177,6 +177,7 @@ function consentGateFree(p: string): boolean {
 function Shell() {
   const { onboarded, theme, lang, sessionRevision } = useStore()
   const loc = useLocation()
+  const navigate = useNavigate()
   /*
    * Гейт устаревшего согласия (F4, RL-1): нет своего состояния — только
    * принудительный перерендер. `bump` меняется, `consentOutdated()` читает
@@ -247,8 +248,16 @@ function Shell() {
       <Content id={noTab ? undefined : 'app-content'} tabIndex={noTab ? undefined : -1}
         className={p === '/' && !gated ? 'flex min-h-0 flex-1 flex-col' : 'min-w-0'}>
       {!gated && loc.state?.privateReturnUnavailable === true && <PrivateReturnNotice />}
+      {!gated && (p === '/' || p === '/home') && loc.state?.unknownAddress === true && (
+        <div className="mx-5 my-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--card)] px-4 py-1 text-sm text-[var(--ink)]">
+          <p role="status">{t('Такой страницы больше нет')}</p>
+          <button type="button" className="press min-h-11 px-2 font-semibold text-[var(--ink2)]" onClick={() => void navigate(p, { replace: true })}>
+            {t('Закрыть')}
+          </button>
+        </div>
+      )}
       {gated ? <ConsentGate key={sessionRevision} onDone={bump} /> : (
-      <Suspense fallback={<RouteLoading />}>
+      <Suspense fallback={<RouteLoading key={loc.key} />}>
         <Routes>
           <Route path="/" element={<Onboarding />} />
           <Route path="/quiz" element={<Quiz />} />
@@ -372,7 +381,7 @@ function Shell() {
           <Route path="/admin/safe-deals" element={<AdminSafeDeals />} />
           <Route path="/admin/wedding" element={<AdminWedding />} />
           </Route>
-          <Route path="*" element={<Navigate to={onboarded ? '/home' : '/'} replace />} />
+          <Route path="*" element={<Navigate to={onboarded ? '/home' : '/'} state={{ unknownAddress: true }} replace />} />
         </Routes>
       </Suspense>
       )}
@@ -426,7 +435,7 @@ export default function App() {
     <ErrorBoundary>
       {recovering ? (
         <div className="app-shell no-tab">
-          <Suspense fallback={<RouteLoading />}><AccountRecovery key={key} /></Suspense>
+          <Suspense fallback={<RouteLoading key={key} />}><AccountRecovery key={key} /></Suspense>
         </div>
       ) : (
         <StoreProvider><Shell /></StoreProvider>

@@ -197,9 +197,9 @@ describe('дыра: ErrorBoundary', () => {
     const Boom = () => { throw new Error('boom') }
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     render(<ErrorBoundary><Boom /></ErrorBoundary>)
-    expect(screen.getByText('Что-то пошло не так')).toBeTruthy()
-    expect(screen.getByText('Не удалось показать экран. Вернитесь на главную и проверьте последние изменения.')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Вернуться на главную' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Не удалось открыть страницу' })).toBeTruthy()
+    expect(screen.getByText(/Проверьте последние изменения после возвращения/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Открыть приложение' })).toBeTruthy()
     spy.mockRestore()
   })
 })

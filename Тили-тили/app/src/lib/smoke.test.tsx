@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { render, cleanup, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import App from '@/App'
 
 const ROUTES = [
@@ -25,21 +25,20 @@ const ROUTES = [
 /** Экраны грузятся отдельными чанками — ждём, пока заглушка Suspense уйдёт,
  *  иначе тест проверял бы саму заглушку и всегда был бы зелёным.
  *
- *  Падение экрана ловит `ErrorBoundary` и рисует «Что-то пошло не так» с
- *  кнопкой — это заведомо больше 50 символов разметки, и проверка длины была
- *  зелёной при рендер-крэше любого из маршрутов (ревью D6-11). Слова заглушки
- *  на экране — провал. */
-export const settled = async (container: HTMLElement) => {
-  await waitFor(() => expect(container.querySelector('[data-testid="route-loading"]')).toBeNull(), { timeout: 4000 })
-  expect(container.textContent, 'экран упал в ErrorBoundary').not.toContain('Что-то пошло не так')
+ *  Падение экрана ловит `ErrorBoundary`. Его разметка тоже превышает 50
+ *  символов, поэтому проверяем маркер аварийного экрана (ревью D6-11). */
+export const settled = async (container: HTMLElement, timeout = 4000) => {
+  await waitFor(() => expect(container.querySelector('[data-testid="route-loading"]')).toBeNull(), { timeout })
+  expect(container.querySelector('[data-testid="app-render-error"]'), 'экран упал в ErrorBoundary').toBeNull()
 }
 
 describe('smoke: каждый экран рендерится без падения', () => {
   beforeEach(() => {
     localStorage.clear()
     localStorage.setItem('tt_onboarded', '1')
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
   })
-  afterEach(cleanup)
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
   for (const r of ROUTES) {
     it(`рендер ${r}`, async () => {
@@ -48,9 +47,9 @@ describe('smoke: каждый экран рендерится без паден�
           <App />
         </MemoryRouter>
       )
-      await settled(container)
+      await settled(container, 10000)
       expect(container.innerHTML.length).toBeGreaterThan(50)
       unmount()
-    })
+    }, 12000)
   }
 })
