@@ -53,6 +53,16 @@ describe('vendor permitted program reader', () => {
     expect(calls.map(c => c.method)).toEqual(['GET'])
     expect(localStorage.getItem('captured-token')).toBeNull()
   })
+  it('отделяет адрес мероприятия от площадки назначенного блока', async () => {
+    const model = program()
+    const firstBlock = model.blocks[0]!
+    firstBlock.location = 'Arrival gate'
+    const calls = serve(() => ({ body: model, etag: '"17"' }))
+    viewReader(); await screen.findByText('Captured ceremony')
+    expect(screen.getByText('Место мероприятия').parentElement?.textContent).toContain('Hall')
+    expect(screen.getByText('Место блока').parentElement?.textContent).toContain('Arrival gate')
+    expect(calls.map(call => call.method)).toEqual(['GET'])
+  })
   it('sends only the displayed proof and captured If-Match and shows the actual receipt', async () => {
     const calls = serve(c => c.method === 'GET' ? { body: program(), etag: '"17"' } : { body: { sourceVersion: '17', acknowledgedAt: '2026-09-30T08:00:00Z' } })
     viewReader(); await checkAndAck(); await screen.findByText(/Версия подтверждена/)

@@ -80,21 +80,27 @@ export function ProgramSnapshot({ program, etag, reload, acknowledge, onRefused,
       <p className="text-xs text-[var(--soft)] mt-1">{t('Изменено:')} {program.updatedAt ?? t('Неизвестно')}</p>
       {program.blocks.length === 0 && <p className="text-sm mt-4">{t('Назначенных блоков нет')}</p>}
       <ol className="divide-y divide-[var(--line)] mt-3">
-        {program.blocks.map(block => <li key={block.id} className="py-4">
-          <h2 className="text-sm font-semibold">{block.name}</h2>
-          <p className="text-xs text-[var(--soft)] mt-1">{block.event.name} · {block.event.date ?? t('Дата не назначена')} · {block.event.timeZone ?? t('Часовой пояс неизвестен')}</p>
-          <dl className="text-xs mt-2 space-y-1">
-            <div><dt className="inline font-semibold">{t('Начало:')} </dt><dd className="inline">{moment(block.startsAt, block.event.timeZone)}</dd></div>
-            <div><dt className="inline font-semibold">{t('Окончание:')} </dt><dd className="inline">{block.endsAt ? moment(block.endsAt, block.event.timeZone) : t('Окончание неизвестно')}</dd></div>
-            <div><dt className="inline font-semibold">{t('Место:')} </dt><dd className="inline">{block.location ?? block.event.location ?? t('Неизвестно')}</dd></div>
-            <div><dt className="inline font-semibold">{t('Роль:')} </dt><dd className="inline">{block.roles.map(role => t(role === 'responsible' ? 'Ответственный' : 'Участник')).join(', ')}</dd></div>
-            <div><dt className="inline font-semibold">{t('Длительность:')} </dt><dd className="inline">{block.durationMinutes === null ? t('Длительность неизвестна') : `${block.durationMinutes} ${t('мин')}`}</dd></div>
-            <div><dt className="inline font-semibold">{t('Переезд:')} </dt><dd className="inline">{block.travelMinutes} {t('мин')} · {t('Запас:')} {block.bufferMinutes} {t('мин')}</dd></div>
-          </dl>
-          {block.fixed && <p className="text-xs mt-2">{t('Фиксированное начало')}</p>}
-          {block.outdoor && <p className="text-xs mt-1">{t('На открытом воздухе')}</p>}
-          {block.dependsOn.length > 0 && <p className="text-xs mt-1">{t('После блоков:')} {block.dependsOn.map(id => program.blocks.find(b => b.id === id)?.name ?? t('Неизвестно')).join(', ')}</p>}
-        </li>)}
+        {program.blocks.map(block => {
+          const eventLocation = block.event.location?.trim()
+          const blockLocation = block.location?.trim()
+          return <li key={block.id} className="py-4">
+            <h2 className="text-sm font-semibold">{block.name}</h2>
+            <p className="text-xs text-[var(--soft)] mt-1">{block.event.name} · {block.event.date ?? t('Дата не назначена')} · {block.event.timeZone ?? t('Часовой пояс неизвестен')}</p>
+            <dl className="text-xs mt-2 space-y-1">
+              <div><dt className="inline font-semibold">{t('Начало:')} </dt><dd className="inline">{moment(block.startsAt, block.event.timeZone)}</dd></div>
+              <div><dt className="inline font-semibold">{t('Окончание:')} </dt><dd className="inline">{block.endsAt ? moment(block.endsAt, block.event.timeZone) : t('Окончание неизвестно')}</dd></div>
+              {eventLocation && <div><dt className="font-semibold">{t('Место мероприятия')}</dt><dd className="[overflow-wrap:anywhere]">{eventLocation}</dd></div>}
+              {blockLocation && blockLocation !== eventLocation && <div><dt className="font-semibold">{t('Место блока')}</dt><dd className="[overflow-wrap:anywhere]">{blockLocation}</dd></div>}
+              {!eventLocation && !blockLocation && <div><dt className="font-semibold">{t('Место мероприятия')}</dt><dd>{t('Место пока не указано')}</dd></div>}
+              <div><dt className="inline font-semibold">{t('Роль:')} </dt><dd className="inline">{block.roles.map(role => t(role === 'responsible' ? 'Ответственный' : 'Участник')).join(', ')}</dd></div>
+              <div><dt className="inline font-semibold">{t('Длительность:')} </dt><dd className="inline">{block.durationMinutes === null ? t('Длительность неизвестна') : `${block.durationMinutes} ${t('мин')}`}</dd></div>
+              <div><dt className="inline font-semibold">{t('Переезд:')} </dt><dd className="inline">{block.travelMinutes} {t('мин')} · {t('Запас:')} {block.bufferMinutes} {t('мин')}</dd></div>
+            </dl>
+            {block.fixed && <p className="text-xs mt-2">{t('Фиксированное начало')}</p>}
+            {block.outdoor && <p className="text-xs mt-1">{t('На открытом воздухе')}</p>}
+            {block.dependsOn.length > 0 && <p className="text-xs mt-1">{t('После блоков:')} {block.dependsOn.map(id => program.blocks.find(b => b.id === id)?.name ?? t('Неизвестно')).join(', ')}</p>}
+          </li>
+        })}
       </ol>
       {(acknowledgedAt || mayAcknowledge) && <p role="status" className={acknowledgedAt ? 'text-sm flex items-start gap-2 mt-4' : undefined}>
         {acknowledgedAt && <><Check size={18} className="shrink-0" aria-hidden="true" /><span>{t(offlineSavedAt ? 'Подтверждено в сохранённом снимке' : 'Версия подтверждена')} · {acknowledgedAt}</span></>}

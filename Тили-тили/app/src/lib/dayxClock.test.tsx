@@ -106,6 +106,30 @@ describe('DayX known intervals and actual event clocks', () => {
     expect(within(panel(view)).getByText('Блок b')).toBeTruthy()
     expect(within(panel(view)).getAllByText('● LIVE')).toHaveLength(2)
   })
+  it.each(['couple', 'helper', 'coordinator'] as const)('shows the current event and block locations separately for %s', async role => {
+    const accessToken = `e30.${btoa(JSON.stringify({ sub: 'u1', sid: 's1' }))}.test`
+    localStorage.setItem('tt_auth', JSON.stringify({ accessToken, refreshToken: 'r' }))
+    const event = { id: 'extra', name: 'Ужин', kind: 'other', isMain: false, date: wedding.date,
+      timeZone: wedding.tz, location: 'Подтверждённый зал ужина' }
+    const routes = serve([{
+      ...block('dinner', at('11:00'), at('13:00'), event.id), location: 'Отдельная терраса',
+      ...(role === 'couple' ? { responsible: { kind: 'member', id: 'u1' }, who: 'Прежняя подпись' } : { who: 'Анна' }),
+    }], [event])
+    routes['/weddings'] = [{ ...wedding, role }]
+    routes['/weddings/w1'] = { ...wedding, venue: 'Зал основного дня',
+      members: [{ role, user: { id: 'u1', name: 'Анна' } }] }
+    const view = await open('Блок dinner')
+    const summary = within(panel(view))
+    await summary.findByText('Подтверждённый зал ужина')
+    expect(summary.getByText('Место мероприятия').parentElement?.textContent).toContain('Подтверждённый зал ужина')
+    expect(summary.getByText('Место блока').parentElement?.textContent).toContain('Отдельная терраса')
+    expect(summary.getByText('Ответственный').parentElement?.textContent).toContain('Анна')
+    expect(summary.queryByText('Зал основного дня')).toBeNull()
+    routes['/weddings/w1/events'] = [{ ...event, location: 'Новый зал после принятия' }]
+    await act(async () => { vi.advanceTimersByTime(60_000) })
+    await summary.findByText('Новый зал после принятия')
+    expect(summary.queryByText('Подтверждённый зал ужина')).toBeNull()
+  })
   it('uses earliest future start rather than manual sort', async () => {
     serve([block('late', at('15:00'), at('16:00')), block('near', at('13:00'), at('14:00'))])
     const view = await open('Блок late')
@@ -194,11 +218,12 @@ describe('DayX known intervals and actual event clocks', () => {
   it('never combines timeline and event contexts from different revisions', async () => {
     const versions = { timeline: '"1"', contexts: '"2"' }
     serve([block('mismatch', at('13:00'), at('14:00'), 'main')], [
-      { id: 'main', name: 'Свадьба', kind: 'other', date: '2027-06-14', timeZone: 'Asia/Yekaterinburg' },
+      { id: 'main', name: 'Свадьба', kind: 'other', date: '2027-06-14', timeZone: 'Asia/Yekaterinburg', location: 'Адрес другой версии' },
     ], false, false, versions)
     await open('Блок mismatch')
     expect(screen.queryAllByText(/18:00/)).toHaveLength(0)
     await screen.findByText('Контекст программы другой версии')
+    expect(screen.queryByText('Адрес другой версии')).toBeNull()
     versions.timeline = '"2"'
     fireEvent.click(screen.getByRole('button', { name: 'Обновить контекст программы' }))
     await waitFor(() => expect(screen.queryByText('Контекст программы другой версии')).toBeNull())

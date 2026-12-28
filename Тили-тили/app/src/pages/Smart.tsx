@@ -893,6 +893,41 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
     if (instant(block.endsAt) !== null && instant(block.endsAt)! <= instant(block.startsAt)!) return <span>{start} · {t('Недопустимый интервал')} · {zone}</span>
     return <span>{start} · {end ?? t('Окончание неизвестно')} · {zone}</span>
   }
+  const programDetails = (block: (typeof events)[number], showResponsible = false) => {
+    if (!liveWedding || w.refreshing || q.refreshing) return null
+    const eventVersionReady = sameContextVersion && ready(contexts) && !contexts.refreshing
+    const event = eventVersionReady
+      ? contexts.data?.data.find(candidate => block.eventId ? candidate.id === block.eventId : candidate.isMain)
+      : undefined
+    const isMain = !block.eventId || event?.isMain === true
+    const eventLocation = event?.location?.trim()
+    const blockLocation = block.location?.trim()
+    const assigned = 'responsible' in block ? block.responsible : undefined
+    const memberName = assigned?.kind === 'member'
+      ? liveWedding.members?.find(member => member.user?.id === assigned.id)?.user?.name?.trim()
+      : undefined
+    const responsible = memberName || (assigned ? t('Смотрите назначение в программе') : 'who' in block ? block.who?.trim() : undefined)
+    const locationKnown = event !== undefined || (eventVersionReady && !block.eventId)
+    if (!eventLocation && !blockLocation && !locationKnown && !(showResponsible && responsible)) return null
+    return <dl className="mt-2 space-y-1.5 text-xs leading-relaxed text-[var(--dark-ink)]">
+      {eventLocation && <div>
+        <dt className="text-[var(--soft)]">{isMain && planBOn ? t('Место по основной программе') : t('Место мероприятия')}</dt>
+        <dd className="font-semibold [overflow-wrap:anywhere]">{eventLocation}</dd>
+      </div>}
+      {blockLocation && blockLocation !== eventLocation && <div>
+        <dt className="text-[var(--soft)]">{t('Место блока')}</dt>
+        <dd className="font-semibold [overflow-wrap:anywhere]">{blockLocation}</dd>
+      </div>}
+      {locationKnown && !eventLocation && !blockLocation && <div>
+        <dt className="text-[var(--soft)]">{t('Место мероприятия')}</dt>
+        <dd>{t('Место пока не указано')}</dd>
+      </div>}
+      {showResponsible && responsible && <div>
+        <dt className="text-[var(--soft)]">{t('Ответственный')}</dt>
+        <dd className="font-semibold [overflow-wrap:anywhere]">{responsible}</dd>
+      </div>}
+    </dl>
+  }
 
   return (
     <div data-theme="dark" className="min-h-dvh pb-10 bg-[var(--dark-bg)] text-[var(--dark-ink)]">
@@ -920,11 +955,15 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
                 <div className="min-w-0">
                   <span className="text-[11.5px] tracking-[.2em] font-bold text-[var(--dark-gold)]">{t('СЕЙЧАС')}</span>
                   <b className="font-serif-d text-[21px] block mt-1 break-words">{block.name}</b>
-                  <p className="text-[11px] opacity-60 mt-0.5 break-words">{programClock(block)}</p>
+                  <p className="text-xs text-[var(--dark-gold)] mt-0.5 break-words">{programClock(block)}</p>
+                  {programDetails(block, true)}
                 </div>
-                <span className="text-[11.5px] font-bold px-3 py-1.5 rounded-full shrink-0 bg-[var(--rose-deep)] text-[var(--card)]">● LIVE</span>
+                {!q.refreshing && <span className="text-[11.5px] font-bold px-3 py-1.5 rounded-full shrink-0 bg-[var(--rose-deep)] text-[var(--card)]">● LIVE</span>}
               </div>)}
-              {next && <p className="text-[11px] opacity-60 break-words">{t('дальше')} · {next.name} · {programClock(next)}</p>}
+              {next && <div className="border-t border-[var(--line)] pt-2">
+                <p className="text-xs text-[var(--soft)] break-words">{t('дальше')} · {next.name} · {programClock(next)}</p>
+                {programDetails(next)}
+              </div>}
             </div>
           ) : (
             <div>
@@ -937,6 +976,11 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
               <p className="text-[11px] opacity-60 mt-0.5">
                 {!checkingAccess && (next ? programClock(next) : ready(q) && !events.length && !accessDenied ? t('Соберите тайминг заранее — в день свадьбы он ведёт всю команду') : (q.error ?? q.forbiddenText ?? ''))}
               </p>
+              {next && programDetails(next)}
+              {liveWedding && !q.refreshing && !events.length && <Link to="/wedding/timeline"
+                className="press mt-3 inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-semibold bg-[var(--primary-action)] text-[var(--primary-action-ink)]">
+                {t('Открыть программу дня')}
+              </Link>}
             </div>
           )}
 

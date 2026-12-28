@@ -377,12 +377,21 @@ function GuestEventProgramme({ selector }: { selector: GuestEventSelector }) {
         </div>}
         <p className="text-[12px] mt-4">{programme.date ? formatWeddingDate(programme.date) : t('Дата не задана')}</p>
         <p className="text-[12px] mt-1 break-words">{programme.tz ? zoneLabel(programme.tz, programme.date) : t('Часовой пояс не задан')}</p>
+        {live && <dl className="card-s mt-3 px-4 py-3">
+          <dt className="text-xs text-[var(--soft)]">{t('Место мероприятия')}</dt>
+          <dd className="mt-1 text-sm font-semibold [overflow-wrap:anywhere]">{live.venue?.trim() || t('Место пока не указано')}</dd>
+        </dl>}
         <ArrivalDetails arrival={live?.arrival} />
         <h2 className="text-[13px] font-semibold mt-6">{t('Программа')}</h2>
         {programme.timeline.length ? <ul className="mt-3 space-y-3">
           {programme.timeline.map(block => <li key={block.id} className="flex gap-3 text-[13px]">
             <b className="tabular shrink-0 max-w-[45%] break-words">{block.startsAt ? programme.tz ? formatTime(block.startsAt, programme.tz) : block.startsAt : '—'}</b>
-            <span className="min-w-0 break-words [overflow-wrap:anywhere]"><span>{block.name}</span>{block.location && <span className="block text-[12px] text-[var(--soft)]">{block.location}</span>}</span>
+            <div className="min-w-0 break-words [overflow-wrap:anywhere]">
+              <span>{block.name}</span>
+              {block.location?.trim() && block.location.trim() !== live?.venue?.trim() && <dl className="mt-1 text-xs text-[var(--soft)]">
+                <dt>{t('Место блока')}</dt><dd>{block.location}</dd>
+              </dl>}
+            </div>
           </li>)}
         </ul> : <p className="text-[12px] text-[var(--soft)] mt-3">{t('Программу для гостей пара ещё не открыла')}</p>}
         {online && !live && (read.error || read.forbidden) && <div className="mt-4">
