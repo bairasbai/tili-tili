@@ -4,7 +4,8 @@ import { Link, MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Home from './Home'
 import { Budget, Guests, Timeline } from './Wedding'
-import { ContractWizard } from './Tools'
+import { ContractWizard, InviteEditor } from './Tools'
+import EventInvitations from './EventInvitations'
 import { Logistics } from './Logistics'
 import { Join } from './Team'
 import { GiftPick } from './Wishlist'
@@ -160,6 +161,86 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
     await waitFor(() => expect(writes(`/weddings/${W}`), JSON.stringify(calls)).toHaveLength(1))
     expect(writes(`/weddings/${W}`)[0]!.body).toEqual({ budgetTotal: money(15_000_000) })
   })
+  it('returns from the event roster to the same family row, RSVP filter and keyboard focus', async () => {
+    localStorage.setItem('tt_wedding_id', JSON.stringify(W))
+    people = [
+      { id: 'g1', partyId: 'p1', partyPosition: 1, partySize: 2, name: 'Анна', status: 'yes' },
+      { id: 'g2', partyId: 'p1', partyPosition: 2, partySize: 2, name: 'Борис', status: 'pending' },
+      { id: 'g3', partyId: 'p2', partyPosition: 1, name: 'Вера', status: 'yes' },
+    ]
+    handler = call => {
+      if (call.method === 'GET' && call.path.endsWith('/invitation-design')) {
+        return new Response(JSON.stringify({ draft: { schemaVersion: 1, content: [] }, published: null, version: '0' }), {
+          headers: { 'Content-Type': 'application/json', ETag: '"invitation-0"' },
+        })
+      }
+      if (call.method === 'GET' && call.path.endsWith('/invitations')) return json({ event: program, people: [
+        { guestId: 'g1', name: 'Анна', invited: true },
+        { guestId: 'g2', name: 'Борис', invited: false },
+        { guestId: 'g3', name: 'Вера', invited: true },
+      ] })
+    }
+    mount(<Routes>
+      <Route path="/wedding/guests" element={<Guests />} />
+      <Route path="/wedding/events/:eventId/invitations" element={<EventInvitations />} />
+      <Route path="/wedding/invites" element={<InviteEditor />} />
+    </Routes>, '/wedding/guests')
+    await screen.findByText('Борис')
+    fireEvent.click(screen.getByRole('button', { name: 'Ждём', pressed: false }))
+    const family = await screen.findByRole('button', { name: 'Приглашения · Анна' })
+    fireEvent.click(family)
+    expect(screen.getByRole('link', { name: 'Подготовить приглашение · Анна' }).getAttribute('href')).toBe('/wedding/invites')
+    fireEvent.click(await screen.findByRole('link', { name: 'Приглашённые · Второй день' }))
+    const anna = await screen.findByRole('checkbox', { name: 'Анна' })
+    await waitFor(() => expect(document.activeElement).toBe(anna.closest('li')))
+    fireEvent.click(screen.getByRole('button', { name: 'Изменить состав' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Борис' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Борис' }).checked).toBe(false)
+    fireEvent.click(screen.getByRole('link', { name: 'Вернуться к семье' }))
+    const restored = await screen.findByRole('button', { name: 'Приглашения · Анна', expanded: true })
+    expect(screen.getByRole('button', { name: 'Ждём', pressed: true })).toBeTruthy()
+    expect(screen.queryByText('Вера')).toBeNull()
+    expect(document.activeElement).toBe(restored)
+    fireEvent.click(screen.getByRole('link', { name: 'Подготовить приглашение · Анна' }))
+    const linkList = await screen.findByRole('list', { name: 'Именные ссылки' })
+    const primaryRow = within(linkList).getByText('Анна').closest('li')
+    await waitFor(() => expect(document.activeElement).toBe(primaryRow))
+    fireEvent.click(screen.getByRole('link', { name: 'Вернуться к семье' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Приглашения · Анна', expanded: true })))
+    expect(calls.filter(call => call.method !== 'GET')).toEqual([])
+  })
+
+  it('shows a linked family room request separately from individual guest placements', async () => {
+    localStorage.setItem('tt_wedding_id', JSON.stringify(W))
+    handler = call => {
+      if (call.method !== 'GET' || !call.path.endsWith('/logistics/lodging')) return
+      return json({
+        hotels: [{ id: 'hotel', name: 'Тестовый отель', rooms: 4, used: 2 }],
+        rooms: [
+          { id: 'room1', hotelId: 'hotel', label: 'Семейный номер', capacity: 2, legacyPartyId: 'p1', version: 1 },
+          { id: 'room2', hotelId: 'hotel', label: 'Второй номер', capacity: 1, legacyPartyId: null, version: 1 },
+        ],
+        guests: [{ id: 'g1', label: 'Анна' }, { id: 'g2', label: 'Борис' }],
+        placements: [
+          { id: 'place1', roomId: 'room1', guestId: 'g1', guestName: 'Анна', checkIn: '2030-06-14', checkOut: '2030-06-15', source: 'guest', version: 1 },
+          { id: 'place2', roomId: 'room2', guestId: 'g2', guestName: 'Борис', checkIn: '2030-06-14', checkOut: '2030-06-15', source: 'hotel', version: 1 },
+        ],
+        requests: [{ hotelId: 'hotel', partyId: 'p2', label: 'Вера' }],
+        team: [],
+      })
+    }
+    mount(<Logistics />)
+    fireEvent.click(await screen.findByRole('button', { name: 'План размещения' }))
+    const linked = (await screen.findByText('Семейная заявка привязана к номеру')).closest('article')!
+    const personal = screen.getByRole('heading', { name: /Второй номер/ }).closest('article')!
+    expect(within(within(linked).getByRole('region', { name: 'Размещение гостей' })).getByText(/^Анна ·/)).toBeTruthy()
+    expect(within(personal).queryByText('Семейная заявка привязана к номеру')).toBeNull()
+    expect(within(personal).getByText(/^Борис ·/)).toBeTruthy()
+    expect(screen.getByText('Вера')).toBeTruthy()
+    expect(calls.filter(call => call.method !== 'GET')).toEqual([])
+  })
+
   it('DES-B2b-02 hotel form retains five visible labels and draft values until cancel', async () => {
     localStorage.setItem('tt_wedding_id', JSON.stringify(W))
     mount(<Logistics />)

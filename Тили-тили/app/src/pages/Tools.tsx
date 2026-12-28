@@ -1,5 +1,6 @@
 import { createElement, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
+import type { GuestFamilyLocation } from './Wedding'
 import { Check, FileText, Plus, Armchair, Bus, Pencil, Trash2, RefreshCw } from 'lucide-react'
 import { dressPalettes } from '@/lib/dressPalettes'
 import { fmt } from '@/lib/money'
@@ -638,13 +639,21 @@ function SeatingReader({ weddingId, scope }: { weddingId: string | null; scope: 
     autoNotice.error instanceof ApiError && autoNotice.error.code === 'table_full'
       ? t(TABLE_FULL_MESSAGE) : explainError(autoNotice.error)
   )
-  const notice = !denied && autoNotice && <p role="alert" className="px-5 mt-3 text-[12px] text-[var(--rose-ink)]">
-    {autoNotice.saved > 0 && t(q.refreshing
-      ? 'Часть гостей уже рассажена. Список обновляется — проверьте места перед повтором.'
-      : 'Часть гостей уже рассажена. Проверьте места перед повтором.')}
-    {autoNotice.saved === 0 && autoNotice.interrupted && t('Автоматическая рассадка прервана. Проверьте места перед повтором.')}
-    {failureDetail && `${autoNotice.saved > 0 ? ' ' : ''}${failureDetail}`}
-  </p>
+  const canRefresh = online && !denied && !q.loading && !q.refreshing && !autoBusy
+  const refreshPlaces = canRefresh && <button type="button" onClick={q.reload}
+    className="press mx-5 mt-2 inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-[12px] font-semibold">
+    <RefreshCw size={16} />{t('Обновить места')}
+  </button>
+  const notice = !denied && autoNotice && <div>
+    <p role="alert" className="px-5 mt-3 text-[12px] text-[var(--rose-ink)]">
+      {autoNotice.saved > 0 && t(q.refreshing
+        ? 'Часть гостей уже рассажена. Список обновляется — проверьте места перед повтором.'
+        : 'Часть гостей уже рассажена. Проверьте места перед повтором.')}
+      {autoNotice.saved === 0 && autoNotice.interrupted && t('Автоматическая рассадка прервана. Проверьте места перед повтором.')}
+      {failureDetail && `${autoNotice.saved > 0 ? ' ' : ''}${failureDetail}`}
+    </p>
+    {(!live || needsFreshRead) && refreshPlaces}
+  </div>
   const attending = copy?.guests.filter(g => g.status !== 'no') ?? []
   const fallback = (onFocus?: () => void) => <div className="pb-28" onFocusCapture={onFocus}>
     <TopBar back title={t('Рассадка')} />
@@ -677,7 +686,7 @@ function SeatingReader({ weddingId, scope }: { weddingId: string | null; scope: 
       </div>
     </div>}
     {!refusal && !copy && !online && <p className="px-5 py-3 text-[12px]">{t('Сохранённой рассадки для этой сессии и свадьбы нет')}</p>}
-    {!refusal && online && !q.loading && !q.refreshing && !q.error && !q.forbidden && !live && <button onClick={q.reload} aria-label={t('Перечитать рассадку')} title={t('Перечитать рассадку')} className="mx-5 h-11 w-11 flex items-center justify-center"><RefreshCw size={18} /></button>}
+    {!autoNotice && !q.error && !live && refreshPlaces}
   </div>
   if (!weddingId || !online || denied) return fallback()
   // Keep same-session edits in memory while seating and access are refreshed.
@@ -1001,7 +1010,10 @@ export function InviteEditor() {
 
 function InviteEditorContent() {
   const nav = useNavigate()
+  const { state } = useLocation()
   const { weddingDate, weddingId } = useStore()
+  const guestFamily = (state as GuestFamilyLocation | null)?.guestFamily
+  const family = guestFamily?.weddingId === weddingId ? guestFamily : null
   /*
    * Текст, тема и дресс-код хранятся у свадьбы: их видит гость. Редактор
    * начинается с того, что лежит на сервере, — правка живёт в состоянии
@@ -1080,6 +1092,15 @@ function InviteEditorContent() {
   }, [reloadGuests, reloadMembership])
   const invitesOnline = useLiveAccess(recheckInvites)
   const guestAnswersReady = invitesOnline && ready(gq) && !gq.refreshing
+  const familyRow = useRef<HTMLLIElement>(null)
+  const focusedFamily = useRef(false)
+  const targetPrimary = inviteRoleReady && guestAnswersReady && family && guestList.find(g =>
+    g.partyId === family.partyId && g.isPrimary !== false && (g.partyPosition ?? 1) === 1)
+  useEffect(() => {
+    if (!targetPrimary || focusedFamily.current || !familyRow.current) return
+    focusedFamily.current = true
+    familyRow.current.focus()
+  }, [targetPrimary])
   useEffect(() => {
     const visible = () => { if (document.visibilityState === 'visible') recheckInvites() }
     const restored = (event: PageTransitionEvent) => { if (event.persisted) recheckInvites() }
@@ -1139,6 +1160,8 @@ function InviteEditorContent() {
   return (
     <div className="pb-28">
       <TopBar back title={t('Приглашения')} sub={t('10 сценариев · ссылка · RSVP')} />
+      {family && <Link to="/wedding/guests" replace state={{ guestFamily: family }}
+        className="mx-5 inline-flex min-h-11 items-center text-[13px] font-semibold underline">{t('Вернуться к семье')}</Link>}
       {weddingId && ready(wq) && roleKnown && <div className="px-5"><InvitationDesigner weddingId={weddingId} legacyText={inviteText} canEdit={iAmCouple} /></div>}
       {weddingId && ready(wq) && wq.data && roleKnown && iAmCouple && <WeddingMicrositeSettings weddingId={weddingId} />}
       {/* Свадьба — свой запрос: название, город, текст, тема и дресс-код
@@ -1290,7 +1313,8 @@ function InviteEditorContent() {
                 )
                 const busyHere = busyId === id
                 return (
-                  <li key={g.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-2 rounded-2xl border border-[var(--line)] px-2.5 py-3 sm:px-3">
+                  <li key={g.id} ref={g === targetPrimary ? familyRow : undefined} tabIndex={g === targetPrimary ? -1 : undefined}
+                    className={`flex flex-wrap items-baseline gap-x-3 gap-y-2 rounded-2xl border border-[var(--line)] px-2.5 py-3 sm:px-3${g === targetPrimary ? ' bg-[var(--rose-soft)]' : ''}`}>
                     <span className="min-w-0 basis-full break-words text-sm font-semibold sm:flex-1">{g.name}</span>
                     {answer && <span className="text-xs text-[var(--ink2)]">{t('Участие')} · <b>{answer}</b></span>}
                     {primary && <div className="flex basis-full flex-wrap items-center gap-2">

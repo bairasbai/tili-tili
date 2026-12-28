@@ -1999,6 +1999,15 @@ const DIET_LABEL: Record<string, string> = {
 
 const RSVP_NEXT: Record<GuestRow['status'], 'yes' | 'no' | 'pending'> = { yes: 'no', no: 'pending', pending: 'yes' }
 
+type GuestFilter = 'all' | GuestRow['status']
+
+export type GuestFamilyLocation = { guestFamily: {
+  weddingId: string
+  partyId: string
+  guestIds: string[]
+  filter: GuestFilter
+} }
+
 export function Guests() {
   const { weddingId } = useStore()
   const guestScope = useLegacySessionKey(weddingId ?? '')
@@ -2007,10 +2016,14 @@ export function Guests() {
 
 function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; guestScope: string }) {
   const nav = useNavigate()
+  const { state, key: locationKey } = useLocation()
+  const targetFamily = (state as GuestFamilyLocation | null)?.guestFamily
+  const returnFamily = targetFamily?.weddingId === weddingId ? targetFamily : null
   const captureGuests = useLegacyActionScope(guestScope, weddingId)
   const captureGuestDraft = useLegacyActionScope(guestScope)
   const q = useApi(() => weddingId ? getGuests(weddingId, captureGuests()) : noWedding(), [weddingId, captureGuests])
-  const notesVisible = useLiveAccess(q.reload) && ready(q) && !q.refreshing
+  const guestListLive = useLiveAccess(q.reload, true) && ready(q) && !q.refreshing
+  const notesVisible = guestListLive
 
   /* Приводим ответ сервера к тому, что рисует экран: у него `plusOne` вместо
      `plus` и `pending` вместо `wait`. Подмены моком нет — пустой список это
@@ -2042,7 +2055,10 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
 
   const [busyId, setBusyId] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [filter, setFilter] = useState('all')
+  const filter = returnFamily?.filter ?? 'all'
+  const [filterOverride, setFilterOverride] = useState<{ key: string; value: GuestFilter } | null>(null)
+  const currentFilter = filterOverride?.key === locationKey ? filterOverride.value : filter
+  const restoredFamily = useRef<string | null>(null)
   const [adding, setAdding] = useState(false)
   const addFocus = useInlineFormFocus(adding)
   const [name, setName] = useState('')
@@ -2201,6 +2217,28 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
    */
   const mine = useApi(() => listMyWeddings(), [])
   const iAmCouple = mine.data?.find(w => w.id === weddingId)?.role === 'couple'
+  const canPrepareFamily = !!weddingId && guestListLive && ready(mine) && !mine.refreshing && iAmCouple
+  const reloadMembership = mine.reload
+  useLiveAccess(reloadMembership, true)
+  const showFamilyId = canPrepareFamily ? returnFamily?.partyId : null
+  const familyEvents = useApi(() => weddingId && showFamilyId
+    ? getWeddingEvents(weddingId, captureGuests())
+    : Promise.resolve([]), [weddingId, showFamilyId, captureGuests])
+
+  useLayoutEffect(() => {
+    if (!showFamilyId || restoredFamily.current === locationKey) return
+    const trigger = document.getElementById(`guest-family-${showFamilyId}`)
+    if (trigger) {
+      restoredFamily.current = locationKey
+      trigger.focus()
+    }
+  }, [locationKey, showFamilyId, currentFilter])
+
+  const openFamily = (partyId: string, guestIds: string[], filter: GuestFilter) => {
+    if (!weddingId) return
+    const state: GuestFamilyLocation = { guestFamily: { weddingId, partyId, guestIds, filter } }
+    nav('/wedding/guests', { state, replace: true, preventScrollReset: true })
+  }
 
   const write = async (id: string, fn: () => Promise<unknown>) => {
     /* Без свадьбы записывать некуда. Молчаливый выход отсюда читается как
@@ -2218,12 +2256,15 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
        выбрасывались, и гость заводился без SMS-напоминания (ревью 015). */
     if (phone.length > 0 && phone.length !== PHONE_DIGITS) { setErr(t('Телефон — десять цифр после +7, или оставьте поле пустым')); return }
     void write('new', async () => {
-      await addGuest(weddingId!, {
+      const scope = captureGuests()
+      const created = await addGuest(weddingId!, {
         name: name.trim(),
         ...(familyMember.trim() ? { members: [{ name: familyMember.trim() }] } : {}),
         ...(phone.length === PHONE_DIGITS ? { phone: `+7${phone}` } : {}),
       })
+      if (!scope.isCurrent()) return
       setName(''); setFamilyMember(''); setPhone(''); setAdding(false)
+      if (iAmCouple && created?.id && created.partyId) openFamily(created.partyId, [created.id], 'all')
     })
   }
   /* Пустое поле стирает номер (`null`): контракт различает «не трогать» и «убрать». */
@@ -2249,7 +2290,21 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
   const yes = list.filter(g => g.status === 'yes').length
   // 020: одна строка списка = одна реальная персона. Скрытого +1 больше нет.
   const persons = (status: string) => list.filter(g => g.status === status).length
-  const shown = filter === 'all' ? list : list.filter(g => g.status === filter)
+  const shown = currentFilter === 'all' ? list : list.filter(g => g.status === currentFilter)
+  const families = new Map<string, { primary: string; members: string[] }>()
+  if (canPrepareFamily) {
+    for (const guest of q.data ?? []) {
+      if (!guest.id || !guest.partyId) continue
+      const family = families.get(guest.partyId) ?? { primary: '', members: [] }
+      family.members.push(guest.id)
+      if (guest.isPrimary !== false && (guest.partyPosition ?? 1) === 1) family.primary = guest.id
+      families.set(guest.partyId, family)
+    }
+  }
+  const familyRows = new Map<string, string>()
+  for (const guest of shown) {
+    if (guest.isPrimary || !familyRows.has(guest.partyId)) familyRows.set(guest.partyId, guest.id)
+  }
   const waiting = list.filter(g => g.status === 'pending').length
 
   return (
@@ -2377,16 +2432,22 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
         ))}
       </div>
       <div className="px-5 flex gap-2 mt-3 overflow-x-auto no-scrollbar">
-        {[['all', t('Все')], ['yes', t('Придут')], ['pending', t('Ждём')], ['no', t('Не придут')]].map(([id, l]) => (
-          <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)} className={cn('press px-4 py-2.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap', filter === id ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)] text-[var(--soft)]')} style={{ boxShadow: 'var(--shadow)' }}>{l}</button>
+        {([['all', t('Все')], ['yes', t('Придут')], ['pending', t('Ждём')], ['no', t('Не придут')]] as const).map(([id, l]) => (
+          <button key={id} type="button" aria-pressed={currentFilter === id} onClick={() => setFilterOverride({ key: locationKey, value: id })} className={cn('press px-4 py-2.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap', currentFilter === id ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)] text-[var(--soft)]')} style={{ boxShadow: 'var(--shadow)' }}>{l}</button>
         ))}
       </div>
       <div className="px-5 mt-4">
         {err && <p className="text-[12px] text-[var(--rose-ink)] mb-2.5">{err}</p>}
         <div className="card px-4 py-1.5">
           {!shown.length && ready(q) && <p className="py-4 text-[12px] text-[var(--soft)] text-center">{list.length ? t('В этом фильтре пусто') : t('Список пуст — добавьте первого гостя')}</p>}
-          {shown.map((g, i) => (
-            <div key={g.id} className={cn('flex items-center gap-3 py-3', i !== shown.length - 1 && 'border-b border-[var(--track)]')}>
+          {shown.map((g, i) => {
+            const family = familyRows.get(g.partyId) === g.id ? families.get(g.partyId) : undefined
+            const familyOpen = showFamilyId === g.partyId
+            const journey: GuestFamilyLocation | undefined = weddingId && family?.primary
+              ? { guestFamily: { weddingId, partyId: g.partyId, guestIds: family.members, filter: currentFilter } }
+              : undefined
+            const primaryName = list.find(person => person.id === family?.primary)?.name ?? g.name
+            return <div key={g.id} className={cn('flex items-center gap-3 py-3', i !== shown.length - 1 && 'border-b border-[var(--track)]')}>
               <div className={cn('w-9 h-9 rounded-full flex items-center justify-center text-[13px] font-serif-d text-[var(--on-grad)] shrink-0',
                 g.status === 'yes' ? 'bg-[var(--sage)]' : g.status === 'no' ? 'bg-[var(--rose)]' : 'bg-[var(--gold-soft)]')}>
                 {g.name[0]}
@@ -2401,6 +2462,30 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
                       : t('Один человек в приглашении')
                     : t('Человек семьи')}
                 </span>
+                {journey && family && <div className="mt-1">
+                  <button id={`guest-family-${g.partyId}`} type="button" aria-expanded={familyOpen}
+                    onClick={() => {
+                      if (familyOpen) nav('/wedding/guests', { replace: true, preventScrollReset: true, state: {
+                        guestFamily: { ...journey.guestFamily, partyId: '', guestIds: [] },
+                      } })
+                      else openFamily(g.partyId, family.members, currentFilter)
+                    }}
+                    className="press min-h-11 text-left text-xs font-semibold text-[var(--rose-ink)]">
+                    {t('Приглашения')} · {primaryName}
+                  </button>
+                  {familyOpen && <div className="mb-1 space-y-1 border-l border-[var(--line)] pl-3">
+                    <Link to="/wedding/invites" state={journey} className="inline-flex min-h-11 items-center text-xs font-semibold underline">
+                      {t('Подготовить приглашение')} · {primaryName}
+                    </Link>
+                    <AsyncState q={familyEvents} />
+                    {(ready(familyEvents) && !familyEvents.refreshing ? familyEvents.data ?? [] : [])
+                      .filter(event => !event.isMain && event.id)
+                      .map(event => <Link key={event.id} to={`/wedding/events/${encodeURIComponent(event.id)}/invitations`} state={journey}
+                        className="flex min-h-11 items-center break-words text-xs font-semibold underline [overflow-wrap:anywhere]">
+                        {t('Приглашённые')} · {event.name}
+                      </Link>)}
+                  </div>}
+                </div>}
                 {g.isPrimary && g.partySize < 10 && familyAddFor !== g.id && (
                   <button
                     ref={familyOpener === g.id ? familyFocus.triggerRef : undefined}
@@ -2484,7 +2569,7 @@ function GuestsContent({ weddingId, guestScope }: { weddingId: string | null; gu
                 {g.status === 'yes' ? t('Придёт') : g.status === 'no' ? t('Не придёт') : t('Ждём')}
               </button>
             </div>
-          ))}
+          })}
         </div>
         <div className="grid grid-cols-2 gap-2.5 mt-3.5">
           <button onClick={() => nav('/wedding/seating')} className="press card-s py-4 text-[12.5px] font-semibold flex items-center justify-center gap-2"><Armchair size={15} />{t('Рассадка')}</button>

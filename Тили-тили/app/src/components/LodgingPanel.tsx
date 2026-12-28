@@ -251,9 +251,17 @@ function ScopedLodgingPanel({ weddingId, hotelIds, onRoomsChanged, scope }: Lodg
               kind: 'room', id: crypto.randomUUID(), draft: { hotelId: h.id, label: '', capacity: 1, version: 0 },
             }, `add-room:${h.id}`)}>{t('Добавить номер')}</button>
           </div>
+          {data.requests.some(request => request.hotelId === h.id) && <section className="space-y-1">
+            <h4 className="text-[12px] font-semibold">{t('Семейные заявки без номера')}</h4>
+            <ul className="pl-4 text-[12px] list-disc">
+              {data.requests.filter(request => request.hotelId === h.id).map(request =>
+                <li key={request.partyId} className="break-words">{request.label}</li>)}
+            </ul>
+          </section>}
           {data.rooms.filter(r => r.hotelId === h.id).map(r => (
             <article key={r.id} className="rounded-xl border border-[var(--line)] px-3 py-2 space-y-2">
-              <h4 className="text-[13px] font-semibold">{r.label} <span className="font-normal text-[var(--soft)]">· {t('Вместимость')} {r.capacity}</span></h4>
+              <h4 className="text-[13px] font-semibold break-words">{r.label} <span className="font-normal text-[var(--soft)]">· {t('Вместимость')} {r.capacity}</span></h4>
+              {r.legacyPartyId && <p className="text-[12px]">{t('Семейная заявка привязана к номеру')}</p>}
               <div className="flex flex-wrap gap-2">
                 <button ref={editorTrigger === `add-placement:${r.id}` ? triggerRef : undefined} className={action} disabled={busy || !data.guests.length} onClick={() => start({
                   kind: 'placement', id: crypto.randomUUID(), draft: { version: 0, roomId: r.id, guestId: '', checkIn: '',
@@ -267,24 +275,28 @@ function ScopedLodgingPanel({ weddingId, hotelIds, onRoomsChanged, scope }: Lodg
                   {confirm === r.id ? t('Подтвердить удаление') : t('Удалить номер')}
                 </button>
               </div>
-              {data.placements.filter(p => p.roomId === r.id).map(p => (
-                <div key={p.id} className="border-t border-[var(--line)] pt-2 space-y-1">
-                  <p className="text-[12px] font-semibold">{p.guestName} · {p.checkIn} — {p.checkOut}</p>
-                  <p className="text-[11px] text-[var(--soft)]">
-                    {lodgingSourceLabel(p.source)}{p.responsibleId && ` · ${data.team.find(m => m.id === p.responsibleId)?.label ?? ''}`}
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <button ref={editorTrigger === `edit-placement:${p.id}` ? triggerRef : undefined} className={action} disabled={busy} onClick={() => start({ kind: 'placement', id: p.id, draft: {
-                      version: p.version, roomId: p.roomId, guestId: p.guestId, checkIn: p.checkIn, checkOut: p.checkOut,
-                      responsibleId: p.responsibleId, source: p.source,
-                    } }, `edit-placement:${p.id}`)}>{t('Изменить размещение')}</button>
-                    <button className={action} disabled={busy} onClick={() =>
-                      requestDelete(p.id, owner => deleteLodgingPlacement(weddingId, p.id, p.version, owner), false)}>
-                      {confirm === p.id ? t('Подтвердить удаление') : t('Убрать размещение')}
-                    </button>
+              <section aria-label={t('Размещение гостей')} className="space-y-2 border-t border-[var(--line)] pt-2">
+                <h5 className="text-[12px] font-semibold">{t('Размещение гостей')}</h5>
+                {!data.placements.some(p => p.roomId === r.id) && <p className="text-[11px] text-[var(--soft)]">{t('В номере пока никто не размещён')}</p>}
+                {data.placements.filter(p => p.roomId === r.id).map(p => (
+                  <div key={p.id} className="space-y-1">
+                    <p className="text-[12px] font-semibold">{p.guestName} · {p.checkIn} — {p.checkOut}</p>
+                    <p className="text-[11px] text-[var(--soft)]">
+                      {lodgingSourceLabel(p.source)}{p.responsibleId && ` · ${data.team.find(m => m.id === p.responsibleId)?.label ?? ''}`}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button ref={editorTrigger === `edit-placement:${p.id}` ? triggerRef : undefined} className={action} disabled={busy} onClick={() => start({ kind: 'placement', id: p.id, draft: {
+                        version: p.version, roomId: p.roomId, guestId: p.guestId, checkIn: p.checkIn, checkOut: p.checkOut,
+                        responsibleId: p.responsibleId, source: p.source,
+                      } }, `edit-placement:${p.id}`)}>{t('Изменить размещение')}</button>
+                      <button className={action} disabled={busy} onClick={() =>
+                        requestDelete(p.id, owner => deleteLodgingPlacement(weddingId, p.id, p.version, owner), false)}>
+                        {confirm === p.id ? t('Подтвердить удаление') : t('Убрать размещение')}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </section>
             </article>
           ))}
         </div>
