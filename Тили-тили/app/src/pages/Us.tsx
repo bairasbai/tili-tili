@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { acceptTillyAction } from '@/lib/api/tillyActions'
 const TillyActionCards = lazy(() => import('@/components/TillyActionCards').then(module => ({ default: module.TillyActionCards })))
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { ChevronLeft, Send, Settings, Globe, Bell, Shield, ShieldCheck, LogOut, FileText, LifeBuoy, Store, PartyPopper, GitCompareArrows, Flag, Mic } from 'lucide-react'
 import { Tile, TopBar } from '@/components/chrome'
 import { AsyncState, ready } from '@/components/AsyncState'
@@ -284,6 +284,11 @@ export function Chats({ home }: { home?: '/vendor-app' }) {
   const nav = useNavigate()
   const cabinet = home === '/vendor-app'
   const chatsBase = cabinet ? '/vendor-app/chats' : '/us/chats'
+  const { weddingId, sessionRevision } = useStore()
+  const location = useLocation()
+  const origin = location.state as { assistantUnavailable?: boolean; weddingId?: string | null; sessionRevision?: number } | null
+  const assistantUnavailable = !cabinet && origin?.assistantUnavailable === true
+    && origin.weddingId === weddingId && origin.sessionRevision === sessionRevision
   const [q, setQ] = useState('')
   /* «Сейчас» для сравнения со сроком открытия чата дня X — не в отрисовке
      (D4-22), а вместе с опросом: снятое один раз при монтировании оно
@@ -313,10 +318,24 @@ export function Chats({ home }: { home?: '/vendor-app' }) {
       <TopBar back fallback={home}
         title={cabinet ? t('Чаты с парами') : t('Чаты')}
         sub={cabinet ? t('Пары · команды забронированных свадеб') : t('Подрядчики · команда · день X')} />
+      {assistantUnavailable && <div className="mx-5 mt-3 flex flex-wrap items-center justify-between gap-2 card px-4 py-2">
+        <p role="status" className="text-sm">{t('Не нашли чат с Тилем для выбранной свадьбы.')}</p>
+        <button type="button" onClick={() => nav(location.pathname + location.search + location.hash, { replace: true })}
+          className="press min-h-11 text-sm font-semibold text-[var(--rose-ink)]">{t('Закрыть')}</button>
+      </div>}
       <AsyncState q={list} />
       <div className="px-5 mt-3">
-        <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder={t('Поиск по чатам…')} className="w-full card-s px-4 py-3 text-[13px] outline-none placeholder:text-[var(--soft2)]" />
+        <input type="search" value={q} onChange={e => setQ(e.target.value)} aria-label={t('Поиск по чатам…')}
+          placeholder={t('Поиск по чатам…')} className="w-full min-h-11 card-s px-4 py-3 text-sm placeholder:text-[var(--soft)]" />
       </div>
+      {ready(list) && chats.length > 0 && !shown.length && (
+        <div className="px-5 mt-3">
+          <p role="status" className="text-sm text-[var(--ink2)]">{t('По этому запросу чаты не найдены.')}</p>
+          <button type="button" className="press min-h-11 text-sm font-semibold text-[var(--rose-ink)]" onClick={() => setQ('')}>
+            {t('Очистить поиск')}
+          </button>
+        </div>
+      )}
       {!chats.length && ready(list) && (
         <p className="px-5 mt-4 text-[12.5px] text-[var(--soft)] leading-relaxed">
           {cabinet

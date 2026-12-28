@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
-import { ChevronLeft, CloudRain, Zap, Heart, RefreshCw } from 'lucide-react'
+import { ChevronLeft, CloudRain, Zap, Heart, RefreshCw, Sparkles } from 'lucide-react'
 
 import { useStore } from '@/lib/store'
 import { TopBar, AiTip, Bar } from '@/components/chrome'
@@ -324,27 +324,38 @@ function PlanBDelivery({ summary }: { summary: components['schemas']['PlanBDeliv
  */
 export function Assistant() {
   const nav = useNavigate()
-  const [err, setErr] = useState<string | null>(null)
+  const { weddingId, weddingsState, sessionRevision } = useStore()
+  const leaving = useRef(false)
+  const waitingForWedding = weddingsState === 'loading'
+  const q = useApi(() => waitingForWedding ? Promise.resolve(null) : tillyChatRoute(weddingId),
+    [waitingForWedding, weddingId, sessionRevision])
+  const route = ready(q) && !q.refreshing ? q.data : null
 
   useEffect(() => {
-    let alive = true
-    void tillyChatRoute()
-      .then(route => { if (alive) nav(route, { replace: true }) })
-      .catch(e => { if (alive) setErr(explainError(e)) })
-    return () => { alive = false }
-  }, [nav])
+    if (!route || leaving.current) return
+    nav(route, {
+      replace: true,
+      state: route === '/us/chats' ? { assistantUnavailable: true, weddingId, sessionRevision } : null,
+    })
+  }, [nav, route, sessionRevision, weddingId])
+
+  const back = () => {
+    leaving.current = true
+    goBack(n => nav(n), (to, options) => nav(to, options), '/home')
+  }
 
   return (
-    <div className="h-dvh flex flex-col">
-      <div className="glass-tab border-t-0 border-b px-4 pt-6 pb-3 flex items-center gap-3 z-10">
-        <button onClick={() => goBack(x => nav(x), (to, o) => nav(to, o))} className="press w-9 h-9 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}><ChevronLeft size={17} /></button>
-        <div className="w-[38px] h-[38px] rounded-full grad flex items-center justify-center text-[var(--on-grad)] text-[15px]">✦</div>
-        <div className="flex-1"><b className="text-[14px]">{t('Тиль')}</b></div>
-      </div>
-      <div className="flex-1 flex items-center justify-center px-8 text-center">
-        {err
-          ? <p role="alert" className="text-[12px] text-[var(--rose-ink)] leading-relaxed">{err}</p>
-          : <p className="text-[12px] text-[var(--soft)]">{t('Открываем переписку…')}</p>}
+    <div className="pb-28">
+      <TopBar back={back} title={t('Тиль — помощник')} right={<Sparkles size={24} className="text-[var(--rose-ink)]" aria-hidden="true" />} />
+      <div className="px-5 pt-4">
+        {q.error || q.forbidden
+          ? <div className="card p-4">
+              <p role="alert" className="text-sm text-[var(--rose-ink)]">{q.error ?? q.forbiddenText ?? t('Не удалось открыть переписку')}</p>
+              <button type="button" onClick={q.reload} className="press mt-3 min-h-11 px-4 rounded-[8px] bg-[var(--primary-action)] text-[var(--primary-action-ink)] text-sm font-semibold">
+                {t('Повторить')}
+              </button>
+            </div>
+          : <p role="status" className="text-sm text-[var(--soft)]">{t('Открываем переписку…')}</p>}
       </div>
     </div>
   )
