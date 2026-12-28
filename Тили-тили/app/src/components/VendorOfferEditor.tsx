@@ -5,12 +5,13 @@ import type { components } from '@/lib/api/schema'
 import { explainError } from '@/lib/api/useApi'
 import { sendVendorOffer, type VendorOfferInput, type VendorOfferRequest } from '@/lib/api/vendor'
 import { t } from '@/lib/i18n'
-import { parsePaymentRubles, paymentRubles } from '@/lib/money'
+import { fmt, parsePaymentRubles, paymentRubles } from '@/lib/money'
 import { comparisonTermsDraft, normalizeComparisonTerms, OFFER_COMPARISON_FIELDS } from '@/lib/offerComparisonTerms'
-import { normalizePriceComponentDraft, priceComponentDraft, type PriceComponentDraft } from '@/lib/offerPriceComponents'
+import { normalizePriceComponentDraft, PRICE_COMPONENT_KINDS, PRICE_COMPONENT_LABELS, priceComponentDraft, type PriceComponentDraft } from '@/lib/offerPriceComponents'
 import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { useLegacyActionScope } from '@/lib/useLegacyActionScope'
 import { cn } from '@/lib/utils'
+import { formatWeddingDate } from '@/lib/weddingDate'
 
 type VendorPackage = components['schemas']['VendorPackage']
 type SentAnswer = NonNullable<VendorOfferRequest['offer']>
@@ -185,7 +186,7 @@ function OfferRevisionEditor({ latest, retained, setRetained, refreshing, onRelo
   const { mode, packageId, title, includes, message, validUntil, quotedTerms, quotedPricing } = draft
   const price = mode === 'package' ? draft.packagePrice : draft.customPrice ?? draft.packagePrice
   const snapshot = initial.packageId === snapshotPackage && request.offer?.kind === 'offer' ? request.offer : null
-  const [open, setOpen] = useState(!latest.request.offer || retained !== null)
+  const [open, setOpen] = useState(retained !== null)
   const [openedByUser, setOpenedByUser] = useState(false)
   const replyFocus = useInlineFormFocus<HTMLButtonElement>(open && openedByUser)
   const conditionsHintId = useId()
@@ -201,6 +202,15 @@ function OfferRevisionEditor({ latest, retained, setRetained, refreshing, onRelo
   const visibleError = superseded ? t('Ответ уже изменён. Перечитайте последнюю версию перед сохранением.') : error
   const attempt = useRef<{ fingerprint: string; key: string } | null>(null)
   const submission = vendorOfferSubmission(draft, initial, request.offer)
+  const offerBody = submission.ok && submission.body.kind === 'offer' && !superseded ? submission.body : null
+  const previousOffer = request.offer?.kind === 'offer' ? request.offer : undefined
+  const previewPrice = offerBody && ('changes' in offerBody ? offerBody.changes.price ?? previousOffer?.price : offerBody.price)
+  const eventDate = request.programEvent ? request.programEvent.date : request.weddingDate
+  const unknownCharges = PRICE_COMPONENT_KINDS.filter(kind => {
+    const component = quotedPricing[kind]
+    return component?.status === 'unknown' || (component?.status === 'separate' &&
+      (component.formula ? !component.formula.quantity.trim() || !component.formula.rate.trim() : !component.amount.trim()))
+  }).map(kind => t(PRICE_COMPONENT_LABELS[kind]))
   const fingerprint = submission.ok ? JSON.stringify(submission.body) : null
   useLayoutEffect(() => {
     if (attempt.current?.fingerprint !== fingerprint) attempt.current = null
@@ -334,17 +344,25 @@ function OfferRevisionEditor({ latest, retained, setRetained, refreshing, onRelo
         placeholder={t(mode === 'decline' ? 'Причина отказа' : 'Сообщение паре (необязательно)')}
         className={cn('w-full min-h-20 rounded-[14px] bg-[var(--bg)] px-3 py-2.5 text-[12px] resize-y', replyFocusStyle)}
       />
-      {mode !== 'decline' && !validUntil && <p className="text-[11.5px] text-[var(--soft)]">{t('Если срок не выбрать, предложение действует семь дней')}</p>}
+      {mode !== 'decline' && <div className="space-y-1 text-xs text-[var(--soft)]">
+        {previewPrice && <p className="break-words font-semibold [overflow-wrap:anywhere]">
+          {[request.programEvent?.name, eventDate ? formatWeddingDate(eventDate) : t('Дата ещё не выбрана'),
+            `${t('Цена предложения')}: ${fmt(previewPrice.amount)}`, validUntil ? `${t('Действует до')} ${formatWeddingDate(validUntil)}` : null]
+            .filter(Boolean).join(' · ')}
+        </p>}
+        {!validUntil && <p>{t('Если срок не выбрать, предложение действует семь дней')}</p>}
+        {unknownCharges.length > 0 && <p className="break-words">{t('Доплаты по составляющим пока не уточнены')}: {unknownCharges.join(' · ')}</p>}
+      </div>}
       {visibleError && <p role="alert" className="text-[11px] text-[var(--rose-ink)]">{visibleError}</p>}
       {superseded && <button ref={reloadButton} type="button" disabled={refreshing} onClick={reload}
         className={cn('press text-left text-[11px] font-semibold text-[var(--rose-deep)] underline', replyFocusStyle)}>{t('Перечитать — несохранённые правки заменятся')}</button>}
       <div className="flex gap-2">
-        {latest.request.offer && <button type="button" disabled={busy} onClick={event => {
+        <button type="button" disabled={busy} onClick={event => {
           if (origin.key !== latest.key && document.activeElement === event.currentTarget) onReplyFocus()
           close()
-        }} className="press flex-1 min-w-0 min-h-11 px-2 py-2 rounded-full bg-[var(--track)] text-[11.5px] font-semibold break-words [overflow-wrap:anywhere] disabled:opacity-50">{t('Отмена')}</button>}
+        }} className="press flex-1 min-w-0 min-h-11 px-2 py-2 rounded-full bg-[var(--track)] text-[11.5px] font-semibold break-words [overflow-wrap:anywhere] disabled:opacity-50">{t('Отмена')}</button>
         <button ref={sendButton} type="button" aria-disabled={busy || superseded || refreshing} onClick={() => void submit()}
-          className={cn('press flex-1 min-w-0 min-h-11 px-2 py-2 rounded-full grad text-[var(--on-grad)] text-[11.5px] font-semibold break-words [overflow-wrap:anywhere] aria-disabled:opacity-50', replyFocusStyle)}>{busy ? t('Отправляем…') : mode === 'decline' ? t('Отправить отказ') : t('Отправить предложение')}</button>
+          className={cn('press flex-1 min-w-0 min-h-11 px-2 py-2 rounded-full bg-[var(--primary-action)] text-[var(--primary-action-ink)] text-[11.5px] font-semibold break-words [overflow-wrap:anywhere] aria-disabled:opacity-50', replyFocusStyle)}>{busy ? t('Отправляем…') : mode === 'decline' ? t('Отправить отказ') : t('Отправить предложение')}</button>
       </div>
     </div>
   )

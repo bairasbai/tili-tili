@@ -28,14 +28,14 @@
  * нарисовал обработчик (приём из `audit25`/`audit30`/`audit32`/`audit33`).
  */
 import { act, render, cleanup, waitFor, fireEvent, screen, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { StoreProvider } from './store'
 import { openChatSocket } from '@/lib/api/chats'
 import App from '@/App'
 import { Chat, Chats } from '@/pages/Us'
 import { VendorDashboard } from '@/pages/VendorApp'
-import { VendorLead } from '@/pages/VendorExtras'
+import { VendorLead, VendorReviews } from '@/pages/VendorExtras'
 import { Settings } from '@/pages/Account'
 import { VendorDetail } from '@/pages/Search'
 import { currentMonth } from './utils'
@@ -163,12 +163,63 @@ function Probe({ label }: { label: string }) {
   return <p>{label} {loc.pathname}</p>
 }
 
+function GoBackProbe() {
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  return <button type="button" onClick={() => navigate(-1)}>{pathname}</button>
+}
+
 const text = (r: { container: HTMLElement }) => r.container.textContent ?? ''
 const posts = (calls: Call[], path: string) => calls.filter(c => c.method === 'POST' && c.path === path)
 const deletes = (calls: Call[], path: string) => calls.filter(c => c.method === 'DELETE' && c.path === path)
 const gets = (calls: Call[], path: string) => calls.filter(c => c.method === 'GET' && c.path === path)
 const settle = () => new Promise(resolve => setTimeout(resolve, 50))
 const alerts = () => screen.queryAllByRole('alert').map(e => e.textContent).join(' | ')
+
+it('сохраняет ошибочный черновик публичного ответа у его автора при переходе к другому отзыву', async () => {
+  signedIn()
+  const first = { id: 'r1', authorName: 'Мира', text: 'Отзыв гостя', source: 'guest', rating: 5 }
+  const second = { id: 'r2', authorName: 'Лев', text: 'Отзыв пары', source: 'couple', rating: 4 }
+  let responded = false
+  const calls = serve(cabinet({
+    '/vendor/reviews': () => [first, responded ? { ...second, reply: { text: 'Ответ Льву' } } : second],
+    '/vendor/reviews/r1/reply': withStatus(503, 'unavailable', 'Контрольный отказ'),
+    '/vendor/reviews/r2/reply': () => { responded = true; return { text: 'Ответ Льву' } },
+  }))
+  try {
+    renderAt('/vendor-app/reviews', <Route path="/vendor-app/reviews" element={<VendorReviews />} />)
+    const mira = within(await screen.findByRole('article', { name: 'Мира' }))
+    const lev = within(screen.getByRole('article', { name: 'Лев' }))
+    expect(mira.getByText('Гость')).toBeTruthy()
+    expect(screen.getByText('—')).toBeTruthy()
+    fireEvent.click(mira.getByRole('button', { name: 'Ответить →' }))
+    const input = mira.getByRole<HTMLInputElement>('textbox', { name: 'Ответить…' })
+    fireEvent.change(input, { target: { value: 'Черновик Мире' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(posts(calls, '/vendor/reviews/r1/reply').map(entry => entry.body)).toEqual([{ text: 'Черновик Мире' }])
+    expect((await mira.findByRole('alert')).textContent).toContain('Отправьте ответ ещё раз.')
+    fireEvent.click(lev.getByRole('button', { name: 'Ответить →' }))
+    const levInput = lev.getByRole<HTMLInputElement>('textbox', { name: 'Ответить…' })
+    expect(levInput.value).toBe('')
+    fireEvent.change(levInput, { target: { value: 'Ответ Льву' } })
+    expect(mira.queryByRole('textbox')).toBeNull()
+    expect(levInput.value).toBe('Ответ Льву')
+    const send = lev.getByRole('button', { name: 'Отправить' })
+    await waitFor(() => expect((send as HTMLButtonElement).disabled).toBe(false))
+    send.focus()
+    fireEvent.click(send)
+    expect(await lev.findByText('Ответ Льву')).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('article', { name: 'Лев' }))
+    expect(posts(calls, '/vendor/reviews/r2/reply').map(entry => entry.body)).toEqual([{ text: 'Ответ Льву' }])
+    fireEvent.click(mira.getByRole('button', { name: 'Ответить →' }))
+    expect(mira.getByRole<HTMLInputElement>('textbox', { name: 'Ответить…' }).value).toBe('Черновик Мире')
+    expect(mira.getByRole('alert')).toBeTruthy()
+  } finally {
+    cleanup()
+    vi.unstubAllGlobals()
+  }
+})
 
 /* Пока не понадобились: тот же набор помощников, что в audit32/audit33. */
 void PENDING; void base
@@ -178,6 +229,30 @@ void PENDING; void base
 describe('T1: /vendor-app/chats и /vendor-app/chats/:id — Chats/Chat в режиме кабинета', () => {
   beforeEach(signedIn)
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  it('возвращает поиск к точной строке одноимённых чатов после свежего чтения', async () => {
+    const chats = [chat('ch1', 'Пара Мира и Лев', 0, { lastMessage: 'Подтвердим рассадку' }),
+      chat('ch2', 'Пара Мира и Лев', 0, { kind: 'day', closed: true, lastMessage: 'Рассадка готова' })]
+    const fresh = gate()
+    let deferred = false
+    serve(cabinet({ '/chats': () => deferred ? fresh.reply : chats }))
+    renderAt('/vendor-app/chats', <>
+      <Route path="/vendor-app/chats" element={<Chats home="/vendor-app" />} />
+      <Route path="/vendor-app/chats/:id" element={<GoBackProbe />} />
+    </>)
+    await screen.findByText('Чат с парой')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'рассадк' } })
+    const dayChat = screen.getByRole('button', { name: /Пара Мира и Лев.*закрыт.*Чат дня свадьбы/ })
+    expect(screen.getByRole('button', { name: /Пара Мира и Лев.*Чат с парой/ })).toBeTruthy()
+    fireEvent.click(dayChat)
+    deferred = true
+    fireEvent.click(await screen.findByRole('button', { name: '/vendor-app/chats/ch2' }))
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('рассадк')
+    expect(screen.queryByText('Чат дня свадьбы')).toBeNull()
+    await act(async () => fresh.release(chats))
+    const returned = await screen.findByRole('button', { name: /Пара Мира и Лев.*закрыт.*Чат дня свадьбы/ })
+    await waitFor(() => expect(document.activeElement).toBe(returned))
+  })
 
   it('список: «Чаты с парами», подзаголовок про пары и команды, строки из GET /chats; тап → /vendor-app/chats/{id}', async () => {
     serve(cabinet({ '/chats': VENDOR_CHATS }))
@@ -1126,6 +1201,25 @@ describe('T5: /vendor-app/settings — Settings в режиме подрядчи
     '/weddings/w1/slots': [],
   }
 
+  it.each([
+    ['Поручения организатора свадьбы', '/delegated-tasks'],
+    ['Назначения от компании', '/staff-duties'],
+  ])('возвращает фокус в строку настроек «%s» после проверки аккаунта', async (label, path) => {
+    signedIn()
+    const calls = serve(settingsRoutes())
+    renderAt('/vendor-app/settings', <>
+      <Route path="/vendor-app/settings" element={<Settings vendor />} />
+      <Route path={path} element={<GoBackProbe />} />
+    </>)
+    await screen.findByText('Посмотреть анкету глазами пары')
+    fireEvent.click(screen.getByRole('link', { name: label }))
+    fireEvent.click(await screen.findByRole('button', { name: path }))
+    const returned = await screen.findByRole('link', { name: label })
+    await waitFor(() => expect(document.activeElement).toBe(returned))
+    expect(gets(calls, '/users/me').length).toBeGreaterThan(1)
+    expect(calls.filter(call => call.method !== 'GET')).toEqual([])
+  })
+
   it('тема, язык, push, сессии, «Выйти», «Выйти со всех устройств», «Удалить аккаунт» — есть; города и отмены свадьбы нет даже при помнимой свадьбе', async () => {
     couple()
     const { container } = openSettings(settingsRoutes(withWedding))
@@ -1136,7 +1230,9 @@ describe('T5: /vendor-app/settings — Settings в режиме подрядчи
     expect(s).toContain('Язык интерфейса')
     expect(s).toContain('Push на этом устройстве')
     expect(s).toContain('Android')
-    expect(screen.getByText('Выйти').closest('button')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Выйти на этом устройстве' })).toBeTruthy()
+    expect((screen.getByRole('link', { name: 'Поручения организатора свадьбы' })).getAttribute('href')).toBe('/delegated-tasks')
+    expect((screen.getByRole('link', { name: 'Назначения от компании' })).getAttribute('href')).toBe('/staff-duties')
     expect(s).toContain('Выйти со всех устройств')
     expect(s).toContain('Удалить аккаунт')
     expect(s, 'город свадьбы в настройках подрядчика').not.toContain('Город свадьбы')
@@ -1162,7 +1258,7 @@ describe('T5: /vendor-app/settings — Settings в режиме подрядчи
     signedIn()
     const { calls, container } = openSettings(settingsRoutes({ '/users/me/sessions/this-one': { __status: 204, body: null, headers: {} } }))
     await waitFor(() => expect(text({ container })).toContain('Windows'), { timeout: 4000 })
-    fireEvent.click(screen.getByText('Выйти'))
+    fireEvent.click(screen.getByRole('button', { name: 'Выйти на этом устройстве' }))
     await waitFor(() => expect(deletes(calls, '/users/me/sessions/this-one').length).toBe(1), { timeout: 4000 })
     expect(deletes(calls, '/users/me/sessions').length, '«Выйти» выгнал и другие устройства').toBe(0)
     await waitFor(() => expect(text({ container })).toContain('ЭКРАН ВХОДА'), { timeout: 4000 })

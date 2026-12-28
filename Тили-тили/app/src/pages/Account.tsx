@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { ChevronLeft, Shield, Smartphone, ChevronRight, Eye, HelpCircle, LogOut, MapPin, MonitorSmartphone, Moon } from 'lucide-react'
 import { TopBar, Tile } from '@/components/chrome'
@@ -952,6 +952,12 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
     () => (vendor ? getVendorProfile(options).catch(() => null) : Promise.resolve(null)),
     [vendor],
   )
+  const vendorReturn = useVendorReturn('vendor-settings', vendor && ready(me) && !me.refreshing && !profile.loading && !profile.refreshing)
+  const rememberVendorLink = (event: MouseEvent<HTMLAnchorElement>, id: string) => {
+    if (vendor && !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
+      vendorReturn.remember(id)
+    }
+  }
   const [leavingHere, setLeavingHere] = useState(false)
   /* Тумблер отзывается сразу, запрос уходит следом: ждать круга до сервера,
      чтобы переключатель сдвинулся, — это не отзывчиво. Отказ возвращает
@@ -1216,19 +1222,21 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
   return (
     <div className="pb-28">
       <TopBar back title={t('Настройки')} sub={vendor ? t('Кабинет подрядчика') : undefined} fallback={vendor ? '/vendor-app' : '/us'} />
-      <div className="px-5 mt-3 space-y-3.5">
-        <Link to="/delegated-tasks" className="press card flex items-center justify-between gap-3 px-4 py-3.5 text-sm font-semibold">
-          {t('Мои поручения')}
+      <div ref={vendor ? vendorReturn.region : undefined} tabIndex={vendor ? -1 : undefined} className="px-5 mt-3 space-y-3.5">
+        <Link to="/delegated-tasks" ref={vendor ? node => vendorReturn.row('delegated-tasks', node) : undefined}
+          onClick={event => rememberVendorLink(event, 'delegated-tasks')} className="press card flex items-center justify-between gap-3 px-4 py-3.5 text-sm font-semibold">
+          {t(vendor ? 'Поручения организатора свадьбы' : 'Мои поручения')}
           <ChevronRight size={16} className="text-[var(--soft)]" />
         </Link>
-        <Link to="/staff-duties" className="press card flex items-center justify-between gap-3 px-4 py-3.5 text-sm font-semibold">
-          {t('Мои рабочие назначения')}
+        <Link to="/staff-duties" ref={vendor ? node => vendorReturn.row('staff-duties', node) : undefined}
+          onClick={event => rememberVendorLink(event, 'staff-duties')} className="press card flex items-center justify-between gap-3 px-4 py-3.5 text-sm font-semibold">
+          {t(vendor ? 'Назначения от компании' : 'Мои рабочие назначения')}
           <ChevronRight size={16} className="text-[var(--soft)]" />
         </Link>
         {/* Своя анкета так, как её откроет пара, — и неопубликованной тоже:
             владельца сервер пускает (контракт v0.30.1). Без анкеты строки нет. */}
-        {vendor && ready(profile) && profile.data?.id && (
-          <button onClick={() => nav(`/vendor/${profile.data?.id ?? ''}`)} className="press w-full card px-4 py-3.5 flex items-center gap-3 text-left">
+        {vendor && ready(profile) && !profile.refreshing && profile.data?.id && (
+          <button ref={node => vendorReturn.row('profile', node)} type="button" onClick={() => vendorReturn.open('profile', `/vendor/${profile.data?.id ?? ''}`)} className="press w-full card px-4 py-3.5 flex items-center gap-3 text-left">
             <Eye size={16} className="text-[var(--rose-deep)]" />
             <span className="flex-1 text-[13px] font-medium">{t('Посмотреть анкету глазами пары')}</span>
             <ChevronRight size={16} className="text-[var(--soft)]" />
@@ -1370,7 +1378,7 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
             кабинете это и есть «Выйти» (экрана «Мы» там нет), у пары «Выйти из
             аккаунта» стоит на экране «Мы» и гасит всё — здесь второй, точный вариант. */}
         <button onClick={() => void signOutThisDevice()} disabled={leavingHere} className="press w-full card-s py-4 text-[13px] font-semibold text-[var(--rose-deep)] flex items-center justify-center gap-2 disabled:opacity-50">
-          <LogOut size={15} />{leavingHere ? t('Секунду…') : vendor ? t('Выйти') : t('Выйти только с этого устройства')}
+          <LogOut size={15} />{leavingHere ? t('Секунду…') : vendor ? t('Выйти на этом устройстве') : t('Выйти только с этого устройства')}
         </button>
         <button onClick={() => void signOut()} disabled={leaving} className="press w-full card-s py-4 text-[13px] font-semibold text-[var(--rose-deep)] flex items-center justify-center gap-2 disabled:opacity-50"><LogOut size={15} />{leaving ? t('Секунду…') : t('Выйти со всех устройств')}</button>
         {signOutErr && <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] leading-relaxed px-1">{signOutErr}</p>}

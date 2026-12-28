@@ -94,7 +94,7 @@ function posts(calls: Call[]) { return calls.filter(call => call.method === 'POS
 async function editor(request = REQUEST, profile = PROFILE) {
   const view = mount('/vendor-app/offer-requests', { '/vendor/offer-requests': [request], '/vendor/profile': profile,
     'POST /vendor/offer-requests/r1/offers': response({}, 201) })
-  if (request.offer) fireEvent.click(await screen.findByRole('button', { name: 'Изменить ответ' }))
+  fireEvent.click(await screen.findByRole('button', { name: request.offer ? 'Изменить ответ' : 'Ответить' }))
   await screen.findByLabelText(LABELS[0])
   return view
 }
@@ -379,6 +379,7 @@ describe('FR018 · actual vendor editor submission/intent (controlled API)', () 
   it('D19: transport-failed same body retries same key; materially changed conditions choose a new intent', async () => {
     const calls = serve({ '/vendor/offer-requests': [REQUEST], 'POST /vendor/offer-requests/r1/offers': () => Promise.reject(new TypeError('Controlled unit transport loss')) })
     const view = render(<MemoryRouter><VendorOfferRequests /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Ответить' }))
     await screen.findByLabelText(LABELS[0])
     fireEvent.change(screen.getByLabelText(LABELS[0]), { target: { value: 'first quote' } })
     for (let at = 0; at < 2; at++) {

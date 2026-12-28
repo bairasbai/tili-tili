@@ -259,6 +259,8 @@ describe('offers019 · кабинет подрядчика', () => {
         return OFFER
       },
     })
+    expect(screen.queryByRole('button', { name: 'Отправить предложение' })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: 'Ответить' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Отправить предложение' }))
     await waitFor(() => expect(view.calls.filter(call => call.method === 'POST')).toHaveLength(1))
     expect(await screen.findByRole('button', { name: 'Изменить ответ' })).toBeTruthy()
@@ -276,6 +278,7 @@ describe('offers019 · кабинет подрядчика', () => {
         return OFFER
       },
     })
+    fireEvent.click(await screen.findByRole('button', { name: 'Ответить' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Отправить предложение' }))
     expect((await screen.findByRole('alert')).textContent).toContain('Сервер недоступен. Попробуйте позже')
     fireEvent.click(screen.getByRole('button', { name: 'Отправить предложение' }))
@@ -301,6 +304,7 @@ describe('offers019 · кабинет подрядчика', () => {
         return withStatus(409, { error: { code: 'offer_superseded', message: 'Старая версия' } })
       },
     })
+    fireEvent.click(await screen.findByRole('button', { name: 'Ответить' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Отказ' }))
     const send = screen.getByRole('button', { name: 'Отправить отказ' })
     fireEvent.click(send)

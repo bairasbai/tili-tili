@@ -23,7 +23,8 @@ import { DatePicker } from '@/components/DatePicker'
 import { WeddingDateChange } from '@/components/WeddingDateChange'
 import { OrganizerSeasonBoard } from '@/components/OrganizerSeasonBoard'
 import { formatWeddingDate } from '@/lib/weddingDate'
-import { useVendorReturn } from './useVendorReturn'
+import { useVendorReturn, useVendorReturnContext } from './useVendorReturn'
+import { useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
 const profileRoles: Record<string, string> = { couple: 'Пара', helper: 'Помощник', coordinator: 'Координатор', vendor: 'Подрядчик' }
 
@@ -284,6 +285,11 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
  * разрезается: `Chats`/`Chat` живут здесь (`react-refresh/only-export-components`).
  */
 export function Chats({ home }: { home?: '/vendor-app' }) {
+  const session = useLegacySessionKey('vendor-chats')
+  return <ChatsView key={home ? session : 'pair-chats'} home={home} />
+}
+
+function ChatsView({ home }: { home?: '/vendor-app' }) {
   const nav = useNavigate()
   const cabinet = home === '/vendor-app'
   const chatsBase = cabinet ? '/vendor-app/chats' : '/us/chats'
@@ -292,7 +298,8 @@ export function Chats({ home }: { home?: '/vendor-app' }) {
   const origin = location.state as { assistantUnavailable?: boolean; weddingId?: string | null; sessionRevision?: number } | null
   const assistantUnavailable = !cabinet && origin?.assistantUnavailable === true
     && origin.weddingId === weddingId && origin.sessionRevision === sessionRevision
-  const [q, setQ] = useState('')
+  const returnedSearch = useVendorReturnContext<string>('vendor-chats')
+  const [q, setQ] = useState(cabinet ? returnedSearch ?? '' : '')
   /* «Сейчас» для сравнения со сроком открытия чата дня X — не в отрисовке
      (D4-22), а вместе с опросом: снятое один раз при монтировании оно
      держало «Откроется 14 июня 09:00» и после девяти, пока экран не
@@ -302,6 +309,8 @@ export function Chats({ home }: { home?: '/vendor-app' }) {
      конкретный чат, — но человек, оставивший экран открытым, иначе не увидит
      ни новой реплики, ни значка непрочитанного, пока не уйдёт и не вернётся. */
   const list = useApi(() => getChats(), [])
+  const { region, row, open } = useVendorReturn<string>('vendor-chats', cabinet && ready(list) && !list.refreshing)
+  const searchField = useRef<HTMLInputElement>(null)
   /* Опрос — через `reload()`, а не через счётчик в зависимостях: смена
      зависимостей для `useApi` — «другой запрос», список пустел с «Загружаем…»
      каждые полминуты (тот же класс, что RF-02 на дне X). */
@@ -327,16 +336,19 @@ export function Chats({ home }: { home?: '/vendor-app' }) {
           className="press min-h-11 text-sm font-semibold text-[var(--rose-ink)]">{t('Закрыть')}</button>
       </div>}
       <AsyncState q={list} />
-      <div className="px-5 mt-3">
-        <input type="search" value={q} onChange={e => setQ(e.target.value)} aria-label={t('Поиск по чатам…')}
+      <div ref={cabinet ? region : undefined} tabIndex={cabinet ? -1 : undefined} className="px-5 mt-3">
+        {cabinet && <p className="mb-2 text-xs text-[var(--soft)]">{t('Поиск по названию и последнему сообщению')}</p>}
+        <input ref={cabinet ? searchField : undefined} type="search" value={q} onChange={e => setQ(e.target.value)} aria-label={t('Поиск по чатам…')}
           placeholder={t('Поиск по чатам…')} className="w-full min-h-11 card-s px-4 py-3 text-sm placeholder:text-[var(--soft)]" />
+        {cabinet && q !== '' && <button type="button" className="press min-h-11 text-sm font-semibold text-[var(--rose-ink)]"
+          onClick={() => { setQ(''); searchField.current?.focus() }}>{t('Очистить поиск')}</button>}
       </div>
       {ready(list) && chats.length > 0 && !shown.length && (
         <div className="px-5 mt-3">
-          <p role="status" className="text-sm text-[var(--ink2)]">{t('По этому запросу чаты не найдены.')}</p>
-          <button type="button" className="press min-h-11 text-sm font-semibold text-[var(--rose-ink)]" onClick={() => setQ('')}>
+          <p role="status" className="text-sm text-[var(--ink2)]">{t(cabinet ? 'Совпадений в названиях и последних сообщениях нет.' : 'По этому запросу чаты не найдены.')}</p>
+          {!cabinet && <button type="button" className="press min-h-11 text-sm font-semibold text-[var(--rose-ink)]" onClick={() => setQ('')}>
             {t('Очистить поиск')}
-          </button>
+          </button>}
         </div>
       )}
       {!chats.length && ready(list) && (
@@ -348,11 +360,13 @@ export function Chats({ home }: { home?: '/vendor-app' }) {
       )}
       <div className="px-5 mt-3 space-y-2.5 stagger">
         {shown.map(c => (
-          <button key={c.id} onClick={() => nav(`${chatsBase}/${c.id}`)} className="press w-full card-s p-3.5 flex items-center gap-3 text-left fade-up">
+          <button key={c.id} ref={cabinet ? node => row(c.id, node) : undefined} type="button"
+            onClick={() => cabinet ? open(c.id, `${chatsBase}/${c.id}`, undefined, q) : nav(`${chatsBase}/${c.id}`)}
+            className="press w-full card-s p-3.5 flex items-center gap-3 text-left fade-up">
             <Tile icon={CHAT_ICON[c.kind ?? ''] ?? '💬'} tile={CHAT_TILE[c.kind ?? ''] ?? 'bg-[var(--track)]'} size={48} />
             <div className="flex-1 min-w-0">
               <div className="flex justify-between items-baseline gap-2">
-                <b className="text-[13.5px] truncate">{c.title}</b>
+                <b className={cn('text-[13.5px]', cabinet ? 'min-w-0 break-words [overflow-wrap:anywhere]' : 'truncate')}>{c.title}</b>
                 {/* Чат убранного своего подрядчика: читать можно, писать некому
                     (`Chat.closed`, фича 005) — строка говорит это до открытия. */}
                 {c.closed && <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-[var(--track)] text-[var(--track-ink)] shrink-0">{t('закрыт')}</span>}
@@ -360,6 +374,7 @@ export function Chats({ home }: { home?: '/vendor-app' }) {
                   <span className="text-[10px] font-bold text-[var(--rose-ink)]">{t('Заявка отклонена')}</span>
                 )}
               </div>
+              {cabinet && c.kind && CABINET_CHAT_TYPE[c.kind] && <p className="mt-0.5 text-xs font-semibold text-[var(--soft)]">{t(CABINET_CHAT_TYPE[c.kind]!)}</p>}
               {/* Чат дня X до срока закрыт — вместо реплики говорим, когда он
                   откроется. Пустая строка читалась бы как «сообщений нет». */}
               <p className="text-[11.5px] text-[var(--soft)] truncate mt-0.5">
@@ -368,12 +383,19 @@ export function Chats({ home }: { home?: '/vendor-app' }) {
                   : c.lastMessage || t('Сообщений пока нет')}
               </p>
             </div>
-            {!!c.unread && <span className="w-5 h-5 rounded-full grad text-[var(--on-grad)] text-[10px] font-bold flex items-center justify-center shrink-0">{c.unread}</span>}
+            {!!c.unread && <span className={cn('h-5 rounded-full grad text-[var(--on-grad)] text-[10px] font-bold flex items-center justify-center shrink-0', cabinet ? 'min-w-5 px-1' : 'w-5')}>
+              {cabinet && <span className="sr-only">{t('Непрочитанных сообщений:')} </span>}{c.unread}
+            </span>}
           </button>
         ))}
       </div>
     </div>
   )
+}
+
+const CABINET_CHAT_TYPE: Partial<Record<string, string>> = {
+  vendor: 'Чат с парой', team: 'Команда свадьбы', day: 'Чат дня свадьбы', crew: 'Чат команды подрядчика',
+  external: 'Внешний чат', tilly: 'Чат с Тилем',
 }
 
 const CHAT_ICON: Record<string, string> = {

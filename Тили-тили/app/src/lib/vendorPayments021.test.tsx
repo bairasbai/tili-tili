@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
 import { VendorAnalytics, VendorDealCard } from '@/pages/VendorExtras'
 import { VendorDeals } from '@/pages/VendorApp'
 import { setI18nLang } from './i18n'
@@ -16,6 +16,7 @@ let history: object[]
 let incomplete: boolean
 let historyStatus: number, receiptStatus: number
 let analyticsAmountsKnown: boolean
+let analyticsReplies: Record<string, Promise<Response> | undefined>
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status, headers: { 'content-type': 'application/json' },
 })
@@ -26,14 +27,17 @@ const dealPage = () => render(<MemoryRouter initialEntries={['/vendor-app/deals/
 beforeEach(() => {
   setI18nLang('ru'); reads = []; incomplete = true; historyStatus = receiptStatus = 200
   analyticsAmountsKnown = true
+  analyticsReplies = {}
   history = [payment, { ...payment, id: 'p2', amount: null, amountKnown: false, paymentMethod: 'bank_transfer', receipts: [] }]
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(/^\/api/, ''); reads.push(path)
-    if (path.startsWith('/vendor/analytics')) return json({
-      period: new URLSearchParams(path.split('?')[1]).get('period'),
-      revenue: analyticsAmountsKnown ? money(0) : null, revenueIncomplete: incomplete, revenueDeltaPct: 25,
-      funnel: { views: 200, contacts: path.endsWith('month') ? 0 : 3, leads: 12, deals: 1 },
-    })
+    if (path.startsWith('/vendor/analytics')) {
+      const period = new URLSearchParams(path.split('?')[1]).get('period') ?? 'season'
+      return analyticsReplies[period] ?? json({ period,
+        revenue: analyticsAmountsKnown ? money(0) : null, revenueIncomplete: incomplete, revenueDeltaPct: 25,
+        funnel: { views: 200, contacts: period === 'month' ? 0 : period === 'year' ? 42 : 3, leads: 12, deals: 1 },
+      })
+    }
     if (path === '/vendor/deals') return json({ expected: money(750000), shortfall: money(0), amountIncomplete: incomplete,
       items: [{ id: 'd1', coupleName: 'Пара проверки', weddingDate: null, state: 'paid_deposit', price: money(1000000),
         paid: money(250000), unknownAmountPayments: incomplete ? 1 : 0 }] })
@@ -48,7 +52,7 @@ beforeEach(() => {
     throw new Error('Unexpected API path: ' + path)
   }))
 })
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.removeItem('tt_auth') })
 
 describe.each(['ru', 'en'] as const)('FR012: обозначения оплаты у подрядчика (%s)', lang => {
   const labels = [
@@ -78,6 +82,37 @@ describe.each(['ru', 'en'] as const)('FR012: обозначения оплаты
 })
 
 describe('021: финансовые данные в кабинете подрядчика', () => {
+  it('показывает только свежий период и возвращается из анкеты к тому же выбору', async () => {
+    localStorage.setItem('tt_auth', JSON.stringify({ accessToken: 'analytics-fixture', refreshToken: 'analytics-refresh-fixture' }))
+    let releaseMonth!: (body: Response) => void
+    let releaseYear!: (body: Response) => void
+    analyticsReplies.month = new Promise(resolve => { releaseMonth = resolve })
+    analyticsReplies.year = new Promise(resolve => { releaseYear = resolve })
+    function Profile() {
+      const navigate = useNavigate()
+      return <button type="button" onClick={() => navigate(-1)}>Вернуться из анкеты</button>
+    }
+    render(<MemoryRouter initialEntries={['/vendor-app/analytics']}><Routes>
+      <Route path="/vendor-app/analytics" element={<VendorAnalytics />} />
+      <Route path="/vendor-app/profile" element={<Profile />} />
+    </Routes></MemoryRouter>)
+    await screen.findByText('Новые чаты')
+    fireEvent.click(screen.getByRole('button', { name: 'Месяц' }))
+    expect(screen.queryByText('Новые чаты')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Год' }))
+    await act(async () => releaseYear(json({ period: 'year', revenue: money(2100), funnel: { views: 200, contacts: 42 } })))
+    expect((await screen.findByText('Новые чаты')).parentElement?.textContent).toContain('42')
+    await act(async () => releaseMonth(json({ period: 'month', revenue: money(100), funnel: { views: 200, contacts: 9 } })))
+    expect(screen.getByText('Новые чаты').parentElement?.textContent).toContain('42')
+    expect(screen.getByText('200')).toBeTruthy()
+    delete analyticsReplies.year
+    fireEvent.click(screen.getByRole('button', { name: 'Открыть анкету' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Вернуться из анкеты' }))
+    expect(screen.getByRole('button', { name: 'Год', pressed: true })).toBeTruthy()
+    await screen.findByText('Новые чаты')
+    expect(reads.filter(path => path === '/vendor/analytics?period=year')).toHaveLength(2)
+  })
+
   it('FR-051: показывает неизвестную сумму и отделяет просмотры от активности за период', async () => {
     analyticsAmountsKnown = false
     render(<MemoryRouter><VendorAnalytics /></MemoryRouter>)
