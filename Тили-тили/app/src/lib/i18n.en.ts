@@ -2061,6 +2061,8 @@ Object.assign(EN, {
   'Оформление сохранено ✓': 'Design saved ✓',
   'Сохранить оформление': 'Save the design',
   'Именные ссылки': 'Personal links',
+  'Ссылка готова': 'Link ready',
+  'Участие': 'Attendance',
   'Семья получает одну ссылку на основного гостя.': 'Each family gets one link under the primary guest’s name.',
   'Семейная ссылка оформляется на основного гостя': 'The family link belongs to the primary guest',
   'Показать QR': 'Show QR',

@@ -54,6 +54,7 @@ function CopyButton({ scope, url, onCopyStarted }: Pick<Props, 'url' | 'onCopySt
       <button type="button" disabled={state === 'pending'} onClick={() => void copy()} className="press min-h-11 min-w-11 text-[11px] font-bold px-3 py-1.5 rounded-full bg-[var(--bg)] flex items-center gap-1.5">
         {state === 'copied' ? <><Check size={12} aria-hidden="true" className="text-[var(--sage-deep)]" />{t('Скопировано')}</> : <><Copy size={12} aria-hidden="true" />{t('Копировать')}</>}
       </button>
+      <span className="sr-only" role="status">{state === 'copied' ? t('Ссылка скопирована') : ''}</span>
       {state === 'failed' && <>
         <p role="alert" className="text-[11px] text-[var(--rose-ink)]">{t('Не получилось скопировать ссылку')}</p>
         <label className="block text-[11px] text-[var(--ink2)]">

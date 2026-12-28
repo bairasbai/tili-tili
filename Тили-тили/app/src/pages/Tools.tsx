@@ -992,6 +992,7 @@ function InviteEditorContent() {
     reloadMembership()
   }, [reloadGuests, reloadMembership])
   const invitesOnline = useLiveAccess(recheckInvites)
+  const guestAnswersReady = invitesOnline && ready(gq) && !gq.refreshing
   useEffect(() => {
     const visible = () => { if (document.visibilityState === 'visible') recheckInvites() }
     const restored = (event: PageTransitionEvent) => { if (event.persisted) recheckInvites() }
@@ -1174,9 +1175,9 @@ function InviteEditorContent() {
           *
           * Пара может отправить именную ссылку напрямую гостю или его семье.
           */}
-        <div className="card p-5 mt-4">
-          <span className="text-[10px] tracking-[.18em] uppercase text-[var(--soft)] font-semibold">{t('Именные ссылки')}</span>
-          <p className="text-[10.5px] text-[var(--soft)] mt-2 leading-relaxed">
+        <div className="card mt-4 p-4 sm:p-5">
+          <h2 className="font-serif-d text-xl">{t('Именные ссылки')}</h2>
+          <p className="mt-2 text-xs leading-relaxed text-[var(--ink2)]">
             {t('Именная ссылка открывает приглашение гостя. Отправьте её лично гостю или его семье.')}
             {' '}{t('Семья получает одну ссылку на основного гостя.')}
           </p>
@@ -1187,57 +1188,61 @@ function InviteEditorContent() {
             {!guestList.length && ready(gq) && (
               <p className="text-[12px] text-[var(--soft)] py-2">{t('Список гостей пуст — добавьте гостей, чтобы выдать ссылки')}</p>
             )}
-            {guestList.map(g => {
-              if (g.isPrimary === false || (g.partyPosition ?? 1) !== 1) {
-                return <div key={g.id} className="truncate text-[12.5px]"><span>{g.name}</span></div>
-              }
-              const id = g.id ?? ''
-              /* Выданная и ещё не открытая ссылка приходит в списке гостей —
-                 её копируют, а не выпускают заново. */
-              const nextUrl = gq.refreshing && issuedLink?.guestId === id && issuedLink.previous === gq.data
-                ? issuedLink.url : null
-              const url = nextUrl ?? (!gq.refreshing ? g.inviteUrl : null)
-              const actionsReady = inviteRoleReady && invitesOnline && ready(gq) && (!gq.refreshing || !!nextUrl)
-              const busyHere = busyId === id
-              return (
-                <div key={g.id} className="flex flex-wrap items-center gap-2">
-                  <span className="min-w-0 flex-1 text-[12.5px] truncate">{g.name}</span>
-                  {/* Не паре ссылки сервер не отдаёт и выдавать не даёт: только
-                      факт, что гость уже открыл свою (RF-09). */}
-                  {!iAmCouple ? (
-                    g.inviteUrlUsed ? <span className="text-[10.5px] text-[var(--sage-deep)] font-semibold shrink-0">{t('Открыта ✓')}</span> : null
-                  ) : !actionsReady ? null : url != null && !isGuestInviteUrl(url, window.location.origin) ? (
-                    <span role="alert" className="text-[10.5px] text-[var(--rose-ink)]">{t('Не удалось проверить именную ссылку.')}</span>
-                  ) : url ? (
-                    <>
-                    {weddingId && id && g.inviteUrl && ready(gq) && !gq.refreshing && ready(mine) && !mine.refreshing && <>
-                      <GuestInviteQr weddingId={weddingId} guestId={id} guestName={g.name} issuedUrl={g.inviteUrl}
-                        onAccessCheckFailed={invalidateInvite} />
-                      <GuestInviteShare weddingId={weddingId} guestId={id} issuedUrl={g.inviteUrl}
-                        onAccessCheckFailed={invalidateInvite} />
-                    </>}
-                    {weddingId && id && <GuestInviteCopy weddingId={weddingId} guestId={id} url={url} onCopyStarted={startCopy} />}
-                    </>
-                  ) : g.inviteUrlUsed ? (
-                    reissueFor === id ? (
-                      <button disabled={busyHere} onClick={() => issueLink(id)} className="press text-[10.5px] font-bold px-3 py-1.5 rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight disabled:opacity-50">
-                        {busyHere ? t('Выдаём…') : t('Точно перевыпустить? Гость потеряет ссылку и резерв подарка')}
-                      </button>
-                    ) : (
-                      <>
-                        <span className="text-[10.5px] text-[var(--sage-deep)] font-semibold shrink-0">{t('Открыта ✓')}</span>
-                        <span className="text-[10.5px] text-[var(--soft2)]">·</span>
-                        <button onClick={() => setReissueFor(id)} className="press text-[11px] font-bold px-3 py-1.5 rounded-full bg-[var(--bg)] text-[var(--rose-deep)]">{t('Перевыпустить')}</button>
-                      </>
-                    )
-                  ) : (
-                    <button disabled={busyHere} onClick={() => issueLink(id)} className="press text-[11px] font-bold px-3 py-1.5 rounded-full grad text-[var(--on-grad)] disabled:opacity-50">
-                      {busyHere ? t('Выдаём…') : t('Выдать ссылку')}
-                    </button>
-                  )}
-                </div>
-              )
-            })}
+            {!!guestList.length && <ul aria-label={t('Именные ссылки')} className="space-y-2.5">
+              {guestList.map(g => {
+                const id = g.id ?? ''
+                const primary = g.isPrimary !== false && (g.partyPosition ?? 1) === 1
+                const nextUrl = gq.refreshing && issuedLink?.guestId === id && issuedLink.previous === gq.data
+                  ? issuedLink.url : null
+                const url = nextUrl ?? (!gq.refreshing ? g.inviteUrl : null)
+                const actionsReady = inviteRoleReady && invitesOnline && ready(gq) && (!gq.refreshing || !!nextUrl)
+                const answer = guestAnswersReady && (
+                  g.status === 'yes' ? t('Придёт') :
+                  g.status === 'no' ? t('Не придёт') :
+                  g.status === 'pending' ? t('Ждём ответа') : null
+                )
+                const busyHere = busyId === id
+                return (
+                  <li key={g.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-2 rounded-2xl border border-[var(--line)] px-2.5 py-3 sm:px-3">
+                    <span className="min-w-0 basis-full break-words text-sm font-semibold sm:flex-1">{g.name}</span>
+                    {answer && <span className="text-xs text-[var(--ink2)]">{t('Участие')} · <b>{answer}</b></span>}
+                    {primary && <div className="flex basis-full flex-wrap items-center gap-2">
+                      {!iAmCouple ? (
+                        guestAnswersReady && g.inviteUrlUsed && <span className="text-xs font-semibold text-[var(--sage-ink)]">{t('Открыта ✓')}</span>
+                      ) : !actionsReady ? null : url != null && !isGuestInviteUrl(url, window.location.origin) ? (
+                        <span role="alert" className="text-xs text-[var(--rose-ink)]">{t('Не удалось проверить именную ссылку.')}</span>
+                      ) : url ? (
+                        <>
+                          <span className="basis-full text-xs font-semibold text-[var(--ink2)]">{t('Ссылка готова')}</span>
+                          {weddingId && id && <GuestInviteCopy weddingId={weddingId} guestId={id} url={url} onCopyStarted={startCopy} />}
+                          {weddingId && id && g.inviteUrl && ready(gq) && !gq.refreshing && ready(mine) && !mine.refreshing && <>
+                            <GuestInviteQr weddingId={weddingId} guestId={id} guestName={g.name} issuedUrl={g.inviteUrl}
+                              onAccessCheckFailed={invalidateInvite} />
+                            <GuestInviteShare weddingId={weddingId} guestId={id} issuedUrl={g.inviteUrl}
+                              onAccessCheckFailed={invalidateInvite} />
+                          </>}
+                        </>
+                      ) : g.inviteUrlUsed ? (
+                        <>
+                          <span className="text-xs font-semibold text-[var(--sage-ink)]">{t('Открыта ✓')}</span>
+                          {reissueFor === id ? (
+                            <button disabled={busyHere} onClick={() => issueLink(id)} className="press min-h-11 rounded-full bg-[var(--rose-deep)] px-3 text-left text-xs font-bold text-[var(--card)] disabled:opacity-50">
+                              {busyHere ? t('Выдаём…') : t('Точно перевыпустить? Гость потеряет ссылку и резерв подарка')}
+                            </button>
+                          ) : (
+                            <button onClick={() => setReissueFor(id)} className="press min-h-11 rounded-full bg-[var(--bg)] px-3 text-xs font-bold text-[var(--rose-ink)]">{t('Перевыпустить')}</button>
+                          )}
+                        </>
+                      ) : (
+                        <button disabled={busyHere} onClick={() => issueLink(id)} className="press grad min-h-11 rounded-full px-3 text-xs font-bold text-[var(--on-grad)] disabled:opacity-50">
+                          {busyHere ? t('Выдаём…') : t('Выдать ссылку')}
+                        </button>
+                      )}
+                    </div>}
+                  </li>
+                )
+              })}
+            </ul>}
           </div>
           <button onClick={() => nav('/wedding/guests')} className="press mt-4 w-full card-s py-3 text-[12px] font-semibold">{t('К списку гостей →')}</button>
         </div>

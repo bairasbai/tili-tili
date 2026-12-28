@@ -896,6 +896,26 @@ describe('D3-05 именные ссылки: выданная копируетс
     expect(calls.some(c => c.method === 'POST')).toBe(false)
   })
 
+  it('отделяет готовую и открытую ссылку от участия каждого гостя', async () => {
+    const primary = { ...guests[0], name: 'Основной гость', status: 'pending', partyId: 'party1', isPrimary: true }
+    const second = { ...primary, id: 'g4', name: 'Второй участник', status: 'no', isPrimary: false, partyPosition: 2 }
+    const calls = serve(base({ '/weddings/w1/guests': [primary, second, guests[1], guests[2]] }))
+    await open('/wedding/invites', 'Основной гость')
+
+    expect(screen.getByText('Ссылка готова')).toBeTruthy()
+    const readyRow = screen.getByText('Ссылка выдана').closest('li')!
+    expect(within(readyRow).getByText('Ссылка готова')).toBeTruthy()
+    expect(within(readyRow).getByText('Ждём ответа')).toBeTruthy()
+    expect(within(readyRow).queryByText('Открыта ✓')).toBeNull()
+    const openedRow = screen.getByText('Основной гость').closest('li')!
+    expect(within(openedRow).getByText('Открыта ✓')).toBeTruthy()
+    expect(within(openedRow).getByText('Ждём ответа')).toBeTruthy()
+    const secondRow = screen.getByText('Второй участник').closest('li')!
+    expect(within(secondRow).getByText('Не придёт')).toBeTruthy()
+    expect(within(secondRow).queryByRole('button')).toBeNull()
+    expect(calls.some(call => call.method === 'POST')).toBe(false)
+  })
+
   it('показывает действия мессенджеров только в строке основного гостя с выданной ссылкой', async () => {
     const member = { ...guests[1], id: 'g4', name: 'Член семьи', isPrimary: false, partyPosition: 2 }
     const calls = serve(base({ '/weddings/w1/guests': [...guests, member] }))
