@@ -30,6 +30,16 @@ describe('timeline planning fields', () => {
     await waitFor(() => expect(onSave).toHaveBeenCalledOnce())
     expect(onSave.mock.calls[0]![0]).toMatchObject({ eventId: event.eventId, startsAt: event.startsAt, endsAt: event.endsAt, durationMinutes: 60, location: 'Новый адрес' })
   })
+  it('describes when the guest visibility changes and keeps it in the draft until save', async () => {
+    const { onSave } = editor()
+    const visibility = screen.getByRole('checkbox', { name: 'Показывать гостям' })
+    expect(document.getElementById(visibility.getAttribute('aria-describedby')!)?.textContent)
+      .toBe('Гости увидят изменение после сохранения блока.')
+    fireEvent.click(visibility)
+    expect(onSave).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить блок' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ forGuests: false })))
+  })
   it('uses the wedding time zone when changing start, not the browser time zone', async () => {
     const { onSave } = editor()
     fireEvent.change(screen.getByLabelText('Начало блока'), { target: { value: '2027-06-15T15:30:12.125' } })

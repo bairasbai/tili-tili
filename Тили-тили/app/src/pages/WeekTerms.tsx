@@ -32,8 +32,8 @@ export default function WeekTerms({ showMoves = false, vendor = false }: { showM
           <OrderTerms dealId={validId} initiallyOpen paymentScheduleWeddingId={vendor ? null : weddingId} />
           {showMoves && <DealJournal dealId={validId} vendor={vendor} />}
           {showMoves && <DealEventMoveLinks dealId={validId} />}
-          {showMoves && <Link className="press inline-flex min-h-11 items-center text-sm underline" to={backTo}>
-            {t(vendor ? 'Вернуться к сделке' : 'Вернуться к редакциям договора')}
+          {showMoves && vendor && <Link className="press inline-flex min-h-11 items-center text-sm underline" to={backTo}>
+            {t('Вернуться к сделке')}
           </Link>}
         </div>
         : <div className="card space-y-3 p-4">
@@ -42,6 +42,9 @@ export default function WeekTerms({ showMoves = false, vendor = false }: { showM
             {t('К списку сделок')}
           </Link>}
         </div>}
+      {showMoves && !vendor && <Link className="press inline-flex min-h-11 items-center text-sm underline" to={documentsPath}>
+        {t('Вернуться к редакциям договора')}
+      </Link>}
     </section>
   </div>
 }

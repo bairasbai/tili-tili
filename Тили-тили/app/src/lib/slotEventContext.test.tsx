@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Controlled fetch only: Store, SlotDetail, offer forms/wrappers/client are real.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useParams } from 'react-router'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StoreProvider, useStore } from './store'
 import { saveTokens } from './api/client'
@@ -66,8 +66,12 @@ function Probe() {
   const { slots, slotsState, refreshSlots } = useStore(), { id: selected } = useParams()
   return <><output data-testid="slot-read-state">{slotsState}</output><output data-testid="store-slots">{JSON.stringify(slots)}</output><output data-testid="selected-slot">{selected}</output><button onClick={refreshSlots}>Тест: свежий контекст позиции</button></>
 }
+function VendorProbe() {
+  const nav = useNavigate(), { search } = useLocation()
+  return <><output>{new URLSearchParams(search).get('slotId')}</output><button onClick={() => nav(-1)}>Назад к кандидатам</button></>
+}
 function mount(detail = true) {
-  return render(<MemoryRouter initialEntries={[`/wedding/slot/${S}`]}><StoreProvider><Routes><Route path="/wedding/slot/:id" element={<><Probe />{detail && <SlotDetail />}</>} /></Routes></StoreProvider></MemoryRouter>)
+  return render(<MemoryRouter initialEntries={[`/wedding/slot/${S}`]}><StoreProvider><Routes><Route path="/wedding/slot/:id" element={<><Probe />{detail && <SlotDetail />}</>} /><Route path="/vendor/:id" element={<VendorProbe />} /></Routes></StoreProvider></MemoryRouter>)
 }
 async function ready() { await waitFor(() => expect(screen.getByTestId('slot-read-state').textContent).toBe('ready')) }
 const storeSlots = () => JSON.parse(screen.getByTestId('store-slots').textContent!) as { id: string; categoryId: string; programEvent?: Context | null }[]
@@ -102,6 +106,24 @@ describe('R0 real Store and mounted SlotDetail event context', () => {
     expect(screen.getByTestId('selected-slot').textContent).toBe(S)
     expect(JSON.parse(localStorage.getItem('tt_wedding_date')!)).toBe(MAIN_DATE)
     expect(storeSlots().find(s => s.id === S2)?.programEvent?.date).toBe('2030-06-16')
+  })
+  it('returns from the candidate profile to the same slot with a fresh shortlist and focused candidate action', async () => {
+    const h = serve(); mount()
+    const actionName = 'Забронировать кандидата Исполнитель церемонии'
+    const initial = await screen.findByRole('button', { name: actionName })
+    const eventLabel = /Дополнительная церемония · .*Pacific\/Kiritimati/
+    expect(screen.getByRole('heading', { level: 1 }).parentElement?.textContent).toMatch(eventLabel)
+    expect(screen.getByRole('region', { name: 'Кандидаты' }).textContent).toMatch(eventLabel)
+    expect(screen.queryByText(/Дополнительная церемония · .*Pacific\/Honolulu/)).toBeNull()
+    initial.focus()
+    fireEvent.click(initial)
+    expect(await screen.findByText(S)).toBeTruthy()
+    const shortlistsBefore = h.calls.filter(call => call.path.endsWith('/shortlist')).length
+    fireEvent.click(screen.getByRole('button', { name: 'Назад к кандидатам' }))
+    const returned = await screen.findByRole('button', { name: actionName })
+    await waitFor(() => expect(document.activeElement).toBe(returned))
+    expect(h.calls.filter(call => call.path.endsWith('/shortlist'))).toHaveLength(shortlistsBefore + 1)
+    expect(h.writes()).toHaveLength(0)
   })
   it('expires in the explicit event timezone at the real date boundary rather than the main wedding timezone', async () => {
     serve({ validUntil: '2030-06-14' }); mount(); await screen.findByText('Условия дополнительной церемонии')

@@ -1,7 +1,7 @@
 import type { MouseEvent } from 'react'
 import { beginLocalSessionAction, onSessionChanged, onSessionExpired } from '@/lib/api/client'
 
-type Origin = 'items' | 'week'
+type Origin = 'items' | 'week' | 'slot'
 type RowPoint = { id: string; position: number }
 type Point = RowPoint & {
   weddingId: string
@@ -26,7 +26,7 @@ function originKey(state: unknown, origin: Origin): string | undefined {
   if (value?.weddingRowOrigin === origin && typeof value.weddingRowKey === 'string') return value.weddingRowKey
 }
 
-export function rememberWeddingRow(event: MouseEvent<HTMLAnchorElement>, origin: Origin, weddingId: string | null,
+export function rememberWeddingRow(event: MouseEvent<HTMLElement>, origin: Origin, weddingId: string | null,
   key: string, id: string, position = 0) {
   if (!weddingId || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
   points.get(origin)?.close()

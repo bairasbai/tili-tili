@@ -1,5 +1,5 @@
-import { createElement, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react'
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
+import { createElement, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type MouseEvent } from 'react'
+import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router'
 import { Clapperboard, Wallet, ListChecks, Clock3, Users, FileText, Plus, Send, Download, Armchair, Heart, NotebookPen, Wine, Gift, Camera, Bus, UtensilsCrossed, ShieldCheck, ListPlus, RefreshCw, Pencil, LockKeyhole } from 'lucide-react'
 import { contractTemplates } from '@/lib/contractTemplates'
 import { fmt } from '@/lib/money'
@@ -47,6 +47,7 @@ import { MusicBriefCard } from '@/components/MusicBriefCard'
 import { AdditionalEventPosition } from '@/components/AdditionalEventPosition'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
+import { rememberWeddingRow, takeWeddingRow } from './weddingRowReturn'
 import { slotEventContext, slotEventPrecondition } from '@/lib/slotEventContext'
 import { legacyCommandAttempt, uncertainLegacyCommand, type LegacyCommandAttempt } from '@/lib/legacyCommandAttempt'
 import { OwnedPdfButton } from '@/components/OwnedPdfButton'
@@ -243,7 +244,12 @@ export function SlotDetail() {
   const captureMembership = useLegacyActionScope(membershipScope, weddingId)
   const membership = useApi(() => weddingId ? listMyWeddings(captureMembership()) : Promise.resolve([]), [weddingId, captureMembership])
   const online = useLiveAccess(membership.reload, true)
-  const lastRole = membership.data?.find(w => w.id === weddingId)?.role
+  const slotWedding = membership.data?.find(w => w.id === weddingId)
+  const lastRole = slotWedding?.role
+  const eventContext = slotEventContext(s, weddingDate, slotWedding?.tz)
+  const eventName = eventContext.explicit ? s?.programEvent?.name || t('Неизвестно') : t('Основной день')
+  const eventDate = eventContext.date ? formatWeddingDate(eventContext.date) : t('Дата не задана')
+  const eventLabel = [eventName, eventDate, eventContext.timeZone ?? t('Часовой пояс неизвестен')].join(' · ')
   const role = online && ready(membership) && !membership.refreshing ? lastRole : undefined
   const slotsReady = useSlotsForRole(role, id)
   const slotsMessage = slotsReady ? null : slotsState === 'error' ? t('Сервер недоступен. Попробуйте позже') : t('Загружаем…')
@@ -269,7 +275,7 @@ export function SlotDetail() {
       </p>
     </div>
   )
-  return <SlotView key={scopeKey} s={s} isCouple={role === 'couple'} accessMessage={accessMessage} />
+  return <SlotView key={scopeKey} s={s} isCouple={role === 'couple'} accessMessage={accessMessage} eventLabel={eventLabel} />
 }
 
 /*
@@ -289,8 +295,10 @@ function noWeddingText(weddingsState: 'idle' | 'loading' | 'ready' | 'error'): s
   return t('Загружаем…')
 }
 
-function SlotCandidates({ s }: { s: Slot }) {
+function SlotCandidates({ s, eventLabel }: { s: Slot; eventLabel: string }) {
   const nav = useNavigate()
+  const { key: historyKey } = useLocation()
+  const navigationType = useNavigationType()
   const { weddingId, weddingDate, refreshSlots } = useStore()
   const scope = JSON.stringify([weddingId, weddingDate, s.id, s.dealId, s.state, s.programEvent])
   const capture = useLegacyActionScope(scope, weddingId)
@@ -326,6 +334,19 @@ function SlotCandidates({ s }: { s: Slot }) {
   const selected = entries.filter(e => e.available === true && e.vendor && !unchecked[e.id])
   const blocked = !ready(q) || q.refreshing || removingId !== null
   const captureRemoval = useLegacyActionScope(JSON.stringify([scope, role, ready(roles), roles.refreshing]), weddingId)
+  const returnKey = JSON.stringify([historyKey, s.id, eventContext.key])
+  const openCandidateView = (event: MouseEvent<HTMLButtonElement>, path: string, target: string) => {
+    if (ready(roles) && !roles.refreshing && role) rememberWeddingRow(event, 'slot', weddingId, returnKey, target)
+    nav(path)
+  }
+  useLayoutEffect(() => {
+    if (navigationType !== 'POP' || !ready(roles) || roles.refreshing || !role || blocked) return
+    const point = takeWeddingRow('slot', weddingId, null, returnKey)
+    if (!point || document.activeElement !== document.body) return
+    const target = document.getElementById(point.id)
+    const focusTarget = target && !target.matches(':disabled') ? target : heading.current
+    focusTarget?.focus()
+  }, [blocked, navigationType, returnKey, role, roles, weddingId])
 
   const remove = async (entryId: string) => {
     if (!weddingId || !canRemove || blocked || removing.current) return
@@ -353,9 +374,7 @@ function SlotCandidates({ s }: { s: Slot }) {
         <span className="text-[11px] text-[var(--soft)] tabular" aria-live="polite">{ready(q) ? `${entries.length} / 3` : '—'}</span>
       </div>
       <AsyncState q={q} />
-      {eventContext.explicit && <p className="text-[11px] text-[var(--soft)] mt-2">
-        {s.programEvent?.name ?? t('Неизвестно')} · {eventContext.date ? formatWeddingDate(eventContext.date) : t('Дата не задана')} · {eventContext.timeZone ?? t('Часовой пояс неизвестен')}
-      </p>}
+      <p className="text-[11px] text-[var(--soft)] mt-2 [overflow-wrap:anywhere]">{eventLabel}</p>
       {eventContext.undatedAdditional && <p className="text-[11px] text-[var(--soft)] mt-2">{t('Дата ещё не выбрана. Занятость на конкретный день не подтверждена. Первую дату нужно согласовать с исполнителем.')}</p>}
       {ready(q) && entries.length === 0 && <p className="text-[12px] text-[var(--soft)] mt-3">{t('Кандидатов пока нет — добавьте их из каталога')}</p>}
       {ready(q) && entries.length > 0 && (
@@ -384,7 +403,7 @@ function SlotCandidates({ s }: { s: Slot }) {
                     />
                   ) : <span className="w-4 shrink-0" aria-hidden="true" />}
                   <div className="flex-1 min-w-0">
-                    <b className="text-[12.5px] block">{entry.position}. {name}</b>
+                    <b className="text-[12.5px] block [overflow-wrap:anywhere]">{entry.position}. {name}</b>
                     {!live && vendor && <p className="text-[11px] text-[var(--rose-ink)] mt-1">{t('Анкета недоступна')}</p>}
                     {live && <p className="text-[11px] text-[var(--soft)] mt-1">{occupancy}</p>}
                     {entry.request && <div className="mt-2 text-[11px]"><OfferSummary request={entry.request} currentWeddingDate={eventContext.date} weddingTz={eventContext.timeZone} timeZoneKnown={eventContext.timeZoneKnown} /></div>}
@@ -400,8 +419,8 @@ function SlotCandidates({ s }: { s: Slot }) {
                 </div>
                 <div className="flex gap-2 mt-2.5 justify-end">
                   {canRemove && <button disabled={blocked} onClick={() => void remove(entry.id)} aria-label={`${t('Убрать кандидата')} ${entry.position}: ${name}`} className="press px-3 py-2 rounded-xl bg-[var(--track)] text-[11px] font-semibold text-[var(--rose-ink)] disabled:opacity-50">{removingId === entry.id ? t('Убираем…') : t('Убрать')}</button>}
-                  {canBook && eventContext.acquisitionReady && live && entry.occupancy !== 'busy' && !s.dealId && <button disabled={blocked} onClick={() => nav(`/vendor/${vendor.id}?${new URLSearchParams({ slotId: s.id })}`)} aria-label={`${t('Забронировать кандидата')} ${name}`} className="press px-3 py-2 rounded-xl grad text-[var(--on-grad)] text-[11px] font-semibold disabled:opacity-50">{t('Забронировать')}</button>}
-                  {canBook && eventContext.acquisitionReady && live && entry.occupancy !== 'busy' && !!s.dealId && s.dealState !== 'done' && vendor.id !== s.vendorId && <button disabled={blocked} onClick={() => nav(`/vendor/${vendor.id}?${new URLSearchParams({ replaceSlot: s.id })}`)} aria-label={`${t('Заменить исполнителя на')} ${name}`} className="press px-3 py-2 rounded-xl grad text-[var(--on-grad)] text-[11px] font-semibold disabled:opacity-50">{t('Заменить')}</button>}
+                  {canBook && eventContext.acquisitionReady && live && entry.occupancy !== 'busy' && !s.dealId && <button disabled={blocked} id={`candidate-${entry.id}`} onClick={event => openCandidateView(event, `/vendor/${vendor.id}?${new URLSearchParams({ slotId: s.id })}`, `candidate-${entry.id}`)} aria-label={`${t('Забронировать кандидата')} ${name}`} className="press px-3 py-2 rounded-xl grad text-[var(--on-grad)] text-[11px] font-semibold disabled:opacity-50">{t('Забронировать')}</button>}
+                  {canBook && eventContext.acquisitionReady && live && entry.occupancy !== 'busy' && !!s.dealId && s.dealState !== 'done' && vendor.id !== s.vendorId && <button disabled={blocked} id={`candidate-${entry.id}`} onClick={event => openCandidateView(event, `/vendor/${vendor.id}?${new URLSearchParams({ replaceSlot: s.id })}`, `candidate-${entry.id}`)} aria-label={`${t('Заменить исполнителя на')} ${name}`} className="press px-3 py-2 rounded-xl grad text-[var(--on-grad)] text-[11px] font-semibold disabled:opacity-50">{t('Заменить')}</button>}
                 </div>
               </div>
             )
@@ -413,7 +432,8 @@ function SlotCandidates({ s }: { s: Slot }) {
         <>
           <button
             disabled={blocked || selected.length < 2}
-            onClick={() => nav(`/compare?${new URLSearchParams({ slot: s.id, entries: selected.map(e => e.id).join(',') })}`)}
+            id="slot-compare-candidates"
+            onClick={event => openCandidateView(event, `/compare?${new URLSearchParams({ slot: s.id, entries: selected.map(e => e.id).join(',') })}`, 'slot-compare-candidates')}
             className="press w-full mt-3 py-3 rounded-[16px] card-s text-[12px] font-semibold disabled:opacity-50"
           >{t('Сравнить')} ({selected.length})</button>
           {selected.length < 2 && <p className="text-[11px] text-[var(--soft)] mt-2">{t('Отметьте хотя бы двух доступных кандидатов')}</p>}
@@ -431,7 +451,7 @@ function SlotCandidates({ s }: { s: Slot }) {
 
 /* Тело экрана вынесено отдельно: состояние слота нужно до первого хука, а
    хуки нельзя объявлять после условного возврата. */
-function SlotView({ s, isCouple, accessMessage }: { s: Slot; isCouple: boolean; accessMessage: string | null }) {
+function SlotView({ s, isCouple, accessMessage, eventLabel }: { s: Slot; isCouple: boolean; accessMessage: string | null; eventLabel: string }) {
   const nav = useNavigate()
   const location = useLocation()
   const { cancelBooking, removeExternalVendor, bookExternal, inviteExternal, unmarkPrebooked, weddingId, weddingDate } = useStore()
@@ -567,7 +587,7 @@ function SlotView({ s, isCouple, accessMessage }: { s: Slot; isCouple: boolean; 
   if (s.state === 'prebooked') {
     return (
       <div className="pb-28">
-        <TopBar back title={t(s.label)} sub={t('Слот команды')} />
+        <TopBar back title={t(s.label)} wrapTitle sub={eventLabel} />
         <div className="px-5 mt-3">
           <div className="card p-5 text-center">
             <div className={cn('w-16 h-16 rounded-[20px] mx-auto flex items-center justify-center', s.tile)}>{createElement(catIcon(s.categoryId), { size: 28, className: 'text-[var(--ink2)]' })}</div>
@@ -589,7 +609,7 @@ function SlotView({ s, isCouple, accessMessage }: { s: Slot; isCouple: boolean; 
   if (s.state === 'empty') {
     return (
       <div className="pb-28">
-        <TopBar back title={s.label} sub={t('Слот команды')} />
+        <TopBar back title={s.label} wrapTitle sub={eventLabel} />
         <div className="px-5 mt-3">
           <div className="card p-5 text-center">
             <div className={cn('w-16 h-16 rounded-[20px] mx-auto flex items-center justify-center', s.tile)}>{createElement(catIcon(s.categoryId), { size: 28, className: 'text-[var(--ink2)]' })}</div>
@@ -597,7 +617,7 @@ function SlotView({ s, isCouple, accessMessage }: { s: Slot; isCouple: boolean; 
             <p className="text-[11.5px] text-[var(--soft)] mt-1.5">{t('Подберите в каталоге или добавьте своего')}</p>
           </div>
           <button onClick={() => nav(`/search/${s.categoryId}?${new URLSearchParams({ slotId: s.id })}`)} className="press w-full mt-3 py-4 rounded-[20px] grad text-[var(--on-grad)] text-[14px] font-semibold">{t('Выбрать из каталога')}</button>
-          <SlotCandidates s={s} />
+          <SlotCandidates s={s} eventLabel={eventLabel} />
           {ownBlock}
         </div>
       </div>
@@ -606,7 +626,7 @@ function SlotView({ s, isCouple, accessMessage }: { s: Slot; isCouple: boolean; 
 
   return (
     <div className="pb-28">
-      <TopBar back title={s.label} sub={t('Слот команды')} />
+      <TopBar back title={s.label} wrapTitle sub={eventLabel} />
       <div className="px-5 mt-3">
         <div className="card p-5 text-center">
           <div className={cn('w-16 h-16 rounded-[20px] mx-auto flex items-center justify-center', s.tile)}>{createElement(catIcon(s.categoryId), { size: 28, className: 'text-[var(--ink2)]' })}</div>
@@ -620,7 +640,7 @@ function SlotView({ s, isCouple, accessMessage }: { s: Slot; isCouple: boolean; 
           {s.external && <p className="text-xs text-[var(--soft)] mt-2">{t('Сведения внесены парой. Подтверждения исполнителя нет.')}</p>}
         </div>
 
-        <SlotCandidates s={s} />
+        <SlotCandidates s={s} eventLabel={eventLabel} />
 
         {/* Приглашение внешнего подрядчика в приложение (гость-подрядчик) */}
         {s.external && (
@@ -651,13 +671,17 @@ function SlotView({ s, isCouple, accessMessage }: { s: Slot; isCouple: boolean; 
           {s.dealState === 'done' ? (
             <div className="card-s py-3.5 text-[13px] font-semibold text-[var(--soft)] text-center">{t('Работа выполнена')}</div>
           ) : !canCancel ? null : confirmCancel ? (
-            <button disabled={acting} onClick={() => void guard(async options => {
-              /* У своего подрядчика удаление, а не отмена: только оно гасит
-                 выданную ему ссылку-приглашение. */
-              await (s.external ? removeExternalVendor(s.id, options) : cancelBooking(s.id, options))
-              options.assertCurrent()
-              nav('/wedding')
-            })} className="press card-s py-3.5 text-[13px] font-bold bg-[var(--rose-deep)] text-[var(--card)] disabled:opacity-50">{acting ? t('Отменяем…') : t('Точно отменить?')}</button>
+            <div className="col-span-2 flex flex-wrap gap-2">
+              <button disabled={acting} onClick={() => void guard(async options => {
+                /* Для внешнего подрядчика операция также гасит ссылку-приглашение. */
+                await (s.external ? removeExternalVendor(s.id, options) : cancelBooking(s.id, options))
+                options.assertCurrent()
+                nav('/wedding')
+              })} className="press card-s min-h-11 px-4 py-3.5 text-[13px] font-bold bg-[var(--rose-deep)] text-[var(--card)] disabled:opacity-50">{acting
+                ? t(s.external ? 'Удаляем…' : 'Отменяем…')
+                : t(s.external ? 'Подтвердить удаление подрядчика' : 'Точно отменить?')}</button>
+              <button disabled={acting} onClick={() => setConfirmCancel(false)} className="press card-s min-h-11 px-4 text-sm">{t('Отмена')}</button>
+            </div>
           ) : (
             <button onClick={() => setConfirmCancel(true)} className="press card-s py-3.5 text-[13px] font-semibold text-[var(--rose-deep)]">{s.external ? t('Удалить подрядчика') : t('Отменить бронь')}</button>
           )}
@@ -777,6 +801,7 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
   const [linkEdit, setLinkEdit] = useState<{ itemId: string; dealId: string; version: number } | null>(null)
   const [linkOpener, setLinkOpener] = useState<string | null>(null)
   const linkFocus = useInlineFormFocus<HTMLSelectElement>(linkEdit !== null, linkEdit?.itemId)
+  const linkedItemFocus = useRef<string | null>(null)
   const [createUncertain, setCreateUncertain] = useState(false)
   const budgetItemKey = useRef<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -821,6 +846,12 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
   const tipsQ = useApi(() => !weddingId ? noWedding() : isCouple === true ? getTips(weddingId) : Promise.resolve({ items: [] }), [weddingId, isCouple])
   const server = q.data
   const canShowBudget = !accessPending && ready(q) && server !== null
+  useLayoutEffect(() => {
+    if (!linkedItemFocus.current || linkEdit || !canShowBudget || q.refreshing) return
+    const target = document.getElementById(`budget-item-${linkedItemFocus.current}`)
+    linkedItemFocus.current = null
+    if (document.activeElement === document.body || document.activeElement === linkFocus.triggerRef.current) target?.focus()
+  }, [canShowBudget, linkEdit, linkFocus.triggerRef, q.refreshing])
   const choices = server?.dealChoices ?? []
   /*
    * Общий бюджет может быть не задан: квиз с «пока не знаем» оставляет
@@ -871,7 +902,8 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
      серверной сумме прибавлялся локальный список `tt_budget_custom`, и одна и
      та же статья считалась дважды, как только доезжала на сервер. */
   const total = server?.spent?.amount ?? 0
-  const hasUnpricedDeals = cats.some(category => category.unknownPrices > 0)
+  const unpricedCategories = cats.filter(category => category.unknownPrices > 0)
+  const hasUnpricedDeals = unpricedCategories.length > 0
   const spentPct = pct(total, budgetTotal)
   /* Резерв на непредвиденное считает сервер — 10% от общего бюджета (План
      ч. 283). Доля на клиенте разошлась бы с серверной на первой правке. */
@@ -935,6 +967,7 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
       const action = beginBudgetAction()
       await setBudgetItemDealLink(weddingId!, linkEdit.itemId, { dealId: linkEdit.dealId || null, version: linkEdit.version }, action.assertCurrent)
       action.assertCurrent()
+      linkedItemFocus.current = linkEdit.itemId
       setLinkEdit(null)
       tipsQ.reload()
     })
@@ -985,6 +1018,12 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
               <p className="text-[11.5px] text-[var(--soft)] mt-1">{hasUnpricedDeals
                 ? <>{t('Лимит бюджета')} {fmt(budgetTotal)} · {t('Остаток уточняется')}</>
                 : <>{t('из')} {fmt(budgetTotal)} {t('запланировано · осталось')} {fmt(Math.max(0, budgetTotal - total))}</>}</p>
+              {hasUnpricedDeals && <div className="mt-2 space-y-1 text-xs text-[var(--soft)]">
+                <p>{t('Цена уточняется по категориям')}</p>
+                <ul className="space-y-0.5">
+                  {unpricedCategories.map(category => <li key={category.id} className="[overflow-wrap:anywhere]">{category.name} · {category.unknownPrices}</li>)}
+                </ul>
+              </div>}
               {(!hasUnpricedDeals || total > 0) && <div className="mt-3"><Bar pct={spentPct} /></div>}
             </>
           ) : (
@@ -1047,7 +1086,9 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
                     сравнением номера строки с длиной мок-списка — при другом
                     числе категорий крестик попадал не туда. */}
                 {b.items.map(it => (
-                  <div key={(it.purchaseId ? 'purchase-' : 'manual-') + it.id} className="text-[11.5px] mt-1.5 pl-4">
+                  <div key={(it.purchaseId ? 'purchase-' : 'manual-') + it.id}
+                    id={it.custom ? `budget-item-${it.id}` : undefined} tabIndex={it.custom ? -1 : undefined}
+                    className="text-[11.5px] mt-1.5 pl-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--rose-ink)]">
                     <div className="flex justify-between items-center gap-2">
                       {it.purchaseId
                         ? <Link to={'/wedding/purchases?purchase=' + it.purchaseId} className="text-[var(--soft)] underline break-words min-w-0">{it.title}</Link>
@@ -1658,7 +1699,16 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask, scope, restore
 /* Тайминг дня */
 const timelineFocus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]'
 export function Timeline() {
+  const { weddingId } = useStore()
+  const scope = useLegacySessionKey(weddingId ?? '')
+  return <TimelineContent key={scope} scope={scope} />
+}
+
+function TimelineContent({ scope }: { scope: string }) {
   const { weddingId, weddingDate } = useStore()
+  const capture = useLegacyActionScope(scope, weddingId)
+  const guestVisibilityHelp = useId()
+  const checkingDraft = useRef(false)
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState('')
   const [from, setFrom] = useState('')
@@ -1684,6 +1734,7 @@ export function Timeline() {
     if (contexts && (!timeline.etag || contexts.etag !== timeline.etag)) throw new Error(t('Программа изменилась — обновите её перед правкой времени'))
     return { ...timeline, eventContexts: contexts?.data ?? [] }
   }, [weddingId])
+  const online = useLiveAccess(q.reload, true)
   const membersQ = useApi(() => weddingId ? getMembers(weddingId) : Promise.resolve([]), [weddingId])
   const guestsQ = useApi(() => weddingId ? getGuests(weddingId) : Promise.resolve([]), [weddingId])
   const slotsQ = useApi(() => weddingId ? getSlots(weddingId) : Promise.resolve([]), [weddingId])
@@ -1783,6 +1834,8 @@ export function Timeline() {
   const version = accepted ? sent?.etag : q.data?.etag
   const locked = busy || q.refreshing || !version || (q.data === null && !accepted) || !ready(wq) || conflictedVersion === version
   const activeEditor = blockEditor?.weddingId === weddingId ? blockEditor : null
+  const draftStale = draft !== null && (!draftVersion || draftVersion !== version || draftVersion === conflictedVersion)
+  const canApplyDraft = online && ready(q) && !locked && !activeEditor && !draftStale
   const editorEvent = activeEditor ? events.find(event => event.id === activeEditor.id) : undefined
   const editorMissing = !!activeEditor && ready(q) && !q.refreshing && !editorEvent
   const editorStale = !!activeEditor && (activeEditor.version === conflictedVersion || (!!version && version !== activeEditor.version))
@@ -1827,21 +1880,45 @@ export function Timeline() {
     /* Без свадьбы записывать некуда. Молчаливый выход отсюда читается как
        поломка: кнопка нажимается и ничего не происходит. */
     if (!weddingId) { setErr(t('Сначала создайте свадьбу — тайминг живёт в ней')); return }
+    if (!online || locked) return
+    const action = capture()
+    if (!action.isCurrent()) return
     setBusy(true)
     setErr(null)
     try {
       const res = await autogenTimeline(weddingId)
+      if (!action.isCurrent()) return
       setConflicts(res.data?.conflicts ?? [])
       setDraftVersion(res.etag)
       setDraft((res.data?.events ?? []).map(toTimelineDraft))
-    } catch (e) { setErr(explainError(e)) } finally { setBusy(false) }
+    } catch (e) {
+      if (action.isCurrent()) setErr(explainError(e))
+    } finally { if (action.isCurrent()) setBusy(false) }
   })()
 
   const applyDraft = () => void (async () => {
-    if (!draft) return
-    if (!draftVersion) { setErr(t('Обновите программу перед сохранением')); return }
-    if (await save(draft, draftVersion)) {
-      setDraft(null); setDraftVersion(null); setConflicts(null)
+    if (!weddingId || !draft?.length || !draftVersion || !canApplyDraft || checkingDraft.current) return
+    const action = capture()
+    if (!action.isCurrent()) return
+    checkingDraft.current = true
+    setBusy(true)
+    setErr(null)
+    try {
+      const current = await getTimelineSnapshot(weddingId)
+      if (!action.isCurrent()) return
+      if (current.etag !== draftVersion) {
+        setConflictedVersion(draftVersion)
+        q.reload()
+        return
+      }
+      if (await save(draft, draftVersion) && action.isCurrent()) {
+        setDraft(null); setDraftVersion(null); setConflicts(null)
+      }
+    } catch (e) {
+      if (action.isCurrent()) setErr(explainError(e))
+    } finally {
+      checkingDraft.current = false
+      if (action.isCurrent()) setBusy(false)
     }
   })()
 
@@ -1886,9 +1963,10 @@ export function Timeline() {
                 команды («Сборы невесты», «Монтаж арки»), гостю его не отдаёт
                 сервер (`GET /join/{t}/day`). */}
             <label className="flex items-center gap-2 mt-2.5 text-[12px] font-medium">
-              <input type="checkbox" checked={forGuestsNew} onChange={e => setForGuestsNew(e.target.checked)} className="accent-[var(--rose)]" />
+              <input type="checkbox" aria-describedby={guestVisibilityHelp} checked={forGuestsNew} onChange={e => setForGuestsNew(e.target.checked)} className="accent-[var(--rose)]" />
               {t('Показывать гостям')}
             </label>
+            <p id={guestVisibilityHelp} className="mt-1 text-[11px] text-[var(--soft)]">{t('Гости увидят изменение после сохранения блока.')}</p>
             {weddingDate && !ready(wq) && <p className="text-[11px] text-[var(--soft)] mt-2">{wq.loading ? t('Загружаем часовой пояс площадки…') : t('Часовой пояс площадки не загрузился — время блока считать не в чем')}</p>}
             <button disabled={locked || !!activeEditor} onClick={addEvent} className="press w-full h-[44px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold mt-3 disabled:opacity-50">{busy ? t('Сохраняем…') : t('Добавить в тайминг')}</button>
           </div>
@@ -1930,10 +2008,14 @@ export function Timeline() {
               {!e.forGuests && <p className="text-[10px] text-[var(--soft)] mt-0.5">{t('скрыт от гостей')}</p>}
               {!e.timeZone && <p className="text-[10px] text-[var(--soft)] mt-0.5">{t('Часовой пояс мероприятия неизвестен')}</p>}
               {editing && (
-                <label className="flex items-center gap-1.5 mt-1.5 text-[11px] text-[var(--soft)]">
-                  <input type="checkbox" checked={e.forGuests} disabled={locked || !!activeEditor} onChange={() => toggleForGuests(e.id)} className="accent-[var(--rose)]" />
-                  {t('Показывать гостям')}
-                </label>
+                <div className="mt-1.5 text-[11px] text-[var(--soft)]">
+                  <label className="flex min-h-11 items-center gap-1.5">
+                    <input type="checkbox" checked={e.forGuests} disabled={locked || !!activeEditor} onChange={() => toggleForGuests(e.id)}
+                      aria-describedby={`timeline-guest-visibility-${encodeURIComponent(e.id)}`} className="accent-[var(--rose)]" />
+                    {t('Показывать гостям')}
+                  </label>
+                  <p id={`timeline-guest-visibility-${encodeURIComponent(e.id)}`}>{t('Переключатель сохраняет видимость в личных приглашениях сразу после ответа сервера.')}</p>
+                </div>
               )}
               {editing && <button type="button" title={t('Изменить блок')} aria-label={`${t('Изменить блок')}: ${e.name}`}
                 aria-disabled={locked || !!activeEditor || !e.timeZone} className={`press mt-2 h-11 w-11 inline-flex items-center justify-center text-[var(--rose-deep)] aria-disabled:opacity-50 ${timelineFocus}`}
@@ -1961,10 +2043,11 @@ export function Timeline() {
         {/* Автоплан и конфликты — с сервера. Здесь стояло «Автоплан готов:
             конфликтов нет. План Б на дождь — шатёр уже включён в аренду
             усадьбы»: текст показывался всегда и ничего не проверял. */}
-        <button disabled={busy} onClick={autoplan} className="press w-full card-s py-4 text-[13.5px] font-semibold flex items-center justify-center gap-2 disabled:opacity-50">✨ {busy ? t('Считаем…') : t('Собрать автоплан по команде')}</button>
+        <button disabled={!online || locked} onClick={autoplan} className="press w-full card-s py-4 text-[13.5px] font-semibold flex items-center justify-center gap-2 disabled:opacity-50">✨ {busy ? t('Считаем…') : t('Собрать автоплан по команде')}</button>
         {conflicts !== null && (
           <div className="card p-4">
-            <span className="text-[10px] tracking-[.18em] uppercase text-[var(--soft)] font-semibold">{t('Предложение автоплана')}</span>
+            <h2 className="text-sm font-semibold">{t('Предложение автоплана')}</h2>
+            {draftStale && <p role="status" className="mt-2 text-xs text-[var(--rose-ink)]">{t('Предложение устарело. Соберите автоплан заново.')}</p>}
             {conflicts.length
               ? <ul className="mt-2 space-y-1.5">{conflicts.map(c => <li key={c} className="text-[11.5px] text-[var(--rose-ink)]">• {c}</li>)}</ul>
               : <p className="text-[11.5px] text-[var(--sage-deep)] mt-2">{t('Конфликтов не нашлось')}</p>}
@@ -1973,7 +2056,7 @@ export function Timeline() {
                 <div className="mt-3 space-y-1 border-t border-[var(--track)] pt-3">
                   {draft.map(e => (
                     <div key={`${e.name}-${e.startsAt}`} className="flex justify-between text-[11.5px]">
-                      <span className="truncate">{e.name}</span>
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{e.name}</span>
                       <b className="tabular shrink-0 ml-2">{e.startsAt ? formatTime(e.startsAt, tz) : '—'}</b>
                     </div>
                   ))}
@@ -1982,7 +2065,7 @@ export function Timeline() {
                     стоять свои блоки, и молча стирать их нельзя. */}
                 <div className="flex gap-2.5 mt-3">
                   <button disabled={busy} onClick={() => { setDraft(null); setDraftVersion(null); setConflicts(null) }} className="press flex-1 h-[42px] rounded-full bg-[var(--bg)] text-[12px] font-semibold text-[var(--soft)]">{t('Отмена')}</button>
-                  <button disabled={busy || !draftVersion || draftVersion === conflictedVersion} onClick={applyDraft} className="press flex-1 h-[42px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold disabled:opacity-50">{t('Заменить тайминг')}</button>
+                  <button disabled={!canApplyDraft} onClick={applyDraft} className="press flex-1 min-h-11 rounded-[8px] bg-[var(--primary-action)] px-3 text-[12px] font-semibold text-[var(--primary-action-ink)] disabled:opacity-50">{t('Заменить тайминг')}</button>
                 </div>
               </>
             ) : null}
@@ -2865,6 +2948,11 @@ function DocumentsContent({ weddingId }: { weddingId: ReturnType<typeof useStore
   const documents = q.data ?? []
   const selected = documentId ? documents.find(document => document.id === documentId) : undefined
   const ordered = selected ? [selected, ...documents.filter(document => document !== selected)] : documents
+  const selectedRow = useRef<HTMLDivElement>(null)
+  const freshSelection = online && ready(q) && !q.refreshing ? selected?.id : undefined
+  useLayoutEffect(() => {
+    if (freshSelection && document.activeElement === document.body) selectedRow.current?.focus()
+  }, [freshSelection])
   return (
     <div className="pb-28">
       <TopBar back title={t('Документы')} sub={t('Договоры из шаблонов — за 2 минуты')} />
@@ -2874,11 +2962,16 @@ function DocumentsContent({ weddingId }: { weddingId: ReturnType<typeof useStore
           <span className="text-[10px] tracking-[.16em] uppercase text-[var(--soft)] font-semibold px-1">{t('Редакции договоров')}</span>
           <div className="space-y-2 mt-2">
             {ordered.map((d, k) => (
-              <div key={d.id ?? k} className="card-s p-3.5">
+              <div key={d.id ?? k} ref={d === selected ? selectedRow : undefined}
+                role="group" tabIndex={d === selected ? -1 : undefined}
+                aria-labelledby={`contract-edition-${k}`} aria-current={freshSelection && d === selected ? 'true' : undefined}
+                className="card-s p-3.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--rose-ink)]">
                 <div className="flex items-center gap-3">
                   <FileText size={15} className="text-[var(--sage-deep)] shrink-0" />
-                  <b className="text-[12.5px] flex-1 truncate">{t((d.templateCode && CONTRACT_TITLE[d.templateCode]) ?? d.templateCode ?? key('Договор'))}</b>
-                  <span className="text-[10px] text-[var(--soft)] shrink-0">{t('Редакция')} {d.version}</span>
+                  <div id={`contract-edition-${k}`} className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                    <b className="text-[12.5px] [overflow-wrap:anywhere]">{t((d.templateCode && CONTRACT_TITLE[d.templateCode]) ?? d.templateCode ?? key('Договор'))}</b>
+                    <span className="text-[10px] text-[var(--soft)]">{t('Редакция договора')} {d.version}</span>
+                  </div>
                 </div>
                 {d.dealId && d.id && <ContractAttachments key={weddingId} dealId={d.dealId} documentId={d.id}
                   weddingId={weddingId ?? undefined} initiallyOpen={d === selected} />}

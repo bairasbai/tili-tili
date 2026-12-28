@@ -664,8 +664,9 @@ describe('T3: тайминг пары — «Показывать гостям» 
   })
 
   it('keeps a conflicted autogen preview and never rebases its version on refresh', async () => {
+    let reads = 0
     const calls = serve(base({
-      [TIMELINE]: (c: Call) => c.method === 'GET' ? snapshot([A, B], '"8"') : withStatus(409, 'timeline_conflict', 'Программа уже изменена — обновите её и проверьте свои правки'),
+      [TIMELINE]: (c: Call) => c.method === 'GET' ? snapshot([A, B], ++reads <= 2 ? '"7"' : '"8"') : withStatus(409, 'timeline_conflict', 'Программа уже изменена — обновите её и проверьте свои правки'),
       [TIMELINE + '/autogen']: () => snapshot({ events: [{ ...A, name: 'Preview stays', outdoor: true }], conflicts: [] }, '"7"'),
     }))
     openTimeline()
@@ -681,7 +682,7 @@ describe('T3: тайминг пары — «Показывать гостям» 
     expect(puts(calls, TIMELINE)[0]!.headers['if-match']).toBe('"7"')
     expect((puts(calls, TIMELINE)[0]!.body as { outdoor: boolean }[])[0]!.outdoor).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'Обновить' }))
-    await waitFor(() => expect(calls.filter(c => c.path === TIMELINE && c.method === 'GET')).toHaveLength(2))
+    await waitFor(() => expect(calls.filter(c => c.path === TIMELINE && c.method === 'GET')).toHaveLength(3))
     fireEvent.click(apply)
     expect(puts(calls, TIMELINE)).toHaveLength(1)
   })

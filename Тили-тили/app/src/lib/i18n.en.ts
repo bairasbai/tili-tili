@@ -4703,4 +4703,12 @@ Object.assign(EN, {
   'Принятие приглашения добавит вас в команду подрядчика.': 'Accepting the invitation adds you to the vendor team.',
   'Для проверки документов сначала сохраните анкету.': 'Save your profile before submitting documents for verification.',
   'Открыть документы': 'Open documents',
+  'Основной день': 'Main wedding day',
+  'Подтвердить удаление подрядчика': 'Confirm removal of vendor',
+  'Цена уточняется по категориям': 'Prices are pending in these categories',
+  'Редакция договора': 'Contract version',
+  'Редакция условий': 'Terms version',
+  'Гости увидят изменение после сохранения блока.': 'Guests will see the change after you save the block.',
+  'Переключатель сохраняет видимость в личных приглашениях сразу после ответа сервера.': 'This change takes effect in guest invitations once the server confirms it.',
+  'Предложение устарело. Соберите автоплан заново.': 'This proposal is out of date. Generate a new draft.',
 })

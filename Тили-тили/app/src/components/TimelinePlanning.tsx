@@ -96,7 +96,11 @@ export function TimelinePlanningEditor({ event, events, choices, referencesReady
       </div>
       <label className="flex gap-2 items-center text-[12px]"><input type="checkbox" checked={fixed} onChange={e => setFixed(e.target.checked)} />{t('Фиксированное начало')}</label>
       <label className="flex gap-2 items-center text-[12px]"><input type="checkbox" checked={outdoor} onChange={e => setOutdoor(e.target.checked)} />{t('Под открытым небом')}</label>
-      <label className="flex gap-2 items-center text-[12px]"><input type="checkbox" checked={forGuests} onChange={e => setForGuests(e.target.checked)} />{t('Показывать гостям')}</label>
+      <label className="flex min-h-11 gap-2 items-center text-[12px]">
+        <input type="checkbox" aria-describedby={`${id}-guest-visibility`} checked={forGuests} onChange={e => setForGuests(e.target.checked)} />
+        {t('Показывать гостям')}
+      </label>
+      <p id={`${id}-guest-visibility`} className="text-[11px] text-[var(--soft)]">{t('Гости увидят изменение после сохранения блока.')}</p>
       <label className="grid gap-1 text-[11px]">{t('Кто отвечает (текст)')}<input className={field} value={who} maxLength={300} onChange={e => setWho(e.target.value)} /></label>
       <label className="grid gap-1 text-[11px]"><span id={`${id}-responsible`}>{t('Ответственный')}</span>
         <select className={field} aria-labelledby={`${id}-responsible`} disabled={!referencesReady} value={responsible ? referenceKey(responsible) : ''}
