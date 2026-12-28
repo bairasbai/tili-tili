@@ -334,6 +334,30 @@ describe('решение по документам уходит на серве�
     await waitFor(() => expect(container.textContent ?? '').toContain('Заявок нет'))
   })
 
+  it('после конфликта в одноимённых заявках фокусирует оставшуюся строку', async () => {
+    const remaining = item({ id: 'r2', hasFile: false, createdAt: '2026-09-02T09:00:00.000Z' })
+    let claimedByAnother = false
+    const calls = serve({
+      '/admin/verifications': () => ({ items: claimedByAnother ? [remaining] : [item({}), remaining], nextCursor: null }),
+      '/admin/verifications/r1': (c: Call) => {
+        if (c.method !== 'POST') return card({})
+        claimedByAnother = true
+        return withStatus(409, 'verification_not_pending', 'состояние заявки не pending')
+      },
+    })
+
+    await open('/admin/verifications', 'Фотостудия Свет')
+    const matches = screen.getAllByRole('button', { name: /Фотостудия Свет/ })
+    expect(matches).toHaveLength(2)
+    fireEvent.click(matches[0]!)
+    fireEvent.click(await screen.findByRole('button', { name: 'Подтвердить документы' }))
+
+    expect(await screen.findByText('Заявка уже разобрана', { exact: true })).toBeTruthy()
+    const row = await screen.findByRole('button', { name: /Фотостудия Свет.*документ не приложен/ })
+    await waitFor(() => expect(document.activeElement).toBe(row))
+    expect(calls.filter(c => c.method === 'POST')).toHaveLength(1)
+  })
+
   it('второй сотрудник видит «уже разобрана» и возвращается в очередь', async () => {
     /* Решение по этой заявке уже принято: POST отвечает 409. Ответ задан явно —
        на заглушке «незнакомый адрес» тест проходил бы и в том случае, если бы
@@ -559,6 +583,12 @@ describe('дашборд: заявки на верификацию считае�
     expect(text).toContain('Заявок на верификацию')
     expect(text).toContain('—')
     expect(digits(text), 'показатели платформы появились до ответа сервера').toBe('')
+  })
+
+  it('не показывает рабочие ссылки до проверки метрик и роли', async () => {
+    serve({ '/admin/metrics': PENDING })
+    await open('/admin', 'Загружаем…')
+    expect(screen.queryByRole('button', { name: /Верификация|Модерация анкет/ })).toBeNull()
   })
 
   it('после ответа — число сервера и вход в очередь', async () => {

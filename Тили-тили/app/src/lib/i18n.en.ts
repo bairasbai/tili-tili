@@ -4662,4 +4662,6 @@ Object.assign(EN, {
   'Доступ и устройства': 'Access and devices',
   'Договоры': 'Contracts',
   'Свадьба и аккаунт': 'Wedding and account',
+  'Очереди': 'Queues',
+  'Из них просрочено': 'Of those, overdue',
 })

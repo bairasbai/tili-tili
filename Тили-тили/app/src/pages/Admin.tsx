@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useLocation, useNavigate, useParams } from 'react-router'
-import { ChevronRight, ClipboardCheck, ConciergeBell, Flag, Headset, Plus, Search, ShieldCheck, Tags, Trash2 } from 'lucide-react'
+import { ChevronRight, ClipboardCheck, ConciergeBell, Headset, Plus, Search, Tags, Trash2 } from 'lucide-react'
 import { Tile, TopBar } from '@/components/chrome'
 import { AsyncState, ErrorState, num, ready } from '@/components/AsyncState'
 import { explainError, useApi } from '@/lib/api/useApi'
-import { ApiError } from '@/lib/api/client'
+import { ApiError, beginLocalSessionAction } from '@/lib/api/client'
 import { getI18nLang, t } from '@/lib/i18n'
 import { complaintReasonDetailLabels } from '@/lib/complaintReasonDetails'
 import { fmt } from '@/lib/money'
@@ -13,6 +13,7 @@ import { plural } from '@/lib/utils'
 import { useEscape } from '@/lib/useEscape'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { AdminCitySupply } from '@/components/AdminCitySupply'
+import { useVendorReturn } from './useVendorReturn'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { getCategories, getVendor } from '@/lib/api/catalog'
 import { getMe } from '@/lib/api/auth'
@@ -89,24 +90,57 @@ export function AdminHome() {
 }
 
 function AdminHomeContent() {
-  const nav = useNavigate()
   const q = useApi(() => getAdminMetrics(), [])
-  const m = q.data
+  const online = useLiveAccess(q.reload, true)
+  const visible = online && ready(q) && !q.refreshing
+  const { region, row, open } = useVendorReturn('admin-home', visible)
+  const m = visible ? q.data : null
+  const queues = [
+    { to: '/admin/moderation', title: t('Модерация анкет'), label: t('Анкет в очереди'), count: m?.moderationQueue,
+      sub: t('Новые анкеты: одобрить, снять с публикации, отметить проверенным') },
+    { to: '/admin/verifications', title: t('Верификация'), label: t('Заявок на верификацию'), count: m?.verificationQueue,
+      sub: t('Заявки на проверку документов: подтвердить или отклонить с причиной') },
+    { to: '/admin/complaints', title: t('Жалобы'), label: t('Жалоб открыто'), count: m?.complaintsOpen,
+      sub: m?.complaintsOverdue != null ? t('Из них просрочено') + ': ' + m.complaintsOverdue : t('Нерассмотренные жалобы и санкции') },
+  ]
 
   /* Постороннему — отказ и ничего больше: ни показателей, ни ссылок на
      разделы, которые ему всё равно не откроются (FR-001). */
   if (q.forbidden) return (
-    <div className="pb-10">
+    <main className="pb-10">
       <TopBar title={t('Платформа')} />
       <AsyncState q={q} forbiddenText={denied()} />
-    </div>
+    </main>
   )
 
   return (
-    <div className="pb-10">
+    <main className="pb-10">
       <TopBar title={t('Платформа')} sub={t('Панель сотрудника')} />
       <div className="px-5 mt-3">
         <AsyncState q={q} forbiddenText={denied()} />
+
+        <div ref={region} tabIndex={-1} className="card p-4 mb-3">
+          <h2 className="font-serif-d text-lg mb-1">{t('Очереди')}</h2>
+          <div className="divide-y divide-[var(--line)]">
+            {queues.map(queue => {
+              const count = <span className="flex flex-wrap items-baseline gap-x-2 text-sm text-[var(--ink2)]">
+                <strong className="font-serif-d text-lg text-[var(--ink)] tabular">{queue.count ?? '—'}</strong>
+                <span>{queue.label}</span>
+              </span>
+              return visible ? (
+                <button key={queue.to} ref={button => row(queue.to, button)} type="button" onClick={() => open(queue.to, queue.to)}
+                  className="press flex min-h-11 w-full items-center gap-3 py-3 text-left">
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold">{queue.title}</span>
+                    {count}
+                    <span className="mt-1 block text-xs text-[var(--soft)]">{queue.sub}</span>
+                  </span>
+                  <ChevronRight size={18} aria-hidden="true" className="shrink-0 text-[var(--rose-ink)]" />
+                </button>
+              ) : <div key={queue.to} className="py-2">{count}</div>
+            })}
+          </div>
+        </div>
 
         {/* Платформа: сколько всего людей и анкет. Три плитки — ровно один
             ряд, без хвоста из одной клетки. */}
@@ -120,22 +154,6 @@ function AdminHomeContent() {
           ].map(it => (
             <div key={it.label}>
               <b className="font-serif-d text-[22px] block tabular">{it.value}</b>
-              <span className="text-[9.5px] text-[var(--soft)] leading-tight block mt-0.5">{it.label}</span>
-            </div>
-          ))}
-        </div>
-
-        {/* Очереди: то, что ждёт разбора прямо сейчас. Четыре плитки 2×2 — в
-            ряду по три четвёртая висела бы одна. */}
-        <div className="card p-4 grid grid-cols-2 gap-2 text-center mt-2.5">
-          {[
-            { label: t('Анкет в очереди'), value: num(q, m?.moderationQueue ?? '—') },
-            { label: t('Заявок на верификацию'), value: num(q, m?.verificationQueue ?? '—') },
-            { label: t('Жалоб открыто'), value: num(q, m?.complaintsOpen ?? '—') },
-            { label: t('Просрочено'), value: num(q, m?.complaintsOverdue ?? '—') },
-          ].map(it => (
-            <div key={it.label}>
-              <b className="font-serif-d text-[20px] block tabular">{it.value}</b>
               <span className="text-[9.5px] text-[var(--soft)] leading-tight block mt-0.5">{it.label}</span>
             </div>
           ))}
@@ -198,15 +216,11 @@ function AdminHomeContent() {
 
         {/* Города — только по ответу сервера: пустой список без ответа читался
             бы как «платформы нет ни в одном городе». */}
-        {ready(q) && <AdminCitySupply cities={m?.cities} />}
+        {visible && <AdminCitySupply cities={m?.cities} />}
 
-        {/* Разделы панели. Порядок — по частоте разбора: очереди сверху,
-            справочник и поддержка ниже. */}
+        {visible && <>
         <div className="card px-4 py-1.5 mt-3.5">
           {[
-            { icon: ClipboardCheck, tile: 'bg-[var(--sage-soft)]', to: '/admin/moderation', label: t('Модерация анкет'), sub: t('Новые анкеты: одобрить, снять с публикации, отметить проверенным') },
-            { icon: ShieldCheck, tile: 'bg-[var(--honey)]', to: '/admin/verifications', label: t('Верификация'), sub: t('Заявки на проверку документов: подтвердить или отклонить с причиной') },
-            { icon: Flag, tile: 'bg-[var(--rose-soft)]', to: '/admin/complaints', label: t('Жалобы'), sub: t('Нерассмотренные жалобы и санкции') },
             { icon: ClipboardCheck, tile: 'bg-[var(--honey)]', to: '/admin/appeals', label: t('Очередь апелляций'), sub: t('Пересмотр решений по жалобам') },
             { icon: Headset, tile: 'bg-[var(--rose-soft)]', to: '/admin/support', label: t('Очередь поддержки'), sub: t('Обращения пользователей') },
             { icon: ConciergeBell, tile: 'bg-[var(--peach)]', to: '/admin/concierge', label: t('Консьерж'), sub: t('Заявки «подобрать вручную»: позвонить паре, отметить подобранное') },
@@ -214,7 +228,7 @@ function AdminHomeContent() {
             { icon: Tags, tile: 'bg-[var(--lav)]', to: '/admin/service-plans', label: t('Тарифы сервиса'), sub: t('Цены и даты публикации') },
             { icon: Search, tile: 'bg-[var(--blue)]', to: '/admin/wedding', label: t('Карточка свадьбы'), sub: t('Просмотр по обращению пары — записывается в журнал') },
           ].map(it => (
-            <button key={it.to} onClick={() => nav(it.to)} className="press w-full flex items-center gap-3 py-3.5 text-left border-b border-[var(--track)] last:border-none">
+            <button key={it.to} ref={button => row(it.to, button)} type="button" onClick={() => open(it.to, it.to)} className="press w-full flex items-center gap-3 py-3.5 text-left border-b border-[var(--track)] last:border-none">
               <Tile icon={<it.icon aria-hidden="true" size={16} className="text-[var(--ink2)]" />} tile={it.tile} size={38} />
               <span className="flex-1 min-w-0 ml-1">
                 <b className="text-[13px] font-medium block">{it.label}</b>
@@ -228,8 +242,9 @@ function AdminHomeContent() {
         <p className="text-[10.5px] text-[var(--soft2)] leading-relaxed mt-4">
           {t('Каждое решение записывается в журнал действий: кто, когда и что сделал. Из журнала нельзя ничего удалить.')}
         </p>
+        </>}
       </div>
-    </div>
+    </main>
   )
 }
 
@@ -596,15 +611,44 @@ const kindLabel = (kind: string | undefined) =>
   : ''
 
 type VerificationPage = Awaited<ReturnType<typeof getVerifications>>
+type VerificationReturn = { key: string; index: number; conflict: boolean; session: ReturnType<typeof beginLocalSessionAction> }
+let verificationReturn: VerificationReturn | null = null
+
+function currentVerificationReturn(key: string) {
+  const entry = verificationReturn
+  if (entry?.key !== key) return null
+  try {
+    entry.session.assertCurrent()
+    return entry
+  } catch { return null }
+}
 
 export function AdminVerifications() {
+  const key = useLegacySessionKey('admin-verifications')
+  return <AdminVerificationsQueue key={key} />
+}
+
+function AdminVerificationsQueue() {
   const nav = useNavigate()
   const loc = useLocation()
-  const q = useApi(() => getVerifications(), [])
+  const capture = useLegacyActionScope('admin-verifications')
+  const q = useApi(() => getVerifications(), [capture])
   const [pages, setPages] = useState<VerificationPage[]>([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
+  const request = useRef<symbol | null>(null)
+  const reload = q.reload
+  const retryQueue = useCallback(() => {
+    request.current = null
+    setPages([])
+    setBusy(false)
+    setErr(null)
+    reload()
+  }, [reload])
+  const online = useLiveAccess(retryQueue, true)
+  const visible = online && ready(q) && !q.refreshing
+  const { region, row, open } = useVendorReturn('admin-verifications', visible)
   const items = [...(q.data?.items ?? []), ...pages.flatMap(p => p.items ?? [])]
   const next = pages.length ? (pages[pages.length - 1]?.nextCursor ?? null) : (q.data?.nextCursor ?? null)
   /* Карточка ушла из-под сотрудника: заявку разобрал кто-то другой. Признак
@@ -612,7 +656,25 @@ export function AdminVerifications() {
      русский ключ, а не перевод (R-07).
      Читаем его один раз, при монтировании: дальше он живёт в локальном
      состоянии, а из записи истории снимается (эффект ниже). */
-  const [conflict] = useState(() => (loc.state as { conflict?: unknown } | null)?.conflict === true)
+  const [returnEntry] = useState(() => currentVerificationReturn(loc.key))
+  const [conflict] = useState(() => returnEntry?.conflict ?? loc.state?.conflict === true)
+  const [returnIndex] = useState(() => {
+    const index: unknown = returnEntry?.index ?? loc.state?.verificationIndex
+    return typeof index === 'number' && Number.isSafeInteger(index) && index >= 0 ? index : null
+  })
+  useEffect(() => {
+    if (!returnEntry || verificationReturn !== returnEntry) return
+    returnEntry.session.close()
+    verificationReturn = null
+  }, [returnEntry])
+  const recoveredFocus = useRef(false)
+  useEffect(() => {
+    if (returnIndex == null || !visible || !region.current || recoveredFocus.current) return
+    recoveredFocus.current = true
+    const rows = region.current.querySelectorAll<HTMLElement>('[data-verification-row]')
+    const target = rows[Math.min(returnIndex, rows.length - 1)] ?? region.current
+    if (document.activeElement === document.body || document.activeElement === region.current) target.focus()
+  }, [region, returnIndex, visible])
 
   /*
    * Извещение одноразовое.
@@ -624,36 +686,51 @@ export function AdminVerifications() {
    * Индикатор, который «горит всегда», состоянием не является (R-180).
    */
   useEffect(() => {
-    if (loc.state != null) nav(loc.pathname, { replace: true, state: null })
-  }, [loc.state, loc.pathname, nav])
+    if (loc.state != null) nav(loc.pathname + loc.search + loc.hash, { replace: true, state: null })
+  }, [loc.state, loc.pathname, loc.search, loc.hash, nav])
 
   const more = () => void (async () => {
-    if (!next) return
+    if (!next || !visible || request.current) return
+    const action = capture()
+    const attempt = Symbol()
+    request.current = attempt
     setBusy(true)
     setErr(null)
+    const isCurrent = () => action.isCurrent() && request.current === attempt
     try {
       const page = await getVerifications(next)
-      setPages(p => [...p, page])
+      if (isCurrent()) setPages(p => [...p, page])
+    } catch (e) {
+      if (!isCurrent()) return
+      if (e instanceof ApiError && e.status === 403) retryQueue()
+      else setErr(explainError(e))
+    } finally {
+      if (isCurrent()) {
+        request.current = null
+        setBusy(false)
+      }
     }
-    catch (e) { setErr(explainError(e)) }
-    finally { setBusy(false) }
   })()
 
   return (
-    <div className="pb-10">
+    <main className="pb-10">
       <TopBar back fallback="/admin" title={t('Верификация')} sub={t('Заявки на проверку документов, старейшие сверху')} />
-      <div className="px-5 mt-3 space-y-2.5">
+      <div ref={region} tabIndex={-1} className="px-5 mt-3 space-y-2.5">
         <AsyncState q={q} forbiddenText={denied()} />
         {conflict && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{t('Заявка уже разобрана')}</p>}
         {/* Пусто — только после ответа: «Заявок нет» рядом с лежащим сервером
             читается как «разбирать нечего», и документы стоят непроверенными. */}
-        {ready(q) && items.length === 0 && (
+        {visible && items.length === 0 && (
           <p className="text-[12.5px] text-[var(--soft)] py-6 text-center">{t('Заявок нет')}</p>
         )}
-        {ready(q) && items.map(r => (
-          <button key={r.id} onClick={() => nav(`/admin/verifications/${r.id ?? ''}`)} className="press w-full card p-4 text-left flex items-center gap-3">
+        {visible && items.flatMap((r, index) => {
+          const id = r.id
+          if (!id) return []
+          return [<button key={id} ref={button => row(id, button)} type="button" data-verification-row
+            onClick={() => open(id, '/admin/verifications/' + encodeURIComponent(id), { verificationIndex: index, verificationQueueKey: loc.key })}
+            className="press w-full min-h-11 card p-4 text-left flex items-center gap-3">
             <span className="flex-1 min-w-0">
-              <b className="font-serif-d text-[15px] block truncate">{r.vendorName}</b>
+              <b className="font-serif-d text-base block [overflow-wrap:anywhere]">{r.vendorName}</b>
               <span className="text-[10.5px] text-[var(--soft)] block mt-0.5">
                 {[kindLabel(r.kind), fmtDate(r.createdAt)].filter(Boolean).join(' · ')}
               </span>
@@ -664,10 +741,10 @@ export function AdminVerifications() {
               )}
             </span>
             <ChevronRight size={16} className="text-[var(--soft2)] shrink-0" />
-          </button>
-        ))}
+          </button>]
+        })}
         {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{err}</p>}
-        {ready(q) && next && (
+        {visible && next && (
           <div className="text-center pt-1">
             <button disabled={busy} onClick={more} className="press px-5 h-[40px] rounded-full card-s text-[12px] font-semibold disabled:opacity-50">
               {busy ? t('Загружаем…') : t('Показать ещё')}
@@ -675,7 +752,7 @@ export function AdminVerifications() {
           </div>
         )}
       </div>
-    </div>
+    </main>
   )
 }
 
@@ -714,6 +791,10 @@ export function AdminVerification() {
 
 function AdminVerificationView({ requestId }: { requestId?: string }) {
   const nav = useNavigate()
+  const location = useLocation()
+  const returnIndex: unknown = location.state?.verificationIndex
+  const queueKey: unknown = location.state?.verificationQueueKey
+  const deciding = useRef(false)
   const scope = useLegacyActionScope('admin-verification:' + (requestId ?? ''))
   const q = useApi(async () => {
     if (!requestId) return null
@@ -746,20 +827,34 @@ function AdminVerificationView({ requestId }: { requestId?: string }) {
   })()
 
   const decide = (action: 'approve' | 'reject') => void (async () => {
-    if (!requestId) return
+    if (!requestId || deciding.current || !ready(q) || q.refreshing || !r || decided) return
+    const current = scope()
+    if (!current.isCurrent()) return
+    deciding.current = true
     setBusy(true)
     setErr(null)
+    const toQueue = (conflict = false) => {
+      if (typeof queueKey === 'string' && queueKey && typeof returnIndex === 'number' && Number.isSafeInteger(returnIndex) && returnIndex >= 0) {
+        verificationReturn?.session.close()
+        verificationReturn = { key: queueKey, index: returnIndex, conflict, session: beginLocalSessionAction() }
+        nav(-1)
+      } else {
+        nav('/admin/verifications', { replace: true, state: { conflict } })
+      }
+    }
     try {
       await decideVerification(requestId, action, action === 'reject' ? reason.trim() : undefined)
-      nav('/admin/verifications')
+      if (current.isCurrent()) toQueue()
     } catch (e) {
-      /* Двое сотрудников открыли одну заявку: второй должен увидеть, что
-         опоздал. Карточки уже нет — сообщение уезжает вместе с ним в очередь,
-         иначе он вернулся бы туда молча и решил, что нажатие не сработало. */
-      if (e instanceof ApiError && e.status === 409) nav('/admin/verifications', { state: { conflict: true } })
-      /* 422 называет поле: текст сервера про причину точнее общего отказа. */
+      if (!current.isCurrent()) return
+      if (e instanceof ApiError && e.status === 409) toQueue(true)
       else setErr((e instanceof ApiError && e.field('reason')) || explainError(e))
-    } finally { setBusy(false) }
+    } finally {
+      if (current.isCurrent()) {
+        deciding.current = false
+        setBusy(false)
+      }
+    }
   })()
 
   return (

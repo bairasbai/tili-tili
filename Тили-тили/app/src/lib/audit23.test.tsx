@@ -534,7 +534,7 @@ describe('дашборд платформы: числа только с отве
     expect(text).toContain('2Анкет в очереди')
     /* Ноль ПОСЛЕ ответа — это ноль, а не прочерк (R-178). */
     expect(text).toContain('0Жалоб открыто')
-    expect(text).toContain('0Просрочено')
+    expect(text).toContain('Из них просрочено: 0')
     expect(text).toContain(fmt(125_000_000))
     /* Города: готовность к запуску считает сервер, экран её только называет. */
     expect(text).toContain('51 анкета')
