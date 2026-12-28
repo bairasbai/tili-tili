@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AdminWedding } from '@/pages/Admin'
 import { StaffSupport, SupportCases, SupportCaseScreen } from '@/pages/SupportCases'
 import { saveTokens } from '@/lib/api/client'
 
@@ -8,8 +9,9 @@ const id = 'b4ca72e0-1708-4f7a-ab10-fcf3299e1558'
 const weddingId = '38fe8bd1-1708-4f7a-ab10-fcf3299e1558'
 const subject = 'Личная тема', message = 'Личный текст автора'
 const createdAt = '2026-11-10T10:30:00Z'
+const assignment = { id: 'last-assignment', kind: 'assigned', message: null, createdAt }
 const detail = { id, subject, createdAt, assigned: true, status: 'in_progress', weddingId,
-  history: [{ id, kind: 'opened', message, createdAt }] }
+  history: [{ id, kind: 'opened', message, createdAt }, assignment] }
 
 const tokens = (sub: string) => ({ accessToken: `e30.${btoa(JSON.stringify({ sub, sid: sub + '-session' }))}.test`, refreshToken: 'local-test' })
 const reply = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } })
@@ -17,7 +19,7 @@ const error = (status: number, code: string, message: string) => reply({ error: 
 
 describe('интерфейс поддержки', () => {
   beforeEach(() => { localStorage.clear(); saveTokens(tokens('owner')) })
-  afterEach(() => { cleanup(); vi.unstubAllGlobals(); saveTokens(null); localStorage.clear() })
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); saveTokens(null); localStorage.clear(); history.replaceState(null, '', '/') })
 
   it('сохраняет черновик и ключ после ошибки связи, после квитанции открывает историю', async () => {
     const keys: (string | null)[] = []
@@ -88,6 +90,138 @@ describe('интерфейс поддержки', () => {
     await act(async () => { resolve(reply(detail)) })
     expect(screen.queryByText(subject)).toBeNull()
     expect(screen.queryByText(message)).toBeNull()
+  })
+
+
+  function openStaffBrowser(path: string) {
+    history.replaceState(null, '', path)
+    render(<BrowserRouter><Routes>
+      <Route path="/admin/support" element={<StaffSupport />} />
+      <Route path="/admin/support/:caseId" element={<StaffSupport />} />
+      <Route path="/admin/wedding" element={<AdminWedding />} />
+    </Routes></BrowserRouter>)
+  }
+
+  it('возвращает черновик после проверки назначения и перечитывает исходную страницу очереди', async () => {
+    const cursor = 'opaque-page-two'
+    const reads: (string | null)[] = [], writes: unknown[] = []
+    let caseReads = 0, released = false, finish!: (response: Response) => void
+    const refresh = new Promise<Response>(done => { finish = done })
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input, location.origin)
+      if (url.pathname.endsWith('/admin/support/cases')) {
+        const page = url.searchParams.get('cursor')
+        reads.push(page)
+        return reply(page === cursor
+          ? { items: [{ id, createdAt, status: 'open', assignedToMe: !released }], nextCursor: null }
+          : { items: [], nextCursor: cursor })
+      }
+      if (url.pathname.endsWith('/admin/support/cases/' + id)) {
+        if (init?.method === 'POST') {
+          writes.push(JSON.parse(String(init.body)))
+          released = true
+          return reply({ id })
+        }
+        return ++caseReads === 2 ? refresh : reply(detail)
+      }
+      return error(404, 'not_found', 'Не найдено')
+    }))
+
+    openStaffBrowser('/admin/support')
+    fireEvent.click(await screen.findByRole('button', { name: 'Следующая страница' }))
+    const caseNumber = '#' + id.slice(-8)
+    const openName = 'Открыть обращение ' + caseNumber
+    fireEvent.click(await screen.findByRole('link', { name: openName }))
+    const label = 'Ответ пользователю', draft = 'Учебный черновик после проверки деталей'
+    fireEvent.change(await screen.findByLabelText(label), { target: { value: draft } })
+    expect(Object.values(localStorage).some(value => String(value).includes(draft))).toBe(false)
+    const wedding = screen.getByRole('link', { name: 'Открыть карточку свадьбы' })
+    expect(wedding.getAttribute('href')).toBe('/admin/wedding?caseId=' + id + '&weddingId=' + weddingId)
+    fireEvent.click(wedding)
+    await screen.findByRole('heading', { name: 'Карточка свадьбы' })
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false)
+    act(() => window.history.back())
+    await waitFor(() => expect(caseReads).toBe(2))
+    expect(screen.queryByLabelText(label)).toBeNull()
+    await act(async () => { finish(reply(detail)) })
+    expect((await screen.findByLabelText<HTMLTextAreaElement>(label)).value).toBe(draft)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Назад' }))
+    const previousRow = await screen.findByRole('link', { name: openName })
+    await waitFor(() => expect(document.activeElement).toBe(previousRow))
+    expect(reads).toEqual([null, cursor, cursor])
+    fireEvent.click(previousRow)
+    expect((await screen.findByLabelText<HTMLTextAreaElement>(label)).value).toBe(draft)
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть в очередь' }))
+    await screen.findByRole('alertdialog')
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    expect(screen.getByLabelText<HTMLTextAreaElement>(label).value).toBe(draft)
+    expect(writes).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть в очередь' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Вернуть и удалить черновик' }))
+    const claim = await screen.findByRole('button', { name: 'Взять обращение ' + caseNumber })
+    await waitFor(() => expect(document.activeElement).toBe(claim))
+    expect(reads).toEqual([null, cursor, cursor, cursor])
+    expect(writes).toEqual([{ action: 'release' }])
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true)
+  })
+
+  it.each(['new-assignment', 'new-session', 'denied'] as const)('не возвращает черновик после %s', async change => {
+    let reads = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      if (!input.endsWith('/admin/support/cases/' + id)) return error(404, 'not_found', 'Не найдено')
+      if (++reads === 1 || change === 'new-session') return reply(detail)
+      if (change === 'denied') return error(403, 'forbidden', 'Раздел для сотрудников платформы')
+      return reply({ ...detail, history: [...detail.history, { ...assignment, id: 'reassigned' }] })
+    }))
+
+    openStaffBrowser('/admin/support/' + id)
+    const label = 'Ответ пользователю'
+    fireEvent.change(await screen.findByLabelText(label), { target: { value: 'Черновик прежнего назначения' } })
+    fireEvent.click(screen.getByRole('link', { name: 'Открыть карточку свадьбы' }))
+    await screen.findByRole('heading', { name: 'Карточка свадьбы' })
+    if (change === 'new-session') act(() => saveTokens(tokens('another')))
+    act(() => window.history.back())
+    if (change === 'denied') {
+      await screen.findByText('Раздел для сотрудников платформы')
+      expect(screen.queryByLabelText(label)).toBeNull()
+    } else {
+      expect((await screen.findByLabelText<HTMLTextAreaElement>(label)).value).toBe('')
+    }
+    await waitFor(() => expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true))
+  })
+
+
+  it('повторяет тот же ответ с прежним ключом после потери квитанции', async () => {
+    const answer = 'Учебный ответ с подтверждённым временем'
+    const bodies: unknown[] = [], keys: (string | null)[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      if (!input.endsWith('/admin/support/cases/' + id)) return error(404, 'not_found', 'Не найдено')
+      if (init?.method !== 'POST') return reply(keys.length === 0 ? detail : {
+        ...detail, status: 'resolved',
+        history: [...detail.history, { id: 'answer', kind: 'resolved', message: answer, createdAt }],
+      })
+      keys.push(new Headers(init.headers).get('Idempotency-Key'))
+      bodies.push(JSON.parse(String(init.body)))
+      if (keys.length === 1) throw new TypeError('response disconnected after commit')
+      if (keys[1] !== keys[0]) return error(409, 'support_case_resolved', 'Обращение уже закрыто')
+      return reply({ id })
+    }))
+
+    openStaffBrowser('/admin/support/' + id)
+    const field = await screen.findByLabelText<HTMLTextAreaElement>('Ответ пользователю')
+    fireEvent.change(field, { target: { value: ' ' + answer + ' ' } })
+    const send = screen.getByRole('button', { name: 'Закрыть с ответом' })
+    fireEvent.click(send)
+    await screen.findByRole('alert')
+    expect(field.value).toBe(' ' + answer + ' ')
+    fireEvent.click(send)
+    const saved = await screen.findAllByText(answer, { exact: true })
+    expect(saved).toHaveLength(1)
+    expect(keys).toEqual([expect.any(String), keys[0]])
+    expect(bodies).toEqual([{ action: 'resolve', message: answer }, { action: 'resolve', message: answer }])
+    expect(screen.queryByLabelText('Ответ пользователю')).toBeNull()
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true)
   })
 
   it('после отзыва сеанса сотрудника убирает историю и переводит фокус на вход', async () => {

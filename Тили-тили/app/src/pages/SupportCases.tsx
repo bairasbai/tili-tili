@@ -1,8 +1,10 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { PrivateReturnLink } from '@/components/PrivateReturnLink'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { ApiError, isAuthorized, newIdempotencyKey } from '@/lib/api/client'
 import { commandSupportCase, createSupportCase, getStaffSupportCase, getStaffSupportQueue,
   getSupportCase, getSupportCases, type SupportCommand, type SupportDetail } from '@/lib/api/support'
@@ -11,11 +13,12 @@ import { listMyWeddings } from '@/lib/api/wedding'
 import { getI18nLang, t } from '@/lib/i18n'
 import { usePrivateRead, usePrivateReadSession } from '@/lib/usePrivateRead'
 import { useLegacyActionScope, type LegacyAction } from '@/lib/useLegacyActionScope'
+import { forgetSupportAnswer, readSupportAnswer, saveSupportAnswer } from '@/lib/supportAnswerDraft'
 
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]'
-const primary = `press min-h-11 rounded-full grad px-4 font-semibold text-[var(--on-grad)] disabled:opacity-50 ${focus}`
-const secondary = `press min-h-11 rounded-full card-s px-4 font-semibold disabled:opacity-50 ${focus}`
-const inputClass = `block w-full mt-1 rounded-xl border border-[var(--line)] p-2 font-normal ${focus}`
+const primary = `press min-h-[52px] rounded-[6px] border border-[#AD656E] bg-[#7B2031] px-5 font-semibold text-[#FBF6F1] enabled:hover:bg-[#752337] disabled:border-[var(--line)] disabled:bg-[var(--track)] disabled:text-[var(--track-ink)] ${focus}`
+const secondary = `press min-h-12 rounded-md card-s px-4 font-semibold disabled:opacity-50 ${focus}`
+const inputClass = `block w-full mt-1 rounded-[10px] border border-[var(--soft)] bg-[var(--card)] p-2 font-normal ${focus}`
 const ownerUrl = '/support/cases', staffUrl = '/admin/support'
 const statusLabels = { open: 'Ожидает сотрудника', in_progress: 'В работе', resolved: 'Обращение закрыто' } as const
 const eventLabels = { opened: 'Обращение отправлено', assigned: 'Сотрудник взял обращение',
@@ -184,10 +187,27 @@ export function StaffSupport() {
 
 function StaffQueue() {
   const nav = useNavigate(), capture = useLegacyActionScope('staff-support-list')
-  const [cursor, setCursor] = useState<string | null>(null)
+  const location = useLocation()
+  const cursor = typeof location.state?.supportCursor === 'string' ? location.state.supportCursor : null
+  const previousRow = typeof location.state?.supportRow === 'string' ? location.state.supportRow : null
+  const focusedEntry = useRef<string | null>(null)
   const q = useApi(() => getStaffSupportQueue(cursor, capture()), [cursor, capture])
   const { region, online, checking, data, keepFocus, refresh } = usePrivateRead(q)
   const write = useCaseWrite(capture, refresh, keepFocus)
+
+  useEffect(() => {
+    if (!data || !previousRow || focusedEntry.current === location.key || !region.current) return
+    focusedEntry.current = location.key
+    const action = Array.from(region.current.querySelectorAll<HTMLElement>('[data-support-queue-action]'))
+      .find(node => node.dataset.supportQueueAction === previousRow)
+    const target = action ?? region.current
+    target.focus()
+  }, [data, location.key, previousRow, region])
+
+  function rememberRow(caseId: string) {
+    nav(staffUrl, { replace: true, state: { supportCursor: cursor, supportRow: caseId } })
+  }
+
   return <div className="pb-24">
     <TopBar back title={t('Очередь поддержки')} fallback="/admin" />
     <div ref={region} role="region" aria-label={t('Очередь поддержки')} tabIndex={-1}
@@ -195,7 +215,9 @@ function StaffQueue() {
       <ReadStatus q={q} online={online} checking={checking} keepFocus={keepFocus} />
       {data && write.error && <p role="alert" className="text-[var(--rose-ink)]">{write.error}</p>}
       {data && <>
-        {data.items.length === 0 && !cursor && <p className="text-[var(--soft)]">{t('В очереди пока нет обращений')}</p>}
+        {data.items.length === 0 && <p className="text-[var(--soft)]">
+          {t(cursor ? 'На этой странице больше нет обращений' : 'В очереди пока нет обращений')}
+        </p>}
         <ul className="space-y-2">
           {data.items.map(item => <li key={item.id} className="card-s p-3 flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -203,13 +225,21 @@ function StaffQueue() {
               <p className="text-xs text-[var(--soft)]">{dateLabel(item.createdAt)} · {t(statusLabels[item.status === 'open' && item.assignedToMe ? 'in_progress' : item.status])}</p>
             </div>
             {item.assignedToMe ? <Link className={`${secondary} inline-flex items-center`} to={`${staffUrl}/${item.id}`}
-              aria-label={`${t('Открыть обращение')} ${number(item.id)}`}>{t('Открыть обращение')}</Link>
-              : <button type="button" className={primary} disabled={write.busy} aria-label={`${t('Взять обращение')} ${number(item.id)}`}
+              state={{ fromSupportQueue: item.id }} data-support-queue-action={item.id}
+              onClick={event => {
+                if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) rememberRow(item.id)
+              }} aria-label={`${t('Открыть обращение')} ${number(item.id)}`}>{t('Открыть обращение')}</Link>
+              : <button type="button" className={primary} disabled={write.busy} data-support-queue-action={item.id}
+                aria-label={`${t('Взять обращение')} ${number(item.id)}`}
                 onClick={() => void write.run([item.id, 'claim'], options => commandSupportCase(item.id, { action: 'claim' }, options),
-                  id => nav(`${staffUrl}/${id}`))}>{t('Взять обращение')}</button>}
+                  id => {
+                    rememberRow(id)
+                    nav(`${staffUrl}/${id}`, { state: { fromSupportQueue: id } })
+                  })}>{t('Взять обращение')}</button>}
           </li>)}
         </ul>
-        <PageButtons cursor={cursor} next={data.nextCursor} go={setCursor} />
+        <PageButtons cursor={cursor} next={data.nextCursor}
+          go={supportCursor => nav(staffUrl, { replace: true, state: { supportCursor } })} />
       </>}
     </div>
   </div>
@@ -240,15 +270,25 @@ function CaseHistory({ item }: { item: SupportDetail }) {
 
 function CaseDetail({ caseId, staff }: { caseId: string; staff: boolean }) {
   const nav = useNavigate(), capture = useLegacyActionScope(JSON.stringify([staff, caseId]))
-  const [answer, setAnswer] = useState('')
+  const location = useLocation()
   const q = useApi(() => (staff ? getStaffSupportCase : getSupportCase)(caseId, capture()), [staff, caseId, capture])
   const { region, online, checking, data: item, keepFocus, refresh } = usePrivateRead(q)
   const write = useCaseWrite(capture, refresh, keepFocus)
+  const assigned = staff && item?.status === 'in_progress' ? item : null
+  const assignmentId = assigned?.history.filter(event => event.kind === 'assigned').at(-1)?.id
+
+  useEffect(() => {
+    if (!staff) return
+    if (q.failure && [401, 403, 404].includes(q.failure.status)) forgetSupportAnswer(caseId)
+    else if (item) forgetSupportAnswer(caseId, assignmentId)
+  }, [staff, caseId, item, assignmentId, q.failure])
+
   function command(input: SupportCommand) {
     void write.run(input, options => commandSupportCase(caseId, input, options), () => {
-      setAnswer('')
-      if (input.action === 'release') nav(staffUrl, { replace: true })
-      else refresh()
+      forgetSupportAnswer(caseId)
+      if (input.action !== 'release') refresh()
+      else if (location.state?.fromSupportQueue === caseId) nav(-1)
+      else nav(staffUrl, { replace: true })
     })
   }
 
@@ -259,25 +299,53 @@ function CaseDetail({ caseId, staff }: { caseId: string; staff: boolean }) {
       <ReadStatus q={q} online={online} checking={checking} keepFocus={keepFocus} />
       <div className="space-y-3 empty:hidden">
         {item && <CaseHistory item={item} />}
-        {staff && item?.status === 'in_progress' && item.weddingId &&
-          <Link className={secondary + ' inline-flex items-center'} to={`/admin/wedding?${new URLSearchParams({ caseId, weddingId: item.weddingId })}`}>
-            {t('Открыть карточку свадьбы')}
-          </Link>}
-        {staff && item?.status === 'in_progress' && <form className="card-s p-4 space-y-3" onSubmit={event => {
-          event.preventDefault()
-          if (!write.busy && answer.trim()) command({ action: 'resolve', message: answer.trim() })
-        }}>
-          <label className="block font-semibold">{t('Ответ пользователю')}
-            <textarea rows={4} className={inputClass} maxLength={4000} required disabled={write.busy}
-              value={answer} onChange={event => setAnswer(event.target.value)} />
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <button type="submit" className={primary} disabled={write.busy || !answer.trim()}>{t('Закрыть с ответом')}</button>
-            <button type="button" className={secondary} disabled={write.busy} onClick={() => command({ action: 'release' })}>{t('Вернуть в очередь')}</button>
-          </div>
-        </form>}
+        {assigned?.weddingId && <Link className={secondary + ' inline-flex items-center'}
+          to={`/admin/wedding?${new URLSearchParams({ caseId, weddingId: assigned.weddingId })}`}>
+          {t('Открыть карточку свадьбы')}
+        </Link>}
+        {assigned && <SupportAnswer key={assignmentId ?? caseId} caseId={caseId}
+          assignmentId={assignmentId} busy={write.busy} command={command} />}
       </div>
       {item && write.error && <p role="alert" className="text-[var(--rose-ink)]">{write.error}</p>}
     </div>
   </div>
+}
+
+function SupportAnswer({ caseId, assignmentId, busy, command }: {
+  caseId: string; assignmentId?: string; busy: boolean; command: (input: SupportCommand) => void
+}) {
+  const [answer, setAnswer] = useState(() => assignmentId ? readSupportAnswer(caseId, assignmentId) : '')
+  const hasDraft = answer.trim().length > 0
+  const release = () => command({ action: 'release' })
+
+  return <form className="card-s p-4 space-y-3" onSubmit={event => {
+    event.preventDefault()
+    if (!busy && hasDraft) command({ action: 'resolve', message: answer.trim() })
+  }}>
+    <label className="block font-semibold">{t('Ответ пользователю')}
+      <textarea rows={4} className={inputClass} maxLength={4000} required disabled={busy}
+        value={answer} onChange={event => {
+          const value = event.target.value
+          setAnswer(value)
+          if (assignmentId) saveSupportAnswer(caseId, assignmentId, value)
+        }} />
+    </label>
+    {hasDraft && assignmentId && <p className="text-xs text-[var(--soft)]">{t('Черновик сохранён в открытой вкладке.')}</p>}
+    <div className="flex flex-col gap-2 sm:flex-row">
+      <button type="submit" className={primary} disabled={busy || !hasDraft}>{t('Закрыть с ответом')}</button>
+      {hasDraft ? <AlertDialog>
+        <AlertDialogTrigger asChild>
+          <button type="button" className={secondary} disabled={busy}>{t('Вернуть в очередь')}</button>
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogTitle>{t('Вернуть обращение в очередь?')}</AlertDialogTitle>
+          <AlertDialogDescription>{t('Черновик ответа будет удалён, когда обращение вернётся в очередь.')}</AlertDialogDescription>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('Отмена')}</AlertDialogCancel>
+            <AlertDialogAction className={primary} onClick={release}>{t('Вернуть и удалить черновик')}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog> : <button type="button" className={secondary} disabled={busy} onClick={release}>{t('Вернуть в очередь')}</button>}
+    </div>
+  </form>
 }
