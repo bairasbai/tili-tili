@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useState } from 'react'
 import { Plus, Users, UtensilsCrossed } from 'lucide-react'
 import { AiTip, Bar, TopBar } from '@/components/chrome'
 import { AsyncState, ready } from '@/components/AsyncState'
@@ -61,6 +61,7 @@ function CateringPoll({ weddingId, session, requireCurrentSelection, verifiedAct
   const addFocus = useInlineFormFocus(adding)
   const [optName, setOptName] = useState('')
   /* Итог напоминания — словами из ответа сервера (см. `remind`). */
+  const reminderHint = useId()
   const [reminded, setReminded] = useState<{ text: string; accessRevision: number } | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -158,11 +159,13 @@ function CateringPoll({ weddingId, session, requireCurrentSelection, verifiedAct
     action.assertCurrent()
     const text = res?.debounced
       ? t('Команде уже сообщали меньше минуты назад — повторно не пишем.')
-      : `${broadcastSummary(res)} · ${t('гостям пока не доставляется — напомните сами')}`
+      : broadcastSummary(res)
     setReminded({ text, accessRevision })
   })
 
   const accessCheck = refusal ?? (!ready(q) || q.refreshing ? q : gq)
+  const pendingChoices = pending !== undefined && pending > 0
+  const reminderText = reminded?.accessRevision === accessRevision ? reminded.text : null
   const writeError = err && <p role="alert" className="px-5 mt-3 text-[12px] text-[var(--rose-ink)]">{err}</p>
   const pollContent = hidePoll ? (
     !online ? (
@@ -221,17 +224,24 @@ function CateringPoll({ weddingId, session, requireCurrentSelection, verifiedAct
       </div>
 
       <div className="px-5 mt-3 space-y-2.5">
-        {pending !== undefined && pending > 0 && (
+        {(pendingChoices || reminderText) && (
           <div className="card-s px-4 py-3">
-            <div className="flex items-center gap-3">
-              <span className="w-9 h-9 rounded-full bg-[var(--peach)] flex items-center justify-center shrink-0"><Users size={15} className="text-[var(--ink2)]" /></span>
-              {/* Глагол согласуется с числом вместе с существительным: «1 гость ещё не выбрали» — ошибка. */}
-              <p className="text-[11.5px] flex-1"><b>{pending}</b> {plural(pending, t('гость ещё не выбрал блюдо'), t('гостя ещё не выбрали блюдо'), t('гостей ещё не выбрали блюдо'))}</p>
-              {/* Кнопка уведомляет команду — и называется по тому, что делает
-                  сервер; итог стоит под строкой словами из его ответа. */}
-              <button disabled={busy || q.refreshing} onClick={remind} className="press text-[11px] font-bold text-[var(--rose-deep)] shrink-0 disabled:opacity-50">{t('Напомнить')}</button>
-            </div>
-            {reminded?.accessRevision === accessRevision && <p className="text-[10.5px] text-[var(--soft)] mt-2 leading-relaxed">{reminded.text}</p>}
+            {pendingChoices && <>
+              <div className="flex items-start gap-3">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[var(--peach)]">
+                  <Users size={15} aria-hidden="true" className="text-[var(--ink2)]" />
+                </span>
+                <div className="min-w-0 space-y-1">
+                  <p className="text-sm"><b>{pending}</b> {plural(pending, t('гость ещё не выбрал блюдо'), t('гостя ещё не выбрали блюдо'), t('гостей ещё не выбрали блюдо'))}</p>
+                  <p id={reminderHint} className="text-xs text-[var(--ink2)]">{t('Гостям нужно написать отдельно.')}</p>
+                </div>
+              </div>
+              <button type="button" aria-describedby={reminderHint} disabled={busy || q.refreshing} onClick={remind}
+                className="press mt-3 min-h-11 w-full rounded-full bg-[var(--bg)] px-4 text-sm font-semibold text-[var(--rose-ink)] disabled:opacity-50">
+                {t('Напомнить команде')}
+              </button>
+            </>}
+            <p role="status" aria-atomic="true" className="text-xs leading-relaxed text-[var(--ink2)] [&:not(:empty)]:mt-2">{reminderText}</p>
           </div>
         )}
         {options.length > 0 && (
@@ -256,7 +266,7 @@ function CateringPoll({ weddingId, session, requireCurrentSelection, verifiedAct
   )
   return (
     <div className="pb-28">
-      <TopBar back title={t('Меню и кейтеринг')} sub={t('Опрос гостей · сводка для площадки')} />
+      <TopBar back title={t('Меню и кейтеринг')} sub={t('Опрос гостей · сводка для площадки')} wrapTitle />
       {pollContent}
       <div className="px-5 mt-3 space-y-2.5">
         {weddingId && <BanquetSummaryCard weddingId={weddingId} requireCurrentSelection={requireCurrentSelection}

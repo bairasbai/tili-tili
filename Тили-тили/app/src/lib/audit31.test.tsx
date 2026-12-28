@@ -742,7 +742,7 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     }))
     renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
     await screen.findByText('Мясо')
-    fireEvent.click(screen.getByText('Напомнить'))
+    fireEvent.click(screen.getByText('Напомнить команде'))
     await waitFor(() => expect(posts(calls, remindPath)).toHaveLength(1))
     revoked = true
     fireEvent(window, new Event('focus'))
@@ -752,13 +752,13 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     expect(screen.getByText('Участие отозвано')).toBeTruthy()
     expect(screen.queryByText('Мясо')).toBeNull()
     expect(screen.queryByText('Добавить вариант блюда')).toBeNull()
-    expect(screen.queryByText('Напомнить')).toBeNull()
+    expect(screen.queryByText('Напомнить команде')).toBeNull()
 
     revoked = false
     fireEvent(window, new Event('focus'))
     await screen.findByText('Мясо')
     await act(async () => oldReminder.release({ notified: 1, recipients: 45 }))
-    await waitFor(() => expect(disabled('Напомнить')).toBe(false))
+    await waitFor(() => expect(disabled('Напомнить команде')).toBe(false))
     expect(screen.queryByText(/касается гостей: 45/)).toBeNull()
   })
 
@@ -898,7 +898,7 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     expect(puts(calls, MENU)).toHaveLength(1)
   })
 
-  it('напоминает подтвердившему гостю, даже если другой гость проголосовал и отказался', async () => {
+  it('сообщает команде о подтвердившем госте, даже если другой проголосовал и отказался', async () => {
     const remindUrl = `${MENU}/remind`
     const calls = serve(base({
       [MENU]: {
@@ -912,7 +912,7 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     expect(await screen.findByText(/0 из 1 подтвердивших выбрали блюдо/)).toBeTruthy()
     expect(within(screen.getByText('Мясо', { exact: true }).parentElement!).getByText('0', { exact: true })).toBeTruthy()
     expect(text(r)).toContain('1 гость ещё не выбрал блюдо')
-    fireEvent.click(screen.getByRole('button', { name: 'Напомнить' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Напомнить команде' }))
     await waitFor(() => expect(calls.filter(call => call.method === 'POST' && call.path === remindUrl)).toHaveLength(1))
   })
 })

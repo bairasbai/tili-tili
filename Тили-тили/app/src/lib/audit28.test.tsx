@@ -1139,16 +1139,24 @@ describe('D3-06 рассылки говорят правду: команда у�
     expect(text(r)).not.toContain('поставлены в очередь')
   })
 
-  it('меню: «Напомнить» — команда уведомлена, а не «В очереди»', async () => {
-    serve(base({
+  it('меню заранее называет команду адресатом и разделяет получателей и гостей', async () => {
+    const endpoint = '/weddings/w1/menu-poll/remind'
+    const calls = serve(base({
       '/weddings/w1/menu-poll': { question: 'Что на горячее?', options: [{ id: 'o1', name: 'Мясо', votes: 0, confirmedVotes: 0 }], expectedPortions: 1, unselectedGuests: 1 },
       '/weddings/w1/guests': [{ id: 'g1', name: 'Ольга', status: 'yes', plusOne: false }],
-      '/weddings/w1/menu-poll/remind': { broadcastId: 'y', recipients: 1, notified: 1, debounced: false },
+      [endpoint]: { broadcastId: 'y', recipients: 1, notified: 2, debounced: false },
     }))
     const r = await open('/wedding/catering', 'Мясо')
-    fireEvent.click(screen.getByText('Напомнить'))
-    /* Фича 005: та же подпись из двух чисел, что у точек сбора (audit32, T10). */
-    await waitFor(() => expect(text(r)).toContain('Команде ушло'))
+    const requests = () => calls.filter(call => call.method === 'POST' && call.path === endpoint)
+    const remind = screen.getByRole('button', {
+      name: 'Напомнить команде',
+      description: 'Гостям нужно написать отдельно.',
+    })
+    expect(requests()).toHaveLength(0)
+    fireEvent.click(remind)
+    const result = await screen.findByText('Команде ушло: 2 · касается гостей: 1')
+    expect(result.getAttribute('role')).toBe('status')
+    expect(requests()).toHaveLength(1)
     expect(text(r)).not.toContain('В очереди')
   })
 })

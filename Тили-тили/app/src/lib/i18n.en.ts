@@ -3176,6 +3176,8 @@ Object.assign(EN, {
   'гость потеряет номер': 'guest loses a room',
   'гостя потеряют номер': 'guests lose their rooms',
   'гостей потеряют номер': 'guests lose their rooms',
+  'Напомнить команде': 'Remind the team',
+  'Гостям нужно написать отдельно.': 'Contact guests separately.',
   'гостям пока не доставляется — напомните сами': 'not delivered to guests yet — remind them yourself',
   'гости обещают суммы на цель вместо вещей': 'guests pledge amounts towards a goal instead of things',
   'Обещано гостями': 'Pledged by guests',
