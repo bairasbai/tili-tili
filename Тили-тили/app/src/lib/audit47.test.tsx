@@ -9,7 +9,7 @@
  *  Р1 `plural` в EN считает по Intl.PluralRules: 21 — форма множественного числа.
  * Харнесс `serve` — из audit45/46.
  */
-import { render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
+import { render, cleanup, waitFor, fireEvent, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import App from '@/App'
@@ -138,10 +138,11 @@ describe('корзина 1: подсказки §3.14 с сервера', () => 
     expect(text(r)).toContain('Блок запланирован на 12 июня 2027')
     expect(text(r)).not.toContain('Более поздний блок')
     expect(text(r)).not.toContain('Закрытая задача')
-    const tasks = screen.getAllByRole('button', { name: /Ближайшая задача|Поздняя задача|Задача без срока/ })
-    expect(tasks.map(row => row.textContent)).toEqual([
-      'Ближайшая задача10.06.2027', 'Поздняя задача13.06.2027', 'Задача без срока',
-    ])
+    const next = await screen.findByRole('link', { name: /Ближайшая задача/ })
+    expect(next.getAttribute('href')).toBe('/wedding/checklist?task=soon&wedding=w1')
+    expect(next.textContent).toContain('10.06.2027')
+    expect(text(r)).not.toContain('Поздняя задача')
+    expect(text(r)).not.toContain('Задача без срока')
   })
 
   it('FR-063: отметки пары скрывают подсказки после открытия и позволяют вернуть их', async () => {
@@ -203,6 +204,7 @@ describe('корзина 1: подсказки §3.14 с сервера', () => 
     }))
     await open('/home', 'На этой неделе')
     fireEvent.click(screen.getByRole('link', { name: 'На этой неделе' }))
+    await screen.findByRole('heading', { name: 'На этой неделе' })
     const taskLink = await screen.findByRole('link', { name: /Проверить список гостей/ })
     expect(taskLink.textContent).toContain('Аня')
     expect(screen.getByRole('link', { name: /Оплатить зал/ }).textContent).toContain('Сумма уточняется')
@@ -211,6 +213,87 @@ describe('корзина 1: подсказки §3.14 с сервера', () => 
     expect(screen.getByRole('heading', { name: 'Без срока' })).toBeTruthy()
     fireEvent.click(taskLink)
     expect(await screen.findByRole('button', { name: /Проверить список гостей/, expanded: true })).toBeTruthy()
+  })
+
+  it('returns from a completed blocker to the waiting task and its filter', async () => {
+    const waiting = '88888888-8888-4888-8888-888888888888'
+    const blocker = '99999999-9999-4999-8999-999999999999'
+    let blockerDone = false
+    const calls = serve(base({
+      '/weddings/w1/tasks': () => [
+        { id: waiting, title: 'Собрать список для площадки', done: false, custom: true, period: '9',
+          assignee: { userId: 'u1', name: 'Аня' }, blockers: blockerDone ? [] : [{ kind: 'task', taskId: blocker, title: 'Подтвердить гостей' }] },
+        { id: blocker, title: 'Подтвердить гостей', done: blockerDone, custom: true, period: '3' },
+      ],
+      [`/weddings/w1/tasks/${blocker}`]: () => { blockerDone = true; return { id: blocker, done: true } },
+    }))
+    await open('/wedding/checklist', 'Чек-лист')
+    const waitingButton = await screen.findByRole('button', { name: /Собрать список для площадки/, expanded: false })
+    fireEvent.click(screen.getByRole('button', { name: 'Мои задачи' }))
+    fireEvent.click(waitingButton)
+    fireEvent.click(screen.getByRole('link', { name: /Сначала выполните задачу.*Подтвердить гостей/ }))
+    const blockerButton = await screen.findByRole('button', { name: /Подтвердить гостей/, expanded: true })
+    await waitFor(() => expect(document.activeElement).toBe(blockerButton))
+    expect(screen.getByRole('link', { name: 'Вернуться к ожидающей задаче' })).toBeTruthy()
+    fireEvent.click(within(blockerButton.parentElement!).getByRole('button', { name: 'Отметить выполненной' }))
+    const restored = await screen.findByRole('button', { name: /Собрать список для площадки/, expanded: true })
+    await waitFor(() => expect(document.activeElement).toBe(restored))
+    expect(screen.getByRole('button', { name: 'Мои задачи', pressed: true })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Условия завершения' })).toBeNull()
+    expect(calls.filter(call => call.path === `/weddings/w1/tasks/${blocker}` && call.method !== 'GET')).toHaveLength(1)
+  })
+
+  it('restores the correct week row and moves to the next row if the original item disappears', async () => {
+    const first = '88888888-8888-4888-8888-888888888888'
+    const next = '99999999-9999-4999-8999-999999999999'
+    let firstDone = false
+    vi.spyOn(window.history, 'state', 'get').mockReturnValue({ idx: 1 })
+    serve(base({
+      '/weddings/w1/week': () => ({
+        range: { startsOn: '2027-06-14', endsOn: '2027-06-20', today: '2027-06-14', timeZone: 'Europe/Moscow' },
+        readOnly: false,
+        items: [first, next].flatMap((id, index) => index === 0 && firstDone ? [] : [{
+          kind: 'task', id, title: index === 0 ? 'Позвонить площадке' : 'Найти фотографа',
+          due: index === 0 ? '2027-06-14' : '2027-06-15', responsible: 'unassigned', responsibleName: null,
+          href: `/wedding/checklist?task=${id}&wedding=w1`,
+        }]),
+      }),
+      '/weddings/w1/tasks': () => [
+        { id: first, title: 'Позвонить площадке', done: firstDone, due: '2027-06-14', custom: true },
+        { id: next, title: 'Найти фотографа', done: false, due: '2027-06-15', custom: true },
+      ],
+      [`/weddings/w1/tasks/${first}`]: () => { firstDone = true; return { id: first, done: true } },
+    }))
+    await open('/wedding/week', 'Позвонить площадке')
+    const original = screen.getByRole('link', { name: /Позвонить площадке/ })
+    fireEvent.click(original)
+    await screen.findByRole('button', { name: /Позвонить площадке/, expanded: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Назад' }))
+    const restored = await screen.findByRole('link', { name: /Позвонить площадке/ })
+    await waitFor(() => expect(document.activeElement).toBe(restored))
+    fireEvent.click(restored)
+    const taskButton = await screen.findByRole('button', { name: /Позвонить площадке/, expanded: true })
+    fireEvent.click(within(taskButton.parentElement!).getByRole('button', { name: 'Отметить выполненной' }))
+    await within(taskButton.parentElement!).findByRole('button', { name: 'Снять отметку' })
+    fireEvent.click(screen.getByRole('button', { name: 'Назад' }))
+    const following = await screen.findByRole('link', { name: /Найти фотографа/ })
+    await waitFor(() => expect(document.activeElement).toBe(following))
+    expect(screen.getByText('Этого дела больше нет в недельном списке.')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /Позвонить площадке/ })).toBeNull()
+  })
+
+  it.each(['invalid', '88888888-8888-4888-8888-888888888888'])('offers a route back to the week for unavailable terms %s', async dealId => {
+    serve(base({
+      [`/deals/${dealId}/order`]: withStatus(403, 'forbidden', 'Доступ к сделке закрыт'),
+      '/weddings/w1/week': { range: { startsOn: '2027-06-14', endsOn: '2027-06-20', today: '2027-06-14', timeZone: 'Europe/Moscow' },
+        readOnly: false, items: [] },
+    }))
+    await open(`/wedding/week/terms/${dealId}`, 'Условия сделки')
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    const exit = screen.getByRole('link', { name: 'К делам недели' })
+    expect(exit.getAttribute('href')).toBe('/wedding/week')
+    fireEvent.click(exit)
+    expect(await screen.findByText('На эту неделю нет открытых дел')).toBeTruthy()
   })
 
   it('П1: мозаика — дефицит категории вместо общего «пустой слот»', async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link, useLocation, useSearchParams } from 'react-router'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
 import { ApiError } from '@/lib/api/client'
@@ -11,6 +11,7 @@ import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { useStore } from '@/lib/store'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { formatWeddingDate } from '@/lib/weddingDate'
+import { weddingRowBackState } from './weddingRowReturn'
 
 const statusLabels: Record<PurchaseStatus, string> = {
   needed: key('Нужно купить'), ordered: key('Заказано'), received: key('Получено'),
@@ -23,6 +24,8 @@ const statusLabel = (status: PurchaseStatus, rental: boolean) =>
 const purchaseTitleKey = (title: string) =>
   title.normalize('NFKC').toLocaleLowerCase('ru-RU').replace(/[\p{P}\s]+/gu, ' ').trim()
 const isInactivePurchase = (status: PurchaseStatus) => status === 'cancelled' || status === 'returned'
+const hasOutstandingDeposit = ({ status, rental }: Purchase) => status === 'returned' && !!rental && rental.paidAmount > rental.refundedAmount
+const returnPriority = (purchase: Purchase) => !isInactivePurchase(purchase.status) ? 0 : hasOutstandingDeposit(purchase) ? 1 : 2
 
 type RentalDraft = Record<keyof RentalDetails, string>
 const emptyRental: RentalDraft = {
@@ -68,6 +71,8 @@ export default function WeddingPurchases() {
 function PurchaseScreen({ weddingId, focused, returnsView }: {
   weddingId: string | null; focused: string | null; returnsView: boolean
 }) {
+  const { state } = useLocation()
+  const itemOrigin = weddingRowBackState('items', weddingId, state)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [history, setHistory] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -85,12 +90,22 @@ function PurchaseScreen({ weddingId, focused, returnsView }: {
   const items = list?.items ?? []
   const rentals = returnsView
     ? items.flatMap(purchase => purchase.rental ? [{ ...purchase, rental: purchase.rental }] : [])
-      .sort((a, b) => Number(isInactivePurchase(a.status)) - Number(isInactivePurchase(b.status))
+      .sort((a, b) => returnPriority(a) - returnPriority(b)
         || a.rental.returnOn.localeCompare(b.rental.returnOn)
         || (a.rental.returnTime ?? '24:00').localeCompare(b.rental.returnTime ?? '24:00'))
     : items
   const focusItem = rentals.find(purchase => purchase.id === focused)
   const visible = focusItem ? [focusItem, ...rentals.filter(purchase => purchase.id !== focused)] : rentals
+  const focusItemId = focusItem?.id
+  const focusedLink = useRef<string | null>(null)
+  useEffect(() => {
+    if (!focusItemId || focusedLink.current === focusItemId || document.activeElement !== document.body) return
+    const row = document.getElementById(`purchase-${focusItemId}`)
+    if (!row) return
+    focusedLink.current = focusItemId
+    row.focus({ preventScroll: true })
+    row.scrollIntoView?.({ block: 'nearest' })
+  }, [focusItemId])
 
   useEffect(() => {
     const onFocusIn = (event: FocusEvent) => {
@@ -214,7 +229,8 @@ function PurchaseScreen({ weddingId, focused, returnsView }: {
       {list && <nav aria-label={t('Виды списка покупок и аренды')} className="flex flex-wrap gap-2">
         {!draft && <Link to="/wedding/purchases" aria-current={returnsView ? undefined : 'page'} className={`press card-s rounded-xl px-4 py-2.5 font-semibold aria-[current=page]:underline ${focus}`}>{t('Все записи')}</Link>}
         {!draft && <Link to="/wedding/purchases?view=returns" aria-current={returnsView ? 'page' : undefined} className={`press card-s rounded-xl px-4 py-2.5 font-semibold aria-[current=page]:underline ${focus}`}>{t('Возвраты аренды')}</Link>}
-        {!returnsView && <Link to="/wedding/item-sets" className={`press card-s rounded-xl px-4 py-2.5 font-semibold ${focus}`}>{t('Наборы вещей')} →</Link>}
+        {!returnsView && <Link to="/wedding/item-sets" state={itemOrigin}
+          className={`press card-s rounded-xl px-4 py-2.5 font-semibold ${focus}`}>{t(itemOrigin ? 'Вернуться к вещи' : 'Наборы вещей')} →</Link>}
       </nav>}
       {list && error && <p role="alert" className="text-sm text-[var(--rose-ink)]">{error}</p>}
       {list && !list.readOnly && !draft && <div className="flex flex-wrap gap-2">
@@ -247,6 +263,7 @@ function PurchaseScreen({ weddingId, focused, returnsView }: {
         <p className="text-sm">{purchase.quantity} {purchase.unit}{purchase.dueOn && <> · {t('Срок')} {purchase.dueOn}</>}</p>
         <PurchaseCosts estimated={purchase.estimatedAmount} agreed={purchase.agreedAmount} rental={!!purchase.rental} />
         {purchase.rental && <RentalDepositDetails rental={purchase.rental} returnsView={returnsView} />}
+        {returnsView && hasOutstandingDeposit(purchase) && <p className="text-sm font-semibold">{t('Залог ещё не возвращён полностью')}</p>}
         {list && <p className="text-xs text-[var(--soft)]">
           {list.categories.find(category => category.id === purchase.categoryId)?.label}
           {purchase.assigneeId && <> · {list.members.find(member => member.id === purchase.assigneeId)?.label ?? t('Ответственный недоступен')}</>}
@@ -257,8 +274,8 @@ function PurchaseScreen({ weddingId, focused, returnsView }: {
         {purchase.linkedDealId && <p className="text-xs"><Link to={'/deal/' + purchase.linkedDealId} className="underline">{t('Связано со сделкой')}</Link></p>}
         <div className="flex flex-wrap gap-2 text-sm">
           {!list?.readOnly && <button id={'purchase-edit-' + purchase.id} disabled={busy || !!draft} onClick={() => edit(purchase)}
-            aria-label={`${t(purchase.rental ? 'Изменить аренду' : 'Изменить покупку')} · ${purchase.title}`}
-            className={`press rounded-lg bg-[var(--bg)] px-3 py-2 ${focus}`}>{t(purchase.rental ? 'Изменить аренду' : 'Изменить покупку')}</button>}
+            aria-label={`${t(returnsView && hasOutstandingDeposit(purchase) ? 'Изменить сведения о залоге' : purchase.rental ? 'Изменить аренду' : 'Изменить покупку')} · ${purchase.title}`}
+            className={`press rounded-lg bg-[var(--bg)] px-3 py-2 ${focus}`}>{t(returnsView && hasOutstandingDeposit(purchase) ? 'Изменить сведения о залоге' : purchase.rental ? 'Изменить аренду' : 'Изменить покупку')}</button>}
           {returnsView && !list?.readOnly && purchase.nextStatuses.includes('returned') && <button
             id={'purchase-return-' + purchase.id} disabled={busy || !!draft} onClick={() => edit(purchase, true)}
             aria-label={`${t('Отметить возврат аренды')} · ${purchase.title}`}

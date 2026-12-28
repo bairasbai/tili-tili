@@ -1154,22 +1154,40 @@ function BudgetContent({ weddingId }: { weddingId: string | null }) {
 }
 
 /* Чек-лист */
-/** Подпись периода задачи: ключ словаря — русская строка (R-07); незнакомый период — как пришёл. */
+type ChecklistReturn = {
+  weddingId: string
+  selectedWeddingId: string | null
+  taskId: string
+  period: string
+  mineOnly: boolean
+  unassignedOnly: boolean
+}
+type ChecklistLocation = { backToTask?: ChecklistReturn; restoreTask?: ChecklistReturn }
+
 export function Checklist() {
   const store = useStore()
   const [params] = useSearchParams()
   const linkedWedding = params.get('wedding')
   const weddingId = linkedWedding && /^[0-9a-f-]{36}$/i.test(linkedWedding) ? linkedWedding : store.weddingId
   const linkedTask = params.get('task')
+  const checklistScope = useLegacySessionKey(JSON.stringify([weddingId, store.weddingId]))
+  const { state } = useLocation()
+  const location = state as ChecklistLocation | null
+  const sameContext = (target?: ChecklistReturn) => !!target && target.weddingId === weddingId && target.selectedWeddingId === store.weddingId
+  const restoreTask = sameContext(location?.restoreTask) ? location?.restoreTask : undefined
+  const backToTask = sameContext(location?.backToTask) ? location?.backToTask : undefined
   // A second notification can change only the query string on this same route.
   // Key the editor session by its target so filters and drafts cannot point at
   // the previous task/wedding. Reloading the URL uses the same initial target.
-  return <ChecklistContent key={JSON.stringify([weddingId, linkedTask])}
-    weddingId={weddingId} linkedWedding={linkedWedding} linkedTask={linkedTask} />
+  return <ChecklistContent key={JSON.stringify([checklistScope, linkedTask])} scope={checklistScope}
+    weddingId={weddingId} linkedWedding={linkedWedding} linkedTask={linkedTask}
+    restoreTask={restoreTask?.weddingId === weddingId && restoreTask?.taskId === linkedTask ? restoreTask : undefined}
+    backToTask={backToTask?.weddingId === weddingId && backToTask?.taskId !== linkedTask ? backToTask : undefined} />
 }
 
-function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
-  weddingId: string | null; linkedWedding: string | null; linkedTask: string | null
+function ChecklistContent({ weddingId, linkedWedding, linkedTask, scope, restoreTask, backToTask }: {
+  weddingId: string | null; linkedWedding: string | null; linkedTask: string | null; scope: string
+  restoreTask?: ChecklistReturn; backToTask?: ChecklistReturn
 }) {
   const store = useStore()
   const navigate = useNavigate()
@@ -1177,11 +1195,11 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
   const weddingDate = weddingQ.data?.date !== undefined ? weddingQ.data.date : linkedWedding ? null : store.weddingDate
   const [now] = useState(() => Date.now())
   const stage = checklistStage(weddingDate, weddingQ.data?.tz ?? 'Europe/Moscow', now)
-  const [period, setPeriod] = useState('all')
+  const [period, setPeriod] = useState(restoreTask?.period ?? 'all')
   const [adding, setAdding] = useState(false)
   const addFocus = useInlineFormFocus(adding)
   const [title, setTitle] = useState('')
-  const [mineOnly, setMineOnly] = useState(false)
+  const [mineOnly, setMineOnly] = useState(restoreTask?.mineOnly ?? false)
   const [newPlan, setNewPlan] = useState<TaskPlanningValue>({ assigneeId: '', due: '', dueMode: 'relative' })
   const [planningId, setPlanningId] = useState<string | null>(null)
   const [exclusion, setExclusion] = useState<{ id: string; reason: string } | null>(null)
@@ -1189,7 +1207,9 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
   const [taskOpeners, setTaskOpeners] = useState<Partial<Record<'plan' | 'rename' | 'exclude' | 'override', string>>>({})
   const rememberTaskOpener = (action: keyof typeof taskOpeners, taskId: string) =>
     setTaskOpeners(previous => ({ ...previous, [action]: taskId }))
-  const [unassignedOnly, setUnassignedOnly] = useState(false)
+  const [unassignedOnly, setUnassignedOnly] = useState(restoreTask?.unassignedOnly ?? false)
+  const linkedTaskFocused = useRef(false)
+  const captureChecklist = useLegacyActionScope(scope, store.weddingId)
   const writing = useRef(false)
 
   /* Чек-лист приходит с сервера: он собирается там при создании свадьбы вместе
@@ -1201,7 +1221,7 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
   const membersReady = ready(membersQ) && !membersQ.refreshing
   const meReady = ready(meQ) && !!meQ.data?.id
   const canManageApplicability = meReady && membersReady && members.some(m => m.user?.id === meQ.data?.id && m.role === 'couple')
-  const q = useApi(() => weddingId ? getTasks(weddingId) : noWedding(), [weddingId])
+  const q = useApi(() => weddingId ? getTasks(weddingId, false, captureChecklist()) : noWedding(), [weddingId, captureChecklist])
   const applicabilityQ = useApi(() => weddingId && canManageApplicability ? getTasks(weddingId, true) : Promise.resolve([]), [weddingId, canManageApplicability])
   /* Пока запись идёт, строка не отзывается на повторные нажатия: два быстрых
      тапа по галочке — это две записи, и вторая отменяла бы первую. */
@@ -1245,8 +1265,22 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
   const excludedTasks = applicabilityTasks.filter(task => task.applicability?.reason && task.id && !activeTaskIds.has(task.id))
   const visibleTasks = mineOnly ? (meReady ? allTasks.filter(x => x.assignee?.userId === meQ.data!.id) : [])
     : unassignedOnly ? allTasks.filter(x => !x.assignee) : allTasks
-  const list = visibleTasks.filter(task => period === 'all' || task.period === period)
+  const filteredTasks = visibleTasks.filter(task => period === 'all' || task.period === period)
+  const linkedRow = linkedTask && openId === linkedTask ? allTasks.find(task => task.id === linkedTask) : undefined
+  const outsideFilter = !!restoreTask && !!linkedRow && (!mineOnly || meReady)
+    && !filteredTasks.some(task => task.id === linkedTask)
+  const list = outsideFilter && linkedRow ? [linkedRow, ...filteredTasks] : filteredTasks
   const done = allTasks.filter(t => t.done).map(t => t.id)
+  const linkedRowReady = !!linkedRow && ready(q) && !q.refreshing && (!mineOnly || meReady)
+  useLayoutEffect(() => {
+    if (!linkedTask || !linkedRowReady || linkedTaskFocused.current) return
+    const button = document.getElementById(`checklist-task-${linkedTask}`)
+    if (!button) return
+    linkedTaskFocused.current = true
+    if (document.activeElement !== document.body) return
+    button.focus({ preventScroll: true })
+    button.scrollIntoView?.({ block: 'nearest' })
+  }, [linkedTask, linkedRowReady])
 
   /* Галочка — общая на пару: её ставит один, а видят оба. Поэтому она едет на
      сервер, а не в `tt_tasks_done` на этом телефоне, и список перечитывается
@@ -1333,9 +1367,19 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
       button?.focus({ preventScroll: true })
     })
   }
+  const backToTaskPath = backToTask
+    ? '/wedding/checklist?' + new URLSearchParams({ task: backToTask.taskId, wedding: backToTask.weddingId })
+    : null
+  const returnAfterCompletion = async (id: string, work: () => Promise<unknown>) => {
+    const origin = captureChecklist()
+    const saved = await write(work, id)
+    if (saved && origin.isCurrent() && backToTaskPath && backToTask && linkedTask === id) {
+      void navigate(backToTaskPath, { replace: true, state: { restoreTask: backToTask } satisfies ChecklistLocation })
+    }
+  }
   const toggle = (task: (typeof allTasks)[number]) => {
     if (!task.done && task.blockers.length) { showTask(task); return }
-    void write(async () => {
+    const updateTask = async () => {
       try { await setTaskDone(weddingId!, task.id, !task.done) }
       catch (error) {
         if (error instanceof ApiError && error.code === 'task_dependencies_pending') {
@@ -1344,17 +1388,19 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
         }
         throw error
       }
-    }, task.id)
+    }
+    if (task.done) void write(updateTask, task.id)
+    else void returnAfterCompletion(task.id, updateTask)
   }
   const showGuestReplies = () => {
     if (!weddingId) return
     if (store.weddingId !== weddingId) store.setWeddingId(weddingId)
     void navigate('/wedding/guests')
   }
-  const completeWithReason = (id: string, reason: string) => void write(async () => {
+  const completeWithReason = (id: string, reason: string) => void returnAfterCompletion(id, async () => {
     await patchTask(weddingId!, id, { done: true, dependencyOverrideReason: reason })
     setDependencyOverride(null)
-  }, id)
+  })
 
   return (
     <div className="pb-28">
@@ -1362,6 +1408,11 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
         <button ref={addFocus.triggerRef} disabled={!ready(q) || q.refreshing || !!busyId} onClick={() => setAdding(true)} className="press h-10 px-4 rounded-full bg-[var(--card)] text-[12px] font-semibold text-[var(--rose-deep)]" style={{ boxShadow: 'var(--shadow)' }}>{t('+ Задача')}</button>
       } />
       <AsyncState q={q} />
+      {backToTaskPath && ready(q) && !q.refreshing && <Link replace to={backToTaskPath}
+        state={{ restoreTask: backToTask } satisfies ChecklistLocation}
+        className="mx-5 inline-flex min-h-11 items-center text-sm font-semibold underline">
+        {t('Вернуться к ожидающей задаче')}
+      </Link>}
       <div className="px-5 mt-3 space-y-3">
         <div className="card p-4 flex items-center gap-4">
           <div className="text-center shrink-0 w-[72px]">
@@ -1470,7 +1521,11 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
                         <ul className="mt-1 space-y-1 text-[12px]">
                           {task.blockers.map(blocker => <li key={blocker.kind === 'task' ? blocker.taskId : blocker.kind}>
                             {blocker.kind === 'task' ? (
-                              <Link className="text-[var(--rose-ink)] underline" to={`/wedding/checklist?task=${blocker.taskId}&wedding=${weddingId}`}>
+                              <Link className="text-[var(--rose-ink)] underline"
+                                to={'/wedding/checklist?' + new URLSearchParams({ task: blocker.taskId, wedding: weddingId ?? '' })}
+                                state={weddingId ? { backToTask: {
+                                  weddingId, selectedWeddingId: store.weddingId, taskId: task.id, period, mineOnly, unassignedOnly,
+                                } } satisfies ChecklistLocation : undefined}>
                                 {t('Сначала выполните задачу')} «{t(blocker.title)}»
                               </Link>
                             ) : (
@@ -1574,6 +1629,7 @@ function ChecklistContent({ weddingId, linkedWedding, linkedTask }: {
             )
           })}
         </div>
+        {outsideFilter && ready(q) && !q.refreshing && <p className="text-[12px] text-[var(--soft)] mt-3" role="status">{t('Открытая задача больше не входит в выбранный фильтр.')}</p>}
         {ready(q) && !list.length && (!mineOnly || meReady) && <p className="text-[12px] text-[var(--soft)] mt-3" role="status">{t('Нет задач по выбранному фильтру')}</p>}
         {canManageApplicability && (applicabilityQ.error || applicabilityQ.forbidden) && <AsyncState q={applicabilityQ} />}
         {excludedTasks.length > 0 && <details className="card mt-3 p-4">

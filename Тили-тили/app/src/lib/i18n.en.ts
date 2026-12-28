@@ -4641,4 +4641,12 @@ Object.assign(EN, {
   'Без часового пояса этап подготовки не определяется.': 'Set the wedding time zone to see a recommended stage.',
   'Другие этапы': 'Other stages',
   'Все этапы': 'All stages',
+  'Открыть похожую покупку или аренду': 'Open a similar purchase or rental',
+  'Вернуться к вещи': 'Back to the item',
+  'Залог ещё не возвращён полностью': 'The deposit has not been fully refunded',
+  'Изменить сведения о залоге': 'Edit deposit details',
+  'Вернуться к ожидающей задаче': 'Back to the blocked task',
+  'Открытая задача больше не входит в выбранный фильтр.': 'The open task no longer matches the selected filter.',
+  'Этого дела больше нет в недельном списке.': 'This item is no longer in the weekly list.',
+  'К делам недели': 'Back to this week',
 })

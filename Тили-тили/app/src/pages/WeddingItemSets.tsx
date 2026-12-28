@@ -1,5 +1,5 @@
-import { useId, useState, type FormEvent, type RefCallback } from 'react'
-import { Link } from 'react-router'
+import { useEffect, useId, useRef, useState, type FormEvent, type RefCallback } from 'react'
+import { Link, useLocation, useNavigationType } from 'react-router'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
 import { ApiError } from '@/lib/api/client'
@@ -10,6 +10,7 @@ import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { useStore } from '@/lib/store'
 import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { rememberWeddingRow, takeWeddingRow, weddingRowState } from './weddingRowReturn'
 
 const kitLabels: Record<WeddingItemKit, string> = {
   bride_morning: key('Утро невесты'), groom_morning: key('Утро жениха'), ceremony: key('Церемония'),
@@ -30,8 +31,20 @@ export default function WeddingItemSets() {
 
 function ItemSetScreen({ weddingId }: { weddingId: string | null }) {
   const q = useApi(() => weddingId ? getItemSets(weddingId) : noWedding(), [weddingId])
-  const online = useLiveAccess(q.reload)
+  const online = useLiveAccess(q.reload, true)
   const list = online && ready(q) && !q.refreshing ? q.data : null
+  const { key: locationKey, state } = useLocation()
+  const navigation = useNavigationType()
+  const listRegion = useRef<HTMLDivElement>(null)
+  const fresh = list !== null
+  useEffect(() => {
+    if (!fresh) return
+    const point = takeWeddingRow('items', weddingId, state, navigation === 'POP' ? locationKey : undefined)
+    if (!point || document.activeElement !== document.body) return
+    const row = document.getElementById(`wedding-item-${point.id}`) ?? listRegion.current
+    row?.focus({ preventScroll: true })
+    row?.scrollIntoView?.({ block: 'nearest' })
+  }, [fresh, weddingId, state, navigation, locationKey])
   const begin = useLegacyActionScope(weddingId ?? '', weddingId)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [editedItemId, setEditedItemId] = useState<string | null>(null)
@@ -103,7 +116,7 @@ function ItemSetScreen({ weddingId }: { weddingId: string | null }) {
 
   return <div className="pb-28">
     <TopBar title={t('Наборы вещей')} back />
-    <div className="px-5 mt-3 space-y-4">
+    <div ref={listRegion} tabIndex={-1} className="px-5 mt-3 space-y-4">
       {!online ? <p role="status">{t('Нет связи с сервером')}</p>
         : q.refreshing ? <p role="status">{t('Проверяем доступ…')}</p>
         : <AsyncState q={q} forbiddenText={t('Наборы вещей доступны паре.')} />}
@@ -128,15 +141,25 @@ function ItemSetScreen({ weddingId }: { weddingId: string | null }) {
         const items = list.items.filter(item => item.kit === kit)
         return items.length > 0 && <section key={kit} aria-label={t(kitLabels[kit])} className="space-y-2">
           <h2 className="font-bold">{t(kitLabels[kit])}</h2>
-          {items.map(item => <article key={item.id} className="card p-4 space-y-2">
+          {items.map(item => <article key={item.id} id={`wedding-item-${item.id}`} tabIndex={-1} className="card p-4 space-y-2">
             <h3 className="font-semibold break-words">{item.title}</h3>
             {item.archived && <p className="text-sm text-[var(--soft)]">{t('В архиве')}</p>}
             <People item={item} />
-            {item.purchaseId && <p className="text-sm"><Link className="underline" to={'/wedding/purchases?purchase=' + item.purchaseId}>{t('Открыть связанную покупку или аренду')}</Link></p>}
+            {item.purchaseId && <p className="text-sm"><Link className="inline-flex min-h-11 items-center underline"
+              to={'/wedding/purchases?' + new URLSearchParams({ purchase: item.purchaseId })}
+              state={weddingRowState('items', locationKey)}
+              onClick={event => rememberWeddingRow(event, 'items', weddingId, locationKey, item.id)}>
+              {t('Открыть связанную покупку или аренду')}
+            </Link></p>}
             {!!item.possiblePurchases?.length && <div className="text-sm">
               <p>{t('Возможное совпадение с покупкой или арендой')}</p>
               <ul className="list-disc pl-5">{item.possiblePurchases.map(purchase => <li key={purchase.id}>
-                <Link className="underline break-words" to={'/wedding/purchases?purchase=' + purchase.id}>{purchase.label}</Link>
+                <Link className="inline-flex min-h-11 items-center break-words underline"
+                  to={'/wedding/purchases?' + new URLSearchParams({ purchase: purchase.id })}
+                  state={weddingRowState('items', locationKey)}
+                  onClick={event => rememberWeddingRow(event, 'items', weddingId, locationKey, item.id)}>
+                  {t('Открыть похожую покупку или аренду')} · {purchase.label}
+                </Link>
               </li>)}</ul>
             </div>}
             <div className="flex flex-wrap gap-2 text-sm">
