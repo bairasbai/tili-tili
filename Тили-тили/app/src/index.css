@@ -373,7 +373,12 @@
 [data-theme="dark"] input, [data-theme="dark"] textarea, [data-theme="dark"] select { color: var(--ink); }
 [data-theme="dark"] .skeleton { background: linear-gradient(100deg, #38312A 40%, #2A241F 50%, #38312A 60%); background-size: 200% 100%; }
 
-html { -webkit-tap-highlight-color: transparent; scroll-behavior: smooth; overflow-x: clip; }
+html {
+  -webkit-tap-highlight-color: transparent;
+  scroll-behavior: smooth;
+  scroll-padding-bottom: var(--tab-bar-scroll-padding, 0px);
+  overflow-x: clip;
+}
 ::selection { background: rgba(201,138,138,.28); }
 :focus-visible { outline: 2px solid var(--rose-deep); outline-offset: 2px; border-radius: 8px; }
 
@@ -409,10 +414,36 @@ body {
   max-width: 430px;
   margin: 0 auto;
   min-height: 100dvh;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
   background: var(--bg);
   position: relative;
   box-shadow: 0 0 0 1px rgba(46,42,38,.05), 0 0 80px rgba(46,42,38,.06);
 }
+
+.app-shell:not(.no-tab) {
+  --tab-bar-height: calc(58px + max(10px, env(safe-area-inset-bottom, 0px)));
+  padding-bottom: var(--tab-bar-height);
+}
+
+.shell-skip-link {
+  position: absolute;
+  inset: calc(env(safe-area-inset-top, 0px) + .5rem) auto auto 1rem;
+  z-index: 60;
+  clip-path: inset(50%);
+  display: inline-flex;
+  align-items: center;
+  min-height: 3rem;
+  padding: .25rem 1rem;
+  border-radius: .5rem;
+  background: var(--primary-action);
+  color: var(--primary-action-ink);
+  font-weight: 650;
+}
+
+.shell-skip-link:focus { clip-path: none; }
+.shell-skip-link:focus-visible { outline: 2px solid var(--primary-action-ink); outline-offset: -3px; }
+#app-content:focus { outline: none; }
 
 /* Портальный диалог не наследует position/отступ сайдбара от .app-shell. */
 .picker-dialog {
@@ -455,18 +486,6 @@ body {
 }
 @keyframes sheenSweep { 0%, 55% { transform: translateX(-120%); } 85%, 100% { transform: translateX(120%); } }
 
-/* Гало-кольцо (центральная кнопка таб-бара, важные точки) */
-.halo::before {
-  content: ''; position: absolute; inset: -5px; border-radius: inherit;
-  border: 2px solid rgba(201,138,138,.55);
-  animation: haloPulse 2.6s var(--ease) infinite;
-  pointer-events: none;
-}
-@keyframes haloPulse {
-  0% { transform: scale(.94); opacity: .9; }
-  70%, 100% { transform: scale(1.18); opacity: 0; }
-}
-
 .press { transition: transform .35s var(--spring), box-shadow .35s var(--ease); }
 .press:active { transform: scale(.955); }
 /* Кнопки выхода из онбординга сохраняют точку отпускания у края. */
@@ -497,8 +516,88 @@ body {
   box-shadow: 0 -12px 40px -18px rgba(46,42,38,.18);
 }
 
-/* Точка активной вкладки */
-.tab-dot { width: 4px; height: 4px; border-radius: 50%; background: var(--rose-deep); animation: pop .4s var(--spring) both; }
+nav.tab-bar {
+  position: fixed;
+  z-index: 40;
+  inset: auto auto 0 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: 430px;
+  max-height: min(48dvh, 16rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: .375rem calc(.375rem + env(safe-area-inset-right, 0px))
+    max(.625rem, env(safe-area-inset-bottom, 0px)) calc(.375rem + env(safe-area-inset-left, 0px));
+  background: #581625;
+  color: #F7E6CF;
+  border-top: 1px solid #AD656E;
+  box-shadow: 0 -8px 20px rgba(46, 20, 24, .18);
+}
+
+.tab-bar-items { display: flex; flex-wrap: wrap; gap: .125rem; }
+
+.tab-bar-entry {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  min-width: max(3rem, 48px);
+}
+
+.tab-bar-item {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: max(3rem, 48px);
+  gap: .125rem;
+  padding: .1875rem 0 .25rem;
+  border-radius: .625rem;
+  text-align: center;
+}
+
+.tab-bar-item[aria-current="page"] {
+  background: #FBF6F1;
+  color: #7B2031;
+}
+
+.tab-bar-item:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+
+.tab-bar-icon { flex-shrink: 0; }
+.tab-bar-label {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-size: .875rem;
+  font-weight: 550;
+  line-height: 1.25rem;
+}
+.tab-bar-item[aria-current="page"] .tab-bar-label { font-weight: 750; }
+.tab-bar-unread {
+  position: absolute;
+  inset: .1875rem auto auto calc(50% + .375rem);
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  min-width: 1rem;
+  min-height: 1rem;
+  padding-inline: .1875rem;
+  border-radius: 1rem;
+  background: #F5E0BD;
+  color: #280D18;
+  font-size: .625rem;
+  font-weight: 750;
+  line-height: 1rem;
+}
+
+@media (forced-colors: active) {
+  nav.tab-bar { border-color: CanvasText; }
+  .tab-bar-item[aria-current="page"] { border: 2px solid Highlight; }
+  .tab-bar-unread { border: 1px solid CanvasText; }
+}
 
 /* Скелетон-загрузка */
 .skeleton {
@@ -570,88 +669,55 @@ input[type="range"] { accent-color: var(--rose-deep); }
   .invite-depth { transform: none !important; }
   .press { transition: none; }
   .press:active, .press.onboarding-press:active { transform: none; }
-  .floaty, .floaty-slow, .shimmer-text, .grad-anim, .sheen::after, .halo::before, .skeleton,
-  .fade-up, .fade-in, .pop, .tab-dot { animation: none; }
-  .sheen::after, .halo::before { display: none; }
+  .floaty, .floaty-slow, .shimmer-text, .grad-anim, .sheen::after, .skeleton,
+  .fade-up, .fade-in, .pop { animation: none; }
+  .sheen::after { display: none; }
 }
 
-/* Панель действий экрана (анкета подрядчика: «Написать» / «Добавить в свадьбу»).
-   На телефоне стоит НАД таб-баром: обе панели были `fixed bottom-0 z-40`, таб-бар
-   позже в DOM — и кнопки брони лежали под навигацией (живая проверка кликом
-   2026-09-18, 390px; ERR-0268). Высота таб-бара: 56px + нижний отступ с учётом
-   выреза. На десктопе таб-бар — сайдбар слева, панель возвращается вниз. */
+/* Панель анкеты располагается над фактической высотой навигации. */
 .action-bar {
-  bottom: calc(56px + max(14px, env(safe-area-inset-bottom, 0px))) !important;
-  padding-bottom: 14px !important;
-  border-bottom: 1px solid rgba(201,138,138,.14);
+  bottom: var(--tab-bar-height, 0px) !important;
+  padding-bottom: .875rem !important;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
 }
 
-/* ---------- Десктоп (≥900px): сайдбар слева, широкая колонка ---------- */
+/* Десктопный сайдбар занимает только область навигации. */
 @media (min-width: 900px) {
-  .app-shell { max-width: 1180px; padding-left: 232px; }
-  /* Экраны без таб-бара (онбординг, вход, квиз) сайдбар не рисуют. Резерв под
-     него оставлял слева мёртвые 232px и уводил контент вправо от центра экрана.
-     Ширина колонки та же (1180 - 232), меняется только выключка. */
-  .app-shell.no-tab { max-width: 948px; padding-left: 0; }
+  .app-shell { max-width: 1180px; padding-left: calc(232px + env(safe-area-inset-left, 0px)); }
+  .app-shell:not(.no-tab) { --tab-bar-height: 0px; }
+  .app-shell.no-tab { max-width: 948px; padding-left: env(safe-area-inset-left, 0px); }
   .picker-dialog { max-width: 948px; }
   .action-bar { bottom: 0 !important; padding-bottom: max(18px, env(safe-area-inset-bottom, 0px)) !important; border-bottom: none; }
-  /* Сайдбаром становится только таб-бар (`nav` в chrome.tsx). Стекло `.glass-tab`
-     носят ещё шапка и строка ввода чата, панель «Написать / Добавить в свадьбу»
-     анкеты: с голым селектором они на десктопе уезжали в колонку 216px за левый
-     край — чат открывался пустым, кнопки брони лежали под сайдбаром (ERR-0263). */
-  nav.glass-tab {
-    top: 0 !important; bottom: 0 !important;
-    left: max(0px, calc(50% - 590px)) !important; right: auto !important;
-    transform: none !important;
-    width: 216px !important; max-width: none !important;
-    height: 100dvh;
-    border-top: none !important;
-    border-right: 1px solid rgba(46,42,38,.07);
-    display: flex; align-items: center;
-    border-radius: 0;
+  nav.tab-bar {
+    inset: 0 auto 0 max(0px, calc(50% - 590px));
+    transform: none;
+    width: 216px;
+    max-width: none;
+    max-height: none;
+    display: flex;
+    padding: calc(1.25rem + env(safe-area-inset-top, 0px)) 0.75rem calc(1.25rem + env(safe-area-inset-bottom, 0px));
+    border-top: 0;
+    border-right: 1px solid #AD656E;
+    box-shadow: none;
   }
-  nav.glass-tab > div {
-    flex-direction: column; align-items: stretch; justify-content: center;
-    gap: 4px; width: 100%; padding: 24px 12px;
+  .tab-bar-items {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: .375rem;
+    width: 100%;
+    margin-block: auto;
   }
-  nav.glass-tab > div > button {
-    width: 100% !important; flex-direction: row; align-items: center;
-    gap: 12px; padding: 11px 14px; border-radius: 14px;
+  .tab-bar-entry { flex: 0 0 auto; }
+  .tab-bar-unread { inset: calc(50% - 1rem) auto auto 1.625rem; }
+  .tab-bar-item {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: .75rem;
+    padding: .5rem .75rem;
+    text-align: left;
   }
-  nav.glass-tab > div > button > span { font-size: 12.5px !important; }
-  nav.glass-tab > div > button.halo {
-    margin: 4px 0 4px 0 !important; width: 46px !important; height: 46px !important;
-    min-width: 46px; border-width: 3px; align-self: center;
-  }
-  nav.glass-tab .tab-dot { display: none; }
 }
 /* Тёмная тема включается ТОЛЬКО тумблером в настройках (см. §16.1 карты экранов).
    Здесь стоял @media (prefers-color-scheme: dark) для экранов от 900px: приложение
    оставалось светлым, а системные контролы — инпуты, скроллбары — темнели. */
-
-/* Подпись центральной кнопки входит в общий ряд вкладок. */
-@media (max-width: 899px) {
-  nav.glass-tab > div > button { position: relative; }
-  nav.glass-tab .tab-dot { position: absolute; bottom: -4px; }
-  nav.glass-tab > div > button.halo {
-    width: 46px;
-    height: 46px;
-    margin-bottom: 23px;
-    margin-top: -22px;
-    border-width: 2px;
-  }
-  .halo-label {
-    position: absolute;
-    top: calc(100% + 7px);
-    color: var(--ink2);
-    font-size: 11px;
-    font-weight: 500;
-    line-height: 1.25;
-    white-space: nowrap;
-  }
-}
-nav.glass-tab [aria-current] .halo-label { color: var(--rose-ink); font-weight: 700; }
-@media (min-width: 900px) {
-  .halo-label { display: block; position: absolute; top: calc(100% + 5px); left: 50%; transform: translateX(-50%); font-size: 10px; font-weight: 600; color: var(--soft); white-space: nowrap; }
-  nav.glass-tab > div > button.halo { margin-bottom: 26px !important; }
-}

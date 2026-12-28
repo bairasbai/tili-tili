@@ -3376,6 +3376,9 @@ Object.assign(EN, {
 Object.assign(EN, {
   'Кабинет': 'Dashboard',
   'Навигация кабинета': 'Vendor dashboard navigation',
+  'Навигация приложения': 'App navigation',
+  'К содержимому': 'Skip to content',
+  'Непрочитанных сообщений:': 'Unread messages:',
   'Чаты с парами': 'Chats with couples',
   'Пары · команды забронированных свадеб': 'Couples · teams of booked weddings',
   'Чатов пока нет. Они появляются, когда пара пишет вам из каталога или бронирует вас.': 'No chats yet. They appear when a couple messages you from the catalogue or books you.',

@@ -210,7 +210,7 @@ function Shell() {
       ?.setAttribute('content', t('Тили-тили — вся свадьба в одном приложении'))
   }, [lang])
   // новый экран — всегда с верха страницы (иначе на телефоне кажется, что «ничего не нажалось»)
-  useEffect(() => { window.scrollTo(0, 0) }, [loc.pathname])
+  useEffect(() => { window.scrollTo({ top: 0, left: 0, behavior: 'instant' }) }, [loc.pathname])
   const p = loc.pathname
   const enterRecoveredAccount = p === '/auth' && loc.state?.recoveryLogin === true
   /* Гейт держит вошедшего с устаревшей подписью на любом несвободном пути —
@@ -234,11 +234,18 @@ function Shell() {
     /* Панель платформы — не раздел пары: нижняя навигация здесь предлагала бы
        уйти в «Свадьбу» и «Чаты» посреди разбора чужой жалобы. */
     p.startsWith('/admin')
+  const Content = noTab ? 'div' : 'main'
   return (
     <div className={`app-shell${noTab ? ' no-tab' : ''}${p === '/' && !gated ? ' flex flex-col' : ''}`}>
+      {!noTab && <a href="#app-content" className="shell-skip-link" onClick={event => {
+        event.preventDefault()
+        document.getElementById('app-content')?.focus()
+      }}>{t('К содержимому')}</a>}
       <OfflineBanner />
       <Fragment key={lang}>
       <AppUpdate />
+      <Content id={noTab ? undefined : 'app-content'} tabIndex={noTab ? undefined : -1}
+        className={p === '/' && !gated ? 'flex min-h-0 flex-1 flex-col' : 'min-w-0'}>
       {!gated && loc.state?.privateReturnUnavailable === true && <PrivateReturnNotice />}
       {gated ? <ConsentGate key={sessionRevision} onDone={bump} /> : (
       <Suspense fallback={<RouteLoading />}>
@@ -369,6 +376,7 @@ function Shell() {
         </Routes>
       </Suspense>
       )}
+      </Content>
       {!noTab && (vendorTab ? <VendorTabBar key={sessionRevision} /> : <TabBar />)}
       </Fragment>
     </div>

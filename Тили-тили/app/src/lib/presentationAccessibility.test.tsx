@@ -161,9 +161,9 @@ describe('date and action names', () => {
 describe('presentation CSS regressions (source checks, not browser geometry)', () => {
   const css = projectFile('src/index.css')
   it('clamps sidebar position to the actual shell edge at the desktop breakpoint', () => {
-    const sidebar = css.match(/nav\.glass-tab\s*\{([^}]+)\}/)?.[1] ?? ''
-    expect(sidebar).toMatch(/left:\s*max\(0px,\s*calc\(50% - 590px\)\)\s*!important/)
-    expect(sidebar).toMatch(/transform:\s*none\s*!important/)
+    const sidebar = css.match(/@media \(min-width: 900px\)\s*\{[\s\S]*?nav\.tab-bar\s*\{([^}]+)\}/)?.[1] ?? ''
+    expect(sidebar).toMatch(/inset:\s*0 auto 0 max\(0px,\s*calc\(50% - 590px\)\)/)
+    expect(sidebar).toMatch(/transform:\s*none;/)
     // Expected geometry from the declaration above, including both boundaries.
     for (const width of [900, 1024, 1179, 1180, 1440]) {
       const left = Math.max(0, width / 2 - 590)

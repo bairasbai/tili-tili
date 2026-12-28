@@ -1,5 +1,5 @@
-import { createElement, useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Briefcase, Heart, Home, MessageCircle, Search, Settings as SettingsIcon, Store, User } from 'lucide-react'
+import { createElement, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowLeft, Briefcase, Heart, Home, MessageCircle, Search, Settings as SettingsIcon, Store, User, type LucideIcon } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router'
 import { useStore } from '@/lib/store'
 import { t, key } from '@/lib/i18n'
@@ -23,72 +23,102 @@ import type { ShortlistEntry } from '@/lib/api/shortlist'
  * По умолчанию это главная, но внутри раздела она уводит вон из него: с детали
  * анкеты в панели человек ждёт возврата в очередь, а не выхода на «Главную».
  */
-export function TopBar({ title, sub, back, right, fallback, wrapTitle = false }: { title: string; sub?: string; back?: boolean | (() => void); right?: React.ReactNode; fallback?: string; wrapTitle?: boolean }) {
+export function TopBar({ title, sub, back, right, fallback, wrapTitle = true }: { title: string; sub?: string; back?: boolean | (() => void); right?: React.ReactNode; fallback?: string; wrapTitle?: boolean }) {
   const nav = useNavigate()
   const back2 = () => goBack(n => nav(n), (to, o) => nav(to, o), fallback)
   return (
-    <div className="px-5 pt-6 pb-2 flex items-start justify-between gap-3 fade-in">
-      <div className="flex items-center gap-3 min-w-0">
+    <div className="flex flex-wrap items-start justify-between gap-3 px-5 pb-2 pt-6">
+      <div className="flex min-w-0 flex-1 basis-[14rem] items-start gap-3">
         {back && (
-          <button type="button" onClick={typeof back === 'function' ? back : back2} className="press w-11 h-11 rounded-full bg-[var(--card)] flex items-center justify-center shrink-0" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
+          <button type="button" onClick={typeof back === 'function' ? back : back2} className="press flex size-12 shrink-0 items-center justify-center rounded-full bg-[var(--card)]" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
             <ArrowLeft size={18} />
           </button>
         )}
         <div className="min-w-0">
-          <h1 className={cn('font-serif-d text-[26px] leading-tight', wrapTitle ? 'break-words' : 'truncate')}>{title}</h1>
-          {sub && <p className="text-[12px] text-[var(--soft)] mt-0.5">{sub}</p>}
+          <h1 className={cn('font-serif-d text-[1.625rem] leading-tight', wrapTitle ? '[overflow-wrap:anywhere]' : 'truncate')}>{title}</h1>
+          {sub && <p className="mt-1 text-sm leading-5 text-[var(--soft)] [overflow-wrap:anywhere]">{sub}</p>}
         </div>
       </div>
-      {right}
+      {right && <div className="ml-auto min-w-0 max-w-full">{right}</div>}
     </div>
   )
 }
 
-/* Нижняя стеклянная навигация.
- * Подписи лежат русскими ключами под `key()` и переводятся в месте показа
- * через `tt()` (R-257). Раньше здесь стоял `t()`: язык застывал на моменте
- * импорта, а `tt()` переводил уже переведённое — работало только потому,
- * что смена языка идёт через перезагрузку. */
+type NavigationTab = { to: string; label: string; icon: LucideIcon | null }
+
 const tabs = [
   { to: '/home', label: key('Главная'), icon: Home },
   { to: '/search', label: key('Поиск'), icon: Search },
-  { to: '/wedding', label: '', icon: null }, // центральная кнопка
+  { to: '/wedding', label: key('Свадьба'), icon: null },
   { to: '/us/chats', label: key('Чаты'), icon: MessageCircle },
   { to: '/us', label: key('Мы'), icon: User },
 ]
 
-export function TabBar() {
+function NavigationTabs({ items, label, unread = 0 }: { items: NavigationTab[]; label: string; unread?: number }) {
   const nav = useNavigate()
-  const loc = useLocation()
+  const { pathname } = useLocation()
   const tt = useT()
-  const activeTo = activeTab(tabs, loc.pathname)
+  const current = activeTab(items, pathname)
+  const bar = useRef<HTMLElement>(null)
+  const unreadId = useId()
+  useLayoutEffect(() => {
+    const element = bar.current
+    const shell = element?.closest<HTMLElement>('.app-shell')
+    if (!element || !shell) return
+    const root = document.documentElement
+    const measure = () => {
+      const desktop = window.matchMedia?.('(min-width: 900px)').matches
+      const height = desktop ? '0px' : `${Math.ceil(element.getBoundingClientRect().height)}px`
+      shell.style.setProperty('--tab-bar-height', height)
+      root.style.setProperty('--tab-bar-scroll-padding', height)
+    }
+    measure()
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : undefined
+    observer?.observe(element)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measure)
+      shell.style.removeProperty('--tab-bar-height')
+      root.style.removeProperty('--tab-bar-scroll-padding')
+    }
+  }, [])
   return (
-    <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] glass-tab z-40">
-      <div className="flex items-end justify-around px-2 pt-2 pb-[max(14px,env(safe-area-inset-bottom))]">
-        {tabs.map(tb => {
-          if (tb.icon === null)
-            return (
-              <button key="w" onClick={() => nav('/wedding')} aria-current={activeTo === tb.to ? 'page' : undefined} className="press halo relative -mt-8 w-[58px] h-[58px] shrink-0 rounded-full grad flex items-center justify-center text-[var(--on-grad)] text-[22px] border-4 border-[var(--bg)]" style={{ boxShadow: '0 12px 28px -8px rgba(201,138,138,.7)' }} aria-label={t('Свадьба')}>
-                <svg aria-hidden="true" width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.8">
-                  <circle cx="11.5" cy="18" r="8" /><circle cx="20.5" cy="18" r="8" />
-                  <path d="M16 2l2.5 3L16 8l-2.5-3z" fill="currentColor" stroke="none" />
-                </svg>
-                <span className="halo-label">{t('Свадьба')}</span>
-              </button>
-            )
-          const Icon = tb.icon
-          const on = tb.to === activeTo
+    <nav ref={bar} className="tab-bar" aria-label={label}>
+      <div className="tab-bar-items">
+        {items.map(tab => {
+          const Icon = tab.icon
+          const selected = tab.to === current
+          const tabLabel = tt(tab.label)
+          const showUnread = unread > 0 && tab.to === '/vendor-app/chats'
           return (
-            <button key={tb.to} onClick={() => nav(tb.to)} aria-current={on ? 'page' : undefined} className={cn('press flex min-h-11 min-w-11 flex-1 flex-col items-center justify-center gap-1 py-1', on ? 'text-[var(--rose-deep)]' : 'text-[var(--soft)]')}>
-              <Icon size={21} strokeWidth={on ? 2.4 : 1.8} />
-              <span className="text-[11px] font-medium leading-tight">{tt(tb.label)}</span>
-              {on && <span className="tab-dot" />}
-            </button>
+            <div key={tab.to} className="tab-bar-entry">
+              <button type="button" onClick={() => nav(tab.to)} className="tab-bar-item"
+                aria-current={selected ? 'page' : undefined} aria-describedby={showUnread ? unreadId : undefined}>
+                <span className="tab-bar-icon" aria-hidden="true">
+                  {Icon ? <Icon size={22} strokeWidth={selected ? 2.3 : 1.8} /> : (
+                    <svg width="22" height="22" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth={selected ? 2.2 : 1.8}>
+                      <circle cx="11.5" cy="18" r="8" /><circle cx="20.5" cy="18" r="8" />
+                      <path d="M16 2l2.5 3L16 8l-2.5-3z" fill="currentColor" stroke="none" />
+                    </svg>
+                  )}
+                </span>
+                <span className="tab-bar-label">{tabLabel}</span>
+              </button>
+              {showUnread && <>
+                <span className="tab-bar-unread tabular" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>
+                <span id={unreadId} hidden>{t('Непрочитанных сообщений:')} {unread}</span>
+              </>}
+            </div>
           )
         })}
       </div>
     </nav>
   )
+}
+
+export function TabBar() {
+  return <NavigationTabs items={tabs} label={t('Навигация приложения')} />
 }
 
 /*
@@ -111,9 +141,7 @@ const vendorTabs = [
 ]
 
 export function VendorTabBar() {
-  const nav = useNavigate()
   const loc = useLocation()
-  const tt = useT()
   const chats = useApi(() => {
     // Check live connectivity when the read starts, including queued reloads.
     if (!navigator.onLine) return Promise.reject(new ApiError('network', 0, 'network', 'Нет связи с сервером'))
@@ -134,32 +162,7 @@ export function VendorTabBar() {
     if (navigator.onLine) reloadChats.current()
   }, [loc.pathname])
   const unread = ready(chats) ? (chats.data ?? []).reduce((sum, c) => sum + (c.unread ?? 0), 0) : 0
-  /* «Кабинет» подсвечен и на его подэкранах — анкете, заявке, отзывах,
-     Раньше это было отдельным условием только здесь; теперь то же правило
-     работает и у навигации пары (F-RL-8-05). */
-  const activeTo = activeTab(vendorTabs, loc.pathname)
-  return (
-    <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] glass-tab z-40" aria-label={t('Навигация кабинета')}>
-      <div className="flex items-end justify-around px-2 pt-2 pb-[max(14px,env(safe-area-inset-bottom))]">
-        {vendorTabs.map(tb => {
-          const Icon = tb.icon
-          const on = tb.to === activeTo
-          return (
-            <button key={tb.to} onClick={() => nav(tb.to)} aria-current={on ? 'page' : undefined} className={cn('press flex min-h-11 min-w-11 flex-1 flex-col items-center justify-center gap-1 py-1', on ? 'text-[var(--rose-deep)]' : 'text-[var(--soft)]')}>
-              <span className="relative">
-                <Icon size={21} strokeWidth={on ? 2.4 : 1.8} />
-                {tb.to === '/vendor-app/chats' && unread > 0 && (
-                  <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full grad text-[var(--on-grad)] text-[9px] font-bold flex items-center justify-center tabular">{unread}</span>
-                )}
-              </span>
-              <span className="text-[11px] font-medium leading-tight">{tt(tb.label)}</span>
-              {on && <span className="tab-dot" />}
-            </button>
-          )
-        })}
-      </div>
-    </nav>
-  )
+  return <NavigationTabs items={vendorTabs} label={t('Навигация кабинета')} unread={unread} />
 }
 
 /* Карточка подрядчика в выдаче */
