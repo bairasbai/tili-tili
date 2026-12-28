@@ -10,7 +10,7 @@ export function ConsentDocuments({ checked, disabled, onToggle, policyVersion, i
   disabled: boolean
   onToggle: () => void
   policyVersion: string | null
-  inline?: boolean
+  inline?: boolean | 'consent'
 }) {
   const termsId = useId()
   const versionId = useId()

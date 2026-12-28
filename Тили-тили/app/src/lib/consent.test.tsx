@@ -95,7 +95,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('ссылки на документы открываются отдельно от галочки', () => {
-  it('повторное согласие сохраняет прямые ссылки на документы', async () => {
+  it('повторное согласие открывает документы отдельно от отметок и сохраняет их прямые адреса', async () => {
     let releasePolicy!: (value: { policyVersion: string }) => void
     serverPolicy.replies.push(new Promise(resolve => { releasePolicy = resolve }))
     wrap(<><ConsentGate onDone={() => {}} /><RouteMarker /></>)
@@ -107,9 +107,14 @@ describe('ссылки на документы открываются отдел
     expect(offer.getAttribute('href')).toBe('/legal/offer')
     expect(privacy.getAttribute('href')).toBe('/legal/privacy')
     fireEvent.click(offer)
-    expect(screen.getByLabelText('Маршрут').textContent).toBe('/legal/offer')
+    expect(await screen.findByRole('dialog', { name: 'Оферта' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуться к согласию' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     fireEvent.click(privacy)
-    expect(screen.getByLabelText('Маршрут').textContent).toBe('/legal/privacy')
+    expect(await screen.findByRole('dialog', { name: 'Политика конфиденциальности' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуться к согласию' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByLabelText('Маршрут').textContent).toBe('/')
     await act(async () => { releasePolicy({ policyVersion: LEGAL_TEXT_VERSION }) })
     await waitFor(() => expect(box.hasAttribute('disabled')).toBe(false))
     expect(box.getAttribute('aria-checked')).toBe('false')
@@ -304,7 +309,7 @@ describe('юридические экраны', () => {
   it('оферта открывается, помечена черновиком и называет свою редакцию', () => {
     wrap(<Offer />)
     expect(screen.getByText('Черновик.')).toBeTruthy()
-    expect(screen.getByText(/Площадка не является стороной сделки/)).toBeTruthy()
+    expect(screen.getByRole('heading', { name: /Площадка не является стороной сделки/ })).toBeTruthy()
     /* Номер редакции на самом документе: по нему фиксируется согласие. */
     expect(screen.getByText(/Редакция от/)).toBeTruthy()
   })

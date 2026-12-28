@@ -1,8 +1,9 @@
-import { startTransition, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { startTransition, useEffect, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Check } from 'lucide-react'
 import { AccountRemovalNotice } from '@/components/AccountRemovalNotice'
 import { ConsentDocuments } from '@/components/ConsentDocuments'
+import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { t, reloadToRoot } from '@/lib/i18n'
 import { api, ApiError, clearConsentOutdated, onSessionExpired } from '@/lib/api/client'
@@ -30,6 +31,7 @@ import { useStore } from '@/lib/store'
 export function ConsentGate({ onDone }: { onDone: () => void }) {
   const nav = useNavigate()
   const removalNoticeId = useId()
+  const acceptanceHintId = useId()
   const { adoptWeddings, refreshSlots, forgetSession } = useStore()
 
   const [consent, setConsent] = useState(false)
@@ -39,24 +41,7 @@ export function ConsentGate({ onDone }: { onDone: () => void }) {
   const [signOutErr, setSignOutErr] = useState<string | null>(null)
   const [confirmWithdraw, setConfirmWithdraw] = useState(false)
   const [withdrawErr, setWithdrawErr] = useState<string | null>(null)
-  const withdrawTrigger = useRef<HTMLButtonElement>(null)
   const cancelWithdrawal = useRef<HTMLButtonElement>(null)
-  const restoreWithdrawFocus = useRef(false)
-  useLayoutEffect(() => {
-    if (confirmWithdraw) {
-      cancelWithdrawal.current?.focus()
-    } else if (restoreWithdrawFocus.current) {
-      restoreWithdrawFocus.current = false
-      withdrawTrigger.current?.focus()
-    }
-  }, [confirmWithdraw])
-
-  const cancelWithdraw = () => {
-    if (busy) return
-    restoreWithdrawFocus.current = true
-    setConfirmWithdraw(false)
-  }
-
 
   /*
    * Действующая редакция — с сервера, сверяется с той, что лежит в сборке
@@ -66,7 +51,8 @@ export function ConsentGate({ onDone }: { onDone: () => void }) {
   const policy = useApi(() => getPolicy(), [])
   const serverVersion = policy.data?.policyVersion ?? null
   const versionMismatch = !!serverVersion && serverVersion !== LEGAL_TEXT_VERSION
-  const canConsent = !!serverVersion && !versionMismatch
+  const canConsent = !!serverVersion && !versionMismatch && !policy.refreshing
+  const showAcceptanceHint = canConsent && (!consent || !adult)
 
   /*
    * Принято на другом устройстве, или выкат откатили (несчастливые пути F4):
@@ -105,7 +91,7 @@ export function ConsentGate({ onDone }: { onDone: () => void }) {
   }), [nav, onDone])
 
   const accept = async () => {
-    if (!consent || !adult || busy) return
+    if (!canConsent || !consent || !adult || busy) return
     setBusy(true); setErr(null)
     try {
       await api.post('/users/me/consent', { policyVersion: LEGAL_TEXT_VERSION, adult })
@@ -195,15 +181,16 @@ export function ConsentGate({ onDone }: { onDone: () => void }) {
       </p>
 
       <div className="mt-8">
-        <ConsentDocuments checked={consent} disabled={!canConsent}
+        <ConsentDocuments inline="consent" checked={consent} disabled={!canConsent || busy}
           policyVersion={versionMismatch ? null : serverVersion}
           onToggle={() => canConsent && setConsent(value => !value)} />
       </div>
 
       <button
+        type="button"
         onClick={() => canConsent && setAdult(!adult)}
-        disabled={!canConsent}
-        className="press w-full flex items-start gap-3 mt-3 text-left disabled:opacity-60"
+        disabled={!canConsent || busy}
+        className="press flex min-h-11 w-full items-start gap-3 mt-3 text-left focus-visible:outline-2 disabled:opacity-60"
         role="checkbox"
         aria-checked={adult}
         aria-label={t('Мне есть 18 лет')}
@@ -211,7 +198,7 @@ export function ConsentGate({ onDone }: { onDone: () => void }) {
         <span className={cn('w-[22px] h-[22px] rounded-[7px] shrink-0 flex items-center justify-center mt-0.5 border-[1.5px]', adult ? 'grad border-transparent' : 'border-[var(--line)] bg-[var(--card)]')}>
           {adult && <Check size={13} className="text-[var(--on-grad)]" />}
         </span>
-        <span className="text-[11px] text-[var(--ink2)] leading-relaxed">{t('Мне есть 18 лет')}</span>
+        <span className="text-sm text-[var(--ink2)] leading-relaxed">{t('Мне есть 18 лет')}</span>
       </button>
 
       {versionMismatch && (
@@ -233,13 +220,17 @@ export function ConsentGate({ onDone }: { onDone: () => void }) {
         <p role="alert" className="text-[12px] text-[var(--rose-ink)] text-center mb-3 leading-relaxed">{err}</p>
       )}
       <button
+        type="button"
         onClick={() => void accept()}
-        disabled={!consent || !adult || busy}
-        className={cn('press w-full h-[54px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px]', (!consent || !adult || busy) && 'opacity-40')}
-        style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}
+        disabled={!canConsent || !consent || !adult || busy}
+        aria-describedby={showAcceptanceHint ? acceptanceHintId : undefined}
+        className="press w-full min-h-[54px] rounded-full bg-[var(--primary-action)] px-4 font-semibold text-sm text-[var(--primary-action-ink)] disabled:opacity-40"
       >
         {busy ? t('Секунду…') : t('Принять')}
       </button>
+      {showAcceptanceHint && <p id={acceptanceHintId} className="mt-2 text-center text-sm text-[var(--ink2)]">
+        {t('Чтобы продолжить, поставьте обе отметки.')}
+      </p>}
 
       {signOutErr && (
         <p role="alert" className="text-[12px] text-[var(--rose-ink)] text-center mt-3 leading-relaxed">{signOutErr}</p>
@@ -251,22 +242,32 @@ export function ConsentGate({ onDone }: { onDone: () => void }) {
       {withdrawErr && (
         <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] text-center mt-3 leading-relaxed">{withdrawErr}</p>
       )}
-      {!confirmWithdraw ? (
-        <button ref={withdrawTrigger} type="button" onClick={() => setConfirmWithdraw(true)} disabled={busy} className="press w-full min-h-11 text-center text-[11.5px] text-[var(--soft2)] mt-4 disabled:opacity-60">
-          {t('Не согласен — удалить аккаунт')}
-        </button>
-      ) : (
-        <div className="card p-4 mt-4">
-          <AccountRemovalNotice id={removalNoticeId} withdrawal />
-          <button aria-describedby={removalNoticeId} onClick={() => void confirmWithdrawConsent()} disabled={busy} className="press w-full h-[44px] rounded-full bg-[var(--rose-soft)] text-[var(--rose-ink)] font-semibold text-[13px] mt-3 disabled:opacity-60">
-            {busy ? t('Секунду…') : t('Подтвердить отзыв согласия')}
-          </button>
-          <button ref={cancelWithdrawal} type="button" onClick={cancelWithdraw} disabled={busy}
-            className="press w-full min-h-11 mt-2 font-semibold text-[13px] text-[var(--ink2)] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
-            {t('Отмена')}
-          </button>
-        </div>
-      )}
+      <div className="mt-5 border-t border-[var(--line)] pt-2">
+        <Dialog open={confirmWithdraw} onOpenChange={open => { if (!busy) setConfirmWithdraw(open) }}>
+          <DialogTrigger asChild>
+            <button type="button" disabled={busy} className="press w-full min-h-11 text-center text-sm text-[var(--rose-ink)] disabled:opacity-60">
+              {t('Отозвать согласие и удалить аккаунт')}
+            </button>
+          </DialogTrigger>
+          <DialogContent showCloseButton={false} aria-describedby={removalNoticeId}
+            className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+            onOpenAutoFocus={event => { event.preventDefault(); cancelWithdrawal.current?.focus() }}>
+            <DialogTitle>{t('Отозвать согласие и удалить аккаунт')}</DialogTitle>
+            <AccountRemovalNotice id={removalNoticeId} withdrawal />
+            <div className="flex flex-wrap justify-end gap-2">
+              <DialogClose asChild>
+                <button ref={cancelWithdrawal} type="button" disabled={busy}
+                  className="press min-h-11 rounded-full bg-[var(--track)] px-4 text-sm font-semibold text-[var(--ink)] disabled:opacity-60">
+                  {t('Отмена')}
+                </button>
+              </DialogClose>
+              <button type="button" aria-describedby={removalNoticeId} onClick={() => void confirmWithdrawConsent()} disabled={busy} className="press min-h-11 rounded-full bg-[var(--rose-soft)] px-4 text-sm font-semibold text-[var(--rose-ink)] disabled:opacity-60">
+                {busy ? t('Секунду…') : t('Подтвердить отзыв согласия')}
+              </button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      </div>
     </div>
   )
 }

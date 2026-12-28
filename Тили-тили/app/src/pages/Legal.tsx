@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { useId, type MouseEvent, type ReactNode } from 'react'
+import { Link } from 'react-router'
 import { TopBar } from '@/components/chrome'
 import { getI18nLang, t } from '@/lib/i18n'
 import { LEGAL_TEXT_VERSION, formatRedaction } from '@/lib/legal'
@@ -36,10 +38,10 @@ function Redaction() {
   )
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ id, title, children }: { id?: string; title: string; children: ReactNode }) {
   return (
     <div className="card p-5 mt-3">
-      <h2 className="font-serif-d text-lg leading-snug">{title}</h2>
+      <h2 id={id} tabIndex={id ? -1 : undefined} className="scroll-mt-4 font-serif-d text-lg leading-snug">{title}</h2>
       <div className="text-base text-[var(--ink2)] leading-relaxed mt-2 space-y-2 break-words">{children}</div>
     </div>
   )
@@ -62,67 +64,102 @@ function DraftOperator() {
   )
 }
 
-/* Публичная оферта */
-export function Offer() {
+type DocumentName = 'offer' | 'privacy'
+type Heading = { id: string; title: string }
+
+const documentTitles = {
+  offer: ['1. Кто оказывает услугу', '2. Площадка не является стороной сделки', '3. Правила размещения анкет', '4. Отзывы', '5. Возраст'],
+  privacy: ['1. Какие данные собираем', '2. Зачем', '3. Где хранятся', '4. Как удалить', '5. Гости'],
+}
+
+const jumpLink = 'inline-flex min-h-11 items-center rounded text-[var(--rose-deep)] underline underline-offset-2 focus-visible:outline-2'
+
+function jumpTo(event: MouseEvent<HTMLAnchorElement>, id: string) {
+  if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+  const destination = document.getElementById(id)
+  if (!destination) return
+  event.preventDefault()
+  destination.focus({ preventScroll: true })
+  destination.scrollIntoView?.({ block: 'start', behavior: 'instant' })
+}
+
+function LegalPage({ name, title, subtitle }: { name: DocumentName; title: string; subtitle: string }) {
+  const otherDocument = name === 'offer' ? { path: '/legal/privacy', label: 'Персональные данные' }
+    : { path: '/legal/offer', label: 'Оферта' }
   return <div className="pb-28">
-    <TopBar back title={t('Оферта')} sub={t('Условия использования сервиса')} />
-    <div className="mx-auto max-w-2xl px-5"><OfferText /></div>
+    <TopBar back fallback="/auth" title={title} sub={subtitle} />
+    <div className="mx-auto max-w-2xl px-5">
+      <LegalDocumentText document={name} />
+      <Link to={otherDocument.path} replace className={`${jumpLink} mt-1`}>{t(otherDocument.label)}</Link>
+    </div>
   </div>
 }
 
-function OfferText() {
+export function Offer() {
+  return <LegalPage name="offer" title={t('Оферта')} subtitle={t('Условия использования сервиса')} />
+}
+
+function OfferText({ headings }: { headings: Heading[] }) {
   return <>
-    <Draft />
-    <Redaction />
-    <Section title={t('1. Кто оказывает услугу')}>
+    <Section {...headings[0]}>
       <p>{t('Сервис «Тили-тили» (tili-tili.ru) — информационная площадка, которая помогает паре найти подрядчиков для свадьбы, спланировать бюджет, тайминг и список гостей.')}</p>
     </Section>
-    <Section title={t('2. Площадка не является стороной сделки')}>
+    <Section {...headings[1]}>
       <p>{t('Договор на услуги пара заключает напрямую с подрядчиком. Оплата и исполнение — между ними. Площадка не хранит и не переводит деньги, не отвечает за качество работ подрядчика и не выступает поручителем.')}</p>
     </Section>
-    <Section title={t('3. Правила размещения анкет')}>
+    <Section {...headings[2]}>
       <p>{t('Подрядчик подтверждает, что имеет права на публикуемые фото и видео и согласие снятых людей на публикацию. Анкеты публикуются сразу и проверяются модератором в течение 24 часов; по жалобе проверка приоритетная.')}</p>
     </Section>
-    <Section title={t('4. Отзывы')}>
+    <Section {...headings[3]}>
       <p>{t('Отзыв о подрядчике может оставить пара после состоявшейся сделки и гость свадьбы после её даты. Отзывы гостей помечаются отдельно и учитываются в рейтинге с меньшим весом. Подрядчик вправе ответить, но не вправе удалить отзыв.')}</p>
     </Section>
-    <Section title={t('5. Возраст')}>
+    <Section {...headings[4]}>
       <p>{t('Регистрация доступна лицам старше 18 лет.')}</p>
     </Section>
   </>
 }
 
-/* Политика обработки персональных данных */
 export function Privacy() {
-  return <div className="pb-28">
-    <TopBar back title={t('Персональные данные')} sub={t('Что собираем и зачем')} />
-    <div className="mx-auto max-w-2xl px-5"><PrivacyText /></div>
-  </div>
+  return <LegalPage name="privacy" title={t('Персональные данные')} subtitle={t('Что собираем и зачем')} />
 }
 
-function PrivacyText() {
+function PrivacyText({ headings }: { headings: Heading[] }) {
   return <>
-    <Draft />
-    <Redaction />
-    <DraftOperator />
-    <Section title={t('1. Какие данные собираем')}>
+    <Section {...headings[0]}>
       <p>{t('Номер телефона — для входа. Имена пары и дату свадьбы — чтобы собрать план. Имена и контакты гостей — если вы внесли их сами. Переписку с подрядчиками — чтобы вы могли к ней вернуться.')}</p>
     </Section>
-    <Section title={t('2. Зачем')}>
+    <Section {...headings[1]}>
       <p>{t('Только чтобы сервис работал: показать ваш план, отправить код входа, передать подрядчику детали заказа. Данные не продаются и не передаются третьим лицам, кроме подрядчиков, которых вы выбрали сами.')}</p>
     </Section>
-    <Section title={t('3. Где хранятся')}>
+    <Section {...headings[2]}>
       <p>{t('На серверах в Российской Федерации — как требует закон 152-ФЗ.')}</p>
     </Section>
-    <Section title={t('4. Как удалить')}>
+    <Section {...headings[3]}>
       <p>{t('Кнопка «Удалить аккаунт» в настройках стирает профиль и все данные свадьбы. Согласие можно отозвать в любой момент — это то же самое действие.')}</p>
     </Section>
-    <Section title={t('5. Гости')}>
+    <Section {...headings[4]}>
       <p>{t('Внося контакты гостей, вы подтверждаете, что имеете право это делать. Гость видит только своё приглашение и может отказаться от рассылки.')}</p>
     </Section>
   </>
 }
 
-export function LegalDocumentText({ document }: { document: 'offer' | 'privacy' }) {
-  return document === 'offer' ? <OfferText /> : <PrivacyText />
+export function LegalDocumentText({ document: name }: { document: DocumentName }) {
+  const id = useId()
+  const contentsId = `${id}-contents`
+  const headings = documentTitles[name].map((title, index) => ({ id: `${id}-section-${index + 1}`, title: t(title) }))
+  return <>
+    <Draft />
+    <Redaction />
+    {name === 'privacy' && <DraftOperator />}
+    <nav aria-labelledby={contentsId} className="card mt-3 p-5">
+      <h2 id={contentsId} tabIndex={-1} className="scroll-mt-4 font-serif-d text-lg">{t('Оглавление')}</h2>
+      <ul className="mt-2">
+        {headings.map(heading => <li key={heading.id}>
+          <a href={`#${heading.id}`} onClick={event => jumpTo(event, heading.id)} className={jumpLink}>{heading.title}</a>
+        </li>)}
+      </ul>
+    </nav>
+    {name === 'offer' ? <OfferText headings={headings} /> : <PrivacyText headings={headings} />}
+    <a href={`#${contentsId}`} onClick={event => jumpTo(event, contentsId)} className={`${jumpLink} mt-3`}>{t('К оглавлению')}</a>
+  </>
 }

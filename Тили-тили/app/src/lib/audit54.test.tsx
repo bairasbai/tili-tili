@@ -12,7 +12,7 @@
  * F-T7 и F-T9 разнесены на два `it()` каждый — в тексте плана это варианты
  * одного пункта, а не один прогон.
  */
-import { render, cleanup, waitFor, fireEvent, screen, act } from '@testing-library/react'
+import { render, cleanup, waitFor, fireEvent, screen, act, within } from '@testing-library/react'
 import { MemoryRouter, useLocation, useNavigate } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import App from '@/App'
@@ -62,7 +62,7 @@ const POLICY = { policyVersion: LEGAL_TEXT_VERSION }
 
 function LocationProbe() {
   const loc = useLocation()
-  return <div data-testid="loc">{loc.pathname}</div>
+  return <div data-testid="loc" data-url={loc.pathname + loc.search + loc.hash}>{loc.pathname}</div>
 }
 const locOf = (r: { container: HTMLElement }) => r.container.querySelector('[data-testid="loc"]')?.textContent ?? ''
 
@@ -127,21 +127,35 @@ describe('F4-F: гейт устаревшего согласия', () => {
     }
   })
 
-  it('F-T2b: отдельные ссылки гейта открывают оферту и политику', async () => {
+  it('F-T2b: документы сохраняют исходный адрес, отметки и фокус без отправки согласия', async () => {
     withGate()
-    serve({ '/legal/policy': POLICY })
-    render(<MemoryRouter initialEntries={['/home']}><App /><LocationProbe /></MemoryRouter>)
-    await waitFor(() => expect(gateHeading()).toBeTruthy())
-    fireEvent.click(screen.getByRole('link', { name: t('Оферта') }))
-    await waitFor(() => expect(screen.getByText(/Редакция от/)).toBeTruthy())
-    expect(screen.getByTestId('loc').textContent).toBe('/legal/offer')
-    cleanup()
+    const calls = serve({ '/legal/policy': POLICY })
+    const address = '/wedding/budget?source=fixture#section'
+    render(<MemoryRouter initialEntries={[address]}><App /><LocationProbe /></MemoryRouter>)
+    await waitFor(() => expect(gateConsentBox().hasAttribute('disabled')).toBe(false))
+    fireEvent.click(gateConsentBox())
+    fireEvent.click(gateAdultBox())
+    const offer = screen.getByRole('link', { name: t('Оферта') })
+    const privacy = screen.getByRole('link', { name: t('Политика конфиденциальности') })
+    fireEvent.click(offer)
+    const offerDialog = await screen.findByRole('dialog', { name: t('Оферта') })
+    await waitFor(() => expect(within(offerDialog).getByText(/Редакция от/)).toBeTruthy())
+    expect(screen.getByTestId('loc').getAttribute('data-url')).toBe(address)
+    fireEvent.click(within(offerDialog).getByRole('link', { name: t('Политика конфиденциальности') }))
+    const linkedPrivacy = await screen.findByRole('dialog', { name: t('Политика конфиденциальности') })
+    fireEvent.click(within(linkedPrivacy).getByRole('button', { name: t('Вернуться к согласию') }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(offer))
 
-    render(<MemoryRouter initialEntries={['/home']}><App /><LocationProbe /></MemoryRouter>)
-    await waitFor(() => expect(gateHeading()).toBeTruthy())
-    fireEvent.click(screen.getByRole('link', { name: t('Политика конфиденциальности') }))
-    await waitFor(() => expect(screen.getByText(/Редакция от/)).toBeTruthy())
-    expect(screen.getByTestId('loc').textContent).toBe('/legal/privacy')
+    fireEvent.click(privacy)
+    const privacyDialog = await screen.findByRole('dialog', { name: t('Политика конфиденциальности') })
+    fireEvent.keyDown(privacyDialog, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(privacy))
+    expect(gateConsentBox().getAttribute('aria-checked')).toBe('true')
+    expect(gateAdultBox().getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('loc').getAttribute('data-url')).toBe(address)
+    expect(calls.filter(c => c.method !== 'GET' && c.path === '/users/me/consent')).toHaveLength(0)
   })
 
   it('F-T3: «Назад» и переход на документ не обходят гейт и не путают его', async () => {
@@ -254,20 +268,25 @@ describe('F4-F: гейт устаревшего согласия', () => {
     render(<MemoryRouter initialEntries={['/home']}><App /><LocationProbe /></MemoryRouter>)
     await waitFor(() => expect(gateHeading()).toBeTruthy())
 
-    const trigger = screen.getByRole('button', { name: t('Не согласен — удалить аккаунт') })
+    const trigger = screen.getByRole('button', { name: t('Отозвать согласие и удалить аккаунт') })
     fireEvent.click(trigger)
-    const cancel = await screen.findByRole('button', { name: t('Отмена') })
-    expect(document.activeElement).toBe(cancel)
-    expect(screen.getByRole('button', { name: t('Подтвердить отзыв согласия') })).toBeTruthy()
+    const dialog = await screen.findByRole('dialog', { name: t('Отозвать согласие и удалить аккаунт') })
+    const cancel = within(dialog).getByRole('button', { name: t('Отмена') })
+    await waitFor(() => expect(document.activeElement).toBe(cancel))
+    expect(within(dialog).getByRole('button', { name: t('Подтвердить отзыв согласия') })).toBeTruthy()
     fireEvent.click(cancel)
-    const restored = await screen.findByRole('button', { name: t('Не согласен — удалить аккаунт') })
-    expect(document.activeElement).toBe(restored)
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    fireEvent.click(trigger)
+    const reopened = await screen.findByRole('dialog', { name: t('Отозвать согласие и удалить аккаунт') })
+    fireEvent.keyDown(reopened, { key: 'Escape' })
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByRole('button', { name: t('Подтвердить отзыв согласия') })).toBeNull()
     expect(calls.filter(c => c.method !== 'GET' && c.path === '/users/me/consent')).toHaveLength(0)
     expect(gateHeading()).toBeTruthy()
   })
 
-  it('F-T8: «Не согласен — удалить аккаунт» — второй шаг отзывает согласие; 500 — текст, токены на месте, шаг снят', async () => {
+  it('F-T8: отзыв подтверждается отдельно; при 500 токены остаются и диалог закрывается', async () => {
     withGate()
     const state = { fail: true }
     const calls = serve({
@@ -277,7 +296,7 @@ describe('F4-F: гейт устаревшего согласия', () => {
     const r = render(<MemoryRouter initialEntries={['/home']}><App /><LocationProbe /></MemoryRouter>)
     await waitFor(() => expect(gateHeading()).toBeTruthy())
 
-    fireEvent.click(screen.getByText(t('Не согласен — удалить аккаунт')).closest('button')!)
+    fireEvent.click(screen.getByRole('button', { name: t('Отозвать согласие и удалить аккаунт') }))
     const confirmWithdrawal = await screen.findByRole('button', { name: t('Подтвердить отзыв согласия') })
     const notice = document.getElementById(confirmWithdrawal.getAttribute('aria-describedby')!)
     expect(notice?.textContent).toContain('В течение 30 дней')
@@ -288,11 +307,11 @@ describe('F4-F: гейт устаревшего согласия', () => {
     await waitFor(() => expect(screen.getByText(t('Сервер недоступен. Попробуйте позже'))).toBeTruthy())
     expect(JSON.parse(localStorage.getItem('tt_auth')!)).toEqual({ accessToken: 'a', refreshToken: 'r' })
     expect(screen.queryByText(t('Подтвердить отзыв согласия'))).toBeNull()
-    expect(screen.getByText(t('Не согласен — удалить аккаунт'))).toBeTruthy()
+    expect(screen.getByRole('button', { name: t('Отозвать согласие и удалить аккаунт') })).toBeTruthy()
     expect(calls.filter(c => c.method === 'DELETE' && c.path === '/users/me/consent')).toHaveLength(1)
 
     state.fail = false
-    fireEvent.click(screen.getByText(t('Не согласен — удалить аккаунт')).closest('button')!)
+    fireEvent.click(screen.getByRole('button', { name: t('Отозвать согласие и удалить аккаунт') }))
     fireEvent.click(screen.getByText(t('Подтвердить отзыв согласия')).closest('button')!)
     await waitFor(() => expect(localStorage.getItem('tt_auth')).toBeNull())
     expect(localStorage.getItem('tt_consent_outdated')).toBeNull()
@@ -429,14 +448,21 @@ describe('F4-F: гейт устаревшего согласия', () => {
     }
   })
 
-  it('F-T14: вторая вкладка приняла или вышла — storage по tt_consent_outdated снимает гейт', async () => {
+  it('F-T14: согласие во второй вкладке снимает гейт и возвращает к запрошенному адресу из документа', async () => {
     withGate()
-    serve({ '/legal/policy': POLICY })
-    render(<MemoryRouter initialEntries={['/home']}><App /></MemoryRouter>)
+    localStorage.setItem('tt_onboarded', '1')
+    const calls = serve({ '/legal/policy': POLICY })
+    const address = '/home?source=fixture'
+    render(<MemoryRouter initialEntries={[address]}><App /><LocationProbe /></MemoryRouter>)
     await waitFor(() => expect(gateHeading()).toBeTruthy())
+    fireEvent.click(screen.getByRole('link', { name: t('Оферта') }))
+    expect(await screen.findByRole('dialog', { name: t('Оферта') })).toBeTruthy()
     localStorage.removeItem('tt_consent_outdated')
     act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'tt_consent_outdated', newValue: null })) })
     await waitFor(() => expect(screen.queryByText(t('Мы обновили документы'))).toBeNull())
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByTestId('loc').getAttribute('data-url')).toBe(address)
+    expect(calls.filter(c => c.method !== 'GET' && c.path === '/users/me/consent')).toHaveLength(0)
   })
 })
 
@@ -513,7 +539,7 @@ describe('F4-F: гейт при мёртвой сессии ведёт на вх
     const calls = serve(deadSession({ '/users/me/consent': EXPIRED }))
     const r = render(<MemoryRouter initialEntries={['/home']}><App /><LocationProbe /></MemoryRouter>)
     await waitFor(() => expect(gateHeading()).toBeTruthy())
-    fireEvent.click(screen.getByText(t('Не согласен — удалить аккаунт')).closest('button')!)
+    fireEvent.click(screen.getByRole('button', { name: t('Отозвать согласие и удалить аккаунт') }))
     fireEvent.click(screen.getByText(t('Подтвердить отзыв согласия')).closest('button')!)
     await waitFor(() => expect(locOf(r)).toBe('/auth'))
     expect(authHeading()).toBeTruthy()
