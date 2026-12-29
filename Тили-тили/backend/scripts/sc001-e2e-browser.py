@@ -124,9 +124,9 @@ def create_wedding(page, initial):
     if initial:
         next_step(page)
     else:
-        skip(page)  # Clear a date already selected in the calendar.
+        page.get_by_role('button', name='Пропустить и очистить ответ', exact=True).click()
     page.get_by_role('button', name='Уфа', exact=True).click()
-    next_step(page)
+    page.get_by_role('button', name='Уточнить детали', exact=True).click()
     if initial:
         page.get_by_role('button', name='До 30', exact=True).click()
         next_step(page)
