@@ -474,9 +474,10 @@ localStorage.setItem('tt_wedding_date', JSON.stringify({json.dumps(fixture['date
     gift_name = guest_page.get_by_text("Подарок семьи E2E", exact=True)
     expect(gift_name).to_be_visible(timeout=15_000)
     gift_card = gift_name.locator("xpath=ancestor::div[contains(@class,'card')][1]")
-    gift_card.get_by_role("button", name="Подарю", exact=True).click()
-    gift_card.get_by_role("button", name="Подтвердить", exact=True).click()
-    expect(guest_page.get_by_text("Вы зарезервировали этот подарок", exact=True)).to_be_visible(timeout=10_000)
+    gift_card.get_by_role("button", name="Выбрать подарок", exact=True).click()
+    confirmation = gift_card.get_by_role("group", name="Зарезервировать «Подарок семьи E2E»?", exact=True)
+    confirmation.get_by_role("button", name="Подтвердить", exact=True).click()
+    expect(gift_card.get_by_text("Вы зарезервировали этот подарок", exact=True)).to_be_visible(timeout=10_000)
     guest_page.screenshot(path=str(OUT / "04-family-gift.png"), full_page=True)
 
     gifts = checked(guest_api.get(f"/gifts/{guest_token}"), 200, "guest gifts")
