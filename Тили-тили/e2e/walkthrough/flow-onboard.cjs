@@ -5,6 +5,9 @@ const digits = process.argv[2] || ph('090')
 const name = process.argv[3] || 'flow-onboard'
 const phone = '+7' + digits
 run(name, async (step, a) => {
+  const weddingTitle = a.page.getByRole('heading', { name: 'Алина ♥ Тимур', exact: true, level: 1 })
+  const venue = a.page.getByTestId('prebooked-slot').filter({ has: a.page.getByText('Площадка', { exact: true }) })
+  const addVendor = venue.getByRole('button', { name: 'Добавить подрядчика', exact: true })
   await step('первый экран: прямой вход → /auth', async () => {
     await a.goto('/')
     a.expect(await a.page.getByRole('heading', { name: 'Спланируйте свадьбу вместе' }).isVisible(), 'первый экран открылся')
@@ -64,31 +67,37 @@ run(name, async (step, a) => {
     a.expect(!(await create.isDisabled()), 'с двумя именами кнопка открыта')
     await a.tap(create)
     await a.page.waitForURL('**/home', { timeout: 15000 })
-    await a.settle(800)
-    return { url: a.url(), h1: await a.page.locator('h1').first().innerText() }
+    await weddingTitle.waitFor({ state: 'visible', timeout: 15000 })
+    return { url: a.url(), h1: await weddingTitle.innerText() }
   })
-  await step('главная новой свадьбы: «Алина ♥ Тимур», «Площадка — Уже забронировано», чек-лист, мозаика', async () => {
-    const txt = await a.text()
-    a.expect(/Алина ♥ Тимур/.test(txt), 'название из двух имён: «Алина ♥ Тимур»')
-    a.expect(/Чек-лист/.test(txt), 'блок чек-листа')
-    const venue = a.page.locator('[data-testid="prebooked-slot"]', { hasText: 'Площадка' })
-    a.expect((await venue.count()) === 1, 'на главной одна плитка «Площадка» с отметкой, есть ' + (await venue.count()))
-    // Кнопки пары появляются по ответу GET /weddings (роль): ждём их, а не читаем карточку раньше.
-    await venue.first().getByRole('button', { name: 'Нет, ещё ищем' }).waitFor({ state: 'visible', timeout: 8000 })
-    const card = await venue.first().innerText()
-    a.expect(/Уже забронировано/.test(card), 'плитка «Площадка — Уже забронировано»: ' + card.replace(/\s+/g, ' '))
-    a.expect(/Добавить подрядчика/.test(card) && /Нет, ещё ищем/.test(card), 'у пары два действия на плитке')
+  await step('главная новой свадьбы: следующее дело, «Площадка — Уже забронировано», мозаика', async () => {
+    const nextTask = a.page.getByRole('region', { name: 'Следующее дело', exact: true })
+      .getByRole('link', { name: /Выбрать дату свадьбы.*Открыть дело/ })
+    await nextTask.waitFor({ state: 'visible', timeout: 8000 })
+    const taskUrl = new URL(await nextTask.getAttribute('href'), a.FE)
+    a.expect(taskUrl.pathname === '/wedding/checklist' && taskUrl.searchParams.get('task') && taskUrl.searchParams.get('wedding'),
+      '«Открыть дело» ведёт к конкретной задаче свадьбы в чек-листе')
+
+    await venue.first().waitFor({ state: 'visible', timeout: 8000 })
+    const venueCount = await venue.count()
+    a.expect(venueCount === 1, 'на главной одна плитка «Площадка» с отметкой, есть ' + venueCount)
+    await venue.getByText('Уже забронировано', { exact: true }).waitFor({ state: 'visible', timeout: 8000 })
+    // Действия доступны после подтверждения роли пары.
+    await addVendor.waitFor({ state: 'visible', timeout: 8000 })
+    await venue.getByRole('button', { name: 'Нет, ещё ищем', exact: true }).waitFor({ state: 'visible', timeout: 8000 })
+    const card = (await venue.innerText()).replace(/\s+/g, ' ')
+
     await a.goto('/wedding')
-    a.expect(await a.has(/Фотограф|Площадка/), 'мозаика слотов')
-    a.expect(await a.has(/Площадка выездной церемонии/) && await a.has(/Церемониймейстер/), 'выездная церемония добавила два слота')
-    return { weddingTitle: (txt.match(/[^\n]*♥[^\n]*/) || [''])[0], card: card.replace(/\s+/g, ' ') }
+    for (const slotName of ['Фотограф', 'Площадка выездной церемонии', 'Церемониймейстер']) {
+      await a.page.getByRole('button', { name: slotName, exact: true }).waitFor({ state: 'visible', timeout: 8000 })
+    }
+    return { task: taskUrl.pathname + taskUrl.search, card }
   })
   await step('«Добавить подрядчика» на плитке → форма своего подрядчика открыта, страница не шире экрана', async () => {
     await a.goto('/home')
-    const venue = a.page.locator('[data-testid="prebooked-slot"]', { hasText: 'Площадка' })
-    await a.tap(venue.getByRole('button', { name: 'Добавить подрядчика' }))
-    a.expect(/^\/wedding\/slot\//.test(a.url()), 'экран слота, получили ' + a.url())
-    a.expect(await a.page.getByPlaceholder(/Имя \/ название/).isVisible(), 'форма своего подрядчика открыта сразу')
+    await a.tap(addVendor)
+    await a.page.waitForURL('**/wedding/slot/*', { timeout: 8000 })
+    await a.page.getByPlaceholder(/Имя \/ название/).waitFor({ state: 'visible', timeout: 8000 })
     // Строка «Цена / Телефон» раздувала страницу до 449 px на экране 390 px (ERR-0309).
     const [scroll, inner] = await a.page.evaluate(() => [document.documentElement.scrollWidth, innerWidth])
     a.expect(scroll <= inner, `страница шире экрана: ${scroll} > ${inner}`)
@@ -108,6 +117,7 @@ run(name, async (step, a) => {
     await a.page.locator('#otp-code').fill(code)
     await a.btn(/^Войти/)
     await a.page.waitForURL('**/home', { timeout: 15000 })
-    return { url: a.url() }
+    await weddingTitle.waitFor({ state: 'visible', timeout: 15000 })
+    return { url: a.url(), h1: await weddingTitle.innerText() }
   })
 }, { saveState: name === 'flow-onboard' ? 'state-newcouple.json' : undefined })

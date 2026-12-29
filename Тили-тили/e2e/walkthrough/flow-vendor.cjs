@@ -1,11 +1,26 @@
-// Сценарий: новый подрядчик — вход → «Я подрядчик» → мастер анкеты (5 шагов) → публикация → виден в каталоге → одобрение в панели.
+// Сценарий: новый подрядчик — вход → мастер анкеты → черновик → публикация → анкета видна паре.
 // node flow-vendor.cjs <10 цифр> <категория title regex> <имя анкеты>
 const fs = require('fs')
-const { ph, run, D } = require('./flow-lib.cjs')
+const { ph, run, D, FE } = require('./flow-lib.cjs')
 const digits = process.argv[2] || ph('093')
 const catRe = new RegExp(process.argv[3] || 'DJ')
 const name = process.argv[4] || `DJ Обход ${digits.slice(-3)}`
 const phone = '+7' + digits
+const city = 'Стерлитамак'
+const packageName = 'Вечер до 6 часов'
+const priceFrom = 25000
+const packagePrice = 45000
+const timeout = 8000
+const visible = (locator) => locator.waitFor({ state: 'visible', timeout })
+const wizardStep = (page, number, title) => page.getByRole('group', { name: `Шаг ${number} из 5 · ${title}`, exact: true })
+const next = (page) => page.getByRole('button', { name: 'Далее', exact: true }).click({ timeout })
+const readProfile = async (a) => {
+  const accessToken = await a.page.evaluate(() => JSON.parse(localStorage.getItem('tt_auth') || 'null')?.accessToken)
+  a.expect(accessToken, 'токен сессии подрядчика')
+  const response = await a.page.request.get('http://127.0.0.1:3001/vendor/profile', { headers: { authorization: 'Bearer ' + accessToken } })
+  a.expect(response.ok(), 'анкета кабинета доступна, HTTP ' + response.status())
+  return response.json()
+}
 const login = async (a) => {
   await a.goto('/auth')
   await a.page.locator('input[type=tel]').fill(digits)
@@ -21,82 +36,105 @@ const login = async (a) => {
   await a.settle(800)
 }
 run('flow-vendor', async (step, a) => {
+  const { page } = a
+  let categoryTitle = null
   let vendorId = null
   await step('вход новым номером → «Я подрядчик» → мастер анкеты', async () => {
     await login(a)
-    a.expect(await a.has(/Я подрядчик/), 'выбор пути')
-    await a.btn(/Я подрядчик/)
-    a.expect(a.url() === '/vendor-app/profile', '/vendor-app/profile, получили ' + a.url())
-    a.expect(await a.has(/Категория/), 'шаг категории')
+    await page.getByRole('button', { name: /Я подрядчик/ }).click({ timeout })
+    await page.waitForURL(`${FE}/vendor-app/profile`, { timeout })
+    await visible(wizardStep(page, 1, 'Категория'))
   })
-  await step('шаг 1: категория; «Далее» без имени и города → подсказка и переход к «О себе»', async () => {
-    await a.tap(a.page.getByRole('button', { name: catRe }))
-    await a.btn(/^Далее/)
-    a.expect(await a.has(/Имя, категория и город обязательны/), 'подсказка об обязательных полях')
-    a.expect(await a.has(/Как вас искать парам|О себе/), 'шаг «О себе»')
+  await step('шаг 1: без категории переход закрыт; с категорией открывается «О себе»', async () => {
+    await next(page)
+    await visible(page.getByRole('alert').filter({ hasText: 'Выберите категорию' }))
+    await visible(wizardStep(page, 1, 'Категория'))
+    const category = page.getByRole('button', { name: catRe, pressed: false }).first()
+    await category.click({ timeout })
+    categoryTitle = (await page.getByRole('button', { name: catRe, pressed: true }).innerText({ timeout })).trim()
+    await next(page)
+    await visible(wizardStep(page, 2, 'О себе'))
   })
-  await step('шаг 2: имя, о себе, телефон, город через CityPicker', async () => {
-    await a.page.getByPlaceholder(/Как вас искать парам/).fill(name)
-    await a.page.getByPlaceholder(/Стиль, опыт/).fill('Обход ролей: анкета через мастер. Играем на свадьбах 10 лет.')
-    await a.page.getByLabel(/Рабочий телефон/).fill('+79170000001')
-    await a.btn(/город|Город/)
-    a.expect(await a.page.getByRole('dialog').count() > 0, 'открылся CityPicker')
-    await a.page.getByPlaceholder(/Начните вводить/).fill('Стерл')
-    await a.settle(500)
-    await a.tap(a.page.getByRole('dialog').getByRole('button', { name: /Стерлитамак/ }))
-    a.expect(await a.has(/Стерлитамак/), 'город выбран')
-    await a.btn(/^Далее/)
-    a.expect(await a.has(/Услуги и цены|С какой суммы/), 'шаг «Услуги и цены»')
+  await step('шаг 2: без имени и города переход закрыт; заполняем данные и выбираем город', async () => {
+    await next(page)
+    await visible(page.getByRole('alert').filter({ hasText: 'Имя, категория и город обязательны' }))
+    await visible(wizardStep(page, 2, 'О себе'))
+    await page.getByPlaceholder('Как вас искать парам').fill(name, { timeout })
+    await page.getByPlaceholder(/Стиль, опыт/).fill('Обход ролей: анкета через мастер. Играем на свадьбах 10 лет.', { timeout })
+    await page.getByLabel('Рабочий телефон').fill('+79170000001', { timeout })
+    const cityButton = page.getByRole('button', { name: /Город работы/ })
+    await cityButton.click({ timeout })
+    const cityPicker = page.getByRole('dialog', { name: 'Выбор города' })
+    await cityPicker.getByRole('textbox', { name: 'Выбор города' }).fill('Стерл', { timeout })
+    await cityPicker.getByRole('button', { name: new RegExp(`^${city}(?:\\s|$)`) }).click({ timeout })
+    await visible(cityButton.getByText(city, { exact: true }))
+    await next(page)
+    await visible(wizardStep(page, 3, 'Услуги и цены'))
   })
   await step('шаг 3: цена «от», пакет через форму; шаг 4 портфолио — пропуск', async () => {
-    await a.page.getByPlaceholder(/С какой суммы/).fill('25000')
-    await a.btn(/Добавить пакет/)
-    await a.page.getByPlaceholder(/Название пакета/).fill('Вечер до 6 часов')
-    await a.page.getByPlaceholder(/Цена, ₽/).fill('45000')
-    await a.btn(/^Добавить$/)
-    a.expect(await a.has(/Вечер до 6 часов/), 'пакет в списке')
-    await a.btn(/^Далее/)
-    a.expect(await a.has(/Портфолио/), 'шаг портфолио')
-    await a.btn(/^Далее/)
-    a.expect(await a.has(/Публикация|Опубликовать анкету/), 'шаг публикации')
+    await page.getByPlaceholder(/С какой суммы/).fill(String(priceFrom), { timeout })
+    await page.getByRole('button', { name: 'Добавить пакет', exact: true }).click({ timeout })
+    await page.getByPlaceholder('Название пакета').fill(packageName, { timeout })
+    await page.getByPlaceholder('Цена, ₽').fill(String(packagePrice), { timeout })
+    await page.getByRole('button', { name: 'Добавить', exact: true }).click({ timeout })
+    await visible(page.getByText(packageName, { exact: true }))
+    await next(page)
+    await visible(wizardStep(page, 4, 'Портфолио'))
+    await visible(page.getByText('Сохранено в анкете', { exact: true }))
+    await next(page)
+    await visible(wizardStep(page, 5, 'Публикация'))
   })
-  await step('шаг 5: без прав на медиа публикация закрыта; с галочкой — «Анкета опубликована»', async () => {
-    await a.btn(/Опубликовать анкету/)
-    a.expect(await a.has(/Подтвердите права на фото и видео/), 'подсказка про права на медиа')
-    await a.tap(a.page.getByRole('checkbox').first())
-    await a.btn(/Опубликовать анкету/)
-    await a.settle(1000)
-    a.expect(await a.has(/опубликована|Анкета опубликована/i), 'экран «опубликована»')
-    const tok = await a.page.evaluate(() => JSON.parse(localStorage.getItem('tt_auth') || 'null'))
-    const r = await a.page.request.get('http://127.0.0.1:3001/vendor/profile', { headers: { authorization: 'Bearer ' + tok.accessToken } })
-    const prof = await r.json()
-    vendorId = prof.id
-    a.expect(prof.published === true, 'published=true в анкете кабинета')
-    return { vendorId, completeness: prof.completeness, status: r.status() }
+  await step('шаг 5: без прав на медиа анкета остаётся черновиком; с подтверждением публикуется', async () => {
+    const publish = page.getByRole('button', { name: /^Опубликовать анкету/ })
+    await publish.click({ timeout })
+    await visible(page.getByRole('alert').filter({ hasText: 'Подтвердите права на фото и видео' }))
+    await visible(wizardStep(page, 5, 'Публикация'))
+    const draft = await readProfile(a)
+    a.expect(draft.id && draft.name === name && draft.city === city, 'имя и город сохранены в черновике')
+    a.expect(draft.priceFrom?.amount === priceFrom * 100, 'цена «от» сохранена в черновике')
+    a.expect(draft.packages?.some(p => p.name === packageName && p.price?.amount === packagePrice * 100), 'пакет и его цена сохранены в черновике')
+    a.expect(draft.published === false && draft.mediaRights === false, 'черновик не опубликован, права ещё не подтверждены')
+    const rights = { name: /Подтверждаю права на фото и видео/ }
+    await page.getByRole('checkbox', { ...rights, checked: false }).click({ timeout })
+    await visible(page.getByRole('checkbox', { ...rights, checked: true }))
+    await publish.click({ timeout })
+    await visible(page.getByRole('heading', { name: 'Анкета опубликована!', exact: true }))
+    const profile = await readProfile(a)
+    a.expect(profile.id === draft.id, 'опубликован тот же черновик')
+    a.expect(profile.published === true && profile.mediaRights === true, 'публикация и права сохранены')
+    vendorId = profile.id
+    return { vendorId, completeness: profile.completeness }
   })
-  await step('кабинет после публикации: заполненность, календарь, разделы', async () => {
-    await a.goto('/vendor-app')
-    const txt = await a.text()
-    a.expect(new RegExp(name.split(' ')[0]).test(txt), 'имя анкеты в шапке кабинета')
-    a.expect(/Заполненность|%/.test(txt), 'блок заполненности')
-    return { head: txt.split('\n').slice(0, 6).join(' / ') }
+  await step('кабинет после публикации: имя и заполненность анкеты', async () => {
+    await page.getByRole('button', { name: 'В кабинет', exact: true }).click({ timeout })
+    await page.waitForURL(`${FE}/vendor-app`, { timeout })
+    await visible(page.getByRole('heading', { name, exact: true }))
+    await visible(page.getByText('Заполненность анкеты', { exact: true }))
   })
-  await step('каталог глазами пары: новая анкета видна в своей категории и городе', async () => {
+  await step('анкета глазами пары: имя, категория, город, пакет и действие бронирования', async () => {
     const pub = await a.pub()
     // отдельный контекст пары из state-файла — свой браузер, чтобы не трогать сессию подрядчика
     const { chromium } = require(process.env.PW_CORE || 'playwright-core')
     const b2 = await chromium.launch({ headless: true })
-    const c2 = await b2.newContext({ viewport: { width: 390, height: 844 }, storageState: `${D}/state-couple.json` })
-    const p2 = await c2.newPage()
-    await p2.goto(`http://127.0.0.1:3000/vendor/${vendorId}`, { waitUntil: 'domcontentloaded' })
-    await p2.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {})
-    await p2.waitForTimeout(500)
-    const txt = await p2.evaluate(() => document.body.innerText)
-    await c2.storageState({ path: `${D}/state-couple.json` })
-    await b2.close()
-    a.expect(new RegExp(name.split(' ')[0]).test(txt), 'анкета открывается у пары: ' + txt.slice(0, 120).replace(/\n/g, ' '))
-    a.expect(/Вечер до 6 часов/.test(txt), 'пакет виден паре')
-    a.expect(/Добавить в свадьбу/.test(txt), 'CTA «Добавить в свадьбу»')
+    try {
+      const c2 = await b2.newContext({ viewport: { width: 390, height: 844 }, locale: 'ru-RU', storageState: `${D}/state-couple.json` })
+      const p2 = await c2.newPage()
+      await p2.goto(`${FE}/vendor/${vendorId}`, { waitUntil: 'domcontentloaded' })
+      const heading = p2.getByRole('heading', { name, exact: true })
+      await visible(heading)
+      await visible(p2.getByRole('heading', { name: categoryTitle, exact: true }))
+      const cityLine = heading.locator('..').locator('p')
+      await visible(cityLine)
+      a.expect((await cityLine.innerText()).split('·')[0].trim() === city, 'город в опубликованной анкете')
+      const selectedPackage = p2.getByRole('button', { pressed: true }).filter({
+        has: p2.getByText(packageName, { exact: true }),
+      })
+      await visible(selectedPackage)
+      await visible(p2.getByRole('button', { name: /^(Забронировать|Подготовить заказ)(\s|$)/ }))
+      await c2.storageState({ path: `${D}/state-couple.json` })
+    } finally {
+      await b2.close()
+    }
     fs.writeFileSync(`${D}/out/flow-vendor.ids.json`, JSON.stringify({ vendorId, phone, name, weddingId: pub.weddingId }))
   })
 }, { saveState: 'state-dj.json' })
