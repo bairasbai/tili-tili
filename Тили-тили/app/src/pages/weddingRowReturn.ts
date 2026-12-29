@@ -6,6 +6,7 @@ type RowPoint = { id: string; position: number }
 type Point = RowPoint & {
   weddingId: string
   key: string
+  source: symbol
   session: ReturnType<typeof beginLocalSessionAction>
   close: () => void
 }
@@ -27,7 +28,7 @@ function originKey(state: unknown, origin: Origin): string | undefined {
 }
 
 export function rememberWeddingRow(event: MouseEvent<HTMLElement>, origin: Origin, weddingId: string | null,
-  key: string, id: string, position = 0) {
+  key: string, source: symbol, id: string, position = 0) {
   if (!weddingId || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
   points.get(origin)?.close()
   const session = beginLocalSessionAction()
@@ -39,7 +40,7 @@ export function rememberWeddingRow(event: MouseEvent<HTMLElement>, origin: Origi
   }
   const changed = onSessionChanged(close)
   const expired = onSessionExpired(close)
-  points.set(origin, { weddingId, key, id, position, session, close })
+  points.set(origin, { weddingId, key, source, id, position, session, close })
 }
 
 export function weddingRowBackState(origin: Origin, weddingId: string | null, state: unknown) {
@@ -47,9 +48,11 @@ export function weddingRowBackState(origin: Origin, weddingId: string | null, st
   return point ? weddingRowState(origin, point.key) : undefined
 }
 
-export function takeWeddingRow(origin: Origin, weddingId: string | null, state: unknown, backKey?: string): RowPoint | null {
+export function takeWeddingRow(origin: Origin, weddingId: string | null, state: unknown, reader: symbol, backKey?: string): RowPoint | null {
   const point = matchingPoint(origin, weddingId, originKey(state, origin) ?? backKey)
-  if (!point) return null
+  // Пока новый маршрут загружается, исходный экран может перечитать данные.
+  // Он оставляет сохранённую точку для экземпляра, который смонтируется при возврате.
+  if (!point || point.source === reader) return null
   point.close()
   return { id: point.id, position: point.position }
 }

@@ -35,13 +35,13 @@ const responsibility: Record<WeekItem['responsible'], string> = {
 
 const rowId = (item: WeekItem) => `week-${item.kind}-${item.id}`
 
-function WeekItems({ items, weddingId, locationKey, offset = 0 }: {
-  items: WeekItem[]; weddingId: string | null; locationKey: string; offset?: number
+function WeekItems({ items, weddingId, locationKey, rowOwner, offset = 0 }: {
+  items: WeekItem[]; weddingId: string | null; locationKey: string; rowOwner: symbol; offset?: number
 }) {
   return <ul className="space-y-2">
     {items.map((item, index) => <li key={`${item.kind}:${item.id}`}>
       <Link id={rowId(item)} to={item.href} state={weddingRowState('week', locationKey)}
-        onClick={event => rememberWeddingRow(event, 'week', weddingId, locationKey, rowId(item), index + offset)}
+        onClick={event => rememberWeddingRow(event, 'week', weddingId, locationKey, rowOwner, rowId(item), index + offset)}
         className="press card flex min-h-14 items-center gap-3 p-3.5 focus-visible:ring-2 focus-visible:ring-[var(--rose)]">
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-semibold text-[var(--soft)]">{t(kinds[item.kind])}</p>
@@ -68,11 +68,12 @@ export default function WeddingWeek() {
   const data = online && ready(q) && !q.refreshing ? q.data : null
   const { key: locationKey, state } = useLocation()
   const navigation = useNavigationType()
+  const [rowOwner] = useState(() => Symbol())
   const region = useRef<HTMLDivElement>(null)
   const [missingReturn, setMissingReturn] = useState<{ weddingId: string | null; locationKey: string } | null>(null)
   useEffect(() => {
     if (!data) return
-    const point = takeWeddingRow('week', weddingId, state, navigation === 'POP' ? locationKey : undefined)
+    const point = takeWeddingRow('week', weddingId, state, rowOwner, navigation === 'POP' ? locationKey : undefined)
     if (!point) return
     const sameRow = document.getElementById(point.id)
     const nextItem = data.items[Math.min(point.position, data.items.length - 1)]
@@ -81,7 +82,7 @@ export default function WeddingWeek() {
     const target = sameRow ?? (nextItem && document.getElementById(rowId(nextItem))) ?? region.current
     target?.focus({ preventScroll: true })
     target?.scrollIntoView?.({ block: 'nearest' })
-  }, [data, weddingId, state, navigation, locationKey])
+  }, [data, weddingId, state, navigation, locationKey, rowOwner])
   const dated = data?.items.filter(item => item.due !== null) ?? []
   const undated = data?.items.filter(item => item.due === null) ?? []
   return <div className="pb-28">
@@ -96,10 +97,10 @@ export default function WeddingWeek() {
           {data.items.length === 0 && <p className="card p-4 text-sm">{t('На эту неделю нет открытых дел')}</p>}
           {missingReturn?.locationKey === locationKey && missingReturn.weddingId === weddingId &&
             <p role="status" className="text-sm">{t('Этого дела больше нет в недельном списке.')}</p>}
-          {dated.length > 0 && <WeekItems items={dated} weddingId={weddingId} locationKey={locationKey} />}
+        {dated.length > 0 && <WeekItems items={dated} weddingId={weddingId} locationKey={locationKey} rowOwner={rowOwner} />}
           {undated.length > 0 && <section className="space-y-2">
             <h2 className="text-sm font-bold">{t('Без срока')}</h2>
-            <WeekItems items={undated} weddingId={weddingId} locationKey={locationKey} offset={dated.length} />
+          <WeekItems items={undated} weddingId={weddingId} locationKey={locationKey} rowOwner={rowOwner} offset={dated.length} />
           </section>}
         </>}
       </>}

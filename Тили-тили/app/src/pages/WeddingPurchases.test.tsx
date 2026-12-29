@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { Suspense, use } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import WeddingPurchases from './WeddingPurchases'
@@ -141,14 +142,29 @@ it('validates the address limit without truncating an emoji at the limit', async
 
 it('opens distinct item-set links without connecting a suggestion and returns focus to the original item', async () => {
   const writes = fixture()
-  render(<MemoryRouter initialEntries={['/wedding/item-sets']}><Routes>
+  let openPurchase!: () => void
+  const purchaseReady = new Promise<void>(resolve => { openPurchase = resolve })
+  function PendingPurchase() {
+    use(purchaseReady)
+    return <WeddingPurchases />
+  }
+  render(<MemoryRouter initialEntries={['/wedding/item-sets']}><Suspense fallback={null}><Routes>
     <Route path="/wedding/item-sets" element={<WeddingItemSets />} />
-    <Route path="/wedding/purchases" element={<WeddingPurchases />} />
-  </Routes></MemoryRouter>)
-  const similar = await screen.findByRole('link', { name: 'Открыть похожую покупку или аренду · Ленты' })
+    <Route path="/wedding/purchases" element={<PendingPurchase />} />
+  </Routes></Suspense></MemoryRouter>)
+  const similarName = 'Открыть похожую покупку или аренду · Ленты'
+  const similar = await screen.findByRole('link', { name: similarName })
   expect(screen.getByRole('link', { name: 'Открыть связанную покупку или аренду' }).getAttribute('href'))
     .toBe('/wedding/purchases?purchase=rent-chair')
-  fireEvent.click(similar)
+  await act(async () => { fireEvent.click(similar) })
+  expect(screen.getByRole('link', { name: similarName })).toBe(similar)
+  const itemReads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/item-sets')).length
+  const before = itemReads()
+  // Revalidation can finish on the source page while the purchase route is still loading.
+  await act(async () => { fireEvent(window, new Event('focus')) })
+  await waitFor(() => expect(itemReads()).toBe(before + 1))
+  await screen.findByRole('link', { name: similarName })
+  await act(async () => { openPurchase() })
   const purchase = (await screen.findByRole('heading', { name: 'Ленты' })).closest('article')
   await waitFor(() => expect(document.activeElement).toBe(purchase))
   fireEvent.click(screen.getByRole('link', { name: /Вернуться к вещи/ }))

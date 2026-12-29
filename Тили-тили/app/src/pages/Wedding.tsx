@@ -239,6 +239,7 @@ export function SlotDetail() {
      первый слот» здесь нет: чужая ссылка должна открывать «не найдено», а не
      чужой слот. */
   const { id } = useParams()
+  const [rowOwner] = useState(() => Symbol())
   const s = slots.find(x => x.id === id)
   const membershipScope = useLegacySessionKey(weddingId ?? '')
   const captureMembership = useLegacyActionScope(membershipScope, weddingId)
@@ -275,7 +276,7 @@ export function SlotDetail() {
       </p>
     </div>
   )
-  return <SlotView key={scopeKey} s={s} isCouple={role === 'couple'} accessMessage={accessMessage} eventLabel={eventLabel} />
+  return <SlotView key={scopeKey} s={s} isCouple={role === 'couple'} accessMessage={accessMessage} eventLabel={eventLabel} rowOwner={rowOwner} />
 }
 
 /*
@@ -295,7 +296,7 @@ function noWeddingText(weddingsState: 'idle' | 'loading' | 'ready' | 'error'): s
   return t('Загружаем…')
 }
 
-function SlotCandidates({ s, eventLabel }: { s: Slot; eventLabel: string }) {
+function SlotCandidates({ s, eventLabel, rowOwner }: { s: Slot; eventLabel: string; rowOwner: symbol }) {
   const nav = useNavigate()
   const { key: historyKey } = useLocation()
   const navigationType = useNavigationType()
@@ -336,17 +337,17 @@ function SlotCandidates({ s, eventLabel }: { s: Slot; eventLabel: string }) {
   const captureRemoval = useLegacyActionScope(JSON.stringify([scope, role, ready(roles), roles.refreshing]), weddingId)
   const returnKey = JSON.stringify([historyKey, s.id, eventContext.key])
   const openCandidateView = (event: MouseEvent<HTMLButtonElement>, path: string, target: string) => {
-    if (ready(roles) && !roles.refreshing && role) rememberWeddingRow(event, 'slot', weddingId, returnKey, target)
+    if (ready(roles) && !roles.refreshing && role) rememberWeddingRow(event, 'slot', weddingId, returnKey, rowOwner, target)
     nav(path)
   }
   useLayoutEffect(() => {
     if (navigationType !== 'POP' || !ready(roles) || roles.refreshing || !role || blocked) return
-    const point = takeWeddingRow('slot', weddingId, null, returnKey)
+    const point = takeWeddingRow('slot', weddingId, null, rowOwner, returnKey)
     if (!point || document.activeElement !== document.body) return
     const target = document.getElementById(point.id)
     const focusTarget = target && !target.matches(':disabled') ? target : heading.current
     focusTarget?.focus()
-  }, [blocked, navigationType, returnKey, role, roles, weddingId])
+  }, [blocked, navigationType, returnKey, role, roles, rowOwner, weddingId])
 
   const remove = async (entryId: string) => {
     if (!weddingId || !canRemove || blocked || removing.current) return
@@ -451,7 +452,9 @@ function SlotCandidates({ s, eventLabel }: { s: Slot; eventLabel: string }) {
 
 /* Тело экрана вынесено отдельно: состояние слота нужно до первого хука, а
    хуки нельзя объявлять после условного возврата. */
-function SlotView({ s, isCouple, accessMessage, eventLabel }: { s: Slot; isCouple: boolean; accessMessage: string | null; eventLabel: string }) {
+function SlotView({ s, isCouple, accessMessage, eventLabel, rowOwner }: {
+  s: Slot; isCouple: boolean; accessMessage: string | null; eventLabel: string; rowOwner: symbol
+}) {
   const nav = useNavigate()
   const location = useLocation()
   const { cancelBooking, removeExternalVendor, bookExternal, inviteExternal, unmarkPrebooked, weddingId, weddingDate } = useStore()
@@ -617,7 +620,7 @@ function SlotView({ s, isCouple, accessMessage, eventLabel }: { s: Slot; isCoupl
             <p className="text-[11.5px] text-[var(--soft)] mt-1.5">{t('Подберите в каталоге или добавьте своего')}</p>
           </div>
           <button onClick={() => nav(`/search/${s.categoryId}?${new URLSearchParams({ slotId: s.id })}`)} className="press w-full mt-3 py-4 rounded-[20px] grad text-[var(--on-grad)] text-[14px] font-semibold">{t('Выбрать из каталога')}</button>
-          <SlotCandidates s={s} eventLabel={eventLabel} />
+          <SlotCandidates s={s} eventLabel={eventLabel} rowOwner={rowOwner} />
           {ownBlock}
         </div>
       </div>
@@ -640,7 +643,7 @@ function SlotView({ s, isCouple, accessMessage, eventLabel }: { s: Slot; isCoupl
           {s.external && <p className="text-xs text-[var(--soft)] mt-2">{t('Сведения внесены парой. Подтверждения исполнителя нет.')}</p>}
         </div>
 
-        <SlotCandidates s={s} eventLabel={eventLabel} />
+        <SlotCandidates s={s} eventLabel={eventLabel} rowOwner={rowOwner} />
 
         {/* Приглашение внешнего подрядчика в приложение (гость-подрядчик) */}
         {s.external && (

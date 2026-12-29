@@ -35,16 +35,17 @@ function ItemSetScreen({ weddingId }: { weddingId: string | null }) {
   const list = online && ready(q) && !q.refreshing ? q.data : null
   const { key: locationKey, state } = useLocation()
   const navigation = useNavigationType()
+  const [rowOwner] = useState(() => Symbol())
   const listRegion = useRef<HTMLDivElement>(null)
   const fresh = list !== null
   useEffect(() => {
     if (!fresh) return
-    const point = takeWeddingRow('items', weddingId, state, navigation === 'POP' ? locationKey : undefined)
+    const point = takeWeddingRow('items', weddingId, state, rowOwner, navigation === 'POP' ? locationKey : undefined)
     if (!point || document.activeElement !== document.body) return
     const row = document.getElementById(`wedding-item-${point.id}`) ?? listRegion.current
     row?.focus({ preventScroll: true })
     row?.scrollIntoView?.({ block: 'nearest' })
-  }, [fresh, weddingId, state, navigation, locationKey])
+  }, [fresh, weddingId, state, navigation, locationKey, rowOwner])
   const begin = useLegacyActionScope(weddingId ?? '', weddingId)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [editedItemId, setEditedItemId] = useState<string | null>(null)
@@ -148,7 +149,7 @@ function ItemSetScreen({ weddingId }: { weddingId: string | null }) {
             {item.purchaseId && <p className="text-sm"><Link className="inline-flex min-h-11 items-center underline"
               to={'/wedding/purchases?' + new URLSearchParams({ purchase: item.purchaseId })}
               state={weddingRowState('items', locationKey)}
-              onClick={event => rememberWeddingRow(event, 'items', weddingId, locationKey, item.id)}>
+              onClick={event => rememberWeddingRow(event, 'items', weddingId, locationKey, rowOwner, item.id)}>
               {t('Открыть связанную покупку или аренду')}
             </Link></p>}
             {!!item.possiblePurchases?.length && <div className="text-sm">
@@ -157,7 +158,7 @@ function ItemSetScreen({ weddingId }: { weddingId: string | null }) {
                 <Link className="inline-flex min-h-11 items-center break-words underline"
                   to={'/wedding/purchases?' + new URLSearchParams({ purchase: purchase.id })}
                   state={weddingRowState('items', locationKey)}
-                  onClick={event => rememberWeddingRow(event, 'items', weddingId, locationKey, item.id)}>
+                  onClick={event => rememberWeddingRow(event, 'items', weddingId, locationKey, rowOwner, item.id)}>
                   {t('Открыть похожую покупку или аренду')} · {purchase.label}
                 </Link>
               </li>)}</ul>
