@@ -318,10 +318,21 @@ describe('ordinary financial card reaches deliberate resource booking', () => {
     await act(async () => slow.resolve({ mode: 'resources', revision: '7' })); await screen.findByText('Ресурсы не зарезервированы'); expect(writes(h.calls)).toEqual([])
   })
   it.each(['helper', 'coordinator', null])('fresh membership %j overrides remembered money visibility before policy or writes', async role => {
-    let reads = 0
-    const h = mount({ '/weddings': () => ++reads === 1 ? [{ ...wedding, role: 'couple' }] : role === null ? [] : [{ ...wedding, role }] })
-    fireEvent.click(await action()); await screen.findByRole('alert')
-    expect(reads).toBe(2); expect(policyCalls(h.calls)).toEqual([]); expect(writes(h.calls)).toEqual([]); expect(panel().open).toBe(false)
+    let membershipChanged = false
+    const h = mount({ '/weddings': () => {
+      if (!membershipChanged) return [{ ...wedding, role: 'couple' }]
+      return role === null ? [] : [{ ...wedding, role }]
+    } })
+    const booking = await action()
+    await action('Написать')
+    const beforeClick = h.calls.length
+    membershipChanged = true
+    fireEvent.click(booking)
+    expect((await screen.findByRole('alert')).textContent).toContain('Бронирование может согласовать только текущая пара')
+    expect(h.calls.slice(beforeClick).filter(call => call.method === 'GET' && call.path === '/weddings')).toHaveLength(1)
+    expect(policyCalls(h.calls)).toEqual([])
+    expect(writes(h.calls)).toEqual([])
+    expect(panel().open).toBe(false)
   })
   it.each([403, 404, 410])('policy HTTP %s refuses action without leaking private server error identity', async status => {
     const h = mount({ [POLICY]: failure(status, 'not_allowed', 'Доступ закрыт') }); fireEvent.click(await action()); await screen.findByRole('alert')
