@@ -178,3 +178,4 @@
 Тили-тили/backend/migrations/1765900000000_chat_message_revisions.cjs text eol=lf
 Тили-тили/backend/migrations/1765910000000_wedding_reschedule_date_preview.cjs text eol=lf
 Тили-тили/backend/migrations/1765920000000_event_arrival_pending.cjs text eol=lf
+Тили-тили/backend/migrations/1765930000000_vendor_package_comparison_rate.cjs text eol=lf

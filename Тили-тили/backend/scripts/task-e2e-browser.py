@@ -673,7 +673,8 @@ with sync_playwright() as p:
                 candidate=profile.get_by_role('button',name='✓ Уже в кандидатах')
                 expect(candidate).to_be_visible()
                 search_context.set_offline(True)
-                expect(profile.get_by_text('Нет связи с сервером',exact=True)).to_be_visible()
+                packages=profile.get_by_role('heading',name='Пакеты и цены',exact=True).locator('xpath=..')
+                expect(packages.get_by_text('Нет связи с сервером',exact=True)).to_be_visible()
                 expect(candidate).to_have_count(0)
                 with profile.expect_response(lambda res: res.url.endswith(shortlist_path)) as fresh_shortlist:
                     search_context.set_offline(False)
