@@ -1872,9 +1872,9 @@ function TimelineContent({ scope }: { scope: string }) {
   const editorEvent = activeEditor ? events.find(event => event.id === activeEditor.id) : undefined
   const editorMissing = !!activeEditor && ready(q) && !q.refreshing && !editorEvent
   const editorStale = !!activeEditor && (activeEditor.version === conflictedVersion || (!!version && version !== activeEditor.version))
-  const repairTarget = repair && repairWeddingId && q.data?.repairAllowed && (wq.data?.date ?? null) === repair.currentDate
+  const repairTarget = repair && repairWeddingId && q.data?.repairAllowed
     ? events.find(event => event.id === repair.blockId && event.timeZone && q.data?.eventContexts
-      .some(context => context.id === event.planning.eventId && context.isMain))
+      .some(context => context.id === event.planning.eventId && context.isMain && context.date === repair.currentDate))
     : undefined
   useLayoutEffect(() => {
     if (activeEditor || !editorTrigger.current) return

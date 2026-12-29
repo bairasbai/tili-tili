@@ -38,7 +38,7 @@ import type { components } from '@/lib/api/schema'
 import { accessTokenForWs, api, ApiError, isAuthorized, newIdempotencyKey, url, type ProgramEventPrecondition } from '@/lib/api/client'
 import { cn, goBack, plural } from '@/lib/utils'
 import { chatRouteForVendor, dayChatRoute, teamChatRoute, tillyChatRoute } from '@/lib/api/chats'
-import { VENDOR_CHAT_RESTRICTED, vendorChatRestricted } from '@/lib/vendorChatAccess'
+import { vendorChatAccessMessage } from '@/lib/vendorChatAccess'
 import { getI18nLang, t, key } from '@/lib/i18n'
 import { fmt } from '@/lib/money'
 import { formatVendorComparisonRate } from '@/lib/vendorComparisonRate'
@@ -906,8 +906,8 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
    */
   const stale = q.refreshing || pb.refreshing
   const crewChatRole = ready(w) && !w.refreshing ? role : undefined
-  const crewChatAccessPending = w.loading || w.refreshing
-  const captureCrewChat = useLegacyActionScope(JSON.stringify([scope, crewChatRole, crewChatAccessPending]), weddingId)
+  const crewChatAccess = vendorChatAccessMessage({ role: crewChatRole, pending: w.loading || w.refreshing, failed: !!w.error || w.forbidden })
+  const captureCrewChat = useLegacyActionScope(JSON.stringify([scope, crewChatRole, crewChatAccess]), weddingId)
 
   /* Адрес чата знает только сервер, и он может отказать: 429 ограничителя,
      истёкшая сессия, обрыв сети. Раньше промис висел без `catch` — кнопка
@@ -928,7 +928,7 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
     }
   })()
   const openCrewChat = (s: (typeof team)[number]) => {
-    if (s.vendorId && (crewChatAccessPending || vendorChatRestricted(s.vendorId, crewChatRole))) return
+    if (s.vendorId && crewChatAccess) return
     openChat('crew', `chat:${s.id}`, () => chatRouteForVendor(s.vendorId))
   }
   const chatErrAt = (at: 'day' | 'crew' | 'team') =>
@@ -1098,10 +1098,8 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
           {/* Состав команды известен только вместе с мозаикой. */}
           {!offline && <AsyncState q={crewRead} forbiddenText={crewRead.forbiddenText} />}
           {!team.length && (offline || (!offlineMode && !checkingAccess && !accessDenied && ready(crewRead))) && <p className="text-[11px] opacity-60 mt-1.5">{t('Забронированных подрядчиков пока нет')}</p>}
-          {!offline && team.some(s => vendorChatRestricted(s.vendorId, crewChatRole))
-            && <p className="mt-1.5 text-[11.5px]" id="dayx-crew-chat-access">{t(VENDOR_CHAT_RESTRICTED)}</p>}
-          {!offline && crewChatAccessPending && team.some(s => s.vendorId)
-            && <p className="mt-1.5 text-[11.5px]" id="dayx-crew-chat-access">{t('Проверяем доступ…')}</p>}
+          {!offline && crewChatAccess && team.some(s => s.vendorId)
+            && <p role="status" className="mt-1.5 text-[11.5px]" id="dayx-crew-chat-access">{t(crewChatAccess)}</p>}
           <div className={cn('flex gap-2 mt-2.5', offline ? 'flex-col' : 'overflow-x-auto no-scrollbar')}>
             {team.map(s => (
               /* Без сети чат не открыть — из копии остаётся телефон (виден
@@ -1112,8 +1110,8 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
                   <span className="min-w-0 break-words">{`${s.vendor} · ${t(s.label)}`}<span className="block mt-0.5">{s.phone ?? t('телефона нет')}</span></span>
                 </a>
               ) : (
-              <button key={s.id} disabled={offlineMode || accessDenied || chatBusy === `chat:${s.id}` || (!!s.vendorId && crewChatAccessPending) || vendorChatRestricted(s.vendorId, crewChatRole)}
-                aria-describedby={s.vendorId && (crewChatAccessPending || vendorChatRestricted(s.vendorId, crewChatRole)) ? 'dayx-crew-chat-access' : undefined}
+              <button key={s.id} disabled={offlineMode || accessDenied || chatBusy === `chat:${s.id}` || !!(s.vendorId && crewChatAccess)}
+                aria-describedby={s.vendorId && crewChatAccess ? 'dayx-crew-chat-access' : undefined}
                 onClick={() => openCrewChat(s)} className="press flex items-center gap-2 px-4 h-[42px] rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 bg-[var(--card)] disabled:opacity-50">
                 <span aria-hidden="true" className="w-6 h-6 rounded-full grad flex items-center justify-center text-[var(--on-grad)] text-[11.5px]">{(s.vendor ?? '?')[0]}</span>
                 {chatBusy === `chat:${s.id}` ? t('Открываем чат…') : `${s.vendor} · ${t(s.label)}`}

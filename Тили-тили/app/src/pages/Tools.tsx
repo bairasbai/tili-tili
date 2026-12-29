@@ -28,7 +28,7 @@ import { deliveryNoticeDealId } from '@/lib/api/notifications'
 import { listMyWeddings, saveInviteDesign } from '@/lib/api/wedding'
 import { guestInviteLink } from '@/lib/api/weddingWrite'
 import { chatRouteForVendor } from '@/lib/api/chats'
-import { VENDOR_CHAT_RESTRICTED, vendorChatRestricted } from '@/lib/vendorChatAccess'
+import { vendorChatAccessMessage } from '@/lib/vendorChatAccess'
 import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired } from '@/lib/api/client'
 import { ready } from '@/components/AsyncState'
 import { getBuses, getGuests, getSlots, getWedding } from '@/lib/api/weddingData'
@@ -357,14 +357,16 @@ function DealView({ s }: { s: Slot }) {
      ошибка уходила в `unhandledrejection` (RF-04, R-148). */
   const [chatBusy, setChatBusy] = useState(false)
   const captureChatRole = useLegacyActionScope(String(sessionRevision), weddingId)
-  const chatRoles = useApi(() => weddingId && s.vendorId ? listMyWeddings(captureChatRole()) : Promise.resolve([]), [weddingId, s.vendorId, captureChatRole])
-  useLiveAccess(chatRoles.reload, true)
+  const chatRoles = useApi(() => weddingId && s.vendorId
+    ? listMyWeddings({ ...captureChatRole(), requireList: true }) : Promise.resolve([]), [weddingId, s.vendorId, captureChatRole])
+  const chatOnline = useLiveAccess(chatRoles.reload, true)
   const chatRole = ready(chatRoles) && !chatRoles.refreshing ? chatRoles.data?.find(w => w.id === weddingId)?.role : undefined
-  const chatRestricted = vendorChatRestricted(s.vendorId, chatRole)
-  const chatAccessPending = !!s.vendorId && !!weddingId && (chatRoles.loading || chatRoles.refreshing)
-  const captureChat = useLegacyActionScope(JSON.stringify([sessionRevision, s.dealId, s.vendorId, chatRole, chatAccessPending]), weddingId)
+  const chatAccessFailed = !!chatRoles.error || chatRoles.forbidden
+  const chatAccess = !s.vendorId ? null : !chatOnline ? 'Нет связи с сервером'
+    : vendorChatAccessMessage({ role: chatRole, pending: chatRoles.loading || chatRoles.refreshing, failed: chatAccessFailed })
+  const captureChat = useLegacyActionScope(JSON.stringify([sessionRevision, s.dealId, s.vendorId, chatRole, chatAccess]), weddingId)
   const openChat = async () => {
-    if (chatRestricted || chatAccessPending) return
+    if (chatAccess) return
     const action = captureChat()
     if (!action.isCurrent()) return
     setErr(null)
@@ -505,8 +507,11 @@ function DealView({ s }: { s: Slot }) {
           </section>
         )}
         <div className="grid grid-cols-2 gap-2.5">
-          {chatRestricted || chatAccessPending
-            ? <p className="card-s px-3 py-3.5 text-center text-[12px] leading-snug text-[var(--ink2)]">{t(chatRestricted ? VENDOR_CHAT_RESTRICTED : 'Проверяем доступ…')}</p>
+          {chatAccess
+            ? <div className="card-s px-3 py-3.5 text-center text-[12px] leading-snug text-[var(--ink2)]">
+                <p role="status">{t(chatAccess)}</p>
+                {chatAccessFailed && chatOnline && <button type="button" onClick={chatRoles.reload} className="min-h-11 font-semibold underline">{t('Повторить')}</button>}
+              </div>
             : <button disabled={chatBusy} onClick={() => void openChat()} className="press card-s py-3.5 text-[13px] font-semibold disabled:opacity-50">{chatBusy ? t('Открываем чат…') : t('Написать')}</button>}
           <button onClick={() => nav(`/wedding/documents/new?deal=${s.dealId ?? ''}`)} className="press card-s py-3.5 text-[13px] font-semibold flex items-center justify-center gap-1.5"><FileText size={14} />{t('Договор')}</button>
           {/* «Внести аванс» — отдельный путь контракта, остальные шаги двигает

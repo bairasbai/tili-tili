@@ -148,16 +148,18 @@ describe('вход в тайминг из предпросмотра', () => {
   ]
   const target = { weddingId: wedding.id, currentDate: wedding.date, blockId: 'block' }
 
-  function openTimeline(repair = target, role = 'couple') {
+  function openTimeline(repair = target, role = 'couple', readDate = () => wedding.date) {
     saveTokens({ accessToken: `header.${btoa(JSON.stringify({ sub: 'qa', sid: 'date' }))}.signature`, refreshToken: 'qa-date' })
     const fetcher = vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), 'http://localhost').pathname.replace(/^\/api/, '')
+      const currentWedding = { ...wedding, date: readDate() }
       const bodies: Record<string, unknown> = {
-        '/weddings': [{ ...wedding, role }],
-        '/weddings/wedding': wedding,
+        '/weddings': [{ ...currentWedding, role }],
+        '/weddings/wedding': currentWedding,
         '/weddings/wedding/timeline': timeline,
         '/weddings/wedding/events': [
-          { id: 'main', timeZone: wedding.tz, isMain: true }, { id: 'extra', timeZone: wedding.tz, isMain: false },
+          { id: 'main', date: currentWedding.date, timeZone: wedding.tz, isMain: true },
+          { id: 'extra', timeZone: wedding.tz, isMain: false },
         ],
       }
       return new Response(JSON.stringify(bodies[path] ?? []), { headers: { 'Content-Type': 'application/json', ETag: '"current"' } })
@@ -180,6 +182,24 @@ describe('вход в тайминг из предпросмотра', () => {
     const name = within(editor).getByLabelText<HTMLInputElement>('Название блока')
     expect(name.value).toBe('Сборы')
     expect(document.activeElement).toBe(name)
+  })
+
+  it('закрывает переход после смены даты в другой вкладке при прежнем ID блока', async () => {
+    let currentDate = wedding.date
+    const fetcher = openTimeline(target, 'couple', () => currentDate)
+    const edit = await screen.findByRole('button', { name: 'Изменить блок: Сборы' })
+    await waitFor(() => expect(edit.getAttribute('aria-disabled')).toBe('false'))
+    edit.blur()
+    fetcher.mockClear()
+
+    currentDate = date
+    fireEvent.focus(window)
+
+    await waitFor(() => expect(fetcher.mock.calls.some(([url]) => String(url).endsWith('/events'))).toBe(true))
+    expect(await screen.findByText('Текущий выбор недоступен')).toBeTruthy()
+    expect(screen.getByText('Сборы')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Изменить блок: Сборы' })).toBeNull()
+    expect(screen.queryByRole('form', { name: 'Планирование блока' })).toBeNull()
   })
 
   it.each([

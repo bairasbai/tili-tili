@@ -678,7 +678,7 @@ describe('карточка подрядчика: «Написать» с оши�
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
   it('«Написать»: отказ сервера показывается под кнопкой, а не глотается', async () => {
-    serve({ ...detailRoutes(), '/chats/vendor/v1': withStatus(429, 'rate_limited', 'Слишком часто — подождите минуту') })
+    serve({ ...detailRoutes(), '/weddings': [{ ...WEDDING, role: 'couple' }], '/chats/vendor/v1': withStatus(429, 'rate_limited', 'Слишком часто — подождите минуту') })
     await open('/vendor/v1', 'Снимаем свадьбы')
     fireEvent.click(screen.getByText('Написать'))
     expect(await screen.findByText('Слишком часто — подождите минуту')).toBeTruthy()
