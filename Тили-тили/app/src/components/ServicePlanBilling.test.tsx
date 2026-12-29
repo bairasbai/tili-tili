@@ -107,6 +107,9 @@ describe('Manual payment review', () => {
 })
 
 describe('Тарифы администратора', () => {
+  const denied = 'У вас нет доступа к управлению тарифами'
+  const forbidden = () => Response.json({ error: { code: 'forbidden', message: denied } }, { status: 403 })
+
   function openCatalog(plans: object[]) {
     const fetch = vi.fn(async (input: string, options?: RequestInit) => {
       if (options?.method !== 'GET') throw new Error('Только чтение')
@@ -123,6 +126,56 @@ describe('Тарифы администратора', () => {
     await screen.findByText('Тарифов пока нет')
     expect(screen.getByRole('heading', { name: 'Оплаты к проверке' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Цены тарифов' })).toBeTruthy()
+  })
+
+  it('показывает один отказ по прямой ссылке и не читает очередь', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => forbidden())
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter initialEntries={['/admin/service-plans?manualOrder=' + orderId]}>
+      <AdminServicePlans />
+    </MemoryRouter>)
+    expect((await screen.findByRole('alert')).textContent).toBe(denied)
+    expect(screen.queryByRole('heading', { name: 'Оплаты к проверке' })).toBeNull()
+    expect(fetch.mock.calls.map(([input]) => input)).toEqual(['/api/admin/service-plans'])
+  })
+
+  it('после отказа очереди при обновлении скрывает обе части управления', async () => {
+    let revoked = false
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      if (input.includes('/manual-orders')) return revoked ? forbidden() : Response.json({ reviews: [] })
+      return Response.json({ plans: [] })
+    }))
+    render(<MemoryRouter initialEntries={['/admin/service-plans']}><AdminServicePlans /></MemoryRouter>)
+    await screen.findByText('Открытых заказов на перевод нет')
+    revoked = true
+    fireEvent.click(screen.getByRole('button', { name: 'Обновить статус' }))
+    expect((await screen.findByRole('alert')).textContent).toBe(denied)
+    expect(screen.queryByRole('heading', { name: 'Оплаты к проверке' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Цены тарифов' })).toBeNull()
+  })
+
+  it('сохраняет заказ по прямой ссылке, пока каталог восстанавливается после ошибки', async () => {
+    let unavailable = true
+    const fetch = vi.fn(async (input: string) => {
+      if (input.includes('/manual-orders')) {
+        return Response.json({ reviews: [{ order: { id: orderId, code: 'wedding', amount: 29900,
+          state: 'pending', manual: { saveReceiptCopy: false, submittedAt: null, receiptUrl: null } } }] })
+      }
+      return unavailable ? Response.json({}, { status: 500 }) : Response.json({ plans: [] })
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter initialEntries={['/admin/service-plans?manualOrder=' + orderId]}>
+      <AdminServicePlans />
+    </MemoryRouter>)
+    const order = await screen.findByText('Номер заказа · ' + orderId)
+    expect(screen.getByRole('button', { name: 'Повторить' })).toBeTruthy()
+    unavailable = false
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+    await screen.findByText('Тарифов пока нет')
+    expect(screen.getByText('Номер заказа · ' + orderId)).toBe(order)
+    expect(fetch.mock.calls.map(([input]) => input)).toEqual([
+      '/api/admin/service-plans', '/api/admin/service-plans/manual-orders?orderId=' + orderId, '/api/admin/service-plans',
+    ])
   })
 
   it('показывает действующую и будущую цены и не отправляет прошедшую дату', async () => {

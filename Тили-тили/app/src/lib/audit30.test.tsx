@@ -29,6 +29,7 @@ import { Chats, Us } from '@/pages/Us'
 import { SlotDetail } from '@/pages/Wedding'
 import { Deal, InviteEditor } from '@/pages/Tools'
 import { DayX } from '@/pages/Smart'
+import { VendorDetail } from '@/pages/Search'
 import Invite from '@/pages/Invite'
 
 type Routes = Record<string, unknown>
@@ -125,6 +126,31 @@ const base = (over: Routes = {}): Routes => ({
   ...over,
 })
 
+const vendorChatPaths = [
+  { path: '/vendor/:id', location: '/vendor/v1', screen: <VendorDetail />, button: 'Написать' },
+  { path: '/deal/:id', location: '/deal/d1', screen: <Deal />, button: 'Написать' },
+  { path: '/dayx', location: '/dayx', screen: <DayX />, button: 'Елена Фото · Фотограф' },
+  { path: '/wedding/slot/:id', location: '/wedding/slot/s1', screen: <SlotDetail />, button: 'Написать' },
+]
+
+function vendorChatRoutes(role: 'couple' | 'helper' | 'coordinator') {
+  return base({
+    '/weddings': [{ ...WEDDING, role }],
+    '/weddings/w1': { ...WEDDING, members: [{ user: ME, role }] },
+    '/weddings/w1/slots': [catalogSlot],
+    '/weddings/w1/timeline': [],
+    '/weddings/w1/planb': { checklist: [], activatedAt: null },
+    '/deals/d1/events': [],
+    '/catalog/categories': [{ id: 'photo', title: 'Фотограф' }],
+    '/catalog/vendors/v1': { id: 'v1', name: 'Елена Фото', categoryId: 'photo', gallery: [], packages: [] },
+    '/catalog/vendors/v1/availability': { busyDates: [] },
+    '/catalog/vendors/v1/reviews': { items: [] },
+    '/catalog/vendors': { items: [] },
+    '/chats': [{ id: 'day-chat', kind: 'day' }],
+    '/chats/vendor/v1': { id: 'vendor-chat' },
+  })
+}
+
 /** Кнопки перехода поверх экрана: тест ходит по адресам, как человек по «Назад». */
 function NavProbe() {
   const nav = useNavigate()
@@ -149,6 +175,85 @@ function renderAt(initial: string, routes: React.ReactNode, probe = false) {
 }
 
 const text = (r: { container: HTMLElement }) => r.container.textContent ?? ''
+
+describe('Доступ к переписке с подрядчиком', () => {
+  beforeEach(() => {
+    couple()
+    const accessToken = `header.${btoa(JSON.stringify({ sub: ME.id, sid: 'chat-test' }))}.signature`
+    localStorage.setItem('tt_auth', JSON.stringify({ ...TOKENS, accessToken }))
+  })
+  afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals() })
+
+  it.each([
+    ...vendorChatPaths,
+    { path: '/wedding/slot/:id', location: '/wedding/slot/s1', screen: <SlotDetail />, button: /Чат по сделке/ },
+  ])('пара открывает переписку с $location через «$button»', async ({ location, path, screen: page, button }) => {
+    const calls = serve(vendorChatRoutes('couple'))
+    renderAt(location, <>
+      <Route path={path} element={page} />
+      <Route path="/us/chats/vendor-chat" element={<p>Чат исполнителя</p>} />
+    </>)
+    await waitFor(() => expect(screen.getByRole('button', { name: button }).matches(':disabled')).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: button }))
+    await screen.findByText('Чат исполнителя')
+    expect(calls.filter(call => call.method === 'POST' && call.path === '/chats/vendor/v1')).toHaveLength(1)
+  })
+
+  describe.each(['helper', 'coordinator'] as const)('%s', role => {
+    it.each(vendorChatPaths)('видит причину на $location до запроса', async ({ location, path, screen: page, button }) => {
+      const calls = serve(vendorChatRoutes(role))
+      renderAt(location, <Route path={path} element={page} />)
+      const reason = await screen.findByText('Переписку с подрядчиками ведёт пара')
+      if (location === '/dayx') {
+        const chat = screen.getByRole('button', { name: button, description: reason.textContent ?? '' })
+        expect(chat.matches(':disabled')).toBe(true)
+        fireEvent.click(chat)
+      } else {
+        expect(screen.queryByRole('button', { name: button })).toBeNull()
+        if (location === '/wedding/slot/s1') {
+          expect(screen.queryByRole('button', { name: /Чат по сделке/ })).toBeNull()
+        }
+      }
+      expect(calls.filter(call => call.method === 'POST' && call.path === '/chats/vendor/v1')).toHaveLength(0)
+    })
+  })
+
+  it('координатор может открыть чат дня', async () => {
+    const calls = serve(vendorChatRoutes('coordinator'))
+    renderAt('/dayx', <>
+      <Route path="/dayx" element={<DayX />} />
+      <Route path="/us/chats/day-chat" element={<p>Переписка команды дня</p>} />
+    </>)
+    await screen.findByText('Переписку с подрядчиками ведёт пара')
+    fireEvent.click(screen.getByRole('button', { name: 'Чат дня X' }))
+    await screen.findByText('Переписка команды дня')
+    expect(calls.filter(call => call.method === 'POST' && call.path === '/chats/vendor/v1')).toHaveLength(0)
+  })
+
+  it.each([
+    { path: '/deal/:id', location: '/deal/d1', screen: <Deal />, button: 'Написать' },
+    { path: '/dayx', location: '/dayx', screen: <DayX />, button: 'Фото «Кадр» · Фотограф' },
+    { path: '/wedding/slot/:id', location: '/wedding/slot/s1', screen: <SlotDetail />, button: 'Написать' },
+  ])('со своим исполнителем $location сохраняет переход к списку чатов', async ({ location, path, screen: page, button }) => {
+    const calls = serve({ ...vendorChatRoutes('helper'), '/weddings/w1/slots': [externalSlot] })
+    renderAt(location, <>
+      <Route path={path} element={page} />
+      <Route path="/us/chats" element={<p>Список чатов</p>} />
+    </>)
+    await waitFor(() => expect(screen.getByRole('button', { name: button }).matches(':disabled')).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: button }))
+    await screen.findByText('Список чатов')
+    expect(calls.filter(call => call.method === 'POST' && call.path.startsWith('/chats/vendor/'))).toHaveLength(0)
+  })
+
+  it('без входа анкета предлагает войти при попытке написать', async () => {
+    localStorage.clear()
+    serve({ ...vendorChatRoutes('couple'), '/chats/vendor/v1': withStatus(401, 'unauthorized', 'Войдите, чтобы продолжить') })
+    renderAt('/vendor/v1', <Route path="/vendor/:id" element={<VendorDetail />} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Написать' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Войдите, чтобы продолжить')
+  })
+})
 
 /* ── RF-01: после выхода память стора пуста ─────────────────────────────── */
 

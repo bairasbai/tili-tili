@@ -28095,6 +28095,8 @@ export interface components {
          *     получились бы два разных ответа.
          */
         AdminMetrics: {
+            /** @description Текущий сотрудник может управлять тарифами сервиса. */
+            canManageServicePlans?: boolean;
             /** @description живые аккаунты */
             users?: number;
             /** @description неархивные свадьбы */

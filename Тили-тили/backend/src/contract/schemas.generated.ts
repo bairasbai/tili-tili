@@ -217,6 +217,10 @@ export const CONTRACT_SCHEMAS = {
           "type": "object",
           "description": "Показатели платформы на сейчас. Каждое число считается сервером —\nклиент их не складывает и не досчитывает, иначе на двух экранах\nполучились бы два разных ответа.\n",
           "properties": {
+              "canManageServicePlans": {
+                  "type": "boolean",
+                  "description": "Текущий сотрудник может управлять тарифами сервиса."
+              },
               "users": {
                   "type": "integer",
                   "description": "живые аккаунты"

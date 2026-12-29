@@ -26257,6 +26257,9 @@ components:
         клиент их не складывает и не досчитывает, иначе на двух экранах
         получились бы два разных ответа.
       properties:
+        canManageServicePlans:
+          type: boolean
+          description: Текущий сотрудник может управлять тарифами сервиса.
         users:
           type: integer
           description: живые аккаунты

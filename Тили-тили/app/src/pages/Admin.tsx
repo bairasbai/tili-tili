@@ -228,7 +228,7 @@ function AdminHomeContent() {
             { icon: Tags, tile: 'bg-[var(--lav)]', to: '/admin/categories', label: t('Категории и синонимы'), sub: t('Названия, значки, порядок и словарь поиска') },
             { icon: Tags, tile: 'bg-[var(--lav)]', to: '/admin/service-plans', label: t('Тарифы сервиса'), sub: t('Цены и даты публикации') },
             { icon: Search, tile: 'bg-[var(--blue)]', to: '/admin/wedding', label: t('Карточка свадьбы'), sub: t('Просмотр по обращению пары — записывается в журнал') },
-          ].map(it => (
+          ].filter(it => it.to !== '/admin/service-plans' || m?.canManageServicePlans === true).map(it => (
             <button key={it.to} ref={button => row(it.to, button)} type="button" onClick={() => open(it.to, it.to)} className="press w-full flex items-center gap-3 py-3.5 text-left border-b border-[var(--track)] last:border-none">
               <Tile icon={<it.icon aria-hidden="true" size={16} className="text-[var(--ink2)]" />} tile={it.tile} size={38} />
               <span className="flex-1 min-w-0 ml-1">

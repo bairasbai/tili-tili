@@ -2,7 +2,7 @@ import { useCallback, useId, useLayoutEffect, useRef, useState, type FormEvent }
 import { AsyncState, ready } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
 import { servicePlanName } from '@/lib/servicePlanNames'
-import { api, beginLocalSessionAction, onSessionChanged, onSessionExpired, SESSION_EXPIRED, url } from '@/lib/api/client'
+import { api, ApiError, beginLocalSessionAction, onSessionChanged, onSessionExpired, SESSION_EXPIRED, url } from '@/lib/api/client'
 import type { components } from '@/lib/api/schema'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { getI18nLang, t } from '@/lib/i18n'
@@ -32,28 +32,44 @@ export function AdminServicePlans() {
       <TopBar back fallback="/admin" title={t('Тарифы сервиса')} />
       <div className="px-5 mt-4">
         {retired ? <p role="alert">{t('Доступ и данные требуют нового чтения')}</p> : (
-          online ? <div className="space-y-8">
-            <ManualServiceReview assertOrigin={assertOrigin} />
-            <PriceCatalog assertOrigin={assertOrigin} />
-          </div> : <p role="status">{t('Нет связи с сервером')}</p>
+          online ? <AdminPriceManagement assertOrigin={assertOrigin} /> : <p role="status">{t('Нет связи с сервером')}</p>
         )}
       </div>
     </div>
   )
 }
 
-function PriceCatalog({ assertOrigin }: { assertOrigin: () => void }) {
-  const q = useApi(() => api.get('/admin/service-plans', { assertCurrent: assertOrigin }), [assertOrigin])
+function AdminPriceManagement({ assertOrigin }: { assertOrigin: () => void }) {
+  const [denial, setDenial] = useState<string | null>(null)
+  const [catalogChecked, setCatalogChecked] = useState(false)
+  const onAccessDenied = useCallback((cause: unknown) => {
+    if (!(cause instanceof ApiError) || cause.status !== 403) return false
+    setDenial(cause.message)
+    return true
+  }, [])
+  const q = useApi(() => api.get('/admin/service-plans', { assertCurrent: assertOrigin }).catch(cause => {
+    onAccessDenied(cause)
+    throw cause
+  }), [assertOrigin, onAccessDenied])
+  useProgramOnline(denial === null ? q.reload : undefined, true)
+  // Повтор чтения каталога после сбоя не должен закрыть открытый заказ.
+  if (!catalogChecked && !q.loading) setCatalogChecked(true)
+  if (denial !== null) return <p role="alert">{t(denial)}</p>
+  if (!catalogChecked) return <AsyncState q={q} />
+
   return (
-    <section className="border-t border-[var(--line)] pt-5 space-y-4" aria-label={t('Цены тарифов')}>
-      <h2 className="font-serif-d text-[24px] leading-tight">{t('Цены тарифов')}</h2>
-      <AsyncState q={q} forbiddenText={q.forbiddenText} />
-      {ready(q) && q.data?.plans.length === 0 && <p className="text-sm">{t('Тарифов пока нет')}</p>}
-      {ready(q) && q.data?.plans.map(plan => (
-        <PriceForm key={plan.code + (plan.latestVersionId ?? '')} plan={plan} assertOrigin={assertOrigin}
-          reload={q.reload} refreshing={q.refreshing} />
-      ))}
-    </section>
+    <div className="space-y-8">
+      <ManualServiceReview assertOrigin={assertOrigin} onAccessDenied={onAccessDenied} />
+      <section className="border-t border-[var(--line)] pt-5 space-y-4" aria-label={t('Цены тарифов')}>
+        <h2 className="font-serif-d text-[24px] leading-tight">{t('Цены тарифов')}</h2>
+        <AsyncState q={q} />
+        {ready(q) && q.data?.plans.length === 0 && <p className="text-sm">{t('Тарифов пока нет')}</p>}
+        {ready(q) && q.data?.plans.map(plan => (
+          <PriceForm key={plan.code + (plan.latestVersionId ?? '')} plan={plan} assertOrigin={assertOrigin}
+            reload={q.reload} refreshing={q.refreshing} onAccessDenied={onAccessDenied} />
+        ))}
+      </section>
+    </div>
   )
 }
 
@@ -61,11 +77,12 @@ function dateTime(value: string): string {
   return new Intl.DateTimeFormat(getI18nLang(), { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
 }
 
-function PriceForm({ plan, assertOrigin, reload, refreshing }: {
+function PriceForm({ plan, assertOrigin, reload, refreshing, onAccessDenied }: {
   plan: AdminPlan
   assertOrigin: () => void
   reload: () => void
   refreshing: boolean
+  onAccessDenied: (cause: unknown) => boolean
 }) {
   const formId = useId()
   const [rubles, setRubles] = useState('')
@@ -97,7 +114,7 @@ function PriceForm({ plan, assertOrigin, reload, refreshing }: {
       assertOrigin()
       reload()
     } catch (cause) {
-      setError(explainError(cause))
+      if (!onAccessDenied(cause)) setError(explainError(cause))
     } finally {
       pending.current = false
       setBusy(false)

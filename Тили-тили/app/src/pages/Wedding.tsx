@@ -32,6 +32,7 @@ import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { catIcon } from '@/lib/icons'
 import { cn, copyText, pct, plural } from '@/lib/utils'
 import { chatRouteForVendor } from '@/lib/api/chats'
+import { VENDOR_CHAT_RESTRICTED, vendorChatRestricted } from '@/lib/vendorChatAccess'
 import { ApiError, isAuthorized, newIdempotencyKey } from '@/lib/api/client'
 import type { components } from '@/lib/api/schema'
 import { getI18nLang, t, key } from '@/lib/i18n'
@@ -42,6 +43,7 @@ import { OfferRequestComposer } from '@/components/OfferRequestComposer'
 import { OfferAcceptance } from '@/components/OfferAcceptance'
 import { OfferSummary } from '@/components/OfferSummary'
 import { TimelinePlanningEditor, type TimelineChoice } from '@/components/TimelinePlanning'
+import type { TimelineRepairTarget } from '@/components/WeddingDateChange'
 import { TimelineAcknowledgments } from '@/components/TimelineAcknowledgments'
 import { MusicBriefCard } from '@/components/MusicBriefCard'
 import { AdditionalEventPosition } from '@/components/AdditionalEventPosition'
@@ -276,7 +278,8 @@ export function SlotDetail() {
       </p>
     </div>
   )
-  return <SlotView key={scopeKey} s={s} isCouple={role === 'couple'} accessMessage={accessMessage} eventLabel={eventLabel} rowOwner={rowOwner} />
+  return <SlotView key={scopeKey} s={s} isCouple={role === 'couple'} chatRestricted={vendorChatRestricted(s.vendorId, role)}
+    accessMessage={accessMessage} eventLabel={eventLabel} rowOwner={rowOwner} />
 }
 
 /*
@@ -452,8 +455,8 @@ function SlotCandidates({ s, eventLabel, rowOwner }: { s: Slot; eventLabel: stri
 
 /* Тело экрана вынесено отдельно: состояние слота нужно до первого хука, а
    хуки нельзя объявлять после условного возврата. */
-function SlotView({ s, isCouple, accessMessage, eventLabel, rowOwner }: {
-  s: Slot; isCouple: boolean; accessMessage: string | null; eventLabel: string; rowOwner: symbol
+function SlotView({ s, isCouple, chatRestricted, accessMessage, eventLabel, rowOwner }: {
+  s: Slot; isCouple: boolean; chatRestricted: boolean; accessMessage: string | null; eventLabel: string; rowOwner: symbol
 }) {
   const nav = useNavigate()
   const location = useLocation()
@@ -517,9 +520,17 @@ function SlotView({ s, isCouple, accessMessage, eventLabel, rowOwner }: {
      экран длинный, и строка у сетки оттуда не видна. */
   const [cardErr, setCardErr] = useState<string | null>(null)
   const openChat = (from: 'grid' | 'card') => void (async () => {
+    if (chatRestricted || accessMessage || chatBusy !== null) return
+    const action = capture()
+    if (!action.isCurrent()) return
     setErr(null); setCardErr(null)
     setChatBusy(from)
-    try { nav(await chatRouteForVendor(s.vendorId)) } catch (e) { (from === 'grid' ? setErr : setCardErr)(explainError(e)) } finally { setChatBusy(null) }
+    try {
+      const route = await chatRouteForVendor(s.vendorId)
+      if (action.isCurrent()) nav(route)
+    } catch (e) {
+      if (action.isCurrent()) (from === 'grid' ? setErr : setCardErr)(explainError(e))
+    } finally { setChatBusy(null) }
   })()
 
   const addOwn = () => runOwn(async () => {
@@ -664,7 +675,11 @@ function SlotView({ s, isCouple, accessMessage, eventLabel, rowOwner }: {
         )}
 
         <div className="grid grid-cols-2 gap-2.5 mt-3">
-          <button disabled={chatBusy !== null} onClick={() => openChat('grid')} className="press card-s py-3.5 text-[13px] font-semibold disabled:opacity-50">{chatBusy === 'grid' ? t('Открываем чат…') : t('Написать')}</button>
+          {chatRestricted ? (
+            <p className="card-s px-3 py-3.5 text-center text-[13px] text-[var(--ink2)]">{t(VENDOR_CHAT_RESTRICTED)}</p>
+          ) : (
+            <button disabled={chatBusy !== null} onClick={() => openChat('grid')} className="press card-s py-3.5 text-[13px] font-semibold disabled:opacity-50">{chatBusy === 'grid' ? t('Открываем чат…') : t('Написать')}</button>
+          )}
           <button disabled={!s.dealId} onClick={() => nav(`/deal/${s.dealId}${s.external ? '?agreement=1' : ''}`)} className="press card-s py-3.5 text-[13px] font-semibold disabled:opacity-50">{t(s.external ? 'Условия и контакт' : 'Сделка')}</button>
           <button onClick={() => nav(`/search/${s.categoryId}?${new URLSearchParams({ slotId: s.id })}`)} className="press card-s py-3.5 text-[13px] font-semibold">{t('Заменить')}</button>
           {/*
@@ -721,8 +736,9 @@ function SlotView({ s, isCouple, accessMessage, eventLabel, rowOwner }: {
                сервера, как и у кнопки «Написать» выше. Прежний `ch1` вёл в
                выдуманную переписку. */
             ['💬', 'bg-[var(--sage-soft)]', t('Чат по сделке'), ''],
-          ].map(([ic, tile, l, to], i) => (
-            <button key={String(l)} disabled={!to && chatBusy !== null} onClick={() => (to ? nav(String(to)) : openChat('card'))} className={cn('press w-full flex items-center gap-3 py-3 text-left disabled:opacity-50', i !== 2 && 'border-b border-[var(--track)]')}>
+          ].filter(([, , , to]) => to || !chatRestricted).map(([ic, tile, l, to]) => (
+            <button key={String(l)} disabled={!to && chatBusy !== null} onClick={() => (to ? nav(String(to)) : openChat('card'))}
+              className="press w-full flex items-center gap-3 py-3 text-left border-b border-[var(--track)] last:border-b-0 disabled:opacity-50">
               <Tile icon={String(ic)} tile={String(tile)} size={34} />
               <span className="flex-1 text-[12px] font-medium">{!to && chatBusy === 'card' ? t('Открываем чат…') : l}</span>
             </button>
@@ -1710,6 +1726,16 @@ export function Timeline() {
 function TimelineContent({ scope }: { scope: string }) {
   const { weddingId, weddingDate } = useStore()
   const capture = useLegacyActionScope(scope, weddingId)
+  const { state, key: locationKey } = useLocation()
+  const repair: TimelineRepairTarget | undefined = state?.timelineRepair
+  const repairWeddingId = repair?.weddingId === weddingId ? weddingId : null
+  const repairLocationKey = repairWeddingId ? locationKey : null
+  const focusedRepairEntry = useRef<string | null>(null)
+  const focusRepairButton = useCallback((button: HTMLButtonElement | null) => {
+    if (!button || focusedRepairEntry.current === locationKey) return
+    focusedRepairEntry.current = locationKey
+    button.focus()
+  }, [locationKey])
   const guestVisibilityHelp = useId()
   const checkingDraft = useRef(false)
   const [editing, setEditing] = useState(false)
@@ -1735,8 +1761,12 @@ function TimelineContent({ scope }: { scope: string }) {
     const timeline = await getTimelineSnapshot(weddingId)
     const contexts = timeline.data?.some(e => e.eventId) ? await getWeddingEventsSnapshot(weddingId) : null
     if (contexts && (!timeline.etag || contexts.etag !== timeline.etag)) throw new Error(t('Программа изменилась — обновите её перед правкой времени'))
-    return { ...timeline, eventContexts: contexts?.data ?? [] }
-  }, [weddingId])
+    const repairAllowed = repairWeddingId !== null && await listMyWeddings({ requireList: true }).then(
+      memberships => memberships.some(member => member.id === weddingId && member.role === 'couple'),
+      () => false,
+    )
+    return { ...timeline, eventContexts: contexts?.data ?? [], repairAllowed }
+  }, [weddingId, repairWeddingId, repairLocationKey])
   const online = useLiveAccess(q.reload, true)
   const membersQ = useApi(() => weddingId ? getMembers(weddingId) : Promise.resolve([]), [weddingId])
   const guestsQ = useApi(() => weddingId ? getGuests(weddingId) : Promise.resolve([]), [weddingId])
@@ -1842,6 +1872,10 @@ function TimelineContent({ scope }: { scope: string }) {
   const editorEvent = activeEditor ? events.find(event => event.id === activeEditor.id) : undefined
   const editorMissing = !!activeEditor && ready(q) && !q.refreshing && !editorEvent
   const editorStale = !!activeEditor && (activeEditor.version === conflictedVersion || (!!version && version !== activeEditor.version))
+  const repairTarget = repair && repairWeddingId && q.data?.repairAllowed && (wq.data?.date ?? null) === repair.currentDate
+    ? events.find(event => event.id === repair.blockId && event.timeZone && q.data?.eventContexts
+      .some(context => context.id === event.planning.eventId && context.isMain))
+    : undefined
   useLayoutEffect(() => {
     if (activeEditor || !editorTrigger.current) return
     const trigger = editorTrigger.current
@@ -1931,6 +1965,8 @@ function TimelineContent({ scope }: { scope: string }) {
         <button ref={editModeButton} disabled={!!activeEditor} onClick={() => setEditing(!editing)} className={`press h-10 px-4 rounded-full bg-[var(--card)] text-[12px] font-semibold text-[var(--rose-deep)] disabled:opacity-50 ${timelineFocus}`} style={{ boxShadow: 'var(--shadow)' }}>{editing ? t('Готово') : t('Править')}</button>
       } />
       <AsyncState q={q} />
+      {repair && ready(q) && ready(wq) && !q.refreshing && !wq.refreshing && !repairTarget &&
+        <p role="status" className="px-5 mt-2 text-sm">{t('Текущий выбор недоступен')}</p>}
       {ready(q) && q.data?.etag && <div aria-label={t('Версия программы')} className="px-5 mt-2 text-[11px] text-[var(--soft)] space-y-1 break-words">
         <Link to="/wedding/events" className="inline-flex items-center gap-2 py-2 text-[13px] font-semibold text-[var(--ink)]"><Clock3 size={16} />{t('Мероприятия')}</Link>
         <p>{t('Версия программы')}: {q.data.etag.replace(/^"|"$/g, '')}</p>
@@ -2020,13 +2056,16 @@ function TimelineContent({ scope }: { scope: string }) {
                   <p id={`timeline-guest-visibility-${encodeURIComponent(e.id)}`}>{t('Переключатель сохраняет видимость в личных приглашениях сразу после ответа сервера.')}</p>
                 </div>
               )}
-              {editing && <button type="button" title={t('Изменить блок')} aria-label={`${t('Изменить блок')}: ${e.name}`}
-                aria-disabled={locked || !!activeEditor || !e.timeZone} className={`press mt-2 h-11 w-11 inline-flex items-center justify-center text-[var(--rose-deep)] aria-disabled:opacity-50 ${timelineFocus}`}
+              {(editing || e === repairTarget) && <button type="button" title={t('Изменить блок')} aria-label={`${t('Изменить блок')}: ${e.name}`}
+                ref={e === repairTarget && !locked && !wq.refreshing ? focusRepairButton : undefined}
+                aria-disabled={locked || !!activeEditor || !e.timeZone || (!editing && wq.refreshing)}
+                className={`press mt-2 h-11 ${editing ? 'w-11' : 'gap-2 px-3 rounded-lg bg-[var(--card)]'} inline-flex items-center justify-center text-[var(--rose-deep)] aria-disabled:opacity-50 ${timelineFocus}`}
                 onClick={event => {
-                  if (!weddingId || !version || locked || activeEditor || !e.timeZone) return
+                  if (!weddingId || !version || locked || activeEditor || !e.timeZone || (!editing && wq.refreshing)) return
                   editorTrigger.current = event.currentTarget
+                  setEditing(true)
                   setBlockEditor({ weddingId, id: e.id, list: asDraft(), version })
-                }}><Pencil size={16} /></button>}
+                }}><Pencil size={16} />{!editing && t('Изменить блок')}</button>}
               {editing && activeEditor && activeEditor.id === e.id && e.timeZone && <TimelinePlanningEditor
                 key={`${activeEditor.weddingId}:${activeEditor.id}:${activeEditor.version}`} event={activeEditor.list.find(r => r.id === e.id)!}
                 events={activeEditor.list} choices={choices} timeZone={e.timeZone}

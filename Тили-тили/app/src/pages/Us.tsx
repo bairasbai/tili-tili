@@ -20,7 +20,7 @@ import { listMyWeddings } from '@/lib/api/wedding'
 import { getVendorProfile } from '@/lib/api/vendor'
 import { applyReferralCode, getMe, getReferral, signOutEverywhere } from '@/lib/api/auth'
 import { DatePicker } from '@/components/DatePicker'
-import { WeddingDateChange } from '@/components/WeddingDateChange'
+import { WeddingDateChange, type TimelineRepairTarget } from '@/components/WeddingDateChange'
 import { OrganizerSeasonBoard } from '@/components/OrganizerSeasonBoard'
 import { formatWeddingDate } from '@/lib/weddingDate'
 import { useVendorReturn, useVendorReturnContext } from './useVendorReturn'
@@ -247,6 +247,11 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
       {datePicker && weddingId && <WeddingDateChange key={weddingId} weddingId={weddingId} currentDate={weddingDate} now={today}
         returnFocusRef={dateButtonRef}
         onApply={async (date, confirmation) => { await setWeddingDate(date, confirmation); wq.reload() }}
+        onRepairBlock={role === 'couple' && !memberships.refreshing ? blockId => {
+          if (!isOriginCurrent()) return
+          const timelineRepair: TimelineRepairTarget = { weddingId, blockId, currentDate: weddingDate }
+          nav('/wedding/timeline', { state: { timelineRepair } })
+        } : undefined}
         onClose={() => setDatePicker(false)} />}
       {datePicker && !weddingId && (
         <DatePicker

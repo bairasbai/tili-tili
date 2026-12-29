@@ -15,14 +15,20 @@ const orderIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const inputClass = 'block min-h-11 w-full min-w-0 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-2 text-base'
 const buttonClass = 'press min-h-12 rounded-[8px] bg-[var(--primary-action)] text-[var(--primary-action-ink)] px-4 py-2 font-semibold disabled:opacity-50'
 
-export function ManualServiceReview({ assertOrigin }: { assertOrigin: () => void }) {
+export function ManualServiceReview({ assertOrigin, onAccessDenied }: {
+  assertOrigin: () => void
+  onAccessDenied?: (cause: unknown) => boolean
+}) {
   const [params, setParams] = useSearchParams()
   const fromLink = params.get('manualOrder')
   const focused = fromLink && orderIdPattern.test(fromLink) ? fromLink : ''
   const [lookup, setLookup] = useState('')
   const queue = '/admin/service-plans/manual-orders'
   const path = (focused ? queue + '?orderId=' + encodeURIComponent(focused) : queue) as typeof queue
-  const q = useApi(() => api.get(path, { assertCurrent: assertOrigin }), [assertOrigin, path])
+  const q = useApi(() => api.get(path, { assertCurrent: assertOrigin }).catch(cause => {
+    onAccessDenied?.(cause)
+    throw cause
+  }), [assertOrigin, onAccessDenied, path])
   const section = useRef<HTMLElement>(null)
   const returnOrder = useRef('')
   useEffect(() => {
@@ -74,7 +80,7 @@ export function ManualServiceReview({ assertOrigin }: { assertOrigin: () => void
         <p>{t(focused ? 'Заказ на перевод не найден' : 'Открытых заказов на перевод нет')}</p>}
       {ready(q) && q.data?.reviews.map(review => (
         <ReviewCard key={review.order.id + review.order.state} review={review} focused={Boolean(focused)}
-          assertOrigin={assertOrigin} onConfirmed={() => {
+           assertOrigin={assertOrigin} onAccessDenied={onAccessDenied} onConfirmed={() => {
             if (!focused) showOrder(review.order.id)
             else q.reload()
           }} />
@@ -83,8 +89,9 @@ export function ManualServiceReview({ assertOrigin }: { assertOrigin: () => void
   )
 }
 
-function ReviewCard({ review, focused, assertOrigin, onConfirmed }: {
+function ReviewCard({ review, focused, assertOrigin, onAccessDenied, onConfirmed }: {
   review: Review; focused: boolean; assertOrigin: () => void; onConfirmed: () => void
+  onAccessDenied: ((cause: unknown) => boolean) | undefined
 }) {
   const { order } = review
   const context = useId()
@@ -110,7 +117,7 @@ function ReviewCard({ review, focused, assertOrigin, onConfirmed }: {
       assertOrigin()
       onConfirmed()
     } catch (cause) {
-      setError(explainError(cause))
+      if (!onAccessDenied?.(cause)) setError(explainError(cause))
     } finally {
       pending.current = false
       setBusy(false)

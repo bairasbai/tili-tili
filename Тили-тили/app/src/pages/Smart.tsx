@@ -38,6 +38,7 @@ import type { components } from '@/lib/api/schema'
 import { accessTokenForWs, api, ApiError, isAuthorized, newIdempotencyKey, url, type ProgramEventPrecondition } from '@/lib/api/client'
 import { cn, goBack, plural } from '@/lib/utils'
 import { chatRouteForVendor, dayChatRoute, teamChatRoute, tillyChatRoute } from '@/lib/api/chats'
+import { VENDOR_CHAT_RESTRICTED, vendorChatRestricted } from '@/lib/vendorChatAccess'
 import { getI18nLang, t, key } from '@/lib/i18n'
 import { fmt } from '@/lib/money'
 import { formatVendorComparisonRate } from '@/lib/vendorComparisonRate'
@@ -904,16 +905,32 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
    * обе кнопки закрыты.
    */
   const stale = q.refreshing || pb.refreshing
+  const crewChatRole = ready(w) && !w.refreshing ? role : undefined
+  const crewChatAccessPending = w.loading || w.refreshing
+  const captureCrewChat = useLegacyActionScope(JSON.stringify([scope, crewChatRole, crewChatAccessPending]), weddingId)
 
   /* Адрес чата знает только сервер, и он может отказать: 429 ограничителя,
      истёкшая сессия, обрыв сети. Раньше промис висел без `catch` — кнопка
      молча не делала ничего, а ошибка уходила в `unhandledrejection` (RF-04,
      R-148); в день свадьбы «Написать всей команде» просто не отвечала. */
   const openChat = (at: 'day' | 'crew' | 'team', key: string, route: () => Promise<string>) => void (async () => {
+    const action = at === 'crew' ? captureCrewChat() : null
+    if (action && !action.isCurrent()) return
     setChatBusy(key)
     setChatErr(null)
-    try { nav(await route()) } catch (e) { setChatErr({ at, text: explainError(e) }) } finally { setChatBusy(null) }
+    try {
+      const path = await route()
+      if (!action || action.isCurrent()) nav(path)
+    } catch (e) {
+      if (!action || action.isCurrent()) setChatErr({ at, text: explainError(e) })
+    } finally {
+      setChatBusy(null)
+    }
   })()
+  const openCrewChat = (s: (typeof team)[number]) => {
+    if (s.vendorId && (crewChatAccessPending || vendorChatRestricted(s.vendorId, crewChatRole))) return
+    openChat('crew', `chat:${s.id}`, () => chatRouteForVendor(s.vendorId))
+  }
   const chatErrAt = (at: 'day' | 'crew' | 'team') =>
     chatErr?.at === at ? <p role="alert" className="text-[11.5px] mt-2 text-[var(--rose-ink)]">{chatErr.text}</p> : null
 
@@ -1081,6 +1098,10 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
           {/* Состав команды известен только вместе с мозаикой. */}
           {!offline && <AsyncState q={crewRead} forbiddenText={crewRead.forbiddenText} />}
           {!team.length && (offline || (!offlineMode && !checkingAccess && !accessDenied && ready(crewRead))) && <p className="text-[11px] opacity-60 mt-1.5">{t('Забронированных подрядчиков пока нет')}</p>}
+          {!offline && team.some(s => vendorChatRestricted(s.vendorId, crewChatRole))
+            && <p className="mt-1.5 text-[11.5px]" id="dayx-crew-chat-access">{t(VENDOR_CHAT_RESTRICTED)}</p>}
+          {!offline && crewChatAccessPending && team.some(s => s.vendorId)
+            && <p className="mt-1.5 text-[11.5px]" id="dayx-crew-chat-access">{t('Проверяем доступ…')}</p>}
           <div className={cn('flex gap-2 mt-2.5', offline ? 'flex-col' : 'overflow-x-auto no-scrollbar')}>
             {team.map(s => (
               /* Без сети чат не открыть — из копии остаётся телефон (виден
@@ -1091,8 +1112,10 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
                   <span className="min-w-0 break-words">{`${s.vendor} · ${t(s.label)}`}<span className="block mt-0.5">{s.phone ?? t('телефона нет')}</span></span>
                 </a>
               ) : (
-              <button key={s.id} disabled={offlineMode || accessDenied || chatBusy === `chat:${s.id}`} onClick={() => openChat('crew', `chat:${s.id}`, () => chatRouteForVendor(s.vendorId))} className="press flex items-center gap-2 px-4 h-[42px] rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 bg-[var(--card)] disabled:opacity-50">
-                <span className="w-6 h-6 rounded-full grad flex items-center justify-center text-[var(--on-grad)] text-[11.5px]">{(s.vendor ?? '?')[0]}</span>
+              <button key={s.id} disabled={offlineMode || accessDenied || chatBusy === `chat:${s.id}` || (!!s.vendorId && crewChatAccessPending) || vendorChatRestricted(s.vendorId, crewChatRole)}
+                aria-describedby={s.vendorId && (crewChatAccessPending || vendorChatRestricted(s.vendorId, crewChatRole)) ? 'dayx-crew-chat-access' : undefined}
+                onClick={() => openCrewChat(s)} className="press flex items-center gap-2 px-4 h-[42px] rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 bg-[var(--card)] disabled:opacity-50">
+                <span aria-hidden="true" className="w-6 h-6 rounded-full grad flex items-center justify-center text-[var(--on-grad)] text-[11.5px]">{(s.vendor ?? '?')[0]}</span>
                 {chatBusy === `chat:${s.id}` ? t('Открываем чат…') : `${s.vendor} · ${t(s.label)}`}
               </button>
               )

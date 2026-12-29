@@ -25,6 +25,7 @@ import type { components } from '@/lib/api/schema'
 import { useStore } from '@/lib/store'
 import { cn, copyText, currentMonth, plural } from '@/lib/utils'
 import { chatRouteForVendor } from '@/lib/api/chats'
+import { VENDOR_CHAT_RESTRICTED, vendorChatRestricted } from '@/lib/vendorChatAccess'
 import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired, SESSION_EXPIRED, SIGN_IN_REQUIRED, type ProgramEventPrecondition } from '@/lib/api/client'
 import { SESSION_EXPIRED_STATE } from '@/lib/api/auth'
 import { listMyWeddings } from '@/lib/api/wedding'
@@ -1030,6 +1031,9 @@ function VendorDetailView({ id }: { id: string | undefined }) {
   const explicitValid = !explicitSlot || (!slotIntent.has('replaceSlot') && slotIntent.getAll('slotId').length === 1 && !!explicitId && ready(exactSlots) && !exactSlots.refreshing && !!slot && !!exactSlots.data?.some(s => s.id === explicitId && s.categoryId === v?.categoryId && JSON.stringify(s.programEvent) === JSON.stringify(slot.programEvent)))
   const myWeddings = useScopedApi(options => weddingId ? listMyWeddings(options) : Promise.resolve([]), [weddingId], candidateReadScope, weddingId)
   const role = ready(myWeddings) && !myWeddings.refreshing ? myWeddings.data?.find(w => w.id === weddingId)?.role : undefined
+  const chatRestricted = vendorChatRestricted(v?.id, role)
+  const chatAccessPending = !!weddingId && isAuthorized() && (myWeddings.loading || myWeddings.refreshing)
+  const captureChat = useLegacyActionScope(JSON.stringify([id, role, chatAccessPending]), weddingId)
   const canReadShortlist = role === 'couple' || role === 'helper' || role === 'coordinator'
   const shortlistSlot = replaceIntent ? requestedReplaceSlot : slot
   const eventContext = slotEventContext(shortlistSlot, weddingDate, myWeddings.data?.find(w => w.id === weddingId)?.tz)
@@ -1348,13 +1352,16 @@ function VendorDetailView({ id }: { id: string | undefined }) {
   }
 
   const openChat = async () => {
-    if (!v?.id) return
+    if (!v?.id || chatRestricted || chatAccessPending) return
+    const action = captureChat()
+    if (!action.isCurrent()) return
     setErr(null)
     setChatBusy(true)
     try {
-      nav(await chatRouteForVendor(v.id))
+      const route = await chatRouteForVendor(v.id)
+      if (action.isCurrent()) nav(route)
     } catch (e) {
-      setErr(explainError(e))
+      if (action.isCurrent()) setErr(explainError(e))
     } finally {
       setChatBusy(false)
     }
@@ -1713,7 +1720,9 @@ function VendorDetailView({ id }: { id: string | undefined }) {
             своя. Создание — запрос (`POST /chats/vendor/{id}`), и отказ на
             нём показывается словами: плавающий промис без catch молча не
             делал ничего при 401/403/429 и обрыве сети (ревью D5-15). */}
-        <button disabled={chatBusy} onClick={openChat} className="press flex-1 h-[52px] rounded-full bg-[var(--card)] font-semibold text-[13.5px] disabled:opacity-60" style={{ boxShadow: 'var(--shadow)' }}>{chatBusy ? t('Открываем чат…') : t('Написать')}</button>
+        {chatRestricted || chatAccessPending
+          ? <p className="flex-1 self-center text-[12px] leading-snug text-[var(--ink2)]">{t(chatRestricted ? VENDOR_CHAT_RESTRICTED : 'Проверяем доступ…')}</p>
+          : <button disabled={chatBusy} onClick={openChat} className="press flex-1 h-[52px] rounded-full bg-[var(--card)] font-semibold text-[13.5px] disabled:opacity-60" style={{ boxShadow: 'var(--shadow)' }}>{chatBusy ? t('Открываем чат…') : t('Написать')}</button>}
         {!replaceIntent && (dealHere && !added ? (
           <button onClick={() => nav(`/deal/${dealHere}`)} className="press flex-[1.4] h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px]" style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>{t('✓ В моей свадьбе · открыть сделку')}</button>
         ) : (
