@@ -37,15 +37,18 @@ run('flow-misc', async (step) => {
         return r.json()
       }
       const { id, lang } = await serverProfile()
+      expect(typeof id === 'string' && id.length > 0 && ['ru', 'en'].includes(lang), 'сервер вернул пользователя и его язык')
       await h.btn(/^English$/)
       await h.page.waitForURL(/127\.0\.0\.1:3000\/(settings)?$/, { timeout: 10000 }).catch(() => {})
       await h.goto('/settings')
       await h.page.getByRole('heading', { name: 'Settings', exact: true }).waitFor({ state: 'visible' })
+      await h.page.getByRole('button', { name: 'English', exact: true, pressed: true }).waitFor({ state: 'visible' })
       const english = await serverProfile()
       expect(english.id === id && english.lang === lang, 'английский интерфейс не изменил профиль на сервере')
       await h.btn(/^Русский$/)
       await h.goto('/settings')
       await h.page.getByRole('heading', { name: 'Настройки', exact: true }).waitFor({ state: 'visible' })
+      await h.page.getByRole('button', { name: 'Русский', exact: true, pressed: true }).waitFor({ state: 'visible' })
       const russian = await serverProfile()
       expect(russian.id === id && russian.lang === lang, 'возврат языка не изменил профиль на сервере')
       return { serverLanguageUnchanged: true }

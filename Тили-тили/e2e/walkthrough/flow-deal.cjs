@@ -143,6 +143,8 @@ run('flow-deal', async (step, a) => {
       const { deal } = await paid.json()
       expect(deal?.id === dealId && deal.state === 'paid_deposit' && deal.paid?.amount === packagePrice,
         'записана сумма оплаты нужной сделки')
+      const paymentSummary = h.page.getByText('Оплачено', { exact: true }).locator('..')
+      await visible(paymentSummary.getByText(/^45\s*000\s*₽\s*из\s*45\s*000\s*₽$/))
       await visible(h.page.getByRole('button', { name: 'Выполнено', exact: true }))
       expect(await mark.count() === 0, 'после записи прежнее действие скрыто')
       expect(!h.bad.filter((x) => !x.includes('GET /vendor/profile 404') && !/ 401 $/.test(x)).length, 'без ≥400: ' + h.bad.join('; '))

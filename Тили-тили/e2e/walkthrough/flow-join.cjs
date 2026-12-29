@@ -126,15 +126,19 @@ run('flow-join', async (step, a) => {
     await a.page.getByText('Ваша роль · Помощник', { exact: true }).waitFor({ state: 'visible' })
     await open(a.page, '/wedding/budget')
     await budgetDenied(a.page).waitFor({ state: 'visible' })
-    const [settingsWedding] = await Promise.all([
+    const [settingsWedding, settingsProfile] = await Promise.all([
       reply(a.page, 'GET', `/weddings/${expectedWeddingId}`),
+      reply(a.page, 'GET', '/users/me'),
       open(a.page, '/settings'),
     ])
     expect(settingsWedding.status() === 200, `настройки получили свадьбу, HTTP ${settingsWedding.status()}`)
+    expect(settingsProfile.ok() && (await settingsProfile.json()).id === helperId, 'настройки загрузили профиль нового помощника')
     const { members } = await settingsWedding.json()
     expect(members?.some(member => member.user?.id === helperId && member.role === 'helper'),
       'сервер сохранил членство нового помощника')
+    await a.page.getByRole('switch', { name: 'Срочные проблемы моего события вне тихих часов' }).waitFor({ state: 'visible' })
     await a.page.getByRole('button', { name: 'Удалить аккаунт', exact: true }).waitFor({ state: 'visible' })
+    await a.settle()
     expect(await a.page.getByRole('button', { name: 'Отменить свадьбу', exact: true }).count() === 0, 'помощнику недоступна отмена свадьбы')
   })
 
