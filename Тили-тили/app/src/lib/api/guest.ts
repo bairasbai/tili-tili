@@ -103,8 +103,17 @@ export interface FamilyRsvpMember extends RsvpPrivateNotes {
 }
 
 /** 020: сохраняет только перечисленные поля конкретных участников. */
-export const sendFamilyRsvp = (token: string, members: FamilyRsvpMember[]) =>
-  api.post(url('/rsvp/{guestToken}', { guestToken: token }), { members })
+export async function sendFamilyRsvp(token: string, members: FamilyRsvpMember[], generation: number) {
+  try {
+    return await api.post(url('/rsvp/{guestToken}', { guestToken: token }), { members }, {
+      auth: false, assertCurrent: () => assertGuestReadCurrent(token, generation, true),
+    })
+  } catch (error) {
+    // A 404 on write may mean someone was removed from the family, rather than a dead link.
+    if (error instanceof ApiError && [401, 410].includes(error.status)) refuseGuestCopy(token, generation, error)
+    throw error
+  }
+}
 
 /** Ответ гостя. `plusOne` — приедет ли он с парой; `extra` — еда и трансфер. */
 export const sendRsvp = (token: string, status: 'yes' | 'no', plusOne?: boolean, comment?: string, extra: RsvpExtra = {}) =>

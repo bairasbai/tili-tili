@@ -449,6 +449,7 @@ function PrivateReturnProbe() {
   const location = useLocation()
   return <div>
     <output aria-label="Куда вернулись">{location.pathname}</output>
+    {location.state?.supportMessageId && <output aria-label="Позиция ответа">{location.state.supportMessageId}</output>}
     {location.state?.privateReturnUnavailable === true && <p>Запись недоступна</p>}
   </div>
 }
@@ -604,15 +605,25 @@ describe('возврат к защищённому экрану после вх�
     expect(calls[access]?.headers.authorization).toBe('Bearer a')
   })
 
+  it('передаёт позицию ответа только после проверки точного обращения новым сеансом', async () => {
+    const { calls } = await openAuth({ ...authRoutes([]), '/support/cases/c7': { id: 'c7' } },
+      { pathname: '/auth', state: privateReturnState('/support/cases/c7', 'message-7') })
+    await signInThrough()
+    expect((await screen.findByLabelText('Позиция ответа')).textContent).toBe('message-7')
+    expect(screen.getByLabelText('Куда вернулись').textContent).toBe('/support/cases/c7')
+    expect(calls.find(call => call.path === '/support/cases/c7')?.headers.authorization).toBe('Bearer a')
+  })
+
   it('после отказа по обращению открывает отдельно проверенный список с пояснением', async () => {
     const { calls } = await openAuth({
       ...authRoutes([]),
       '/support/cases/c7': withStatus(404, 'not_found', 'Нет обращения'),
       '/support/cases': { items: [], nextCursor: null },
-    }, destination('/support/cases/c7'))
+    }, { pathname: '/auth', state: privateReturnState('/support/cases/c7', 'message-7') })
     await signInThrough()
     await waitFor(() => expect(screen.getByLabelText('Куда вернулись').textContent).toBe('/support'))
     expect(screen.getByText('Запись недоступна')).toBeTruthy()
+    expect(screen.queryByLabelText('Позиция ответа')).toBeNull()
     expect(calls.filter(call => call.method === 'GET' && call.path.startsWith('/support/cases')).map(call => call.path))
       .toEqual(['/support/cases/c7', '/support/cases'])
   })
@@ -665,6 +676,8 @@ describe('возврат к защищённому экрану после вх�
       expect(readPrivateReturn({ privateReturnPath: value })).toBeNull()
     }
     expect(privateReturnState('/support/cases/c7/')).toEqual({ privateReturnPath: '/support/cases/c7' })
+    expect(privateReturnState('/support/cases/c7', 'bad"\n')).toEqual({ privateReturnPath: '/support/cases/c7' })
+    expect(readPrivateReturn({ privateReturnPath: '/admin/support/c7', supportMessageId: 'message-7' })?.supportMessageId).toBeUndefined()
   })
 })
 

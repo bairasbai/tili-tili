@@ -617,6 +617,22 @@ nav.tab-bar {
   line-height: 1rem;
 }
 
+@media (width < 900px) {
+  nav.tab-bar--couple {
+    container: couple-tabs / inline-size;
+    padding: 6px calc(6px + env(safe-area-inset-right, 0px))
+      max(10px, env(safe-area-inset-bottom, 0px)) calc(6px + env(safe-area-inset-left, 0px));
+  }
+
+  @container couple-tabs (width < 14rem) {
+    .tab-bar-items { gap: 2px; }
+    .tab-bar-entry { min-width: 0; }
+    .tab-bar-item { min-height: 44px; padding: 3px 0; }
+    .tab-bar-icon { display: none; }
+    .tab-bar-label { line-height: 1.2; }
+  }
+}
+
 @media (forced-colors: active) {
   nav.tab-bar { border-color: CanvasText; }
   .tab-bar-item[aria-current="page"] { border: 2px solid Highlight; }

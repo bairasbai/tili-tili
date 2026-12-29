@@ -1,6 +1,7 @@
 import { absoluteApiUrl, api, url } from './client'
 import type { components } from './schema'
 import { ARTIST_CATEGORY_ID, type ArtistGenre } from '../artistProfile'
+import type { VendorComparisonRate } from '../vendorComparisonRate'
 
 /*
  * Кабинет подрядчика.
@@ -27,6 +28,7 @@ export interface VendorDraftPackage {
    *  его без цены). Мастер `null` не подменяет нулём и сам пакет без цены не заводит
    *  (ERR-0281, R-281). */
   price: number | null
+  comparisonRate?: VendorComparisonRate | null
   /** Что входит — пунктами. Мастер, не знавший состава, стирал его при каждом «Далее». */
   includes: string[]
 }
@@ -82,6 +84,7 @@ export const saveVendorProfile = (draft: VendorDraft, options?: { assertCurrent?
       ...(p.id ? { id: p.id } : {}),
       name: p.name,
       ...(p.price === null ? {} : { price: { amount: p.price, currency: 'RUB' } }),
+      ...(p.comparisonRate === undefined ? {} : { comparisonRate: p.comparisonRate }),
       includes: p.includes,
     })),
   }, options)

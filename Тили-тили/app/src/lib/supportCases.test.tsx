@@ -1,9 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router'
+import { BrowserRouter, MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AdminWedding } from '@/pages/Admin'
 import { StaffSupport, SupportCases, SupportCaseScreen } from '@/pages/SupportCases'
 import { saveTokens } from '@/lib/api/client'
+import { useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
 const id = 'b4ca72e0-1708-4f7a-ab10-fcf3299e1558'
 const weddingId = '38fe8bd1-1708-4f7a-ab10-fcf3299e1558'
@@ -90,6 +91,62 @@ describe('интерфейс поддержки', () => {
     await act(async () => { resolve(reply(detail)) })
     expect(screen.queryByText(subject)).toBeNull()
     expect(screen.queryByText(message)).toBeNull()
+  })
+
+  it.each([false, true])('возвращает последнюю видимую реплику после повторного входа (фокус перенесён: %s)', async focusMoved => {
+    const earlier = { id: 'opened-message', message: 'Прочитанная реплика', kind: 'opened', createdAt }
+    const newest = { ...earlier, id: 'new-answer', message: 'Новая реплика', kind: 'resolved' }
+    let seen: ((row: Element) => void) | undefined
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(notify: IntersectionObserverCallback) {
+        seen = row => notify([{ target: row, isIntersecting: true, boundingClientRect: row.getBoundingClientRect() } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
+      }
+      observe() {}
+      disconnect() {}
+    })
+    let finish!: (value: Response) => void
+    const rechecked = new Promise<Response>(resolve => { finish = resolve })
+    const denied = error(401, 'unauthorized', 'Сессия истекла')
+    const fetcher = vi.fn().mockResolvedValueOnce(reply({ ...detail, history: [earlier] }))
+      .mockResolvedValueOnce(denied.clone()).mockResolvedValueOnce(denied).mockReturnValueOnce(rechecked)
+    vi.stubGlobal('fetch', fetcher)
+    function SessionOutlet() {
+      const revision = useLegacySessionKey('app-session')
+      return <Outlet key={revision} />
+    }
+    function AuthFixture() {
+      const { state } = useLocation()
+      const nav = useNavigate()
+      return <button onClick={() => {
+        saveTokens({ accessToken: `e30.${btoa(JSON.stringify({ sub: 'owner', sid: 'second-session' }))}.test`, refreshToken: 'new-session' })
+        nav(`/support/cases/${id}`, { replace: true, state })
+      }}>Завершить повторный вход</button>
+    }
+    render(<MemoryRouter initialEntries={[`/support/cases/${id}`]}>
+      <button>Другое действие</button>
+      <Routes>
+        <Route element={<SessionOutlet />}>
+          <Route path="/support/cases/:caseId" element={<SupportCaseScreen />} />
+          <Route path="/auth" element={<AuthFixture />} />
+        </Route>
+      </Routes>
+    </MemoryRouter>)
+    const first = (await screen.findByText(earlier.message)).closest('li')!
+    act(() => seen?.(first))
+    fireEvent(window, new Event('focus'))
+    fireEvent.click(await screen.findByRole('link', { name: 'Войти' }))
+    expect(fetcher.mock.calls[2]?.[0]).toMatch(/\/auth\/refresh$/)
+    fireEvent.click(await screen.findByRole('button', { name: 'Завершить повторный вход' }))
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(4))
+    expect(screen.queryByText(earlier.message)).toBeNull()
+    const outside = screen.getByRole('button', { name: 'Другое действие' })
+    if (focusMoved) outside.focus()
+    await act(async () => { finish(reply({ ...detail, history: [earlier, newest] })) })
+    const row = (await screen.findByText(earlier.message)).closest('li')
+    const newRow = (await screen.findByText(newest.message)).closest('li')
+    await act(() => new Promise<void>(resolve => { requestAnimationFrame(() => resolve()) }))
+    expect(document.activeElement).toBe(focusMoved ? outside : row)
+    expect(document.activeElement).not.toBe(newRow)
   })
 
 

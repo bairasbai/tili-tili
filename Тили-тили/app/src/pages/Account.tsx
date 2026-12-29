@@ -10,7 +10,7 @@ import { AccountRemovalNotice } from '@/components/AccountRemovalNotice'
 import { ConsentDocuments } from '@/components/ConsentDocuments'
 import { PrivateReturnNotice } from '@/components/PrivateReturnNotice'
 import { resolvePrivateReturn } from '@/lib/api/privateReturn'
-import { PRIVATE_RETURN_UNAVAILABLE, readPrivateReturn } from '@/lib/privateReturn'
+import { PRIVATE_RETURN_UNAVAILABLE, privateReturnState, readPrivateReturn } from '@/lib/privateReturn'
 import { ServicePlans } from '@/components/ServicePlans'
 import { useStore } from '@/lib/store'
 import { Check } from 'lucide-react'
@@ -235,7 +235,9 @@ export function Auth() {
         const resume = await resolvePrivateReturn(destination, scope)
         scope.assertCurrent()
         if (resume.path) {
-          nav(resume.path, { replace: true, state: resume.unavailable ? PRIVATE_RETURN_UNAVAILABLE : undefined })
+          const state = resume.unavailable ? PRIVATE_RETURN_UNAVAILABLE
+            : destination.supportMessageId ? privateReturnState(resume.path, destination.supportMessageId) : undefined
+          nav(resume.path, { replace: true, state })
           return
         }
         setReturnUnavailable(true)

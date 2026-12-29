@@ -40,6 +40,7 @@ import { cn, goBack, plural } from '@/lib/utils'
 import { chatRouteForVendor, dayChatRoute, teamChatRoute, tillyChatRoute } from '@/lib/api/chats'
 import { getI18nLang, t, key } from '@/lib/i18n'
 import { fmt } from '@/lib/money'
+import { formatVendorComparisonRate } from '@/lib/vendorComparisonRate'
 import { OfferAcceptance } from '@/components/OfferAcceptance'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { listMyWeddings } from '@/lib/api/wedding'
@@ -386,7 +387,10 @@ function CompareTable({ items, icons, weddingDate, weddingTz, acceptance, slotId
   const quote = (item: CompareItem) => item.request && 'id' in item.request && item.request.offer?.kind === 'offer' ? item.request.offer : undefined
   const showsQuotedConditions = items.some(item => quote(item)?.comparisonTerms !== undefined)
   const rows: [string, (item: CompareItem) => ReactNode][] = [
-    [t('Цена «от»'), ({ vendor }) => vendor?.priceFrom?.amount != null ? fmt(vendor.priceFrom.amount) : '—'],
+    [t('Цена «от»'), ({ vendor }) => vendor?.priceFrom?.amount != null ? <>
+      {fmt(vendor.priceFrom.amount)}
+      <span className="block text-[var(--soft)]">{t('Единица цены не указана')}</span>
+    </> : '—'],
     [t('Рейтинг'), ({ vendor }) => vendor?.rating != null ? `★ ${vendor.rating}` : '—'],
     [t('Отзывы'), ({ vendor }) => vendor?.reviewsCount != null
       ? `${vendor.reviewsCount} ${plural(vendor.reviewsCount, t('отзыв'), t('отзыва'), t('отзывов'))}` : '—'],
@@ -398,7 +402,8 @@ function CompareTable({ items, icons, weddingDate, weddingTz, acceptance, slotId
       <div className="space-y-2 text-left">
         {vendor.packages.map((p, index) => <div key={p.id ?? `${index}-${p.name}`} className="rounded-lg bg-[var(--bg)] p-2">
           <b className="block">{p.name}</b>
-          <span className="block tabular">{p.price?.amount != null ? fmt(p.price.amount) : t('цена не названа')}</span>
+          <span className="block tabular">{p.price?.amount != null ? `${fmt(p.price.amount)} ${t('за пакет')}` : t('цена не названа')}</span>
+          {p.comparisonRate && <span className="block tabular">{formatVendorComparisonRate(p.comparisonRate)}</span>}
           {p.includes.length ? <ul className="mt-1 list-disc pl-4 font-normal">{p.includes.map((part, index) => <li key={`${index}-${part}`}>{part}</li>)}</ul> : <span className="block font-normal">—</span>}
         </div>)}
       </div>

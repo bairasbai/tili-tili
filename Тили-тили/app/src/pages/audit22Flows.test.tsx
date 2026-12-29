@@ -704,30 +704,53 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
     expect(calls.filter(call => call.path.startsWith('/gifts/')).map(call => call.path)).toEqual([`/gifts/${first}`, `/gifts/${second}`])
   })
 
-  it('FE11 failed family RSVP preserves individual choice and food note for retry', async () => {
+  it.each(['saved', 'unwritten', 'different note', 'other token', 'revoked', 'check unavailable'] as const)('FE11 reconciles a lost family RSVP response: %s', async outcome => {
     saveGuestToken('synthetic-rsvp-a22')
     const rsvpPath = '/rsvp/synthetic-rsvp-a22'
-    let releaseInitialRead!: (response: Response) => void
-    const initialRead = new Promise<Response>(resolve => { releaseInitialRead = resolve })
+    const nextToken = 'synthetic-rsvp-next'
+    const original = {
+      guestName: 'Анна',
+      status: 'pending',
+      members: [
+        { guestId: 'g1', name: 'Анна', status: 'pending' },
+        { guestId: 'g2', name: 'Борис', status: 'pending' },
+      ],
+      wedding: { ...wedding, date: '2099-06-14' },
+    }
+    const updates = [
+      { guestId: 'g1', status: 'yes', diet: 'other', dietNote: 'Без орехов', transfer: 'need' },
+      { guestId: 'g2', status: 'no' },
+    ]
+    const persisted = {
+      ...original,
+      status: 'yes',
+      members: [
+        { ...original.members[0]!, ...updates[0]!, dietNote: outcome === 'different note' ? 'Без молока' : 'Без орехов' },
+        { ...original.members[1]!, ...updates[1]! },
+      ],
+    }
+    let releaseCheck!: (response: Response) => void
+    const pendingCheck = new Promise<Response>(resolve => { releaseCheck = resolve })
+    let reads = 0
     handler = c => {
-      if (c.path === rsvpPath && c.method === 'GET') return initialRead
-      if (c.path === rsvpPath && c.method === 'POST') return json({ error: { code: 'internal', message: 'Повторите позже' } }, 500)
+      if (c.path === rsvpPath && c.method === 'GET') {
+        reads++
+        if (reads === 1) return json(original)
+        if (reads === 2) return pendingCheck
+        return json(outcome === 'check unavailable' ? persisted : original)
+      }
+      if (c.path === rsvpPath && c.method === 'POST') {
+        if (writes(rsvpPath).length === 1) return json({ error: { code: 'internal', message: 'Потерян ответ' } }, 500)
+        return json(persisted)
+      }
+      if (c.path === `/rsvp/${nextToken}`) return json({ ...original, guestName: 'Вера', members: [{ ...original.members[0]!, name: 'Вера' }, original.members[1]!] })
       if (c.path.endsWith('/events')) return json({ items: [] })
+      if (c.path.endsWith('/menu-vote')) return json({ options: [] })
+      if (c.path.endsWith('/shuttle')) return json({ routes: [] })
+      if (c.path.endsWith('/hotels')) return json([])
       return undefined
     }
     mount(<Invite />)
-    await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ path: rsvpPath, method: 'GET' })))
-    await act(async () => {
-      releaseInitialRead(json({
-        guestName: 'Анна',
-        status: 'pending',
-        members: [
-          { guestId: 'g1', name: 'Анна', status: 'pending' },
-          { guestId: 'g2', name: 'Борис', status: 'pending' },
-        ],
-        wedding: { ...wedding, date: '2099-06-14' },
-      }))
-    })
     fireEvent.click(await screen.findByRole('button', { name: 'Открыть приглашение' }))
     await waitFor(() => {
       const answers = screen.getAllByRole<HTMLButtonElement>('button', { name: 'Приду' })
@@ -738,18 +761,65 @@ describe('audit22 real page output and HTTP mutations (FE04–12)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Другое' }))
     const note = await screen.findByPlaceholderText<HTMLInputElement>('Например: аллергия на орехи')
     fireEvent.change(note, { target: { value: 'Без орехов' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Нужен трансфер' }))
     fireEvent.click(screen.getAllByRole('button', { name: 'Не смогу' })[1]!)
+    const summary = screen.getByRole('region', { name: 'Кто придёт' })
+    expect(within(summary).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Анна · Приду', 'Борис · Не смогу'])
     const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить ответы семьи' })
     fireEvent.click(save)
-    expect((await screen.findByRole('alert')).textContent).toContain('Сервер недоступен. Попробуйте позже')
-    const submissions = writes(rsvpPath)
-    expect(submissions).toHaveLength(1)
-    expect(submissions[0]!.body).toEqual({ members: [
-      { guestId: 'g1', status: 'yes', diet: 'other', dietNote: 'Без орехов' },
-      { guestId: 'g2', status: 'no' },
-    ] })
-    expect(screen.getByPlaceholderText<HTMLInputElement>('Например: аллергия на орехи').value).toBe('Без орехов')
-    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить ответы семьи' }).disabled).toBe(false))
+    const check = await screen.findByRole('button', { name: 'Проверить результат' })
+    expect(writes(rsvpPath).map(call => call.body)).toEqual([{ members: updates }])
+    expect(screen.queryByRole('button', { name: 'Сохранить ответы семьи' })).toBeNull()
+    expect(screen.queryByText('Ответы семьи сохранены')).toBeNull()
+    expect(note.value).toBe('Без орехов')
+    fireEvent.click(check)
+    fireEvent.click(screen.getByRole('button', { name: 'Проверяем результат…' }))
+    expect(calls.filter(call => call.path === rsvpPath).map(call => [call.method, call.authorization])).toEqual([
+      ['GET', null], ['POST', null], ['GET', null],
+    ])
+    if (outcome === 'other token') {
+      act(() => saveGuestToken(nextToken))
+      await screen.findByText('Вера')
+      await act(async () => releaseCheck(json(persisted)))
+      expect(screen.queryByText('Ответы семьи сохранены')).toBeNull()
+      expect(screen.queryByDisplayValue('Без орехов')).toBeNull()
+      expect(calls.filter(call => call.path === `/rsvp/${nextToken}`).map(call => call.method)).toEqual(['GET'])
+      return
+    }
+    if (outcome === 'revoked') {
+      await act(async () => releaseCheck(json({ error: { code: 'gone', message: 'Ссылка отозвана' } }, 410)))
+      await screen.findByText('Ссылка больше не действует')
+      expect(screen.queryByDisplayValue('Без орехов')).toBeNull()
+      expect(writes(rsvpPath)).toHaveLength(1)
+      return
+    }
+    if (outcome === 'check unavailable') {
+      await act(async () => releaseCheck(json({ error: { code: 'unavailable', message: 'Нет ответа' } }, 503)))
+      await screen.findByText('Не удалось проверить сохранённые ответы. Попробуйте проверить ещё раз.')
+      expect(screen.queryByRole('button', { name: 'Сохранить ответы семьи' })).toBeNull()
+      expect(note.value).toBe('Без орехов')
+      fireEvent.click(screen.getByRole('button', { name: 'Проверить результат' }))
+      await screen.findByText('Ответы семьи сохранены')
+      expect(calls.filter(call => call.path === rsvpPath).map(call => call.method)).toEqual(['GET', 'POST', 'GET', 'GET'])
+      return
+    }
+    await act(async () => releaseCheck(json(outcome === 'unwritten' ? original : persisted)))
+    if (outcome === 'saved') {
+      await screen.findByText('Ответы семьи сохранены')
+      expect(writes(rsvpPath)).toHaveLength(1)
+      expect(screen.getByRole('button', { name: 'Сохранить ответы семьи' }).getAttribute('aria-disabled')).toBe('true')
+      return
+    }
+    await screen.findByText('Ответ пока не подтверждён. Проверьте выбор перед повторной отправкой.')
+    expect(note.value).toBe('Без орехов')
+    expect(screen.queryByText('Ответы семьи сохранены')).toBeNull()
+    expect(writes(rsvpPath)).toHaveLength(1)
+    if (outcome === 'unwritten') {
+      fireEvent.click(screen.getByRole('button', { name: 'Сохранить ответы семьи' }))
+      await screen.findByText('Ответы семьи сохранены')
+      expect(calls.filter(call => call.path === rsvpPath).map(call => call.method).slice(0, 4)).toEqual(['GET', 'POST', 'GET', 'POST'])
+      expect(writes(rsvpPath).map(call => call.body)).toEqual([{ members: updates }, { members: updates }])
+    }
   })
   it('SC-006 refreshes the family shuttle immediately after saving one person’s event refusal', async () => {
     const token = 'synthetic-family-sc006'

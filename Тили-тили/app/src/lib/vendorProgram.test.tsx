@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { VendorProgramReader, VendorPrograms } from '@/pages/VendorPrograms'
@@ -190,6 +190,43 @@ describe('vendor program list', () => {
     expect(calls[1]!.path).toBe('/vendor/programs?cursor=a%2Fb%2Bcursor')
     expect(button('Следующая страница').disabled).toBe(true)
     fireEvent.click(button('Предыдущая страница')); await screen.findByText('First couple')
+  })
+  it.each([false, true])('returns to the current revision on page two (focus moved: %s)', async focusMoved => {
+    const pageTwo = '/vendor/programs?cursor=next-page'
+    let pageReads = 0, finish!: (value: Reply) => void
+    const refreshed = new Promise<Reply>(resolve => { finish = resolve })
+    const first = { weddingId: 'w3', wedding: 'First couple', sourceVersion: '17', updatedAt: null,
+      blockCount: 1, requiresAcknowledgment: false, acknowledgedAt: '2026-10-01T10:00:00Z' }
+    const second = { ...first, weddingId: 'w2', wedding: 'Second couple' }
+    const calls = serve(c => {
+      if (c.path === pageTwo) return ++pageReads === 1 ? { body: { items: [second] } } : refreshed
+      if (c.path === '/vendor/programs') return { body: { items: [first], nextCursor: 'next-page' } }
+      return { body: { ...program(), weddingId: 'w2' }, etag: '"17"' }
+    })
+    function Outside() {
+      const nav = useNavigate()
+      return <><button onClick={() => nav(-1)}>Назад по истории</button><button>Другое действие</button></>
+    }
+    render(<MemoryRouter initialEntries={['/vendor-app/programs']}><Outside /><Routes>
+      <Route path="/vendor-app/programs" element={<VendorPrograms />} />
+      <Route path="/vendor-app/programs/:weddingId" element={<VendorProgramReader />} />
+    </Routes></MemoryRouter>)
+    await screen.findByText('First couple')
+    fireEvent.click(button('Следующая страница'))
+    const link = await screen.findByRole('link', { name: /Second couple.*Версия подтверждена/ })
+    link.focus()
+    fireEvent.click(link)
+    await screen.findByText('Captured ceremony')
+    fireEvent.click(button('Назад по истории'))
+    await waitFor(() => expect(calls.at(-1)?.path).toBe(pageTwo))
+    if (focusMoved) button('Другое действие').focus()
+    finish({ body: { items: [{ ...second, sourceVersion: '18', requiresAcknowledgment: true, acknowledgedAt: null }] } })
+    const updated = await screen.findByRole('link', { name: /Second couple.*18.*Требуется ознакомление/ })
+    expect(screen.queryByText('Версия подтверждена')).toBeNull()
+    await act(() => new Promise<void>(resolve => { requestAnimationFrame(() => resolve()) }))
+    expect(document.activeElement).toBe(focusMoved ? button('Другое действие') : updated)
+    expect(calls.filter(c => c.path.startsWith('/vendor/programs')).map(c => c.path))
+      .toEqual(['/vendor/programs', pageTwo, pageTwo])
   })
   it('a failed list request is not presented as an empty list', async () => {
     serve(() => ({ down: true })); render(<MemoryRouter><VendorPrograms /></MemoryRouter>); await screen.findByRole('alert')

@@ -84,6 +84,7 @@ const base = (over: Routes = {}): Routes => ({
   '/weddings/w1/budget': { total: { amount: 100_000_000, currency: 'RUB' }, spent: { amount: 0, currency: 'RUB' }, reserve: { amount: 10_000_000, currency: 'RUB' }, categories: [] },
   '/weddings/w1/tips': { items: [] },
   '/weddings/w1/tasks': [],
+  '/weddings/w1/events': [],
   '/weddings/w1/guests': [],
   '/notifications': [],
   '/me/favorites': [],
@@ -128,6 +129,38 @@ describe('обход ролей: главная помощника', () => {
     expect(next.getAttribute('href')).toBe('/wedding/checklist?task=next&wedding=w1')
     expect(next.compareDocumentPosition(screen.getByRole('button', { name: /Бюджет/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.queryByText('Выбрать меню')).toBeNull()
+  })
+
+  it('ставит ближайшую требующую проверки перемену перед обычным делом и бюджетом', async () => {
+    serve(base({
+      '/weddings/w1': { ...WEDDING, date: '2099-06-14' },
+      '/weddings/w1/events': [
+        { id: 'plain', name: 'Без изменений', date: '2099-06-11', timeZone: WEDDING.tz },
+        { id: 'later', name: 'Сбор семьи', date: '2099-06-16', timeZone: WEDDING.tz, arrivalNeedsReview: true },
+        { id: 'review', name: 'Второй день', date: '2099-06-15', timeZone: WEDDING.tz, arrivalNeedsReview: true },
+        { id: 'past', name: 'Старая встреча', date: '2000-01-01', timeZone: WEDDING.tz, arrivalNeedsReview: true },
+      ],
+      '/weddings/w1/tasks': [{ id: 'next', title: 'Проверить бронирование', done: false, due: '2099-06-12' }],
+    }))
+    await open('/home', 'Проверить бронирование')
+    const review = screen.getByRole('link', { name: /Второй день.*15\.06\.2099.*Открыть мероприятия/ })
+    const next = screen.getByRole('link', { name: /Проверить бронирование/ })
+    expect(review.getAttribute('href')).toBe('/wedding/events')
+    expect(review.compareDocumentPosition(next)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(screen.queryByText('Без изменений')).toBeNull()
+    expect(screen.queryByText('Сбор семьи')).toBeNull()
+    expect(screen.queryByText('Старая встреча')).toBeNull()
+  })
+
+  it('открывает обычное дело, когда сервер не возвращает сведения о мероприятиях', async () => {
+    serve(base({
+      '/weddings/w1': { ...WEDDING, date: '2099-06-14' },
+      '/weddings/w1/events': withStatus(503, 'unavailable', 'Сервер недоступен'),
+      '/weddings/w1/tasks': [{ id: 'next', title: 'Проверить бронирование', done: false }],
+    }))
+    await open('/home', 'Проверить бронирование')
+    expect(screen.getByRole('link', { name: /Проверить бронирование/ }).getAttribute('href')).toBe('/wedding/checklist?task=next&wedding=w1')
+    expect(screen.queryByRole('heading', { name: 'Проверьте инструкции по приезду' })).toBeNull()
   })
 
   it('сохраняет длинное название рядом с H01 и показывает ближайшее дело перед бюджетом', async () => {
@@ -520,6 +553,7 @@ describe('обход ролей: главная помощника', () => {
   })
 
   it('Б1: смена свадьбы ждёт свежую роль и сразу убирает сведения о прежней свадьбе', async () => {
+    const initialWedding = { ...WEDDING, date: '2099-06-14' }
     const nextWedding = { ...WEDDING, id: 'w2', title: 'Галя ♥ Дима', date: '2027-08-22' }
     const firstNewFrame: Array<string | null> = []
     const counters = (root: HTMLElement) => ['готово', 'гостей'].map(label =>
@@ -528,8 +562,10 @@ describe('обход ролей: главная помощника', () => {
     let resolveMembership!: (value: Response) => void
     const pending = new Promise<Response>(resolve => { resolveMembership = resolve })
     const calls = serve(base({
-      '/weddings': [{ ...WEDDING, role: 'couple' }, { ...nextWedding, role: 'couple' }],
+      '/weddings': [{ ...initialWedding, role: 'couple' }, { ...nextWedding, role: 'couple' }],
+      '/weddings/w1': initialWedding,
       '/weddings/w1/tips': { items: [{ title: 'PRIVATE_BUDGET_TIP', body: 'PRIVATE_BUDGET_BODY' }] },
+      '/weddings/w1/events': [{ id: 'old', name: 'PRIVATE_ARRIVAL_REVIEW', date: '2099-06-15', timeZone: WEDDING.tz, arrivalNeedsReview: true }],
       '/weddings/w1/tasks': [{ id: 't1', title: 'Первая задача', done: true }],
       '/weddings/w1/guests': [{ id: 'g1', name: 'Первый гость', status: 'yes' }],
       '/weddings/w2': nextWedding, '/weddings/w2/slots': [],
@@ -550,20 +586,22 @@ describe('обход ролей: главная помощника', () => {
     const r = render(<MemoryRouter><StoreProvider><SwitchWedding /></StoreProvider></MemoryRouter>)
     await waitFor(() => expect(text(r)).toContain('PRIVATE_BUDGET_TIP'))
     await waitFor(() => expect(counters(r.container)).toEqual(['100%', '1']))
+    expect(await screen.findByText('PRIVATE_ARRIVAL_REVIEW')).toBeTruthy()
     expect(await screen.findByRole('heading', { name: 'Инструменты по этапам подготовки' })).toBeTruthy()
     expect(screen.getByTestId('home-couple-art')).toBeTruthy()
     switching = true
     fireEvent.click(screen.getByRole('button', { name: 'Switch wedding' }))
     expect(firstNewFrame).toEqual(['—', '—'])
     expect(screen.queryByTestId('home-couple-art')).toBeNull()
+    expect(screen.queryByText('PRIVATE_ARRIVAL_REVIEW')).toBeNull()
     await waitFor(() => expect(calls.some(c => c.path === '/weddings/w2')).toBe(true))
     expect(text(r)).not.toContain('PRIVATE_BUDGET_TIP')
     expect(text(r)).not.toContain(WEDDING.title)
-    expect(text(r)).not.toContain(formatWeddingDate(WEDDING.date))
+    expect(text(r)).not.toContain(formatWeddingDate(initialWedding.date))
     expect(text(r)).not.toContain(nextWedding.title)
     expect(text(r)).not.toContain(formatWeddingDate(nextWedding.date))
     expect(screen.queryByRole('heading', { name: 'Инструменты по этапам подготовки' })).toBeNull()
-    expect(calls.filter(c => /\/weddings\/w2\/(budget|tips)$/.test(c.path))).toHaveLength(0)
+    expect(calls.filter(c => /\/weddings\/w2\/(budget|tips|events)$/.test(c.path))).toHaveLength(0)
     expect((screen.getByRole('button', { name: /Бюджет/ }) as HTMLButtonElement).disabled).toBe(true)
     resolveMembership(new Response(JSON.stringify([{ ...nextWedding, role: 'helper' }]), { headers: { 'Content-Type': 'application/json' } }))
     await waitFor(() => {
@@ -572,10 +610,10 @@ describe('обход ролей: главная помощника', () => {
       expect(text(r)).toContain(formatWeddingDate(nextWedding.date))
     })
     expect(text(r)).not.toContain(WEDDING.title)
-    expect(text(r)).not.toContain(formatWeddingDate(WEDDING.date))
+    expect(text(r)).not.toContain(formatWeddingDate(initialWedding.date))
     expect(screen.queryByRole('heading', { name: 'Инструменты по этапам подготовки' })).toBeNull()
     expect(screen.queryByTestId('home-couple-art')).toBeNull()
-    expect(calls.filter(c => /\/weddings\/w2\/(budget|tips)$/.test(c.path))).toHaveLength(0)
+    expect(calls.filter(c => /\/weddings\/w2\/(budget|tips|events)$/.test(c.path))).toHaveLength(0)
   })
 
   it('Б1: сетевой отказ на бюджете по-прежнему «не загрузился»', async () => {

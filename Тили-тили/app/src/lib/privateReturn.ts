@@ -1,4 +1,5 @@
 const id = '([A-Za-z0-9_-]{1,128})'
+const messageId = new RegExp('^' + id + '$')
 
 const destinations = [
   { section: 'programs', list: '/vendor-app/programs', details: new RegExp('^/vendor-app/programs/' + id + '$') },
@@ -10,7 +11,7 @@ const destinations = [
 ] as const
 
 type Section = (typeof destinations)[number]
-export type PrivateDestination = Pick<Section, 'section' | 'list'> & { path: string; id?: string }
+export type PrivateDestination = Pick<Section, 'section' | 'list'> & { path: string; id?: string; supportMessageId?: string }
 
 function privateDestination(value: unknown): PrivateDestination | null {
   if (typeof value !== 'string') return null
@@ -23,15 +24,22 @@ function privateDestination(value: unknown): PrivateDestination | null {
   return null
 }
 
-/** Only a canonical pathname is carried to sign-in, without data or an access claim. */
-export function privateReturnState(pathname: string) {
+function supportMessage(target: PrivateDestination, message: unknown) {
+  return target.section === 'support' && target.id && typeof message === 'string' && messageId.exec(message)?.[0] === message
+    ? { supportMessageId: message } : undefined
+}
+
+/** A canonical pathname and an optional opaque message position carry no access claim. */
+export function privateReturnState(pathname: string, supportMessageId?: string) {
   const target = privateDestination(pathname)
-  return target ? { privateReturnPath: target.path } : undefined
+  return target ? { privateReturnPath: target.path, ...supportMessage(target, supportMessageId) } : undefined
 }
 
 export function readPrivateReturn(state: unknown) {
   if (!state || typeof state !== 'object' || !('privateReturnPath' in state)) return null
-  return privateDestination(state.privateReturnPath)
+  const target = privateDestination(state.privateReturnPath)
+  if (!target) return null
+  return { ...target, ...supportMessage(target, 'supportMessageId' in state ? state.supportMessageId : undefined) }
 }
 
 export const PRIVATE_RETURN_UNAVAILABLE = { privateReturnUnavailable: true } as const

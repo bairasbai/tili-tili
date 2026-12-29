@@ -20,6 +20,7 @@ import { replacePortfolio } from '../media/portfolio.js'
 import { isPortfolioVideoAddress, legacyVideoAddress } from '../media/vendor-video.js'
 import { assertSeatingToken } from '../wedding/access.js'
 import { lockOrderPrincipal } from '../orders/context.js'
+import type { components } from '../contract/api.generated.js'
 
 const MONEY_MAX = Number.MAX_SAFE_INTEGER
 export const MAX_VIDEO_SECONDS = 180
@@ -58,7 +59,13 @@ interface UpsertBody extends ArtistProfilePatch {
   /** Права на фото и видео портфолио и согласие снятых (152-ФЗ, план §7): `true` ставит момент, не снимается. */
   mediaRights?: boolean
   /** С `id` — свой пакет, который остаётся тем же; без `id` — новый (019, FR-006). */
-  packages?: { id?: string; name: string; price?: { amount: number }; includes?: string[] }[]
+  packages?: {
+    id?: string
+    name: string
+    price?: { amount: number }
+    includes?: string[]
+    comparisonRate?: components['schemas']['VendorPackageComparisonRate'] | null
+  }[]
   portfolioUrls?: string[]
   media?: { kind: 'photo' | 'video'; url: string; durationS?: number | null }[]
 }
@@ -274,6 +281,14 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
                   id: { type: 'string', maxLength: 64 },
                   name: { type: 'string', minLength: 1, maxLength: 120 },
                   price: MONEY_SCHEMA,
+                  comparisonRate: {
+                    ...MONEY_SCHEMA, nullable: true, required: ['amount', 'currency', 'unit'],
+                    properties: {
+                      ...MONEY_SCHEMA.properties,
+                      amount: { ...MONEY_SCHEMA.properties.amount, minimum: 1 },
+                      unit: { type: 'string', enum: ['hour', 'shift'] },
+                    },
+                  },
                   includes: { type: 'array', maxItems: 40, items: { type: 'string', maxLength: 200 } },
                 },
               },
@@ -458,16 +473,19 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
           }
           await client.query('delete from vendor_packages where vendor_id = $1 and id <> all($2::uuid[])', [id, [...kept]])
           for (const [sort, pkg] of incoming.entries()) {
-            const fields = [pkg.name, pkg.price?.amount ?? null, JSON.stringify(pkg.includes ?? []), sort]
+            const rate = pkg.comparisonRate ? JSON.stringify(pkg.comparisonRate) : null
+            const fields = [pkg.name, pkg.price?.amount ?? null, JSON.stringify(pkg.includes ?? []), sort, rate]
             await (pkg.id === undefined
               ? client.query(
-                  `insert into vendor_packages (id, vendor_id, name, price, items, sort, currency)
-                   values ($1, $2, $3, $4, $5, $6, 'RUB')`,
+                  `insert into vendor_packages (id, vendor_id, name, price, items, sort, comparison_rate, currency)
+                   values ($1, $2, $3, $4, $5, $6, $7, 'RUB')`,
                   [uuidv7(), id, ...fields],
                 )
               : client.query(
-                  'update vendor_packages set name = $3, price = $4, items = $5, sort = $6 where id = $1 and vendor_id = $2',
-                  [pkg.id, id, ...fields],
+                  `update vendor_packages set name = $3, price = $4, items = $5, sort = $6,
+                      comparison_rate = case when $8 then $7::jsonb else comparison_rate end
+                    where id = $1 and vendor_id = $2`,
+                  [pkg.id, id, ...fields, pkg.comparisonRate !== undefined],
                 ))
           }
         }

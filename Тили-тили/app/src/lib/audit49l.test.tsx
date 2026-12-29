@@ -434,6 +434,23 @@ describe('019 · FR-006: мастер держит id и состав пакет
     ])
   })
 
+  it('редактор передаёт дробную ставку и её единицу отдельно от цены пакета', async () => {
+    const originalPrice = { amount: rub(15000), currency: 'RUB' }
+    const calls = serveProfile([{ id: 'pkg1', name: 'Базовый', price: originalPrice, includes: [] }])
+    signedIn()
+    const r = openWizard()
+    await toPackagesStep(r)
+    fireEvent.click(screen.getByLabelText('Изменить пакет Базовый'))
+    fireEvent.change(screen.getByLabelText('Единица ставки для сравнения'), { target: { value: 'hour' } })
+    fireEvent.change(screen.getByLabelText('Ставка для сравнения, ₽'), { target: { value: '2600,50' } })
+    fireEvent.click(screen.getByText('Сохранить'))
+    await next(r, 'Шаг 4 из 5')
+    expect(lastPackages(calls)[0]).toEqual({
+      id: 'pkg1', name: 'Базовый', price: originalPrice, includes: [],
+      comparisonRate: { amount: 260_050, currency: 'RUB', unit: 'hour' },
+    })
+  })
+
   it('пакет без цены: правка состава не заставляет выдумывать цену — цена остаётся не названной', async () => {
     const calls = serveProfile([{ id: 'pkg1', name: 'По запросу', price: null, includes: [] }])
     signedIn()

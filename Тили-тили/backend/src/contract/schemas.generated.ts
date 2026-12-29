@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 415. */
+ * Схем: 416. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -15375,7 +15375,6 @@ export const CONTRACT_SCHEMAS = {
                           "$ref": "contract#/definitions/Money"
                       }
                   ],
-                  "description": "`null` — цена не названа («по запросу»), а не 0 ₽ (R-281).",
                   "type": [
                       "object",
                       "array",
@@ -15385,12 +15384,46 @@ export const CONTRACT_SCHEMAS = {
                       "null"
                   ]
               },
+              "comparisonRate": {
+                  "$ref": "contract#/definitions/VendorPackageComparisonRate",
+                  "description": "`null` — цена не названа («по запросу»), а не 0 ₽ (R-281)."
+              },
               "includes": {
                   "type": "array",
                   "description": "Что входит в пакет — пунктами.",
                   "items": {
                       "type": "string"
                   }
+              }
+          }
+      },
+      "VendorPackageComparisonRate": {
+          "type": "object",
+          "description": "Ставка для сравнения опубликованных пакетов. Не изменяет цену пакета и расчёт заказа.",
+          "additionalProperties": false,
+          "required": [
+              "amount",
+              "currency",
+              "unit"
+          ],
+          "properties": {
+              "amount": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+              },
+              "currency": {
+                  "type": "string",
+                  "enum": [
+                      "RUB"
+                  ]
+              },
+              "unit": {
+                  "type": "string",
+                  "enum": [
+                      "hour",
+                      "shift"
+                  ]
               }
           }
       },
@@ -15412,6 +15445,22 @@ export const CONTRACT_SCHEMAS = {
               },
               "price": {
                   "$ref": "contract#/definitions/Money"
+              },
+              "comparisonRate": {
+                  "allOf": [
+                      {
+                          "$ref": "contract#/definitions/VendorPackageComparisonRate"
+                      }
+                  ],
+                  "description": "Отсутствие поля сохраняет ставку существующего пакета, null удаляет её.",
+                  "type": [
+                      "object",
+                      "array",
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                  ]
               },
               "includes": {
                   "type": "array",
@@ -20181,6 +20230,7 @@ export type ContractSchemaName =
   | "VendorDetail"
   | "VendorOrderNextAction"
   | "VendorPackage"
+  | "VendorPackageComparisonRate"
   | "VendorPackageInput"
   | "VendorPage"
   | "VendorPaymentRecord"

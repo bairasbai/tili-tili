@@ -20877,6 +20877,15 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/Review'
+    VendorPackageComparisonRate:
+      type: object
+      description: Ставка для сравнения опубликованных пакетов. Не изменяет цену пакета и расчёт заказа.
+      additionalProperties: false
+      required: [amount, currency, unit]
+      properties:
+        amount: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        currency: { type: string, enum: [RUB] }
+        unit: { type: string, enum: [hour, shift] }
     VendorPackage:
       type: object
       description: |
@@ -20897,6 +20906,8 @@ components:
           allOf:
             - $ref: '#/components/schemas/Money'
           nullable: true
+        comparisonRate:
+          $ref: '#/components/schemas/VendorPackageComparisonRate'
           description: '`null` — цена не названа («по запросу»), а не 0 ₽ (R-281).'
         includes:
           type: array
@@ -21628,6 +21639,11 @@ components:
           maxLength: 120
         price:
           $ref: '#/components/schemas/Money'
+        comparisonRate:
+          allOf:
+            - $ref: '#/components/schemas/VendorPackageComparisonRate'
+          nullable: true
+          description: Отсутствие поля сохраняет ставку существующего пакета, null удаляет её.
         includes:
           type: array
           maxItems: 40

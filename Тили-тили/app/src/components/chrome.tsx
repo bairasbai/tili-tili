@@ -54,7 +54,7 @@ const tabs = [
   { to: '/us', label: key('Мы'), icon: User },
 ]
 
-function NavigationTabs({ items, label, unread = 0 }: { items: NavigationTab[]; label: string; unread?: number }) {
+function NavigationTabs({ items, label, unread = 0, couple = false }: { items: NavigationTab[]; label: string; unread?: number; couple?: boolean }) {
   const nav = useNavigate()
   const { pathname } = useLocation()
   const tt = useT()
@@ -84,7 +84,7 @@ function NavigationTabs({ items, label, unread = 0 }: { items: NavigationTab[]; 
     }
   }, [])
   return (
-    <nav ref={bar} className="tab-bar" aria-label={label}>
+    <nav ref={bar} className={cn('tab-bar', couple && 'tab-bar--couple')} aria-label={label}>
       <div className="tab-bar-items">
         {items.map(tab => {
           const Icon = tab.icon
@@ -118,7 +118,7 @@ function NavigationTabs({ items, label, unread = 0 }: { items: NavigationTab[]; 
 }
 
 export function TabBar() {
-  return <NavigationTabs items={tabs} label={t('Навигация приложения')} />
+  return <NavigationTabs items={tabs} label={t('Навигация приложения')} couple />
 }
 
 /*

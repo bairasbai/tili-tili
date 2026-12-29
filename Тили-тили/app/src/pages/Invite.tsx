@@ -100,6 +100,7 @@ function useRsvpPage(token: string | null, online: boolean, generation: number) 
   const [result, setResult] = useState<RsvpResult | null>(null)
   const [tick, setTick] = useState(0)
   const readSequence = useRef(0)
+  const adoptedRead = useRef<{ token: string; generation: number; tick: number } | null>(null)
   const requestRead = useCallback(() => {
     const next = ++readSequence.current
     setTick(next)
@@ -112,6 +113,8 @@ function useRsvpPage(token: string | null, online: boolean, generation: number) 
 
   useEffect(() => {
     if (!token || !online || refusal) return
+    const adopted = adoptedRead.current
+    if (adopted?.token === token && adopted.generation === generation && adopted.tick === tick) return
     let alive = true
     getRsvp(token)
       .then(response => {
@@ -161,6 +164,19 @@ function useRsvpPage(token: string | null, online: boolean, generation: number) 
       document.removeEventListener('visibilitychange', refresh)
     }
   }, [token, online, refusal, linkDead, current, requestRead])
+  // A reconciliation GET is itself the next read. Publish it through the same
+  // sequence so dependent views refresh, without immediately fetching it again.
+  const getSaveGeneration = () => token && current?.page && navigator.onLine && readSequence.current === tick
+    && guestDayIsCurrent(token, generation) && !guestDayRefusal(token) ? generation : null
+  const adoptRsvpRead = (fresh: RsvpPage, expectedGeneration: number) => {
+    if (!token || getSaveGeneration() !== expectedGeneration) return null
+    const next = ++readSequence.current
+    adoptedRead.current = { token, generation, tick: next }
+    if (!canReadMainProgramme(fresh)) forgetGuestMainCopy()
+    setResult({ token, generation, tick: next, page: fresh, error: null, checkedAt: Date.now() })
+    setTick(next)
+    return next
+  }
   return {
     page,
     /* Первая загрузка: показывать нечего и ответа ещё нет. */
@@ -168,8 +184,8 @@ function useRsvpPage(token: string | null, online: boolean, generation: number) 
     /* Перечитывание за спиной у показанной страницы: кнопки ответа ждут его. */
     refreshing: !!token && current === null && page !== null,
     // Событие фокуса может начать перечитывание до обновления props кнопки.
-    getSaveGeneration: () => token && current?.page && navigator.onLine && readSequence.current === tick
-      && guestDayIsCurrent(token, generation) && !guestDayRefusal(token) ? generation : null,
+    getSaveGeneration,
+    adoptRsvpRead,
     readTick: result?.tick ?? 0,
     checkedAt: result?.token === token && result.generation === generation ? result.checkedAt : null,
     error, linkDead, reload,
@@ -231,6 +247,15 @@ function MainInvite() {
   if (checkedGeneration !== liveGeneration) setLiveGeneration(checkedGeneration)
 
   const [opened, setOpened] = useState(false)
+  const [familyDraft, setFamilyDraft] = useState<{
+    token: string; generation: number; draft: FamilyDraft
+  } | null>(null)
+  const getFamilyDraft = (current: typeof familyDraft) =>
+    current && current.token === token && current.generation === generation ? current.draft : EMPTY_FAMILY_DRAFT
+  const updateFamilyDraft = (update: (draft: FamilyDraft) => FamilyDraft) => {
+    if (!token || !guestDayIsCurrent(token, generation) || guestDayRefusal(token)) return
+    setFamilyDraft(current => ({ token, generation, draft: update(getFamilyDraft(current)) }))
+  }
   const [scrollY, setScrollY] = useState(0)
   const [progress, setProgress] = useState(0)
   const root = useRef<HTMLDivElement>(null)
@@ -315,8 +340,10 @@ function MainInvite() {
     </div>
   )
 
-  return <InviteView key={token} page={page} token={token} day={day} now={now} opened={opened} setOpened={setOpened} scrollY={scrollY} progress={progress}
+  return <InviteView key={`${token}:${generation}`} page={page} token={token} day={day} now={now} opened={opened} setOpened={setOpened} scrollY={scrollY} progress={progress}
     rootRef={root} onAnswered={q.reload} readTick={q.readTick} getSaveGeneration={q.getSaveGeneration}
+    familyDraft={getFamilyDraft(familyDraft)}
+    updateFamilyDraft={updateFamilyDraft} adoptRsvpRead={q.adoptRsvpRead}
     online={online} refreshing={q.refreshing} programmeAllowed={programmeAllowed} dayEnabled={dayEnabled} showThanks={online && !q.refreshing && q.error === null} />
 }
 
@@ -423,6 +450,12 @@ interface RsvpMemberView extends RsvpPrivateNotes {
   isPlaceholder?: boolean
 }
 
+type FamilyDraft = {
+  edits: Record<string, Omit<FamilyRsvpMember, 'guestId'>>
+  attempt: { updates: FamilyRsvpMember[]; sending: boolean } | null
+}
+const EMPTY_FAMILY_DRAFT: FamilyDraft = { edits: {}, attempt: null }
+
 interface RsvpPage extends RsvpPrivateNotes {
   hasLodging?: boolean
   telegramGuestNotices?: boolean
@@ -507,7 +540,8 @@ function RsvpNotesFields({ notes, change, disabled, T }: {
 /* Тело вынесено отдельно: данные нужны до первого хука блоков гостя, а хуки
    нельзя объявлять после условного возврата. */
 function InviteView({
-  page, token, day, now, opened, setOpened, scrollY, progress, rootRef, onAnswered, readTick, getSaveGeneration, online, refreshing, programmeAllowed, dayEnabled, showThanks,
+  page, token, day, now, opened, setOpened, scrollY, progress, rootRef, onAnswered, readTick, getSaveGeneration,
+  familyDraft, updateFamilyDraft, adoptRsvpRead, online, refreshing, programmeAllowed, dayEnabled, showThanks,
 }: {
   page: RsvpPage
   token: string
@@ -521,6 +555,9 @@ function InviteView({
   onAnswered: () => number
   readTick: number
   getSaveGeneration: () => number | null
+  familyDraft: FamilyDraft
+  updateFamilyDraft: (update: (draft: FamilyDraft) => FamilyDraft) => void
+  adoptRsvpRead: (fresh: RsvpPage, generation: number) => number | null
   online: boolean
   /** Ответ ушёл, страница перечитывается: до свежей кнопки ответа заняты. */
   refreshing: boolean
@@ -742,6 +779,9 @@ function InviteView({
                 readTick={readTick}
                 getSaveGeneration={getSaveGeneration}
                 onSaved={onAnswered}
+                familyDraft={familyDraft}
+                updateFamilyDraft={updateFamilyDraft}
+                adoptRsvpRead={adoptRsvpRead}
               />
             ) : !answered ? (
               <>
@@ -905,7 +945,7 @@ function InviteView({
 const guestChoiceFocus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current'
 
 function FamilyRsvpForm({
-  token, members, busy, T, readTick, getSaveGeneration, onSaved,
+  token, members, busy, T, readTick, getSaveGeneration, onSaved, familyDraft, updateFamilyDraft, adoptRsvpRead,
 }: {
   token: string
   members: RsvpMemberView[]
@@ -914,12 +954,17 @@ function FamilyRsvpForm({
   readTick: number
   getSaveGeneration: () => number | null
   onSaved: () => number
+  familyDraft: FamilyDraft
+  updateFamilyDraft: (update: (draft: FamilyDraft) => FamilyDraft) => void
+  adoptRsvpRead: (fresh: RsvpPage, generation: number) => number | null
 }) {
-  const [edits, setEdits] = useState<Record<string, Omit<FamilyRsvpMember, 'guestId'>>>({})
-  const [sending, setSending] = useState(false)
-  const saving = useRef(false)
+  const { edits, attempt } = familyDraft
+  const sending = attempt?.sending === true
+  const [checking, setChecking] = useState(false)
+  const working = useRef(false)
   const [saved, setSaved] = useState<{ refreshTick: number; submitted: RsvpMemberView[] } | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [unconfirmed, setUnconfirmed] = useState(false)
   const groupId = useId()
   // Keep the accepted answers visible until a read started after the write has completed.
   const current = saved && readTick < saved.refreshTick ? saved.submitted : members
@@ -937,35 +982,80 @@ function FamilyRsvpForm({
     if (!status && !Object.keys(fields).length) return []
     return [{ guestId: member.guestId, ...(status ? { status } : {}), ...fields }]
   })
-  const unavailable = busy || sending || !updates.length
-  const availableSaveGeneration = () => unavailable || needsInitialAnswers || saving.current ? null : getSaveGeneration()
+  const awaitingCheck = attempt !== null && !sending
+  const fieldsDisabled = busy || attempt !== null
+  const unavailable = busy || sending || checking || (!awaitingCheck && !updates.length)
+  const initialAnswersRequired = !awaitingCheck && needsInitialAnswers
+  const availableSaveGeneration = () => unavailable || initialAnswersRequired || working.current ? null : getSaveGeneration()
 
   const patch = (guestId: string, change: Omit<FamilyRsvpMember, 'guestId'>) => {
+    if (fieldsDisabled || working.current) return
     setSaved(null)
-    setEdits((current) => ({ ...current, [guestId]: { ...current[guestId], ...change } }))
+    setUnconfirmed(false)
+    updateFamilyDraft(current => ({ ...current, edits: { ...current.edits, [guestId]: { ...current.edits[guestId], ...change } } }))
   }
 
-  const save = () => void (async () => {
-    const generation = availableSaveGeneration()
-    if (generation === null) return
-    saving.current = true
-    setSending(true)
+  const save = async (generation: number) => {
     setSaved(null)
-    setError(null)
+    setUnconfirmed(false)
+    updateFamilyDraft(current => ({ ...current, attempt: { updates, sending: true } }))
     try {
-      const receipt = await sendFamilyRsvp(token, updates)
-      if (!guestDayIsCurrent(token, generation)) return
+      const receipt = await sendFamilyRsvp(token, updates, generation)
+      if (!guestDayIsCurrent(token, generation) || guestDayRefusal(token)) return
+      if (!Array.isArray(receipt?.members)) throw new Error('Missing family RSVP receipt')
       const refreshTick = onSaved()
-      setEdits({})
+      updateFamilyDraft(() => EMPTY_FAMILY_DRAFT)
       setSaved({ refreshTick, submitted: receipt.members })
     } catch (e) {
-      if (!guestDayIsCurrent(token, generation)) return
+      if (!guestDayIsCurrent(token, generation) || guestDayRefusal(token)) return
+      if (!(e instanceof ApiError) || e.isDown || e.status === 408) {
+        updateFamilyDraft(current => ({ ...current, attempt: { updates, sending: false } }))
+        return
+      }
+      updateFamilyDraft(current => ({ ...current, attempt: null }))
       setError(explainError(e))
-      if (e instanceof ApiError && e.code === 'family_rsvp_status_changed') onSaved()
-    } finally {
-      saving.current = false
-      setSending(false)
+      if (e.code === 'family_rsvp_status_changed') onSaved()
     }
+  }
+
+  const check = async (generation: number, submitted: FamilyRsvpMember[]) => {
+    setChecking(true)
+    try {
+      const fresh = await getRsvp(token)
+      if (!guestDayIsCurrent(token, generation) || guestDayRefusal(token)) return
+      if (!Array.isArray(fresh?.members) || !fresh.members.length) throw new Error('Missing family RSVP status')
+      const refreshTick = adoptRsvpRead(fresh, generation)
+      if (refreshTick === null) return
+      const applied = submitted.every(({ guestId, ...fields }) => {
+        const member = fresh.members.find(person => person.guestId === guestId)
+        return member?.status === (fields.status ?? 'yes')
+          && Object.entries(fields).every(([field, value]) => member[field as keyof typeof fields] === value)
+      })
+      if (applied) {
+        updateFamilyDraft(() => EMPTY_FAMILY_DRAFT)
+        setSaved({ refreshTick, submitted: fresh.members })
+      } else {
+        updateFamilyDraft(current => ({ ...current, attempt: null }))
+        setUnconfirmed(true)
+      }
+    } catch {
+      if (guestDayIsCurrent(token, generation) && !guestDayRefusal(token)) {
+        setError(t('Не удалось проверить сохранённые ответы. Попробуйте проверить ещё раз.'))
+      }
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  const submit = () => void (async () => {
+    const generation = availableSaveGeneration()
+    if (generation === null) return
+    working.current = true
+    setError(null)
+    try {
+      if (attempt) await check(generation, attempt.updates)
+      else await save(generation)
+    } finally { working.current = false }
   })()
 
   return (
@@ -981,14 +1071,14 @@ function FamilyRsvpForm({
           </div>
           <div className="grid grid-cols-2 gap-2 mt-3">
             <button
-              disabled={busy || sending}
+              disabled={fieldsDisabled}
               aria-pressed={member.status === 'yes'}
               onClick={() => patch(member.guestId, { status: 'yes' })}
               className={`press min-h-11 rounded-full text-[11.5px] font-semibold disabled:opacity-50 ${guestChoiceFocus}`}
               style={member.status === 'yes' ? inviteActionStyle(T) : { background: T.card, color: T.ink }}
             >{t('Приду')}</button>
             <button
-              disabled={busy || sending}
+              disabled={fieldsDisabled}
               aria-pressed={member.status === 'no'}
               onClick={() => patch(member.guestId, { status: 'no' })}
               className={`press min-h-11 rounded-full text-[11.5px] font-semibold disabled:opacity-50 ${guestChoiceFocus}`}
@@ -1002,7 +1092,7 @@ function FamilyRsvpForm({
                 {DIETS.map(([id, label]) => (
                   <button
                     key={id ?? 'none'}
-                    disabled={busy || sending}
+                    disabled={fieldsDisabled}
                     aria-pressed={(member.diet ?? null) === id}
                     onClick={() => patch(member.guestId, { diet: id })}
                     className={`press px-3 min-h-9 rounded-full text-[10.5px] disabled:opacity-50 ${guestChoiceFocus}`}
@@ -1010,13 +1100,13 @@ function FamilyRsvpForm({
                   >{t(label)}</button>
                 ))}
               </div>
-              <RsvpNotesFields notes={member} change={(change) => patch(member.guestId, change)} disabled={busy || sending} T={T} />
+              <RsvpNotesFields notes={member} change={(change) => patch(member.guestId, change)} disabled={fieldsDisabled} T={T} />
               <p className="text-[10.5px] font-semibold mt-4">{t('Как доберётесь?')}</p>
               <div className="grid grid-cols-2 gap-2 mt-2">
                 {([['need', t('Нужен трансфер')], ['own', t('Доберусь сам(а)')]] as const).map(([id, label]) => (
                   <button
                     key={id}
-                    disabled={busy || sending}
+                    disabled={fieldsDisabled}
                     aria-pressed={member.transfer === id}
                     onClick={() => patch(member.guestId, { transfer: id })}
                     className={`press min-h-11 rounded-full text-[10.5px] disabled:opacity-50 ${guestChoiceFocus}`}
@@ -1028,25 +1118,34 @@ function FamilyRsvpForm({
           )}
         </div>
       ))}
+      <section aria-labelledby={`${groupId}-summary`} className="rounded-[18px] p-4 text-[12px]" style={{ background: T.bg }}>
+        <h3 id={`${groupId}-summary`} className="font-semibold">{t('Кто придёт')}</h3>
+        <ul className="mt-2 space-y-1">
+          {draft.map(member => <li key={member.guestId} className="break-words">
+            {member.name} · {t(member.status === 'yes' ? 'Приду' : member.status === 'no' ? 'Не смогу' : 'Нет ответа')}
+          </li>)}
+        </ul>
+      </section>
       <button
         type="button"
-        disabled={needsInitialAnswers}
+        disabled={initialAnswersRequired}
         aria-disabled={unavailable || undefined}
         onKeyDown={(event) => {
           if ((event.key === 'Enter' || event.key === ' ') && (event.repeat || availableSaveGeneration() === null)) {
             event.preventDefault()
           }
         }}
-        onClick={save}
+        onClick={submit}
         className={`press w-full min-h-12 rounded-full text-[12.5px] font-semibold disabled:opacity-50 aria-disabled:opacity-50 ${guestChoiceFocus}`}
         style={inviteActionStyle(T)}
       >
-        {sending ? t('Отправляем…') : t('Сохранить ответы семьи')}
+        {sending ? t('Отправляем…') : checking ? t('Проверяем результат…') : awaitingCheck ? t('Проверить результат') : t('Сохранить ответы семьи')}
       </button>
-      <p role="status" className={saved ? 'text-[11.5px] text-center' : 'sr-only'} style={{ color: T.ink }}>
-        {sending ? t('Отправляем…') : saved ? t('Ответы семьи сохранены') : ''}
+      <p role="status" className={saved || unconfirmed ? 'text-[11.5px] text-center' : 'sr-only'} style={{ color: T.ink }}>
+        {sending ? t('Отправляем…') : checking ? t('Проверяем результат…') : saved ? t('Ответы семьи сохранены')
+          : unconfirmed ? t('Ответ пока не подтверждён. Проверьте выбор перед повторной отправкой.') : ''}
       </p>
-      {needsInitialAnswers && (
+      {initialAnswersRequired && (
         <p className="text-[10.5px] text-center" style={{ color: T.softInk }}>{t('Выберите ответ для каждого человека')}</p>
       )}
       {error && <p role="alert" className="text-[11.5px] text-center" style={{ color: T.accentInk }}>{error}</p>}

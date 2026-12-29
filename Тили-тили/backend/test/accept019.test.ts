@@ -127,6 +127,39 @@ describe.skipIf(!DB)('019 / US3: accept an offer into a booking', () => {
     const profile = result.json() as { id: string; packages: { id: string }[] }
     return { ...user, vendorId: profile.id, packageId: profile.packages[0]!.id }
   }
+  it('keeps explicit comparison rates separate from booking price and preserves them for older clients', async () => {
+    const vendor = await newVendor()
+    const wedding = await newWedding()
+    const rate = { amount: 350000, currency: 'RUB', unit: 'hour' }
+    const price = { amount: 10000000, currency: 'RUB' }
+    const existing = { id: vendor.packageId, name: 'Съёмка 8 часов', price, includes: ['Ретушь'] }
+    const save = (packages: object[]) => app.inject({
+      method: 'PUT', url: '/vendor/profile', headers: auth(vendor.token),
+      payload: { name: `Accept ${vendor.id}`, categoryId: 'photo', city: { name: 'Уфа', region: 'Башкортостан' }, packages },
+    })
+    const persisted = await save([{ ...existing, comparisonRate: rate }])
+    expect(persisted.statusCode, persisted.body).toBe(200)
+    expect(persisted.json().packages).toMatchObject([{ id: vendor.packageId, price, comparisonRate: rate }])
+    const olderClient = await save([existing])
+    expect(olderClient.statusCode, olderClient.body).toBe(200)
+    expect(olderClient.json().packages[0].comparisonRate).toEqual(rate)
+    const invalid = await save([{ ...existing, comparisonRate: { ...rate, unit: 'unspecified' } }])
+    expect(invalid.statusCode, invalid.body).toBe(422)
+
+    const publicDetail = await app.inject({ method: 'GET', url: `/catalog/vendors/${vendor.vendorId}`, headers: auth(wedding.token) })
+    expect(publicDetail.statusCode, publicDetail.body).toBe(200)
+    expect(publicDetail.json().packages[0]).toMatchObject({ price, comparisonRate: rate })
+    const added = await app.inject({ method: 'PUT', url: `/weddings/${wedding.weddingId}/shortlist/${vendor.vendorId}`, headers: auth(wedding.token) })
+    expect(added.statusCode, added.body).toBe(200)
+    const shortlist = await app.inject({ method: 'GET', url: `/weddings/${wedding.weddingId}/slots/${added.json().slotId}/shortlist`, headers: auth(wedding.token) })
+    expect(shortlist.statusCode, shortlist.body).toBe(200)
+    expect(shortlist.json()[0].vendor.packages[0]).toMatchObject({ price, comparisonRate: rate })
+
+    const cleared = await save([{ ...existing, comparisonRate: null }])
+    expect(cleared.statusCode, cleared.body).toBe(200)
+    expect(cleared.json().packages[0]).toMatchObject({ price })
+    expect(cleared.json().packages[0]).not.toHaveProperty('comparisonRate')
+  })
   async function member(wedding: Wedding, role: 'couple' | 'helper' | 'coordinator') {
     const user = await newUser()
     const invite = await app.inject({ method: 'POST', url: `/weddings/${wedding.weddingId}/invites`,

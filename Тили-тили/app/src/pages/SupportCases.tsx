@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { PrivateReturnLink } from '@/components/PrivateReturnLink'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog'
-import { ApiError, isAuthorized, newIdempotencyKey } from '@/lib/api/client'
+import { accessTokenForWs, ApiError, isAuthorized, newIdempotencyKey } from '@/lib/api/client'
 import { commandSupportCase, createSupportCase, getStaffSupportCase, getStaffSupportQueue,
   getSupportCase, getSupportCases, type SupportCommand, type SupportDetail } from '@/lib/api/support'
 import { explainError, useApi, type AsyncData } from '@/lib/api/useApi'
@@ -14,6 +14,8 @@ import { getI18nLang, t } from '@/lib/i18n'
 import { usePrivateRead, usePrivateReadSession } from '@/lib/usePrivateRead'
 import { useLegacyActionScope, type LegacyAction } from '@/lib/useLegacyActionScope'
 import { forgetSupportAnswer, readSupportAnswer, saveSupportAnswer } from '@/lib/supportAnswerDraft'
+import { offlineScope } from '@/lib/offlineAccess'
+import { privateReturnState, readPrivateReturn } from '@/lib/privateReturn'
 
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]'
 const primary = `press min-h-[52px] rounded-[6px] border border-[#AD656E] bg-[var(--burgundy-action)] px-5 font-semibold text-[var(--burgundy-action-paper-ink)] enabled:hover:bg-[var(--burgundy-action-hover)] disabled:border-[var(--line)] disabled:bg-[var(--track)] disabled:text-[var(--track-ink)] ${focus}`
@@ -82,13 +84,13 @@ function ReadStatus({ q, online, checking, keepFocus }: {
   return <ReadState q={q} keepFocus={keepFocus} />
 }
 
-function SupportSignIn({ title, fallback, focusRef }: {
-  title: string; fallback: string; focusRef: (link: HTMLAnchorElement | null) => void
+function SupportSignIn({ title, fallback, focusRef, supportMessageId }: {
+  title: string; fallback: string; focusRef: (link: HTMLAnchorElement | null) => void; supportMessageId?: string
 }) {
   return <div className="pb-24">
     <TopBar back title={t(title)} fallback={fallback} />
     <div className="px-5 mt-3">
-      <PrivateReturnLink ref={focusRef} className={secondary + ' inline-flex items-center'}>{t('Войти')}</PrivateReturnLink>
+      <PrivateReturnLink ref={focusRef} supportMessageId={supportMessageId} className={secondary + ' inline-flex items-center'}>{t('Войти')}</PrivateReturnLink>
     </div>
   </div>
 }
@@ -247,19 +249,55 @@ function StaffQueue() {
 
 export function SupportCaseScreen() {
   const { caseId = '' } = useParams<{ caseId: string }>()
+  return <OwnerCase key={caseId} caseId={caseId} />
+}
+
+function OwnerCase({ caseId }: { caseId: string }) {
   const { key, page, signIn } = usePrivateReadSession(caseId)
+  const location = useLocation(), nav = useNavigate()
+  const owner = offlineScope(accessTokenForWs())?.userId
+  const readingPoint = location.state?.supportReadingPoint
+  const saved = readPrivateReturn(readingPoint)
+  const lastMessage = saved?.section === 'support' && saved.id === caseId ? saved.supportMessageId : undefined
+  const destination = readPrivateReturn(location.state)
+  const resumeMessage = destination?.section === 'support' && destination.id === caseId ? destination.supportMessageId : undefined
+  const remember = useCallback((id: string) => {
+    if (!owner || offlineScope(accessTokenForWs())?.userId !== owner || (lastMessage === id && readingPoint?.owner === owner)) return
+    const point = privateReturnState(location.pathname, id)
+    if (!point?.supportMessageId) return
+    // App replaces the authenticated subtree when a session ends. The history
+    // entry survives with just the case, local owner key and message position.
+    nav({ pathname: location.pathname, search: location.search, hash: location.hash }, {
+      replace: true, preventScrollReset: true, state: { ...location.state, supportReadingPoint: { ...point, owner } },
+    })
+  }, [lastMessage, location, nav, owner, readingPoint?.owner])
   return <div ref={page}>
-    {isAuthorized() ? <CaseDetail key={key} caseId={caseId} staff={false} />
-      : <SupportSignIn title="Обращение в поддержку" fallback="/support" focusRef={signIn} />}
+    {isAuthorized() ? <CaseDetail key={key} caseId={caseId} staff={false} resumeMessage={resumeMessage} onReadMessage={remember} />
+      : <SupportSignIn title="Обращение в поддержку" fallback="/support" focusRef={signIn} supportMessageId={lastMessage ?? resumeMessage} />}
   </div>
 }
 
-function CaseHistory({ item }: { item: SupportDetail }) {
+function CaseHistory({ item, onReadMessage }: { item: SupportDetail; onReadMessage?: (id: string) => void }) {
+  const list = useRef<HTMLOListElement>(null)
+  useEffect(() => {
+    if (!onReadMessage || !list.current || typeof IntersectionObserver !== 'function') return
+    const observer = new IntersectionObserver(entries => {
+      if (document.visibilityState === 'hidden') return
+      const last = entries.filter(entry => entry.isIntersecting && list.current?.contains(entry.target))
+        .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top).at(-1)
+      const id = (last?.target as HTMLElement | undefined)?.dataset.supportMessage
+      if (id) onReadMessage(id)
+    })
+    list.current.querySelectorAll('[data-support-message]').forEach(node => observer.observe(node))
+    return () => observer.disconnect()
+  }, [item.history, onReadMessage])
   return <article className="card-s p-4 space-y-3">
     <p className="text-xs text-[var(--soft)]">{number(item.id)} · {t(statusLabels[item.status])}</p>
     <h2 className="break-words text-base font-semibold">{item.subject}</h2>
-    <ol className="space-y-3">
-      {item.history.map(event => <li key={event.id} className="border-t border-[var(--line)] pt-2">
+    <ol ref={list} className="space-y-3">
+      {item.history.map(event => <li key={event.id} className={`border-t border-[var(--line)] pt-2 ${focus}`}
+        data-support-message={onReadMessage && event.message ? event.id : undefined}
+        tabIndex={onReadMessage && event.message ? -1 : undefined}>
         <p className="font-semibold">{t(eventLabels[event.kind])}</p>
         <time dateTime={event.createdAt} className="text-xs text-[var(--soft)]">{dateLabel(event.createdAt)}</time>
         {event.message && <p className="mt-1 whitespace-pre-wrap break-words">{event.message}</p>}
@@ -268,7 +306,9 @@ function CaseHistory({ item }: { item: SupportDetail }) {
   </article>
 }
 
-function CaseDetail({ caseId, staff }: { caseId: string; staff: boolean }) {
+function CaseDetail({ caseId, staff, resumeMessage, onReadMessage }: {
+  caseId: string; staff: boolean; resumeMessage?: string; onReadMessage?: (id: string) => void
+}) {
   const nav = useNavigate(), capture = useLegacyActionScope(JSON.stringify([staff, caseId]))
   const location = useLocation()
   const q = useApi(() => (staff ? getStaffSupportCase : getSupportCase)(caseId, capture()), [staff, caseId, capture])
@@ -276,6 +316,22 @@ function CaseDetail({ caseId, staff }: { caseId: string; staff: boolean }) {
   const write = useCaseWrite(capture, refresh, keepFocus)
   const assigned = staff && item?.status === 'in_progress' ? item : null
   const assignmentId = assigned?.history.filter(event => event.kind === 'assigned').at(-1)?.id
+  const resumed = useRef<string | undefined>(undefined)
+  const readMessage = useCallback((id: string) => {
+    if (!resumeMessage || resumed.current === resumeMessage) onReadMessage?.(id)
+  }, [onReadMessage, resumeMessage])
+
+  useEffect(() => {
+    if (!resumeMessage || item?.id !== caseId || resumed.current === resumeMessage) return
+    const frame = requestAnimationFrame(() => {
+      resumed.current = resumeMessage
+      if (document.activeElement !== document.body) return
+      const target = region.current?.querySelector<HTMLElement>(`[data-support-message="${resumeMessage}"]`)
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView?.({ block: 'center' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [caseId, item, region, resumeMessage])
 
   useEffect(() => {
     if (!staff) return
@@ -298,7 +354,7 @@ function CaseDetail({ caseId, staff }: { caseId: string; staff: boolean }) {
       className={`px-5 mt-3 space-y-3 text-sm ${focus}`}>
       <ReadStatus q={q} online={online} checking={checking} keepFocus={keepFocus} />
       <div className="space-y-3 empty:hidden">
-        {item && <CaseHistory item={item} />}
+        {item && <CaseHistory item={item} onReadMessage={onReadMessage ? readMessage : undefined} />}
         {assigned?.weddingId && <Link className={secondary + ' inline-flex items-center'}
           to={`/admin/wedding?${new URLSearchParams({ caseId, weddingId: assigned.weddingId })}`}>
           {t('Открыть карточку свадьбы')}

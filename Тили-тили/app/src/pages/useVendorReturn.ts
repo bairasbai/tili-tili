@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useLocation, useNavigate, useNavigationType } from 'react-router'
 import { beginLocalSessionAction, onSessionChanged, onSessionExpired } from '@/lib/api/client'
 
-type Origin = 'leads' | 'lead' | 'deals' | 'inbox' | 'profile' | 'pair-inbox' | 'admin-home' | 'admin-verifications' | 'vendor-analytics' | 'vendor-chats' | 'vendor-settings'
+type Origin = 'leads' | 'lead' | 'deals' | 'inbox' | 'profile' | 'pair-inbox' | 'admin-home' | 'admin-verifications' | 'vendor-analytics' | 'vendor-chats' | 'vendor-settings' | 'vendor-programs'
 type ReturnPoint = { key: string; id: string; departed: boolean; context: unknown; session: ReturnType<typeof beginLocalSessionAction>; close: () => void }
 
 // У списка и вложенной карточки свои точки возврата. Данные заказа здесь не храним.

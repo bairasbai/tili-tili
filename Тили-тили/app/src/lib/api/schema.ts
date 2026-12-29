@@ -25102,6 +25102,14 @@ export interface components {
             packages?: components["schemas"]["VendorPackage"][];
             reviews?: components["schemas"]["Review"][];
         };
+        /** @description Ставка для сравнения опубликованных пакетов. Не изменяет цену пакета и расчёт заказа. */
+        VendorPackageComparisonRate: {
+            amount: number;
+            /** @enum {string} */
+            currency: "RUB";
+            /** @enum {string} */
+            unit: "hour" | "shift";
+        };
         /**
          * @description Пакет услуг подрядчика в ответе. `id` постоянен: правка анкеты, не
          *     удаляющая пакет, его не меняет, и брони называют пакет, как до правки
@@ -25110,8 +25118,9 @@ export interface components {
         VendorPackage: {
             id: string;
             name: string;
-            /** @description `null` — цена не названа («по запросу»), а не 0 ₽ (R-281). */
             price: components["schemas"]["Money"] | null;
+            /** @description `null` — цена не названа («по запросу»), а не 0 ₽ (R-281). */
+            comparisonRate?: components["schemas"]["VendorPackageComparisonRate"];
             /** @description Что входит в пакет — пунктами. */
             includes: string[];
         };
@@ -25409,6 +25418,8 @@ export interface components {
             id?: string;
             name: string;
             price?: components["schemas"]["Money"];
+            /** @description Отсутствие поля сохраняет ставку существующего пакета, null удаляет её. */
+            comparisonRate?: components["schemas"]["VendorPackageComparisonRate"] | null;
             includes?: string[];
         };
         /**

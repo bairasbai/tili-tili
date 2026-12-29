@@ -389,6 +389,30 @@ describe('рейтинг null при отзывах: слова, а не «null�
     expect(text).not.toMatch(/null/)
     expect(text).toContain('2 отзыва')
   })
+
+  it('сравнение показывает ставку за час и за смену отдельно от цены пакета', async () => {
+    const second = vendor({ id: 'v2', name: 'Второй фотограф' })
+    const packagePrice = { amount: 2_400_000, currency: 'RUB' }
+    serve({
+      ...BASE,
+      '/me/favorites': [vendor(), second],
+      '/catalog/categories': CATS,
+      '/catalog/vendors/v1': { ...DETAIL, packages: [{
+        id: 'p1', name: 'Пакет со ставкой за час', price: packagePrice, includes: [],
+        comparisonRate: { amount: 300_000, currency: 'RUB', unit: 'hour' },
+      }] },
+      '/catalog/vendors/v2': { ...DETAIL, ...second, packages: [{
+        id: 'p2', name: 'Пакет со ставкой за смену', price: packagePrice, includes: [],
+        comparisonRate: { amount: 1_800_000, currency: 'RUB', unit: 'shift' },
+      }] },
+    })
+    await open('/compare?cat=photo', 'Выберите двух или трёх подрядчиков из избранного')
+    fireEvent.click(screen.getByLabelText('Фотостудия Свет'))
+    fireEvent.click(screen.getByLabelText('Второй фотограф'))
+    await screen.findByText(/3\s*000\s*₽ за час/)
+    expect(screen.getByText(/18\s*000\s*₽ за смену/)).toBeTruthy()
+    expect(screen.getAllByText(/24\s*000\s*₽ за пакет/)).toHaveLength(2)
+  })
 })
 
 /* ── D5-05. Список категории дочитывается по курсору, подзаголовок честный ── */

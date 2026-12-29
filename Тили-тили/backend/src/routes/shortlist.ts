@@ -10,6 +10,7 @@ import { assertSeatingToken, type Role } from '../wedding/access.js'
 import { lockOrderPrincipal } from '../orders/context.js'
 import type { SlotProgramContext } from '../deals/program-event-context.js'
 import { VENDOR_HAS_PUBLIC_VIDEO } from '../catalog/vendors.js'
+import type { components } from '../contract/api.generated.js'
 
 type Occupancy = 'free' | 'held' | 'busy' | null
 
@@ -19,6 +20,7 @@ interface PackageJson {
   price: string | null
   currency: string
   includes: string[]
+  comparisonRate: components['schemas']['VendorPackageComparisonRate'] | null
 }
 
 interface ShortlistRow extends OfferPricingRow {
@@ -129,6 +131,7 @@ export interface ShortlistEntry {
       name: string
       price: { amount: number; currency: string } | null
       includes: string[]
+      comparisonRate?: components['schemas']['VendorPackageComparisonRate']
     }[]
   } | null
   request?: OfferRequestView | { status: 'pending' | 'responded' }
@@ -162,6 +165,7 @@ function toEntry(row: ShortlistRow, role: Role): ShortlistEntry {
                 name: p.name,
                 price: p.price === null ? null : { amount: Number(p.price), currency: p.currency },
                 includes: p.includes,
+                ...(p.comparisonRate ? { comparisonRate: p.comparisonRate } : {}),
               }))
             : [],
         }
@@ -253,7 +257,8 @@ export async function loadShortlist(
                        'name', p.name,
                        'price', p.price::text,
                        'currency', p.currency,
-                       'includes', p.items
+                       'includes', p.items,
+                       'comparisonRate', p.comparison_rate
                      ) order by p.sort, p.name, p.id)
                 from vendor_packages p
                where p.vendor_id = v.id

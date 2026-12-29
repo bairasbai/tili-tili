@@ -47,7 +47,8 @@ import { useVendorReturn } from './useVendorReturn'
 import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { cn, currentMonth, plural } from '@/lib/utils'
 import { getI18nLang, t } from '@/lib/i18n'
-import { fmt, parseWholeRubles, rub } from '@/lib/money'
+import { fmt, parsePaymentRubles, parseWholeRubles, rub } from '@/lib/money'
+import { formatVendorComparisonRate, vendorRateUnits, type VendorComparisonRate } from '@/lib/vendorComparisonRate'
 import { formatWeddingDate, monthGrid, monthTitle } from '@/lib/weddingDate'
 
 /*
@@ -732,7 +733,10 @@ function ScopedVendorProfileWizard() {
          при первом же «Далее» (ERR-0281, R-281). `id` и состав — с сервера:
          без них «Далее» заводил пакеты заново и стирал, что в них входит, а
          брони теряли пакет (019, FR-006, ERR-0318). */
-      packages: (p?.packages ?? []).map(x => ({ key: x.id, id: x.id, name: x.name, price: x.price?.amount ?? null, includes: x.includes })),
+      packages: (p?.packages ?? []).map(x => ({
+        key: x.id, id: x.id, name: x.name, price: x.price?.amount ?? null,
+        includes: x.includes, comparisonRate: x.comparisonRate,
+      })),
       /* Права на фото и согласие снятых (152-ФЗ, план бэкенда §7): подтверждение
          одноразовое — уже данное сервер помнит, и галочка не спрашивается заново. */
       mediaRights: !!p?.mediaRights,
@@ -747,6 +751,8 @@ function ScopedVendorProfileWizard() {
   const pkgFocus = useInlineFormFocus(pkgForm !== null && step === 2, pkgForm)
   const [pkgName, setPkgName] = useState('')
   const [pkgPrice, setPkgPrice] = useState('')
+  const [pkgRateAmount, setPkgRateAmount] = useState('')
+  const [pkgRateUnit, setPkgRateUnit] = useState<VendorComparisonRate['unit'] | ''>('')
   const [pkgIncludes, setPkgIncludes] = useState('')
 
   const steps = [t('Категория'), t('О себе'), t('Услуги и цены'), t('Портфолио'), t('Публикация')]
@@ -886,6 +892,8 @@ function ScopedVendorProfileWizard() {
     setPkgForm(pkg ? pkg.key : 'new')
     setPkgName(pkg?.name ?? '')
     setPkgPrice(priceText(pkg?.price ?? null))
+    setPkgRateAmount(priceText(pkg?.comparisonRate?.amount ?? null))
+    setPkgRateUnit(pkg?.comparisonRate?.unit ?? '')
     setPkgIncludes((pkg?.includes ?? []).join('\n'))
   }
   const closePkg = () => { setPkgForm(null); setPkgName(''); setPkgPrice(''); setPkgIncludes('') }
@@ -934,6 +942,15 @@ function ScopedVendorProfileWizard() {
       setErr(t('Укажите название и цену пакета — целое число рублей больше нуля'))
       return
     }
+    const oldRate = editing?.comparisonRate
+    const rateAmount = parsePaymentRubles(pkgRateAmount)
+    if (pkgRateUnit && rateAmount === null) {
+      setErr(t('Укажите ставку больше нуля'))
+      return
+    }
+    const comparisonRate: VendorComparisonRate | null = pkgRateUnit && rateAmount !== null
+      ? { amount: rateAmount, currency: 'RUB', unit: pkgRateUnit } : null
+    const rateUpdate = comparisonRate || oldRate ? { comparisonRate } : {}
     const includes = parseIncludes(pkgIncludes)
     if (includes.length > INCLUDES_MAX || includes.some(line => line.length > INCLUDE_MAX_LEN)) {
       setErr(t('В составе пакета — до 40 пунктов, каждый до 200 знаков'))
@@ -942,8 +959,8 @@ function ScopedVendorProfileWizard() {
     setErr(null)
     set({
       packages: editing
-        ? form.packages.map(pkg => (pkg.key === editing.key ? { ...pkg, name, price, includes } : pkg))
-        : [...form.packages, { key: newDraftKey(), name, price, includes }],
+        ? form.packages.map(pkg => (pkg.key === editing.key ? { ...pkg, name, price, includes, ...rateUpdate } : pkg))
+        : [...form.packages, { key: newDraftKey(), name, price, includes, ...rateUpdate }],
     })
     closePkg()
   }
@@ -1135,6 +1152,7 @@ function ScopedVendorProfileWizard() {
                 </div>
                 {/* Состав — то, что пара сравнивает между кандидатами (019, FR-005). */}
                 {pkg.includes.length > 0 && <p className="text-[11px] text-[var(--soft)] mt-1.5 leading-relaxed">{pkg.includes.join(' · ')}</p>}
+                {pkg.comparisonRate && <p className="text-xs mt-1.5">{formatVendorComparisonRate(pkg.comparisonRate)}</p>}
                 <button ref={pkgOpener === pkg.key ? pkgFocus.triggerRef : undefined} type="button" onClick={() => openPkg(pkg)} className="press min-h-11 min-w-11 px-2 text-xs font-bold text-[var(--rose-deep)] mt-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]" aria-label={`${t('Изменить пакет')} ${pkg.name}`}>{t('Изменить')}</button>
               </div>
             ))}
@@ -1149,6 +1167,18 @@ function ScopedVendorProfileWizard() {
                   {t('Цена, ₽')}
                   <input value={pkgPrice} onChange={e => setPkgPrice(e.target.value)} inputMode="numeric" placeholder={t('Цена, ₽')} className="mt-1 w-full h-11 px-4 rounded-full bg-[var(--card)] text-[13px] font-normal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]" />
                 </label>
+                <label className="block text-xs font-semibold">
+                  {t('Единица ставки для сравнения')}
+                  <select value={pkgRateUnit} onChange={e => setPkgRateUnit(e.target.value as typeof pkgRateUnit)} className="mt-1 w-full min-h-11 px-4 rounded-full bg-[var(--card)] text-sm">
+                    <option value="">{t('Без ставки')}</option>
+                    <option value="hour">{t(vendorRateUnits.hour)}</option>
+                    <option value="shift">{t(vendorRateUnits.shift)}</option>
+                  </select>
+                </label>
+                {pkgRateUnit && <label className="block text-xs font-semibold">
+                  {t('Ставка для сравнения, ₽')}
+                  <input value={pkgRateAmount} onChange={e => setPkgRateAmount(e.target.value)} inputMode="numeric" className="mt-1 w-full min-h-11 px-4 rounded-full bg-[var(--card)] text-sm" />
+                </label>}
                 <label className="block text-xs font-semibold">
                   {t('Что входит')}
                   <textarea value={pkgIncludes} onChange={e => setPkgIncludes(e.target.value)} rows={4} placeholder={t('Что входит — по пункту в строке')} aria-label={t('Что входит')}
