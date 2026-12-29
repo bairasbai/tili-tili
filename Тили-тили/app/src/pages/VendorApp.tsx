@@ -761,6 +761,7 @@ function ScopedVendorProfileWizard() {
   const changedPackages = form?.packages.filter(pkg => {
     const saved = savedPackages.find(item => item.id === pkg.id)
     return !saved || pkg.name !== saved.name || pkg.price !== (saved.price?.amount ?? null) ||
+      pkg.comparisonRate?.amount !== saved.comparisonRate?.amount || pkg.comparisonRate?.unit !== saved.comparisonRate?.unit ||
       pkg.includes.length !== saved.includes.length || pkg.includes.some((line, lineIndex) => line !== saved.includes[lineIndex])
   }) ?? []
   const removedPackages = savedPackages.filter(saved => form && !form.packages.some(pkg => pkg.id === saved.id))

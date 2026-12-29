@@ -758,6 +758,23 @@ input[type="range"] { accent-color: var(--rose-deep); }
     text-align: left;
   }
 }
+@media (max-width: 479px) {
+  .comparison-scroll {
+    container-type: inline-size;
+    padding-inline: 12px;
+  }
+  .comparison-table {
+    --comparison-label-width: 112px;
+    /* One full vendor column fits alongside the sticky criterion. */
+    width: calc(var(--comparison-label-width) + var(--comparison-vendor-count) * (100cqi - var(--comparison-label-width)));
+    min-width: 0;
+    table-layout: fixed;
+    overflow-wrap: anywhere;
+  }
+  .comparison-table col:first-child { width: var(--comparison-label-width); }
+  .comparison-table thead th:first-child { min-width: 0; }
+}
+
 /* Тёмная тема включается ТОЛЬКО тумблером в настройках (см. §16.1 карты экранов).
    Здесь стоял @media (prefers-color-scheme: dark) для экранов от 900px: приложение
    оставалось светлым, а системные контролы — инпуты, скроллбары — темнели. */

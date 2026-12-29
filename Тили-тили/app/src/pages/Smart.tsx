@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { ChevronLeft, CloudRain, Zap, Heart, RefreshCw, Sparkles } from 'lucide-react'
 
@@ -434,8 +434,9 @@ function CompareTable({ items, icons, weddingDate, weddingTz, acceptance, slotId
   ]
 
   return <div role="region" aria-label={t('Сравнение подрядчиков')} tabIndex={0}
-    className="min-w-0 max-w-full px-5 mt-3 overflow-x-auto no-scrollbar focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
-    <table className="w-full min-w-[520px]">
+    className="comparison-scroll min-w-0 max-w-full px-5 mt-3 overflow-x-auto no-scrollbar focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
+    <table className="comparison-table w-full min-w-[520px]" style={{ '--comparison-vendor-count': items.length } as CSSProperties}>
+      <colgroup><col />{items.map(item => <col key={item.id} />)}</colgroup>
       <thead><tr>
         <th scope="col" aria-label={t('Условие')} className="sticky left-0 z-10 min-w-28 bg-[var(--bg)]" />
         {items.map(item => <th scope="col" key={item.id} className="p-1.5 align-top font-normal">

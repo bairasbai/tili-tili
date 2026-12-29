@@ -290,23 +290,32 @@ describe('FL-11 · T2: «Добавить» пакет без цены — сл�
 describe('019 · FR-006: мастер держит id и состав пакетов', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-  type SentPackage = { id?: string; name: string; price?: { amount: number; currency: string }; includes?: string[] }
+  type SentPackage = {
+    id?: string
+    name: string
+    price?: { amount: number; currency: string }
+    includes?: string[]
+    comparisonRate?: { amount: number; currency: string; unit: string } | null
+  }
   /** Как сервер: пакет без id получает новый id на своём месте списка, ответ — в присланном порядке. */
   const serveProfile = (packages: unknown[]) => {
     let put = 0
-    const profile = baseProfile(packages)
+    let profile = baseProfile(packages)
     return serve({
       '/vendor/profile': (c: Call) => {
         if (c.method !== 'PUT') return profile
         put += 1
-        const body = c.body as { packages?: SentPackage[] }
-        return {
+        const body = c.body as { city?: { name: string }; packages?: SentPackage[] }
+        profile = {
           ...profile,
           ...body,
+          city: body.city?.name ?? profile.city,
           packages: (body.packages ?? []).map((pkg, i) => ({
             id: pkg.id ?? `srv-${put}-${i}`, name: pkg.name, price: pkg.price ?? null, includes: pkg.includes ?? [],
+            ...(pkg.comparisonRate ? { comparisonRate: pkg.comparisonRate } : {}),
           })),
         }
+        return profile
       },
       '/catalog/categories': CATEGORIES,
     })
@@ -443,12 +452,17 @@ describe('019 · FR-006: мастер держит id и состав пакет
     fireEvent.click(screen.getByLabelText('Изменить пакет Базовый'))
     fireEvent.change(screen.getByLabelText('Единица ставки для сравнения'), { target: { value: 'hour' } })
     fireEvent.change(screen.getByLabelText('Ставка для сравнения, ₽'), { target: { value: '2600,50' } })
+    const knownPuts = puts(calls, '/vendor/profile').length
     fireEvent.click(screen.getByText('Сохранить'))
+    expect(screen.getByText('Изменения ещё в форме')).toBeTruthy()
+    expect(screen.getByText('Изменения пакетов пока в форме. Нажмите «Далее», чтобы сохранить их в анкете.')).toBeTruthy()
+    expect(puts(calls, '/vendor/profile')).toHaveLength(knownPuts)
     await next(r, 'Шаг 4 из 5')
     expect(lastPackages(calls)[0]).toEqual({
       id: 'pkg1', name: 'Базовый', price: originalPrice, includes: [],
       comparisonRate: { amount: 260_050, currency: 'RUB', unit: 'hour' },
     })
+    await screen.findByText('Сохранено в анкете')
   })
 
   it('пакет без цены: правка состава не заставляет выдумывать цену — цена остаётся не названной', async () => {
