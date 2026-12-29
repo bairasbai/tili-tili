@@ -800,8 +800,11 @@ export interface paths {
          *     при входе тем же номером восстанавливается: `deleted_at` снимается,
          *     в журнал аудита пишется `user.restored`, данные на месте. Отозванное
          *     при удалении согласие даётся заново — ответ несёт `consentRequired`
-         *     как у нового аккаунта. Старше 30 дней строка стирается при входе (или
-         *     уборкой раньше), и вход заводит новый аккаунт (фичи 005/014). Код
+         *     как у нового аккаунта. После 30 дней восстановление невозможно.
+         *     Обычно вход стирает прежнюю запись и создаёт новый аккаунт, если запись
+         *     ещё не стёрла уборка. Если стирание уничтожило бы незавершённую безопасную
+         *     сделку или нарушило бы защиту расчётов подрядчика, вход по этому номеру
+         *     возвращает 401 без выдачи токенов до снятия ограничения. Код
          *     сверяется со всеми живыми кодами номера: чужой запрос кода на ваш
          *     номер ваш код не отменяет; попытки считаются, после пяти неверных —
          *     429 `too_many_requests` (ревью 015). Номер не похож на телефон — 422
@@ -2067,7 +2070,7 @@ export interface paths {
         post?: never;
         /**
          * Удалить участника
-         * @description Последнюю пару из свадьбы убрать нельзя (`last_couple`, 409).
+         * @description Последнюю пару из свадьбы убрать нельзя (`last_couple`, 409). Другой участник пары не может удалить владельца (`wedding_owner_protected`, 403).
          */
         delete: {
             parameters: {
@@ -2088,6 +2091,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                403: components["responses"]["Forbidden"];
                 /** @description `last_couple` — последнюю пару из свадьбы убрать нельзя */
                 409: {
                     headers: {
@@ -2103,7 +2107,7 @@ export interface paths {
         head?: never;
         /**
          * Сменить роль участника (только couple)
-         * @description Последнюю пару из свадьбы убрать нельзя (`last_couple`, 409) — у свадьбы должен остаться хотя бы один couple.
+         * @description Последнюю пару из свадьбы убрать нельзя (`last_couple`, 409). Другой участник пары не может понизить владельца (`wedding_owner_protected`, 403).
          */
         patch: {
             parameters: {
@@ -2131,6 +2135,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                403: components["responses"]["Forbidden"];
                 /** @description `last_couple` — последнюю пару из свадьбы убрать нельзя */
                 409: {
                     headers: {
@@ -9529,7 +9534,8 @@ export interface paths {
          *     отзыва и не старше 14 дней после завершения: берётся свежайшая такая
          *     (у фотографа с двумя слотами — вторая сделка получает свой отзыв, ревью 015).
          *     Нет ни одной — 403; все завершённые уже с отзывом — 409 `review_exists`;
-         *     подрядчика с таким идентификатором нет — 404.
+         *     подрядчика с таким идентификатором нет — 404. Если передан dealId и текущий
+         *     выбор сервера отличается, запись не создаётся и возвращается 409 review_eligibility_changed.
          */
         post: {
             parameters: {
@@ -9545,6 +9551,11 @@ export interface paths {
                     "application/json": {
                         rating: number;
                         text: string;
+                        /**
+                         * Format: uuid
+                         * @description Ожидаемая сделка, если отзыв открыт из заказа.
+                         */
+                        dealId?: string;
                     };
                 };
             };
@@ -9561,6 +9572,55 @@ export interface paths {
                 409: components["responses"]["Conflict"];
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deals/{dealId}/review-eligibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Проверить доступность отзыва по конкретному завершённому заказу
+         * @description Доступно паре этой свадьбы. Использует те же 14 дней и выбор заказа, что
+         *     при отправке отзыва об исполнителе. Чужой заказ возвращает 404.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dealId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Текущая доступность. Дата указана для действующего или истёкшего срока. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            status: "available" | "already_reviewed" | "expired" | "unavailable";
+                            /** Format: date-time */
+                            deadline: string | null;
+                        };
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -12254,6 +12314,8 @@ export interface paths {
                             };
                             venue?: string | null;
                             arrival?: components["schemas"]["VenueArrival"];
+                            /** @description Инструкции по приезду к выбранному мероприятию ожидают подтверждения пары. */
+                            arrivalNeedsReview?: boolean;
                             /** @description Только гостевая информация действующей активации. Не сохраняется офлайн. */
                             planB?: {
                                 reserveAddress: string | null;
@@ -13630,7 +13692,7 @@ export interface paths {
         };
         /**
          * Отозвать согласие
-         * @description Отзывает согласие и помечает аккаунт на удаление. Общая свадьба может сохраниться у второго участника пары.
+         * @description Согласие отзывается и сессии закрываются сразу. Аккаунт помечается на удаление. Общая свадьба может сохраниться у второго участника пары. После 30 дней окончательное стирание откладывается, если оно уничтожило бы незавершённую безопасную сделку или нарушило бы защиту расчётов подрядчика.
          */
         delete: {
             parameters: {
@@ -14173,7 +14235,9 @@ export interface paths {
         post?: never;
         /**
          * Удалить аккаунт
-         * @description Soft-delete на 30 дней, затем полное удаление кроном (План §19.1).
+         * @description Восстановление возможно в течение 30 дней. Затем фоновая уборка стирает аккаунт,
+         *     если это не уничтожит незавершённую безопасную сделку и не нарушит защиту
+         *     расчётов подрядчика. Отсрочка стирания не продлевает срок восстановления.
          *     Активные сделки требуют подтверждения второй стороны — 409
          *     `active_deals` со списком.
          */
@@ -16691,6 +16755,8 @@ export interface paths {
                             scenario?: string | null;
                             /** Format: date-time */
                             activatedAt?: string | null;
+                            /** @description Точка сбора, опубликованная для гостей в текущей активации Плана Б. */
+                            publishedGuestAddress?: string | null;
                             /** @description Текущая роль может открыть предпросмотр и активировать План Б. */
                             canActivate?: boolean;
                             delivery?: components["schemas"]["PlanBDeliverySummary"];
@@ -20127,6 +20193,26 @@ export interface paths {
          * @description 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_unavailable` — операция не подходит для ручной сверки. 409 `safe_deal_checkout_review_too_early` — поиск без номера доступен после запроса отмены и окончания срока повтора. 409 `safe_deal_operation_in_progress` — платёж обрабатывается. 409 `safe_deal_needs_reconciliation` — сведения не совпали, нужна сверка.
          */
         post: operations["reconcileVendorSafeDealPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/safe-deals/{dealId}/reconcile-transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Найти выплату или возврат с потерянным ответом без повторной отправки денег
+         * @description Сотрудник (для боевого магазина только назначенный оператор) проверяет операцию без номера после истечения 23 часов с первой попытки. Сервер сам ищет и перепроверяет единственную операцию в исходном магазине. 409 `safe_deal_provider_changed` — требуется исходный магазин сделки. 409 `safe_deal_unavailable` — операция не подходит для ручной сверки. 409 `safe_deal_operation_in_progress` — операция ещё выполняется. 409 `safe_deal_needs_reconciliation` — результат не подтверждён, повторный перевод запрещён.
+         */
+        post: operations["reconcileVendorSafeDealTransfer"];
         delete?: never;
         options?: never;
         head?: never;
@@ -24705,6 +24791,8 @@ export interface components {
             user?: components["schemas"]["User"];
             /** @enum {string} */
             role?: "couple" | "helper" | "coordinator" | "vendor";
+            /** @description Текущий владелец свадьбы. Поле возвращает список участников команды. */
+            isOwner?: boolean;
             /** Format: date-time */
             joinedAt?: string;
         };
@@ -25014,6 +25102,14 @@ export interface components {
             packages?: components["schemas"]["VendorPackage"][];
             reviews?: components["schemas"]["Review"][];
         };
+        /** @description Ставка для сравнения опубликованных пакетов. Не изменяет цену пакета и расчёт заказа. */
+        VendorPackageComparisonRate: {
+            amount: number;
+            /** @enum {string} */
+            currency: "RUB";
+            /** @enum {string} */
+            unit: "hour" | "shift";
+        };
         /**
          * @description Пакет услуг подрядчика в ответе. `id` постоянен: правка анкеты, не
          *     удаляющая пакет, его не меняет, и брони называют пакет, как до правки
@@ -25022,8 +25118,9 @@ export interface components {
         VendorPackage: {
             id: string;
             name: string;
-            /** @description `null` — цена не названа («по запросу»), а не 0 ₽ (R-281). */
             price: components["schemas"]["Money"] | null;
+            /** @description `null` — цена не названа («по запросу»), а не 0 ₽ (R-281). */
+            comparisonRate?: components["schemas"]["VendorPackageComparisonRate"];
             /** @description Что входит в пакет — пунктами. */
             includes: string[];
         };
@@ -25321,6 +25418,8 @@ export interface components {
             id?: string;
             name: string;
             price?: components["schemas"]["Money"];
+            /** @description Отсутствие поля сохраняет ставку существующего пакета, null удаляет её. */
+            comparisonRate?: components["schemas"]["VendorPackageComparisonRate"] | null;
             includes?: string[];
         };
         /**
@@ -25979,6 +26078,11 @@ export interface components {
                 beforeEnd: string | null;
                 /** Format: date-time */
                 afterEnd: string | null;
+                /**
+                 * @description Интервал этого блока нужно исправить до подтверждения переноса.
+                 * @enum {string}
+                 */
+                blockingReason?: "invalid_interval";
             }[];
             events: {
                 /** Format: uuid */
@@ -27456,6 +27560,8 @@ export interface components {
             timeZone: string | null;
             location: string | null;
             arrival?: components["schemas"]["VenueArrival"];
+            /** @description Инструкции дополнительного мероприятия требуют проверки после смены места. Гостевые ответы скрывают прежний текст. */
+            arrivalNeedsReview?: boolean;
             isMain: boolean;
             /**
              * Format: date
@@ -27485,6 +27591,8 @@ export interface components {
             timeZone: string | null;
             location: string | null;
             arrival?: components["schemas"]["VenueArrival"];
+            /** @description Пара ещё не подтвердила инструкции для нового места. */
+            arrivalNeedsReview?: boolean;
             isMain: boolean;
             /** @description Только приглашённые люди своей семьи; без чужих ответов и полного состава события. */
             guestIds: string[];
@@ -27987,6 +28095,8 @@ export interface components {
          *     получились бы два разных ответа.
          */
         AdminMetrics: {
+            /** @description Текущий сотрудник может управлять тарифами сервиса. */
+            canManageServicePlans?: boolean;
             /** @description живые аккаунты */
             users?: number;
             /** @description неархивные свадьбы */
@@ -29012,6 +29122,7 @@ export interface components {
             checkoutCancellationPending?: boolean;
             canDispute: boolean;
             canPayout: boolean;
+            requiresProcessorReview?: boolean;
             canConsentToPartialRefund: boolean;
             canSync?: boolean;
             ownPartialConsentMinor?: number | null;
@@ -29044,6 +29155,10 @@ export interface components {
             /** Format: uuid */
             providerPaymentId?: string;
         };
+        VendorSafeDealTransferReconciliation: {
+            /** @enum {string} */
+            kind: "payout" | "refund";
+        };
         VendorSafeDealAdminReceipt: {
             /** @enum {boolean} */
             ok: true;
@@ -29073,6 +29188,7 @@ export interface components {
                 vendorRefundMinor: string | null;
                 deliveryRevision: number | null;
                 requiresProcessorReview: boolean;
+                canReconcileTransfer?: boolean;
                 /** Format: date-time */
                 checkoutCancellationRequestedAt?: string | null;
                 plannedRefundMinor?: string | null;
@@ -30550,6 +30666,51 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
+            /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    reconcileVendorSafeDealTransfer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorSafeDealTransferReconciliation"];
+            };
+        };
+        responses: {
+            /** @description Статус сверенной операции сохранён. Операция может ещё обрабатываться. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorSafeDealAdminReceipt"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description Платёжный сервис недоступен или не подтвердил данные. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина. */
             503: {
                 headers: {

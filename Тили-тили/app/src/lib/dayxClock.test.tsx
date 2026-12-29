@@ -87,6 +87,20 @@ describe('DayX known intervals and actual event clocks', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Обновить статусы' })).toBeNull())
   })
 
+  it('показывает опубликованную точку Плана Б в актуальном ответе и скрывает её после снятия', async () => {
+    const routes = serve([block('a', at('11:00'), at('13:00'))])
+    routes['/weddings/w1/planb'] = { checklist: [], scenario: 'rain', activatedAt: at('09:00'), canActivate: false,
+      publishedGuestAddress: 'Опубликованный зал' }
+    const view = await open('Блок a')
+    const region = await within(panel(view)).findByRole('region', { name: 'Опубликованная точка сбора' })
+    expect(within(region).getByText('Опубликованный зал')).toBeTruthy()
+    expect(within(region).getByText('Время сбора не указано')).toBeTruthy()
+    expect(region.textContent).not.toMatch(/09:00|14:00/)
+    routes['/weddings/w1/planb'] = { ...routes['/weddings/w1/planb'] as object, publishedGuestAddress: null }
+    await act(async () => { vi.advanceTimersByTime(60_000) })
+    await waitFor(() => expect(screen.queryByText('Опубликованный зал')).toBeNull())
+    expect(await within(panel(view)).findByText('Адрес для гостей пока не опубликован')).toBeTruthy()
+  })
   it('never calls ended history LIVE or a nonempty timeline empty', async () => {
     serve([block('old', '2020-01-01T11:00:00Z', '2020-01-01T12:00:00Z')])
     const view = await open('Блок old')
@@ -105,6 +119,30 @@ describe('DayX known intervals and actual event clocks', () => {
     expect(within(panel(view)).getByText('Блок a')).toBeTruthy()
     expect(within(panel(view)).getByText('Блок b')).toBeTruthy()
     expect(within(panel(view)).getAllByText('● LIVE')).toHaveLength(2)
+  })
+  it.each(['couple', 'helper', 'coordinator'] as const)('shows the current event and block locations separately for %s', async role => {
+    const accessToken = `e30.${btoa(JSON.stringify({ sub: 'u1', sid: 's1' }))}.test`
+    localStorage.setItem('tt_auth', JSON.stringify({ accessToken, refreshToken: 'r' }))
+    const event = { id: 'extra', name: 'Ужин', kind: 'other', isMain: false, date: wedding.date,
+      timeZone: wedding.tz, location: 'Подтверждённый зал ужина' }
+    const routes = serve([{
+      ...block('dinner', at('11:00'), at('13:00'), event.id), location: 'Отдельная терраса',
+      ...(role === 'couple' ? { responsible: { kind: 'member', id: 'u1' }, who: 'Прежняя подпись' } : { who: 'Анна' }),
+    }], [event])
+    routes['/weddings'] = [{ ...wedding, role }]
+    routes['/weddings/w1'] = { ...wedding, venue: 'Зал основного дня',
+      members: [{ role, user: { id: 'u1', name: 'Анна' } }] }
+    const view = await open('Блок dinner')
+    const summary = within(panel(view))
+    await summary.findByText('Подтверждённый зал ужина')
+    expect(summary.getByText('Место мероприятия').parentElement?.textContent).toContain('Подтверждённый зал ужина')
+    expect(summary.getByText('Место блока').parentElement?.textContent).toContain('Отдельная терраса')
+    expect(summary.getByText('Ответственный').parentElement?.textContent).toContain('Анна')
+    expect(summary.queryByText('Зал основного дня')).toBeNull()
+    routes['/weddings/w1/events'] = [{ ...event, location: 'Новый зал после принятия' }]
+    await act(async () => { vi.advanceTimersByTime(60_000) })
+    await summary.findByText('Новый зал после принятия')
+    expect(summary.queryByText('Подтверждённый зал ужина')).toBeNull()
   })
   it('uses earliest future start rather than manual sort', async () => {
     serve([block('late', at('15:00'), at('16:00')), block('near', at('13:00'), at('14:00'))])
@@ -194,11 +232,12 @@ describe('DayX known intervals and actual event clocks', () => {
   it('never combines timeline and event contexts from different revisions', async () => {
     const versions = { timeline: '"1"', contexts: '"2"' }
     serve([block('mismatch', at('13:00'), at('14:00'), 'main')], [
-      { id: 'main', name: 'Свадьба', kind: 'other', date: '2027-06-14', timeZone: 'Asia/Yekaterinburg' },
+      { id: 'main', name: 'Свадьба', kind: 'other', date: '2027-06-14', timeZone: 'Asia/Yekaterinburg', location: 'Адрес другой версии' },
     ], false, false, versions)
     await open('Блок mismatch')
     expect(screen.queryAllByText(/18:00/)).toHaveLength(0)
     await screen.findByText('Контекст программы другой версии')
+    expect(screen.queryByText('Адрес другой версии')).toBeNull()
     versions.timeline = '"2"'
     fireEvent.click(screen.getByRole('button', { name: 'Обновить контекст программы' }))
     await waitFor(() => expect(screen.queryByText('Контекст программы другой версии')).toBeNull())

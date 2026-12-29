@@ -5,9 +5,8 @@
  * меняется. Проверяется то, что ушло на сервер и что видно: запрос списка несёт
  * `radiusKm=100` по умолчанию; «только город» → `radiusKm=0`, «до 300 км» →
  * `radiusKm=300` (новая первая страница); подпись под заголовком называет радиус
- * запроса; карточка анкеты из другого города — «· Бирск · 80 км», у своего города
- * (0) и без координат (null) — ничего. Красный без фикса: на HEAD запрос шёл без
- * `radiusKm`, переключателя не было, километров на карточке — тоже.
+ * запроса; карточка анкеты из другого города показывает город и расстояние.
+ * Для своего города (0) и без координат (null) километры скрыты.
  */
 import { render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
@@ -70,7 +69,7 @@ describe('фича 011: радиус поиска в каталоге', () => {
   beforeEach(couple)
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-  it('по умолчанию запрос несёт radiusKm=100, подпись — «до 100 км»; карточка из Бирска — «· Бирск · 80 км», своя и без координат — без километров', async () => {
+  it('по умолчанию радиус 100 км, у анкеты из Бирска видны город и 80 км, при 0 и null расстояние скрыто', async () => {
     const calls = serve({
       ...BASE,
       '/catalog/vendors': {
@@ -87,17 +86,19 @@ describe('фича 011: радиус поиска в каталоге', () => {
     expect(listCalls(calls).length).toBeGreaterThanOrEqual(1)
     expect(radiusOf(listCalls(calls)[0]!), 'радиус должен уходить на сервер явно').toBe('100')
     expect(text).toContain('3 рядом · до 100 км')
-    expect(text, 'анкета из другого города — с городом и километрами').toContain('Бирск · 80 км')
-    expect(text).not.toContain('Уфа · 0 км')
-    expect(text).not.toContain('Агидель ·')
+    const birsk = screen.getByRole('button', { name: /^Фото Бирск/ })
+    expect(birsk.textContent).toContain('· Бирск')
+    expect(birsk.textContent).toMatch(/\b80\s+км/)
+    expect(screen.getByRole('button', { name: /^Фотостудия Свет/ }).textContent).not.toMatch(/\d+\s*км/)
+    expect(screen.getByRole('button', { name: /^Фото Агидель/ }).textContent).not.toMatch(/\d+\s*км/)
   })
 
   it('«только город» → новый запрос с radiusKm=0 и подпись «только город»; «до 300 км» → radiusKm=300', async () => {
     const calls = serve({
       ...BASE,
-      '/catalog/vendors': (c: Call) => radiusOf(c) === '0'
-        ? { items: [vendor()], nextCursor: null }
-        : { items: [vendor(), vendor({ id: 'v2', name: 'Фото Стерлитамак', city: 'Стерлитамак', distanceKm: 123 })], nextCursor: null },
+      '/catalog/vendors': (c: Call) => radiusOf(c) === '300'
+        ? { items: [vendor(), vendor({ id: 'v2', name: 'Фото Стерлитамак', city: 'Стерлитамак', distanceKm: 123 })], nextCursor: null }
+        : { items: [vendor()], nextCursor: null },
     })
     const r = await open('/search/photo', 'Фотостудия Свет')
     const select = screen.getByLabelText('Радиус поиска') as HTMLSelectElement
@@ -110,7 +111,9 @@ describe('фича 011: радиус поиска в каталоге', () => {
 
     fireEvent.change(select, { target: { value: '300' } })
     await waitFor(() => expect(listCalls(calls).some(c => radiusOf(c) === '300')).toBe(true), { timeout: 4000 })
-    await waitFor(() => expect(r.container.textContent ?? '').toContain('Стерлитамак · 123 км'), { timeout: 4000 })
+    const sterlitamak = await screen.findByRole('button', { name: /^Фото Стерлитамак/ }, { timeout: 4000 })
+    expect(sterlitamak.textContent).toContain('· Стерлитамак')
+    expect(sterlitamak.textContent).toMatch(/\b123\s+км/)
     expect(r.container.textContent ?? '').toContain('до 300 км')
   })
 })

@@ -41,6 +41,10 @@ export async function readServicePlans(db: Queryable): Promise<Schemas['ServiceP
   return { plans: rows.map(row => ({ code: row.plan_code, price: price(row, row.effective_at), checkoutAvailable: false })) }
 }
 
+export function isServicePriceOperator(operatorIds: readonly string[], userId: string): boolean {
+  return operatorIds.includes(userId.toLowerCase())
+}
+
 export async function requirePriceStaff(db: Queryable, userId: string): Promise<void> {
   const { rowCount } = await db.query(
     `select id from users where id = $1 and is_staff and deleted_at is null`,

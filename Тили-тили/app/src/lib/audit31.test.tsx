@@ -23,7 +23,8 @@ import { enableDevicePush } from '@/lib/push'
 import { SlotDetail, Timeline } from '@/pages/Wedding'
 import { Deal } from '@/pages/Tools'
 import { DayX, PlanB } from '@/pages/Smart'
-import { WishlistManage } from '@/pages/Wishlist'
+import { GiftPick, WishlistManage } from '@/pages/Wishlist'
+import { saveGuestToken } from './api/guest'
 import Catering from '@/pages/Catering'
 import { shiftPreviewFixture } from '@/test/timelineShiftFixture'
 import { planBPreviewFixture } from '@/test/planBPreviewFixture'
@@ -575,6 +576,106 @@ describe('WP03 planning editor: complete snapshot and stale form isolation', () 
 })
 const ANTI = '/weddings/w1/anti-gifts'
 
+describe('Подарки по личной ссылке', () => {
+  const path = '/gifts/guest-fixture'
+  const money = (amount: number) => ({ amount, currency: 'RUB' })
+  const sharedId = 'shared-id'
+  const list = {
+    gifts: [{ id: sharedId, name: 'Чайный набор', group: true, reserved: false, price: money(80000), funded: money(20000) }],
+    funds: [{ id: sharedId, name: 'Путешествие', target: money(100000), collected: money(30000) }],
+  }
+  const view = () => render(<MemoryRouter initialEntries={['/gifts']}><GiftPick /></MemoryRouter>)
+  const routes = { [path]: list, '/join/guest-fixture/team': { weddingId: 'w1', vendors: [] } }
+  beforeEach(() => { localStorage.clear(); sessionStorage.clear(); saveGuestToken('guest-fixture') })
+  afterEach(() => { cleanup(); saveGuestToken(null); sessionStorage.clear(); vi.unstubAllGlobals() })
+
+  it('при совпадающих id открывает только выбранную цель, отменяет ввод без обещания', async () => {
+    const calls = serve(routes)
+    view()
+    fireEvent.click(await screen.findByRole('button', { name: /Скинуться/ }))
+    const gift = screen.getByRole('group', { name: 'Сбор на подарок · Чайный набор' })
+    const input = screen.getByRole('textbox', { name: 'Сумма, ₽' })
+    expect(document.activeElement).toBe(input)
+    expect(gift.contains(input)).toBe(true)
+    fireEvent.change(input, { target: { value: '250' } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Назад' })[0]!)
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Обещаю внести' }))
+    const fund = screen.getByRole('group', { name: 'Денежный фонд · Путешествие' })
+    expect(fund.textContent).toContain('Деньги передадите паре самостоятельно.')
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Сумма, ₽' }).value).toBe('')
+    fireEvent.click(within(fund).getByRole('button', { name: 'Отмена' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Обещаю внести' }))
+    expect(calls.filter(c => c.method !== 'GET')).toEqual([])
+  })
+
+  it('при потере ответа показывает цель и сумму, подтверждает только ручной повтор с одним ключом', async () => {
+    const endpoint = path + '/funds/' + sharedId
+    let attempts = 0
+    const calls = serve({ ...routes, [endpoint]: () => ++attempts === 1 ? DOWN : list.funds[0] })
+    view()
+    fireEvent.click(await screen.findByRole('button', { name: 'Обещаю внести' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Сумма, ₽' }), { target: { value: '125' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Записать обещание' }))
+    await screen.findByRole('alert')
+    expect(screen.getByText('Денежный фонд · Путешествие · 125 ₽')).toBeTruthy()
+    expect(screen.queryByText(/Вы обещали/)).toBeNull()
+    expect(posts(calls, endpoint)).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить обещание' }))
+    expect(await screen.findByText('Вы обещали · Денежный фонд · Путешествие · 125 ₽')).toBeTruthy()
+    const writes = calls.filter(c => c.method === 'POST')
+    expect(writes.map(c => c.path)).toEqual([endpoint, endpoint])
+    expect(writes[0]!.headers['idempotency-key']).toBeTruthy()
+    expect(writes[1]!.headers['idempotency-key']).toBe(writes[0]!.headers['idempotency-key'])
+    expect(writes.map(c => c.body)).toEqual([{ amount: money(12500) }, { amount: money(12500) }])
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Повторить обещание' })).toBeNull()
+  })
+
+  it('не показывает «Вы обещали» при успешном ответе с другим id и не меняет завершение попытки', async () => {
+    const endpoint = path + '/' + sharedId + '/fund'
+    let reads = 0
+    const calls = serve({ ...routes,
+      [path]: () => ++reads === 1 ? list : { ...list, gifts: [{ ...list.gifts[0], name: 'Обновлённое название' }] },
+      [endpoint]: { ...list.gifts[0], id: 'other-gift' },
+    })
+    view()
+    fireEvent.click(await screen.findByRole('button', { name: /Скинуться/ }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Сумма, ₽' }), { target: { value: '125' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Записать обещание' }))
+    await screen.findByText('Обновлённое название')
+    expect(reads).toBe(2)
+    expect(screen.queryByText(/Вы обещали/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Повторить обещание' })).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(calls.filter(c => c.method === 'POST').map(c => c.path)).toEqual([endpoint])
+  })
+
+  it('после отказа резерва перечитывает доступные вещи, не раскрывает дарителя и не выбирает другую вещь', async () => {
+    const reserve = path + '/gift-1/reserve'
+    let taken = false
+    const calls = serve({ ...routes, [path]: () => ({ gifts: [
+      { id: 'gift-1', name: 'Книга', reserved: taken, mine: false },
+      { id: 'gift-2', name: 'Ваза', reserved: false, price: money(20000) },
+    ] }), [reserve]: () => {
+      taken = true
+      return { __status: 409, headers: {}, body: { error: { code: 'gift_reserved', message: 'Этот подарок уже выбрал другой гость' } } }
+    } })
+    view()
+    await screen.findByText('Стоимость не указана')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Выбрать подарок' })[0]!)
+    const confirm = screen.getByRole('group', { name: 'Зарезервировать «Книга»?' })
+    expect(posts(calls, reserve)).toHaveLength(0)
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Подтвердить' }))
+    await screen.findByText('Занято')
+    expect(screen.getByRole('alert').textContent).toBe('Этот подарок уже выбрал другой гость')
+    expect(screen.getAllByRole('button', { name: 'Выбрать подарок' })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Снять резерв' })).toBeNull()
+    expect(calls.filter(c => c.path === path && c.method === 'GET')).toHaveLength(2)
+    expect(calls.filter(c => c.method === 'POST').map(c => c.path)).toEqual([reserve])
+  })
+})
+
 describe('R3-02: анти-вишлист — «Добавить» и крестики закрыты, пока список перечитывается; Enter тоже', () => {
   beforeEach(couple)
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -742,7 +843,7 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     }))
     renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
     await screen.findByText('Мясо')
-    fireEvent.click(screen.getByText('Напомнить'))
+    fireEvent.click(screen.getByText('Напомнить команде'))
     await waitFor(() => expect(posts(calls, remindPath)).toHaveLength(1))
     revoked = true
     fireEvent(window, new Event('focus'))
@@ -752,13 +853,13 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     expect(screen.getByText('Участие отозвано')).toBeTruthy()
     expect(screen.queryByText('Мясо')).toBeNull()
     expect(screen.queryByText('Добавить вариант блюда')).toBeNull()
-    expect(screen.queryByText('Напомнить')).toBeNull()
+    expect(screen.queryByText('Напомнить команде')).toBeNull()
 
     revoked = false
     fireEvent(window, new Event('focus'))
     await screen.findByText('Мясо')
     await act(async () => oldReminder.release({ notified: 1, recipients: 45 }))
-    await waitFor(() => expect(disabled('Напомнить')).toBe(false))
+    await waitFor(() => expect(disabled('Напомнить команде')).toBe(false))
     expect(screen.queryByText(/касается гостей: 45/)).toBeNull()
   })
 
@@ -898,7 +999,7 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     expect(puts(calls, MENU)).toHaveLength(1)
   })
 
-  it('напоминает подтвердившему гостю, даже если другой гость проголосовал и отказался', async () => {
+  it('сообщает команде о подтвердившем госте, даже если другой проголосовал и отказался', async () => {
     const remindUrl = `${MENU}/remind`
     const calls = serve(base({
       [MENU]: {
@@ -912,7 +1013,7 @@ describe('R3-02: варианты меню — «Добавить» закрыт
     expect(await screen.findByText(/0 из 1 подтвердивших выбрали блюдо/)).toBeTruthy()
     expect(within(screen.getByText('Мясо', { exact: true }).parentElement!).getByText('0', { exact: true })).toBeTruthy()
     expect(text(r)).toContain('1 гость ещё не выбрал блюдо')
-    fireEvent.click(screen.getByRole('button', { name: 'Напомнить' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Напомнить команде' }))
     await waitFor(() => expect(calls.filter(call => call.method === 'POST' && call.path === remindUrl)).toHaveLength(1))
   })
 })

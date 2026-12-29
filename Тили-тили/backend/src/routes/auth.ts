@@ -218,7 +218,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
             where phone = $1 and deleted_at <= $2::timestamptz - make_interval(days => $3::int)`,
           [phone, checkedAt, RESTORE_WINDOW_DAYS],
         )
-        if (stale[0]) await eraseUser(client, stale[0].id, otp.id)
+        if (stale[0] && !await eraseUser(client, stale[0].id, otp.id)) {
+          throw unauthorized('Вход пока недоступен. Обратитесь в поддержку.')
+        }
 
         // UPSERT удерживает строку владельца номера до записи сессии.
         const { rows: [user] } = await client.query<{ id: string; deleted_at: Date | null }>(

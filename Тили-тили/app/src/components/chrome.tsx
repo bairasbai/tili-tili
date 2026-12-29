@@ -1,5 +1,5 @@
-import { createElement, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Briefcase, Heart, Home, MessageCircle, Search, Settings as SettingsIcon, Store, User, Sparkles } from 'lucide-react'
+import { createElement, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowLeft, Briefcase, CloudOff, Heart, Home, MessageCircle, Search, Settings as SettingsIcon, Store, User, WifiOff, type LucideIcon } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router'
 import { useStore } from '@/lib/store'
 import { t, key } from '@/lib/i18n'
@@ -23,69 +23,102 @@ import type { ShortlistEntry } from '@/lib/api/shortlist'
  * По умолчанию это главная, но внутри раздела она уводит вон из него: с детали
  * анкеты в панели человек ждёт возврата в очередь, а не выхода на «Главную».
  */
-export function TopBar({ title, sub, back, right, fallback, wrapTitle = false }: { title: string; sub?: string; back?: boolean; right?: React.ReactNode; fallback?: string; wrapTitle?: boolean }) {
+export function TopBar({ title, sub, back, right, fallback, wrapTitle = true }: { title: string; sub?: string; back?: boolean | (() => void); right?: React.ReactNode; fallback?: string; wrapTitle?: boolean }) {
   const nav = useNavigate()
   const back2 = () => goBack(n => nav(n), (to, o) => nav(to, o), fallback)
   return (
-    <div className="px-5 pt-6 pb-2 flex items-start justify-between gap-3 fade-in">
-      <div className="flex items-center gap-3 min-w-0">
+    <div className="flex flex-wrap items-start justify-between gap-3 px-5 pb-2 pt-6">
+      <div className="flex min-w-0 flex-1 basis-[14rem] items-start gap-3">
         {back && (
-          <button onClick={back2} className="press w-10 h-10 rounded-full bg-[var(--card)] flex items-center justify-center shrink-0" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
+          <button type="button" onClick={typeof back === 'function' ? back : back2} className="press flex size-12 shrink-0 items-center justify-center rounded-full bg-[var(--card)]" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
             <ArrowLeft size={18} />
           </button>
         )}
         <div className="min-w-0">
-          <h1 className={cn('font-serif-d text-[26px] leading-tight', wrapTitle ? 'break-words' : 'truncate')}>{title}</h1>
-          {sub && <p className="text-[12px] text-[var(--soft)] mt-0.5">{sub}</p>}
+          <h1 className={cn('font-serif-d text-[1.625rem] leading-tight', wrapTitle ? '[overflow-wrap:anywhere]' : 'truncate')}>{title}</h1>
+          {sub && <p className="mt-1 text-sm leading-5 text-[var(--soft)] [overflow-wrap:anywhere]">{sub}</p>}
         </div>
       </div>
-      {right}
+      {right && <div className="ml-auto min-w-0 max-w-full">{right}</div>}
     </div>
   )
 }
 
-/* Нижняя стеклянная навигация.
- * Подписи лежат русскими ключами под `key()` и переводятся в месте показа
- * через `tt()` (R-257). Раньше здесь стоял `t()`: язык застывал на моменте
- * импорта, а `tt()` переводил уже переведённое — работало только потому,
- * что смена языка идёт через перезагрузку. */
+type NavigationTab = { to: string; label: string; icon: LucideIcon | null }
+
 const tabs = [
   { to: '/home', label: key('Главная'), icon: Home },
   { to: '/search', label: key('Поиск'), icon: Search },
-  { to: '/wedding', label: '', icon: null }, // центральная кнопка
-  { to: '/us/chats', label: key('Чаты'), icon: Sparkles },
+  { to: '/wedding', label: key('Свадьба'), icon: null },
+  { to: '/us/chats', label: key('Чаты'), icon: MessageCircle },
   { to: '/us', label: key('Мы'), icon: User },
 ]
 
-export function TabBar() {
+function NavigationTabs({ items, label, unread = 0, couple = false }: { items: NavigationTab[]; label: string; unread?: number; couple?: boolean }) {
   const nav = useNavigate()
-  const loc = useLocation()
+  const { pathname } = useLocation()
   const tt = useT()
-  const activeTo = activeTab(tabs, loc.pathname)
+  const current = activeTab(items, pathname)
+  const bar = useRef<HTMLElement>(null)
+  const unreadId = useId()
+  useLayoutEffect(() => {
+    const element = bar.current
+    const shell = element?.closest<HTMLElement>('.app-shell')
+    if (!element || !shell) return
+    const root = document.documentElement
+    const measure = () => {
+      const desktop = window.matchMedia?.('(min-width: 900px)').matches
+      const height = desktop ? '0px' : `${Math.ceil(element.getBoundingClientRect().height)}px`
+      shell.style.setProperty('--tab-bar-height', height)
+      root.style.setProperty('--tab-bar-scroll-padding', height)
+    }
+    measure()
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : undefined
+    observer?.observe(element)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measure)
+      shell.style.removeProperty('--tab-bar-height')
+      root.style.removeProperty('--tab-bar-scroll-padding')
+    }
+  }, [])
   return (
-    <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] glass-tab z-40">
-      <div className="flex items-end justify-around px-2 pt-2 pb-[max(14px,env(safe-area-inset-bottom))]">
-        {tabs.map(tb => {
-          if (tb.icon === null)
-            return (
-              <button key="w" onClick={() => nav('/wedding')} aria-current={activeTo === tb.to ? 'page' : undefined} className="press halo relative -mt-8 w-[58px] h-[58px] shrink-0 rounded-full grad flex items-center justify-center text-[var(--on-grad)] text-[22px] border-4 border-[var(--bg)]" style={{ boxShadow: '0 12px 28px -8px rgba(201,138,138,.7)' }} aria-label={t('Свадьба')}>
-                💍
-                <span className="halo-label">{t('Свадьба')}</span>
-              </button>
-            )
-          const Icon = tb.icon
-          const on = tb.to === activeTo
+    <nav ref={bar} className={cn('tab-bar', couple && 'tab-bar--couple')} aria-label={label}>
+      <div className="tab-bar-items">
+        {items.map(tab => {
+          const Icon = tab.icon
+          const selected = tab.to === current
+          const tabLabel = tt(tab.label)
+          const showUnread = unread > 0 && tab.to === '/vendor-app/chats'
           return (
-            <button key={tb.to} onClick={() => nav(tb.to)} aria-current={on ? 'page' : undefined} className={cn('press flex min-h-11 min-w-11 w-16 flex-col items-center justify-center gap-1 py-1', on ? 'text-[var(--rose-deep)]' : 'text-[var(--soft)]')}>
-              <Icon size={21} strokeWidth={on ? 2.4 : 1.8} />
-              <span className="text-[9.5px] font-medium tracking-wide">{tt(tb.label)}</span>
-              {on && <span className="tab-dot" />}
-            </button>
+            <div key={tab.to} className="tab-bar-entry">
+              <button type="button" onClick={() => nav(tab.to)} className="tab-bar-item"
+                aria-current={selected ? 'page' : undefined} aria-describedby={showUnread ? unreadId : undefined}>
+                <span className="tab-bar-icon" aria-hidden="true">
+                  {Icon ? <Icon size={22} strokeWidth={selected ? 2.3 : 1.8} /> : (
+                    <svg width="22" height="22" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth={selected ? 2.2 : 1.8}>
+                      <circle cx="11.5" cy="18" r="8" /><circle cx="20.5" cy="18" r="8" />
+                      <path d="M16 2l2.5 3L16 8l-2.5-3z" fill="currentColor" stroke="none" />
+                    </svg>
+                  )}
+                </span>
+                <span className="tab-bar-label">{tabLabel}</span>
+              </button>
+              {showUnread && <>
+                <span className="tab-bar-unread tabular" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>
+                <span id={unreadId} hidden>{t('Непрочитанных сообщений:')} {unread}</span>
+              </>}
+            </div>
           )
         })}
       </div>
     </nav>
   )
+}
+
+export function TabBar() {
+  return <NavigationTabs items={tabs} label={t('Навигация приложения')} couple />
 }
 
 /*
@@ -108,9 +141,7 @@ const vendorTabs = [
 ]
 
 export function VendorTabBar() {
-  const nav = useNavigate()
   const loc = useLocation()
-  const tt = useT()
   const chats = useApi(() => {
     // Check live connectivity when the read starts, including queued reloads.
     if (!navigator.onLine) return Promise.reject(new ApiError('network', 0, 'network', 'Нет связи с сервером'))
@@ -131,32 +162,7 @@ export function VendorTabBar() {
     if (navigator.onLine) reloadChats.current()
   }, [loc.pathname])
   const unread = ready(chats) ? (chats.data ?? []).reduce((sum, c) => sum + (c.unread ?? 0), 0) : 0
-  /* «Кабинет» подсвечен и на его подэкранах — анкете, заявке, отзывах,
-     Раньше это было отдельным условием только здесь; теперь то же правило
-     работает и у навигации пары (F-RL-8-05). */
-  const activeTo = activeTab(vendorTabs, loc.pathname)
-  return (
-    <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] glass-tab z-40" aria-label={t('Навигация кабинета')}>
-      <div className="flex items-end justify-around px-2 pt-2 pb-[max(14px,env(safe-area-inset-bottom))]">
-        {vendorTabs.map(tb => {
-          const Icon = tb.icon
-          const on = tb.to === activeTo
-          return (
-            <button key={tb.to} onClick={() => nav(tb.to)} aria-current={on ? 'page' : undefined} className={cn('press flex min-h-11 min-w-11 w-16 flex-col items-center justify-center gap-1 py-1', on ? 'text-[var(--rose-deep)]' : 'text-[var(--soft)]')}>
-              <span className="relative">
-                <Icon size={21} strokeWidth={on ? 2.4 : 1.8} />
-                {tb.to === '/vendor-app/chats' && unread > 0 && (
-                  <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full grad text-[var(--on-grad)] text-[9px] font-bold flex items-center justify-center tabular">{unread}</span>
-                )}
-              </span>
-              <span className="text-[9.5px] font-medium tracking-wide">{tt(tb.label)}</span>
-              {on && <span className="tab-dot" />}
-            </button>
-          )
-        })}
-      </div>
-    </nav>
-  )
+  return <NavigationTabs items={vendorTabs} label={t('Навигация кабинета')} unread={unread} />
 }
 
 /* Карточка подрядчика в выдаче */
@@ -173,7 +179,7 @@ export function VendorTabBar() {
  * `rating` — null при честном `reviewsCount`. Прежняя шаблонная строка
  * печатала «★ null (2)» буквами (ревью D5-02).
  */
-export function VendorCard({ v, categoryTitle, categoryIcon, tile, candidateAction, candidateStatus, onOpen }: {
+export function VendorCard({ v, categoryTitle, categoryIcon, tile, candidateAction, candidateStatus, onOpen, onRemoveFavorite }: {
   v: ServerVendor
   categoryTitle?: string
   categoryIcon?: string
@@ -181,24 +187,27 @@ export function VendorCard({ v, categoryTitle, categoryIcon, tile, candidateActi
   candidateAction?: React.ReactNode
   candidateStatus?: string
   onOpen: () => void
+  onRemoveFavorite?: () => void
 }) {
   const { favorites, toggleFav } = useStore()
   const id = v.id ?? ''
-  const fav = favorites.includes(id)
+  const fav = !!onRemoveFavorite || favorites.includes(id)
+  const titleId = useId()
+  const [failedPhoto, setFailedPhoto] = useState<string | null>(null)
+  const photo = v.photoUrl !== failedPhoto ? v.photoUrl : null
   return (
-    <div className="card overflow-hidden fade-up group">
-      <button className="w-full text-left" onClick={onOpen}>
-        <div className={cn('h-[104px] relative transition-transform duration-700 group-hover:scale-[1.03]', tile ?? 'bg-[var(--rose-soft)]')} style={{ transitionTimingFunction: 'var(--ease)' }}>
-          <div className="absolute inset-0" style={{ background: 'radial-gradient(circle at 70% 25%, rgba(255,255,255,.65), transparent 55%)' }} />
-          <span className="absolute top-3 left-3 text-[26px]">{categoryIcon}</span>
-          {v.hasVideo && <span className="absolute bottom-3 right-3 text-[9px] font-bold px-2.5 py-1.5 rounded-full bg-black/45 text-white">{t('▶ Видео')}</span>}
-        </div>
-      </button>
-      <div className="p-3.5 flex items-start justify-between gap-2">
-        <button className="text-left min-w-0" onClick={onOpen}>
-          <b className="font-serif-d text-[15px] block truncate">{v.name}</b>
-          <span className="text-[10.5px] text-[var(--soft)] block mt-0.5">
-            {categoryTitle}
+    <div className="card overflow-hidden fade-up">
+      <div className="flex items-start justify-between gap-3 p-3.5">
+        {!photo && categoryIcon && <span aria-hidden="true" className={cn('flex size-10 shrink-0 items-center justify-center rounded-[10px] text-xl',
+          tile ?? 'bg-[var(--rose-soft)]')}>{categoryIcon}</span>}
+        <button type="button" disabled={!id}
+          className="flex-1 min-w-0 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]"
+          data-catalog-vendor-open={id || undefined} onClick={onOpen}>
+          {photo && <img src={photo} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
+            className="mb-3 h-36 w-full rounded-[10px] object-cover sm:h-44" onError={() => setFailedPhoto(photo)} />}
+          <b id={titleId} className="font-serif-d text-[15px] block break-words">{v.name}</b>
+          <span className="mt-1 block text-xs text-[var(--soft)]">
+            {[categoryTitle ? t(categoryTitle) : undefined, v.city ? t(v.city) : undefined].filter(Boolean).join(' · ')}
             {v.artistGenre && <span> · {artistGenreLabel(v.artistGenre)}</span>}
             {v.rating != null
               ? ` · ★ ${v.rating}${v.reviewsCount != null ? ` (${v.reviewsCount})` : ''}`
@@ -209,13 +218,16 @@ export function VendorCard({ v, categoryTitle, categoryIcon, tile, candidateActi
             {/* Анкета из другого города — с городом и километрами от города
                 поиска (фича 011): расстояние считает сервер от центров городов;
                 ноль и null (свой город, нет координат) не показываем. */}
-            {v.distanceKm != null && v.distanceKm > 0 && <span> · {v.city} · {v.distanceKm} {t('км')}</span>}
+            {v.distanceKm != null && v.distanceKm > 0 && <span> · {v.distanceKm} {t('км')}</span>}
+            {v.hasVideo && <span> · {t('▶ Видео')}</span>}
           </span>
           {v.priceFrom?.amount != null && (
             <span className="font-serif-d text-[14px] text-[var(--rose-ink)] font-semibold block mt-1">{t('от')} {fmt(v.priceFrom.amount)}</span>
           )}
         </button>
-        <button onClick={() => toggleFav(id)} className="press w-9 h-9 rounded-full bg-[var(--bg)] flex items-center justify-center shrink-0" aria-label={t('В избранное')}>
+        <button type="button" disabled={!id} onClick={onRemoveFavorite ?? (() => { void toggleFav(id) })} aria-pressed={fav}
+          aria-label={onRemoveFavorite ? t('Убрать из избранного') : t('В избранное')} aria-describedby={onRemoveFavorite ? titleId : undefined}
+          className="press size-11 rounded-full bg-[var(--bg)] flex items-center justify-center shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--rose-ink)]">
           <Heart size={16} className={fav ? 'fill-[#C98A8A] text-[var(--rose-ink)]' : 'text-[var(--soft)]'} />
         </button>
       </div>
@@ -341,25 +353,17 @@ export function Bar({ pct, color }: { pct: number; color?: string }) {
 
 /* Connection status occupies real layout space; it must not cover page controls. */
 export function OfflineBanner() {
-  const [online, setOnline] = useState(() => navigator.onLine)
-  /* Сеть и сервер — разные поломки: при живом Wi-Fi и лежащем бэкенде
-     navigator.onLine говорит «онлайн», а приложение показывает пустоту. */
+  const online = useProgramOnline(undefined, true)
   const server = useServerHealth()
-  useEffect(() => {
-    const on = () => setOnline(true)
-    const off = () => setOnline(false)
-    window.addEventListener('online', on)
-    window.addEventListener('offline', off)
-    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
-  }, [])
   if (online && server !== 'down') return null
+  const Icon = online ? CloudOff : WifiOff
   return (
-    <div role="status" data-testid="connection-status" className="relative w-full z-50 px-5 pt-2">
-      <div className="rounded-2xl bg-[var(--ink)] text-[var(--bg)] text-[11.5px] font-semibold px-4 py-2.5 text-center" style={{ boxShadow: 'var(--shadow-lift)' }}>
-        {/* A saved DayX snapshot is read-only, not an offline write queue. */}
-        {online
+    <div role="status" aria-atomic="true" data-testid="connection-status" className="relative w-full px-4 pt-2">
+      <div className="mx-auto flex max-w-[640px] items-start gap-2 rounded-[8px] border border-[var(--line)] bg-[var(--card)] px-3 py-2 text-sm leading-5 text-[var(--ink)]">
+        <Icon size={17} aria-hidden="true" className="mt-px shrink-0 text-[var(--primary-action)]" />
+        <span>{online
           ? t('Сервер не отвечает — актуальность данных не проверена')
-          : t('Нет сети — новые данные недоступны')}
+          : t('Нет сети — новые данные недоступны')}</span>
       </div>
     </div>
   )

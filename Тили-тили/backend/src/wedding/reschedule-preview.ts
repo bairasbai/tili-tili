@@ -31,6 +31,36 @@ export const rescheduleVendorBusySql = `exists (
   select 1 from vendor_external_calendar_periods p where p.vendor_id=d.vendor_id and p.days @> $2::date
 )`
 
+/** $1 = wedding, $2 = target date. Move wall time in the venue zone, then
+ * add elapsed seconds, so even a block crossing a DST boundary keeps its length. */
+export function rescheduledTimelineSql(targetZone: 'w.tz' | '$5::text') {
+  return `
+    select m.*,
+      -- Same validity rules as timeline_interval_valid and timeline_duration_consistent.
+      ((m.next_end is not null and (m.next_start is null or m.next_end<m.next_start or m.next_end-m.next_start>interval '7 days'))
+        or (m.next_start is not null and m.duration_minutes is not null and (m.next_end is null
+          or abs(extract(epoch from m.next_end-m.next_start)-m.duration_minutes*60)>0.001))) as interval_blocked
+    from (
+      select t.id,t.name,t.starts_at,t.ends_at,t.duration_minutes,s.next_start,
+        case
+          -- Retain the legacy end until the missing start has been explicitly repaired.
+          when t.starts_at is null and t.ends_at is not null then t.ends_at+make_interval(days=>coalesce($2::date-w.date,0))
+          else s.next_start + make_interval(secs => case when w.date is null then t.duration_minutes*60
+            else extract(epoch from t.ends_at-t.starts_at) end)
+        end as next_end
+      from wedding w cross join timeline_events t
+      join wedding_events e on e.id=t.program_event_id and e.wedding_id=t.wedding_id and e.is_main
+      cross join lateral (
+        select (case when t.starts_at is null and t.ends_at is not null then null
+          when w.date is null then ($2::date+t.template_day_offset)+t.template_start
+          else (t.starts_at at time zone w.tz)+make_interval(days=>($2::date-w.date))
+          end) at time zone ${targetZone} as next_start
+      ) s
+      where t.wedding_id=$1 and w.date is distinct from $2::date and not t.fixed
+        and (w.date is not null or (t.starts_at is null and t.template_start is not null))
+    ) m`
+}
+
 /** One statement gives the preview a consistent snapshot without taking the calendar write prefix. */
 async function readSnapshot(db: Queryable, { weddingId, date }: ReschedulePreviewOrigin) {
   const { rows: [snapshot] } = await db.query<Snapshot>(`
@@ -44,25 +74,17 @@ async function readSnapshot(db: Queryable, { weddingId, date }: ReschedulePrevie
         and not (w.date is null and t.source='system' and t.kind='checklist'
           and t.sort=$4 and t.period=$5 and t.excluded_reason is null)
     ), timeline as (
-      select t.id,t.name,t.starts_at,t.ends_at,
-        case when w.date is not null then t.starts_at+make_interval(days=>($2::date-w.date))
-          else (($2::date+t.template_day_offset)+t.template_start) at time zone w.tz end as next_start,
-        case when w.date is not null then t.ends_at+make_interval(days=>($2::date-w.date))
-          else ((($2::date+t.template_day_offset)+t.template_start) at time zone w.tz)
-            + make_interval(secs=>t.duration_minutes*60) end as next_end
-      from wedding w cross join timeline_events t
-      join wedding_events e on e.id=t.program_event_id and e.wedding_id=t.wedding_id and e.is_main
-      where t.wedding_id=$1 and w.changed and not t.fixed
-        and (w.date is not null or (t.starts_at is null and t.template_start is not null))
+      ${rescheduledTimelineSql('w.tz')}
     ), bookings as (
       select d.id,coalesce(v.name,d.external_name,s.label) as name,e.id as event_id,
         (s.program_event_id is null or coalesce(e.is_main,false)) as moves,
         case
           when c.deal_id is not null then 'agreement_required'
           when v.id is null then 'unknown'
-          when ${rescheduleVendorBusySql} then 'busy'
           when p.mode='resources' or exists (select 1 from resource_allocations a where a.vendor_id=v.id and a.released_at is null)
+            or legacy_calendar_bounds_date_booking_blocked(v.id)
             then 'agreement_required'
+          when ${rescheduleVendorBusySql} then 'busy'
           when exists (select 1 from (${activeHoldDaysSql}) holds where holds.vendor_id=v.id and holds.date=$2::date)
             then 'hold'
           when exists (select 1 from vendor_free_date_confirmations f where f.vendor_id=v.id and f.date=$2::date
@@ -82,8 +104,9 @@ async function readSnapshot(db: Queryable, { weddingId, date }: ReschedulePrevie
       coalesce((select jsonb_agg(jsonb_build_object('id',id,'title',title,'before',due,'after',next_due) order by id)
         from deadlines where due is distinct from next_due),'[]'::jsonb) as tasks,
       coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',name,'beforeStart',starts_at,'afterStart',next_start,
-        'beforeEnd',ends_at,'afterEnd',next_end) order by id)
-        from timeline where row(starts_at,ends_at) is distinct from row(next_start,next_end)),'[]'::jsonb) as timeline,
+        'beforeEnd',ends_at,'afterEnd',next_end) || (case when interval_blocked
+          then jsonb_build_object('blockingReason','invalid_interval') else '{}'::jsonb end) order by id)
+        from timeline where interval_blocked or row(starts_at,ends_at) is distinct from row(next_start,next_end)),'[]'::jsonb) as timeline,
       coalesce((select jsonb_agg(jsonb_build_object('id',e.id,'name',e.name,'before',e.date,
         'after',case when e.is_main then $2::date else e.date end,'main',e.is_main) order by e.is_main desc,e.date nulls last,e.id)
         from wedding_events e where e.wedding_id=$1),'[]'::jsonb) as events,
@@ -98,8 +121,11 @@ async function readSnapshot(db: Queryable, { weddingId, date }: ReschedulePrevie
 
 function canConfirm(snapshot: Snapshot) {
   return snapshot.currentDate !== snapshot.newDate &&
+    !snapshot.timeline.some(block => block.blockingReason === 'invalid_interval') &&
     !snapshot.bookings.some(booking => booking.availability === 'busy' || booking.availability === 'agreement_required')
 }
+
+export const reschedulePreviewBlocked = () => conflict('reschedule_preview_blocked', 'На выбранную дату есть препятствия для переноса')
 
 export async function issueWeddingReschedulePreview(db: Queryable, origin: ReschedulePreviewOrigin, secret: string): Promise<Preview> {
   const snapshot = await readSnapshot(db, origin)
@@ -126,5 +152,5 @@ export async function assertWeddingReschedulePreview(db: Queryable, origin: Resc
   } catch { throw changed() }
   const snapshot = await readSnapshot(db, origin)
   if (expected !== digest(snapshot)) throw changed()
-  if (!canConfirm(snapshot)) throw conflict('reschedule_preview_blocked', 'На выбранную дату есть препятствия для переноса')
+  if (!canConfirm(snapshot)) throw reschedulePreviewBlocked()
 }

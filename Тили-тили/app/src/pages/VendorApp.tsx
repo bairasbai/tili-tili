@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { Check, ChevronRight, MessageCircle, CalendarDays, Plus, Star } from 'lucide-react'
+import { Bell, Check, ChevronRight, MessageCircle, CalendarDays, Plus, Star } from 'lucide-react'
 import { Tile, TopBar } from '@/components/chrome'
+import { catIcon } from '@/lib/icons'
 import { AsyncState, CabinetDenied, num, ready } from '@/components/AsyncState'
 import { CityPicker } from '@/components/CityPicker'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -42,10 +43,12 @@ import { getCategories } from '@/lib/api/catalog'
 import { getChats } from '@/lib/api/chats'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { useVendorReturn } from './useVendorReturn'
 import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { cn, currentMonth, plural } from '@/lib/utils'
 import { getI18nLang, t } from '@/lib/i18n'
-import { fmt, parseWholeRubles, rub } from '@/lib/money'
+import { fmt, parsePaymentRubles, parseWholeRubles, rub } from '@/lib/money'
+import { formatVendorComparisonRate, vendorRateUnits, type VendorComparisonRate } from '@/lib/vendorComparisonRate'
 import { formatWeddingDate, monthGrid, monthTitle } from '@/lib/weddingDate'
 
 /*
@@ -69,8 +72,10 @@ function VendorDashboardContent() {
   const [month, setMonth] = useState(currentMonth)
 
   const profile = useApi(() => getVendorProfile().catch(noProfile), [])
-  const online = useLiveAccess(profile.reload, true)
   const leads = useApi(() => getVendorLeads(), [])
+  const reloadProfile = profile.reload, reloadLeads = leads.reload
+  const recheck = useCallback(() => { reloadProfile(); reloadLeads() }, [reloadProfile, reloadLeads])
+  const online = useLiveAccess(recheck, true)
   const reviews = useApi(() => getVendorReviews(), [])
   const calendar = useApi(async () => online ? {
     month, days: await getVendorCalendar(month), checkedAt: new Date().toISOString(),
@@ -92,6 +97,10 @@ function VendorDashboardContent() {
      ERR-0012). Null — прочерк, а не ноль (R-178). */
   const rating = p?.rating ?? null
   const newLeads = leadList.filter(l => l.status === 'new').length
+  const leadsCurrent = online && ready(profile) && !profile.refreshing && !!p && ready(leads) && !leads.refreshing
+  const { region: incomingRegion, row: incomingRow, open: openIncoming } = useVendorReturn('leads', leadsCurrent)
+  const firstNew = leadsCurrent && p?.published === true && p.blocked === false
+    ? leadList.find(l => l.status === 'new' && l.id) : undefined
   const updateInFlight = useRef(false)
   const [updateAck, setUpdateAck] = useState<VendorUpdateAcknowledgment>({
     pendingId: null, revision: 0, error: null,
@@ -120,14 +129,40 @@ function VendorDashboardContent() {
       <AsyncState q={profile} forbiddenText={profile.forbiddenText} />
     </div>
   )
-  if (!p) return <VendorNoProfile />
+  if (!p) return profile.refreshing || !online
+    ? <p role="status" className="px-5 py-6 text-sm">{t(online ? 'Проверяем статус анкеты…' : 'Нет связи с сервером')}</p>
+    : <VendorNoProfile />
+
+  const leadRow = (l: typeof leadList[number]) => (
+    <button type="button" key={l.id} ref={button => incomingRow(l.id, button)} disabled={!leadsCurrent || !l.id}
+      onClick={() => openIncoming(l.id, `/vendor-app/leads/${l.id}`)}
+      className="press w-full card-s p-4 flex flex-wrap items-center gap-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
+      <span className="flex-1 basis-36 min-w-0 [overflow-wrap:anywhere]">
+        <b className="block text-base">{l.coupleName}</b>
+        <span className="block text-sm text-[var(--soft)]">{[l.weddingDate ? formatWeddingDate(l.weddingDate) : t('дата не назначена'), l.city].filter(Boolean).join(' · ')}</span>
+      </span>
+      {l === firstNew
+        ? <span className="rounded-[8px] bg-[var(--primary-action)] px-4 py-3 text-sm font-semibold text-[var(--primary-action-ink)]"><span className="sr-only">{t('Новая')} ·</span>{' '}{t('Ответить')}</span>
+        : <span className={cn('text-xs font-semibold px-2.5 py-1.5 rounded-[8px]', LEAD_TILE[l.status ?? ''])}>{t(LEAD_LABEL[l.status ?? ''] ?? '')}</span>}
+    </button>
+  )
 
   return (
     <div className="pb-28">
       <TopBar title={p?.name ?? t('Кабинет подрядчика')} sub={p?.city ?? ''} right={
-        <button onClick={() => nav('/vendor-app/profile')} className="press h-10 px-4 rounded-full grad text-[var(--on-grad)] text-[11.5px] font-bold">{t('Анкета')}</button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" ref={button => incomingRow('inbox', button)} onClick={() => openIncoming('inbox', '/vendor-app/notifications')}
+            className="press inline-flex min-h-11 items-center gap-2 rounded-[8px] bg-[var(--card)] px-3 text-sm font-semibold">
+            <Bell aria-hidden="true" size={17} />{t('Уведомления')}
+          </button>
+          <button type="button" onClick={() => nav('/vendor-app/profile')} className="press min-h-11 px-4 rounded-[8px] bg-[var(--card)] text-sm font-semibold">{t('Анкета')}</button>
+        </div>
       } />
       <div className="px-5 mt-2">
+        {firstNew && <div className="mb-4">
+          <h2 className="font-serif-d mb-2 text-xl">{t('Новая заявка')}</h2>
+          {leadRow(firstNew)}
+        </div>}
         <VendorQuickStartCard profile={p} online={online} refreshing={profile.refreshing} />
 
         {p.id && <VendorProfileShare vendorId={p.id} published={p.published === true} blocked={p.blocked === true} online={online} />}
@@ -246,27 +281,16 @@ function VendorDashboardContent() {
           <VendorResources vendorId={p.id} />
         </div>}
 
-        <div className="flex justify-between items-baseline px-1 mt-6 mb-2">
+        <div ref={incomingRegion} tabIndex={-1} className="flex flex-wrap justify-between items-baseline px-1 mt-6 mb-2">
           <h2 className="font-serif-d text-[19px]">{t('Входящие заявки')}</h2>
-          <button onClick={() => nav('/vendor-app/deals')} className="press text-[10.5px] font-bold text-[var(--sage-deep)]">{t('Сделки →')}</button>
+          <button type="button" ref={button => incomingRow('orders', button)} onClick={() => openIncoming('orders', '/vendor-app/deals')} className="press min-h-11 text-sm font-semibold text-[var(--sage-deep)]">{t('Сделки →')}</button>
         </div>
-        <AsyncState q={leads} />
-        {!leadList.length && ready(leads) && (
+        <AsyncState q={leads} forbiddenText={leads.forbiddenText} />
+        {!leadList.length && leadsCurrent && (
           <p className="text-[12px] text-[var(--soft)] py-3">{t('Заявок пока нет. Они приходят из каталога, когда пара пишет или бронирует.')}</p>
         )}
         <div className="space-y-2.5 stagger">
-          {leadList.map(l => (
-            <button key={l.id} onClick={() => nav(`/vendor-app/leads/${l.id}`)} className="press w-full card-s p-4 flex items-center gap-3 text-left fade-up">
-              <div className="w-11 h-11 rounded-full grad flex items-center justify-center text-[var(--on-grad)] font-serif-d text-[15px] shrink-0">{(l.coupleName ?? '?')[0]}</div>
-              <div className="flex-1 min-w-0">
-                <b className="text-[13.5px]">{l.coupleName}</b>
-                <p className="text-[10.5px] text-[var(--soft)] mt-0.5 truncate">
-                  {[l.weddingDate ? formatWeddingDate(l.weddingDate) : t('дата не назначена'), l.city].filter(Boolean).join(' · ')}
-                </p>
-              </div>
-              <span className={cn('text-[9px] font-bold px-2.5 py-1.5 rounded-full shrink-0', LEAD_TILE[l.status ?? 'new'])}>{t(LEAD_LABEL[l.status ?? 'new'] ?? '')}</span>
-            </button>
-          ))}
+          {leadList.filter(l => l !== firstNew).map(leadRow)}
         </div>
       </div>
     </div>
@@ -594,7 +618,7 @@ function VendorNoProfile() {
       <p className="text-[12.5px] text-[var(--soft)] mt-3 leading-relaxed">
         {t('Заполните её — категория, город, пакеты и цены. После публикации вы появитесь в каталоге и в фильтре «свободен на дату».')}
       </p>
-      <button onClick={() => nav('/vendor-app/profile')} className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px] mt-6">{t('Заполнить анкету')}</button>
+      <button type="button" onClick={() => nav('/vendor-app/profile')} className="press w-full min-h-[52px] rounded-[8px] bg-[var(--primary-action)] text-[var(--primary-action-ink)] font-semibold text-base mt-6">{t('Заполнить анкету')}</button>
     </div>
   )
 }
@@ -664,6 +688,14 @@ function ScopedVendorProfileWizard() {
   }, [])
   const nav = useNavigate()
   const [step, setStep] = useState(0)
+  const stepHeader = useRef<HTMLDivElement>(null)
+  const previousStep = useRef(step)
+  useLayoutEffect(() => {
+    if (step === previousStep.current) return
+    previousStep.current = step
+    stepHeader.current?.focus({ preventScroll: true })
+    stepHeader.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' })
+  }, [step])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [needsReload, setNeedsReload] = useState(false)
@@ -701,7 +733,10 @@ function ScopedVendorProfileWizard() {
          при первом же «Далее» (ERR-0281, R-281). `id` и состав — с сервера:
          без них «Далее» заводил пакеты заново и стирал, что в них входит, а
          брони теряли пакет (019, FR-006, ERR-0318). */
-      packages: (p?.packages ?? []).map(x => ({ key: x.id, id: x.id, name: x.name, price: x.price?.amount ?? null, includes: x.includes })),
+      packages: (p?.packages ?? []).map(x => ({
+        key: x.id, id: x.id, name: x.name, price: x.price?.amount ?? null,
+        includes: x.includes, comparisonRate: x.comparisonRate,
+      })),
       /* Права на фото и согласие снятых (152-ФЗ, план бэкенда §7): подтверждение
          одноразовое — уже данное сервер помнит, и галочка не спрашивается заново. */
       mediaRights: !!p?.mediaRights,
@@ -716,9 +751,26 @@ function ScopedVendorProfileWizard() {
   const pkgFocus = useInlineFormFocus(pkgForm !== null && step === 2, pkgForm)
   const [pkgName, setPkgName] = useState('')
   const [pkgPrice, setPkgPrice] = useState('')
+  const [pkgRateAmount, setPkgRateAmount] = useState('')
+  const [pkgRateUnit, setPkgRateUnit] = useState<VendorComparisonRate['unit'] | ''>('')
   const [pkgIncludes, setPkgIncludes] = useState('')
 
   const steps = [t('Категория'), t('О себе'), t('Услуги и цены'), t('Портфолио'), t('Публикация')]
+  const stepTitle = `${t('Шаг ')}${step + 1}${t(' из 5 · ')}${steps[step]}`
+  const savedPackages = p?.packages ?? []
+  const changedPackages = form?.packages.filter(pkg => {
+    const saved = savedPackages.find(item => item.id === pkg.id)
+    return !saved || pkg.name !== saved.name || pkg.price !== (saved.price?.amount ?? null) ||
+      pkg.comparisonRate?.amount !== saved.comparisonRate?.amount || pkg.comparisonRate?.unit !== saved.comparisonRate?.unit ||
+      pkg.includes.length !== saved.includes.length || pkg.includes.some((line, lineIndex) => line !== saved.includes[lineIndex])
+  }) ?? []
+  const removedPackages = savedPackages.filter(saved => form && !form.packages.some(pkg => pkg.id === saved.id))
+  const packagesChanged = changedPackages.length > 0 || removedPackages.length > 0
+  const draftChanged = form && (packagesChanged || form.categoryId !== (p?.categoryId ?? '') ||
+    form.name.trim() !== (p?.name ?? '') || form.city.name !== (p?.city ?? '') ||
+    (form.city.region ?? '') !== (p?.cityRegion ?? '') || (form.about ?? '').trim() !== (p?.about ?? '') ||
+    (form.phone ?? '').trim() !== (p?.phone ?? '') || (priceFromDraft !== null && priceFromDraft !== priceText(p?.priceFrom?.amount ?? null)) ||
+    Object.values(artistChanges).some(value => value !== undefined))
   const set = (patch: Partial<WizardDraft>) => setForm(f => (f ? { ...f, ...patch } : f))
 
   /* После заполнения основных полей сохраняем данные при каждом переходе,
@@ -841,6 +893,8 @@ function ScopedVendorProfileWizard() {
     setPkgForm(pkg ? pkg.key : 'new')
     setPkgName(pkg?.name ?? '')
     setPkgPrice(priceText(pkg?.price ?? null))
+    setPkgRateAmount(priceText(pkg?.comparisonRate?.amount ?? null))
+    setPkgRateUnit(pkg?.comparisonRate?.unit ?? '')
     setPkgIncludes((pkg?.includes ?? []).join('\n'))
   }
   const closePkg = () => { setPkgForm(null); setPkgName(''); setPkgPrice(''); setPkgIncludes('') }
@@ -889,6 +943,15 @@ function ScopedVendorProfileWizard() {
       setErr(t('Укажите название и цену пакета — целое число рублей больше нуля'))
       return
     }
+    const oldRate = editing?.comparisonRate
+    const rateAmount = parsePaymentRubles(pkgRateAmount)
+    if (pkgRateUnit && rateAmount === null) {
+      setErr(t('Укажите ставку больше нуля'))
+      return
+    }
+    const comparisonRate: VendorComparisonRate | null = pkgRateUnit && rateAmount !== null
+      ? { amount: rateAmount, currency: 'RUB', unit: pkgRateUnit } : null
+    const rateUpdate = comparisonRate || oldRate ? { comparisonRate } : {}
     const includes = parseIncludes(pkgIncludes)
     if (includes.length > INCLUDES_MAX || includes.some(line => line.length > INCLUDE_MAX_LEN)) {
       setErr(t('В составе пакета — до 40 пунктов, каждый до 200 знаков'))
@@ -897,8 +960,8 @@ function ScopedVendorProfileWizard() {
     setErr(null)
     set({
       packages: editing
-        ? form.packages.map(pkg => (pkg.key === editing.key ? { ...pkg, name, price, includes } : pkg))
-        : [...form.packages, { key: newDraftKey(), name, price, includes }],
+        ? form.packages.map(pkg => (pkg.key === editing.key ? { ...pkg, name, price, includes, ...rateUpdate } : pkg))
+        : [...form.packages, { key: newDraftKey(), name, price, includes, ...rateUpdate }],
     })
     closePkg()
   }
@@ -932,8 +995,22 @@ function ScopedVendorProfileWizard() {
        телефоне оказывалась под ним — нажатие перехватывала навигация
        (живая проверка 2026-09-18, 390px). */
     <div className="min-h-dvh flex flex-col pb-28">
-      <TopBar back title={t('Моя анкета')} sub={`${t('Шаг ')}${step + 1}${t(' из 5 · ')}${steps[step]}`} />
+      <div ref={stepHeader} role="group" aria-label={stepTitle} tabIndex={-1} className="focus-visible:outline-offset-[-2px]">
+        <TopBar back title={t('Моя анкета')} sub={stepTitle} fallback="/vendor-app" />
+      </div>
       <AsyncState q={profile} />
+      {ready(profile) && <section className="mx-5 mt-3 card-s p-4 text-sm">
+        <p className="font-semibold">{t(p?.blocked
+          ? 'Анкета заблокирована модератором — в каталоге её нет, публикация закрыта'
+          : p?.published ? 'Анкета опубликована — вы в каталоге'
+          : p ? 'Анкета не опубликована — пары её не видят' : 'Анкета ещё не сохранена')}</p>
+        {form && (draftChanged || p) && <p className="mt-1 text-[var(--soft)]" aria-live="polite">
+          {t(draftChanged ? 'Изменения ещё в форме' : 'Сохранено в анкете')}
+        </p>}
+        {p?.id && <Link to="/vendor-app/verification" className="inline-flex min-h-11 items-center font-semibold text-[var(--rose-ink)] underline">
+          {t('Верификация')}
+        </Link>}
+      </section>}
       {p?.moderationReason && !p.published && !p.blocked && (
         <section className="mx-5 mt-3 card-s p-4 text-sm" aria-label={t('Анкета снята с публикации')}>
           <h2 className="font-semibold">{t('Анкета снята с публикации')}</h2>
@@ -956,12 +1033,23 @@ function ScopedVendorProfileWizard() {
                 <p role="status" className="mb-3 text-xs text-[var(--soft)]">{t('При сохранении другой категории сведения о выступлении будут удалены.')}</p>
             )}
             <div className="grid grid-cols-2 gap-2.5">
-              {(cats.data ?? []).map(c => (
-                <button key={c.id} onClick={() => set({ categoryId: c.id ?? '' })}
-                  className={cn('press card-s p-4 text-[12.5px] font-semibold text-left', form?.categoryId === c.id && 'ring-2 ring-[var(--rose)]')}>
-                  {c.icon} {c.title}
-                </button>
-              ))}
+              {(cats.data ?? []).map(c => {
+                const selected = !!c.id && form?.categoryId === c.id
+                const Icon = catIcon(c.id ?? '')
+                return (
+                  <button key={c.id} type="button" aria-pressed={selected}
+                    onClick={event => {
+                      set({ categoryId: c.id ?? '' })
+                      if (!p && !form?.categoryId) event.currentTarget.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
+                    }}
+                    className={cn('press card-s scroll-mb-48 flex items-center gap-2 min-h-14 px-3 py-3 text-[13px] font-semibold text-left', selected && '!border-[var(--rose-deep)] !bg-[var(--rose-soft)]')}>
+                    <span aria-hidden="true" className="grid w-5 shrink-0 place-items-center">
+                      {selected ? <Check size={18} strokeWidth={3} className="text-[var(--rose-ink)]" /> : <Icon size={18} className="text-[var(--ink2)]" />}
+                    </span>
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{c.title}</span>
+                  </button>
+                )
+              })}
             </div>
           </>
         )}
@@ -1029,6 +1117,10 @@ function ScopedVendorProfileWizard() {
 
         {step === 2 && form && (
           <div className="space-y-3">
+            {packagesChanged && <div role="status" className="card-s space-y-1 p-3 text-sm">
+              <p>{t('Изменения пакетов пока в форме. Нажмите «Далее», чтобы сохранить их в анкете.')}</p>
+              {err && <p className="break-words">{[...changedPackages, ...removedPackages].map(pkg => pkg.name).join(' · ')}</p>}
+            </div>}
             <label className="card p-4 block">
               <span className="text-xs tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('Цена «от», ₽')}</span>
               <input value={priceFromDraft ?? priceText(form.priceFrom ?? null)} onChange={e => setPriceFromDraft(e.target.value)}
@@ -1061,6 +1153,7 @@ function ScopedVendorProfileWizard() {
                 </div>
                 {/* Состав — то, что пара сравнивает между кандидатами (019, FR-005). */}
                 {pkg.includes.length > 0 && <p className="text-[11px] text-[var(--soft)] mt-1.5 leading-relaxed">{pkg.includes.join(' · ')}</p>}
+                {pkg.comparisonRate && <p className="text-xs mt-1.5">{formatVendorComparisonRate(pkg.comparisonRate)}</p>}
                 <button ref={pkgOpener === pkg.key ? pkgFocus.triggerRef : undefined} type="button" onClick={() => openPkg(pkg)} className="press min-h-11 min-w-11 px-2 text-xs font-bold text-[var(--rose-deep)] mt-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]" aria-label={`${t('Изменить пакет')} ${pkg.name}`}>{t('Изменить')}</button>
               </div>
             ))}
@@ -1076,13 +1169,25 @@ function ScopedVendorProfileWizard() {
                   <input value={pkgPrice} onChange={e => setPkgPrice(e.target.value)} inputMode="numeric" placeholder={t('Цена, ₽')} className="mt-1 w-full h-11 px-4 rounded-full bg-[var(--card)] text-[13px] font-normal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]" />
                 </label>
                 <label className="block text-xs font-semibold">
+                  {t('Единица ставки для сравнения')}
+                  <select value={pkgRateUnit} onChange={e => setPkgRateUnit(e.target.value as typeof pkgRateUnit)} className="mt-1 w-full min-h-11 px-4 rounded-full bg-[var(--card)] text-sm">
+                    <option value="">{t('Без ставки')}</option>
+                    <option value="hour">{t(vendorRateUnits.hour)}</option>
+                    <option value="shift">{t(vendorRateUnits.shift)}</option>
+                  </select>
+                </label>
+                {pkgRateUnit && <label className="block text-xs font-semibold">
+                  {t('Ставка для сравнения, ₽')}
+                  <input value={pkgRateAmount} onChange={e => setPkgRateAmount(e.target.value)} inputMode="numeric" className="mt-1 w-full min-h-11 px-4 rounded-full bg-[var(--card)] text-sm" />
+                </label>}
+                <label className="block text-xs font-semibold">
                   {t('Что входит')}
                   <textarea value={pkgIncludes} onChange={e => setPkgIncludes(e.target.value)} rows={4} placeholder={t('Что входит — по пункту в строке')} aria-label={t('Что входит')}
                     className="mt-1 w-full px-4 py-3 rounded-[18px] bg-[var(--card)] text-[12.5px] font-normal resize-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-deep)]" />
                 </label>
                 <div className="flex gap-2">
                   <button onClick={closePkg} className="press flex-1 h-11 rounded-full bg-[var(--card)] text-[12px] font-semibold text-[var(--soft)]">{t('Отмена')}</button>
-                  <button onClick={savePkg} className="press flex-1 h-11 rounded-full grad text-[var(--on-grad)] text-[12px] font-bold">{pkgForm === 'new' ? t('Добавить') : t('Сохранить')}</button>
+                  <button onClick={savePkg} className="press flex-1 h-11 rounded-full bg-[var(--primary-action)] text-[var(--primary-action-ink)] text-[12px] font-bold">{pkgForm === 'new' ? t('Добавить') : t('Сохранить')}</button>
                 </div>
               </div>
             ) : (
@@ -1132,9 +1237,7 @@ function ScopedVendorProfileWizard() {
             {/* Заблокированной анкете публикация закрыта (409): кнопка ниже только
                 сохраняет, а причина названа здесь, а не отказом после нажатия. */}
             <p className="text-[11px] text-[var(--soft)] leading-relaxed px-1">
-              {p?.blocked
-                ? <span role="alert" className="text-[var(--rose-ink)] font-semibold">{t('Анкета заблокирована модератором — в каталоге её нет, публикация закрыта')}</span>
-                : p?.published
+              {p?.blocked ? null : p?.published
                 ? t('Анкета уже опубликована. Изменения видны парам сразу после сохранения.')
                 : t('После публикации анкета появляется в каталоге сразу, модерация проверит её в течение суток.')}
             </p>
@@ -1144,9 +1247,9 @@ function ScopedVendorProfileWizard() {
 
       {err && <p role="alert" className="px-5 text-[12px] text-[var(--rose-ink)]">{err}</p>}
       {needsReload && <p role="alert" className="px-5 text-[12px] text-[var(--rose-ink)]">{t('Анкета изменилась. При загрузке сохранённой версии несохранённые правки будут сброшены.')}</p>}
-      <div className="px-5 pt-5 space-y-2">
+      <div className={cn('px-5 pt-5 space-y-2', step === 0 && !p && form?.categoryId && !needsReload && 'sticky action-bar glass-tab z-20')}>
         <button disabled={busy || !form} onClick={() => needsReload ? reloadSavedProfile() : step === 4 ? (p?.blocked ? saveAnd(() => setPublishedNow(true)) : publish()) : saveAnd(() => setStep(Math.min(4, step + 1)))}
-          className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px] flex items-center justify-center gap-2 disabled:opacity-50"
+          className="press w-full h-[52px] rounded-full bg-[var(--primary-action)] text-[var(--primary-action-ink)] font-semibold text-[13.5px] flex items-center justify-center gap-2 disabled:opacity-50"
           style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>
           {needsReload ? (busy ? t('Загружаем…') : t('Загрузить сохранённую анкету')) : busy ? t('Сохраняем…') : step === 4 ? (p?.blocked || p?.published ? t('Сохранить изменения') : t('Опубликовать анкету ✨')) : t('Далее')} <ChevronRight size={16} />
         </button>
@@ -1167,15 +1270,21 @@ function ScopedVendorProfileWizard() {
  * Поэтому здесь только сделки, а заявки живут в кабинете отдельным списком.
  */
 export function VendorDeals() {
-  const nav = useNavigate()
-  const q = useApi(() => getVendorDeals(), [])
+  const scope = useLegacySessionKey('vendor-deals')
+  return <VendorDealsList key={scope} />
+}
+
+function VendorDealsList() {
+  const capture = useLegacyActionScope('vendor-deals')
+  const q = useApi(() => getVendorDeals(capture()), [capture])
+  const { region: orderRegion, row: orderRow, open: openOrder } = useVendorReturn('deals', ready(q) && !q.refreshing)
   const items = q.data?.items ?? []
   const expected = q.data?.expected?.amount ?? 0
   const active = items.filter(d => d.state !== 'cancelled' && d.state !== 'done').length
 
   return (
     <div className="pb-28">
-      <TopBar back title={t('Сделки')} sub={t('Активные и архив')} />
+      <TopBar back fallback="/vendor-app" title={t('Сделки')} sub={t('Активные и архив')} />
       {ready(q) && <Link to="/vendor-app/archived-contracts" className="press mx-5 mt-3 flex min-h-11 items-center justify-between card-s px-4 text-[13px] font-semibold">
         {t('Архив договоров')}<ChevronRight size={16} aria-hidden="true" />
       </Link>}
@@ -1215,19 +1324,20 @@ export function VendorDeals() {
       {!items.length && ready(q) && (
         <p className="px-5 mt-4 text-[12px] text-[var(--soft)]">{t('Сделок пока нет. Они появляются, когда пара бронирует вас из каталога.')}</p>
       )}
-      <div className="px-5 mt-3 space-y-2.5 stagger">
+      <div ref={orderRegion} role="region" aria-label={t('Сделки')} tabIndex={-1} className="px-5 mt-3 space-y-2.5 stagger">
         {items.map(d => (
           /* Строка открывает карточку сделки (План §8.2): журнал, оплаты, договор, чат. */
-          <button key={d.id} onClick={() => nav(`/vendor-app/deals/${d.id}`)} className="press w-full card-s p-4 flex items-center gap-3 fade-up text-left">
+          <button type="button" key={d.id} ref={button => orderRow(d.id, button)} disabled={!d.id} onClick={() => openOrder(d.id, `/vendor-app/deals/${d.id}`)}
+            className="press w-full card-s p-4 flex flex-wrap items-center gap-3 fade-up text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
             <Tile icon={DEAL_ICON[d.state ?? ''] ?? '💬'} tile="bg-[var(--rose-soft)]" size={44} />
-            <div className="flex-1 min-w-0">
-              <b className="text-[13.5px]">{d.coupleName}</b>
-              <p className="text-[10.5px] text-[var(--soft)]">
+            <div className="flex-1 basis-36 min-w-0 [overflow-wrap:anywhere]">
+              <b className="text-base">{d.coupleName}</b>
+              <p className="text-sm text-[var(--soft)]">
                 {(d.programEvent !== undefined ? d.programEvent?.date : d.weddingDate)
                   ? formatWeddingDate((d.programEvent !== undefined ? d.programEvent?.date : d.weddingDate)!) : t('дата не назначена')}
                 {d.price ? <> · <b className="text-[var(--rose-deep)]">{fmt(d.price.amount ?? 0)}</b></> : null}
               </p>
-              {d.programEvent && <p className="text-[10.5px] text-[var(--soft)]">{[d.programEvent.name, d.programEvent.timeZone, d.programEvent.location].filter(Boolean).join(' · ')}</p>}
+              {d.programEvent && <p className="text-sm text-[var(--ink2)]">{[d.programEvent.name, d.programEvent.timeZone, d.programEvent.location].filter(Boolean).join(' · ')}</p>}
               {/* Что именно продано — пакет с витрины; без пакета строки нет. */}
               {d.packageName && <p className="text-[10.5px] text-[var(--soft)]">{t('Пакет:')} {d.packageName}</p>}
               {!!d.unknownAmountPayments && <p className="text-[10.5px] text-[var(--honey-deep)]">{t('Есть оплаты с неизвестной суммой')}</p>}
@@ -1245,7 +1355,7 @@ export function VendorDeals() {
                   подтвердить сделку, после он сгорает сам. */}
               {d.holdUntil && <p className="text-[10px] text-[var(--honey-deep)] mt-0.5">{t('держим до')} {new Date(d.holdUntil).toLocaleString(getI18nLang() === 'en' ? 'en-GB' : 'ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</p>}
             </div>
-            <span className={cn('text-[9px] font-bold px-2.5 py-1.5 rounded-full whitespace-nowrap', DEAL_TILE[d.state ?? ''] ?? 'bg-[var(--track)] text-[var(--track-ink)]')}>
+            <span className={cn('text-xs font-semibold px-2.5 py-1.5 rounded-[8px] [overflow-wrap:anywhere]', DEAL_TILE[d.state ?? ''] ?? 'bg-[var(--track)] text-[var(--track-ink)]')}>
               {t(d.state === 'candidate' && d.acceptedOffer ? 'Согласование времени и ресурсов' : DEAL_STATE_LABEL[d.state ?? ''] ?? d.state ?? '')}
             </span>
           </button>
@@ -1334,9 +1444,13 @@ function VendorVerificationView() {
   const receiptStatus = useRef<HTMLParagraphElement>(null)
   const focusReceipt = useRef(false)
   const [kind, setKind] = useState<'passport' | 'ip' | 'company'>('passport')
-  /* Статус читаем только из ответа: пока его нет, `status` — undefined, и ни
-     одна из веток ниже не срабатывает. */
-  const awaitingReceipt = receipt && (st.data?.status === 'none' || (st.refreshing && receipt.previous === st.data))
+  // POST confirms pending but does not identify the new request. An older rejection can
+  // still arrive after its receipt. A rejection must refer to a later submission.
+  const previousSubmission = receipt?.previous?.submittedAt ?? receipt?.previous?.checkedAt
+  const rejectedAfterReceipt = st.data?.status === 'rejected' && !!st.data.submittedAt && (
+    receipt?.previous?.status === 'none' || (previousSubmission && Date.parse(st.data.submittedAt) > Date.parse(previousSubmission))
+  )
+  const awaitingReceipt = receipt && st.data?.status !== 'approved' && st.data?.status !== 'pending' && !rejectedAfterReceipt
   const status = awaitingReceipt ? 'pending' : st.data?.status
   const applicantId = (status === 'none' || status === 'rejected') && st.data?.managedUploadEnabled === true
     ? q.data?.id : undefined
@@ -1344,7 +1458,7 @@ function VendorVerificationView() {
   /* Галочка и одобренная заявка — одно и то же состояние с двух сторон:
      галочку могли поставить и решением по анкете, без заявки. */
   const proven = q.data?.verified === true || status === 'approved'
-  const showVerification = !proven && ready(st)
+  const showVerification = !proven && !st.forbidden && (ready(st) || !!awaitingReceipt)
   const pending = showVerification && status === 'pending'
   const rejected = showVerification && status === 'rejected'
   let resultText = ''
@@ -1362,14 +1476,14 @@ function VendorVerificationView() {
   const aboutVerification = (
     <div className="card p-4">
       <p className="text-[12px] text-[var(--soft)] leading-relaxed">
-        {t('Проверенные подрядчики получают больше заявок: пара видит, что за анкетой стоит живой человек с документами. Документы уходят только модератору и не публикуются никогда.')}
+        {t('Документы уходят только модератору и не публикуются никогда.')}
       </p>
     </div>
   )
 
   return (
     <div className="pb-28">
-      <TopBar back title={t('Верификация')} sub={proven ? t('пройдена') : t('галочка «Проверен» в каталоге')} />
+      <TopBar back title={t('Верификация')} fallback="/vendor-app" />
       {/* Без `denied`: анкету этот экран читает через `catch(noProfile)` и 404
           ловит сам, до `AsyncState` — отказа по правам здесь не бывает (FL-17). */}
       <AsyncState q={q} />
@@ -1378,14 +1492,16 @@ function VendorVerificationView() {
       {ready(q) && <div className="px-5 mt-3 space-y-3">
         {/* Форма и сведения о заявке появляются после чтения статуса. */}
         {!proven && <AsyncState q={st} />}
-        {showVerification && !rejected && aboutVerification}
         {/* Один элемент результата сохраняет фокус при решении модератора. */}
         <div className={proven ? 'card p-5 text-center' : resultText ? 'card p-4' : 'sr-only'}>
           {proven && <span className="text-[28px]">✓</span>}
           <p ref={receiptStatus} role="status" tabIndex={resultText ? -1 : undefined}
             className={cn(proven ? 'text-[13.5px] font-semibold mt-2' : 'text-[13px] font-semibold',
               rejected && 'text-[var(--rose-ink)]')}>{resultText}</p>
-          {proven && <p className="text-[11.5px] text-[var(--soft)] mt-1.5 leading-relaxed">{t('Галочка видна парам в каталоге. Документы не публикуются никогда.')}</p>}
+          {proven && status === 'approved' && st.data?.checkedAt && <p className="mt-1 text-sm">{fmtRequestDate(st.data.checkedAt)}</p>}
+          {proven && <p className="text-[11.5px] text-[var(--soft)] mt-1.5 leading-relaxed">{t(q.data?.published && !q.data.blocked
+            ? 'Галочка видна парам в каталоге. Документы не публикуются никогда.'
+            : 'Верификация пройдена. Галочка появится, когда анкета будет видна в каталоге.')}</p>}
           {pending && <p className="text-[11.5px] text-[var(--soft)] leading-relaxed mt-1.5">{t('Решение придёт уведомлением. Документы уходят только модератору и не публикуются никогда.')}</p>}
           {rejected && (
             <>
@@ -1394,7 +1510,7 @@ function VendorVerificationView() {
             </>
           )}
         </div>
-        {showVerification && rejected && aboutVerification}
+        {showVerification && !pending && aboutVerification}
         {showVerification && !pending && (applicantId ? (
           <>
             {!canSubmit && <p role="status">{t(online ? 'Проверяем доступ…' : 'Нет связи с сервером')}</p>}
@@ -1405,6 +1521,13 @@ function VendorVerificationView() {
                 reloadStatus()
               }} recheck={recheck} />
           </>
+        ) : !q.data?.id ? (
+          <div className="card space-y-2 p-4">
+            <p className="text-sm">{t('Для проверки документов сначала сохраните анкету.')}</p>
+            <Link to="/vendor-app/profile" className="inline-flex min-h-11 items-center font-semibold text-[var(--rose-ink)] underline">
+              {t('Заполнить анкету')}
+            </Link>
+          </div>
         ) : (
           <>
             <div className="card p-4">

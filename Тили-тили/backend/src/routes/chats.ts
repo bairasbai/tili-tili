@@ -10,7 +10,8 @@ import { withChatAccess } from '../realtime/access.js'
 import { bearer } from '../plugins/auth.js'
 import { openLead } from '../vendor/leads.js'
 import { publicTillyAction, type TillyActionRow } from '../tilly/actions.js'
-import { assertSeatingToken, lockGuestReadAccess } from '../wedding/access.js'
+import { assertSeatingToken } from '../wedding/access.js'
+import { lockOrderPrincipal, lockOrderWedding } from '../orders/context.js'
 
 const TITLE_BY_KIND: Record<Exclude<ChatKind, 'vendor' | 'external'>, string> = {
   team: 'Команда свадьбы',
@@ -300,39 +301,31 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
   /* ── история ──────────────────────────────────────────────────────── */
   app.get('/chats/:chatId/messages', { preHandler: app.requireConsent }, async (request) => {
     const { chatId } = request.params as { chatId: string }
-    const { chat } = await chatForUser(db(), chatId, request.caller!.userId)
-    assertOpen(chat)
-
-    const query = request.query as { limit?: unknown; cursor?: unknown; ids?: unknown }
-    const ids = parseMessageIds(query.ids)
     const userId = request.caller!.userId
-    if (ids) {
-      return withChatAccess(app, chatId, bearer(request), async (client, current) => {
-        if (!supportsMessageEditing(current.kind)) throw notFound('Чат не найден')
+    return withChatAccess(app, chatId, bearer(request), async (client, chat, recheckToken) => {
+      const query = request.query as { limit?: unknown; cursor?: unknown; ids?: unknown }
+      const ids = parseMessageIds(query.ids)
+      if (ids) {
+        if (chat.kind === 'tilly') throw notFound('Чат не найден')
         const rows = await messagePage(client, chatId, { limit: ids.length, cursor: null }, undefined, ids)
-        return { items: rows.map(row => toMessage(row, current.kind, { userId })), nextCursor: null }
-      })
-    }
-    const page = parsePageQuery(query)
-    const read = async (client: Queryable) => {
-    const rows = await messagePage(client, chatId, page, chat.kind === 'tilly' ? request.caller!.userId : undefined)
+        await recheckToken()
+        return { items: rows.map(row => toMessage(row, chat.kind, { userId })), nextCursor: null }
+      }
+      const page = parsePageQuery(query)
+      const rows = await messagePage(client, chatId, page, chat.kind === 'tilly' ? userId : undefined)
 
-    // Открыл чат — значит прочитал. Отметка на пользователя, а не на чат:
-    // прочитал один, а не «прочитали все».
-    await client.query(
-      `insert into chat_reads (chat_id, user_id, read_at) values ($1,$2,now())
-       on conflict (chat_id, user_id) do update set read_at = now()`,
-      [chatId, request.caller!.userId],
-    )
+      // История и личная отметка о прочтении используют одну проверку доступа.
+      await client.query(
+        `insert into chat_reads (chat_id, user_id, read_at) values ($1,$2,now())
+         on conflict (chat_id, user_id) do update set read_at = now()`,
+        [chatId, userId],
+      )
+      await recheckToken()
 
-    // Курсор — по микросекундам строки, а не по `sentAt` с миллисекундами (D4-23).
-    const paged = buildPage(rows, page.limit, (r) => encodeCursor(r.created_at_us, r.id))
-    if (chat.kind === 'tilly') await assertSeatingToken(request)
-    return { items: paged.items.map((r) => toMessage(r, chat.kind, { userId: request.caller!.userId })), nextCursor: paged.nextCursor }
-    }
-    if (chat.kind !== 'tilly') return read(db())
-    request.member = { weddingId: chat.wedding_id, role: 'couple' }
-    return db().tx(async client => { await lockGuestReadAccess(client, request); return read(client) })
+      // Курсор — по микросекундам строки, а не по sentAt (D4-23).
+      const paged = buildPage(rows, page.limit, (r) => encodeCursor(r.created_at_us, r.id))
+      return { items: paged.items.map((r) => toMessage(r, chat.kind, { userId })), nextCursor: paged.nextCursor }
+    })
   })
 
   /* ── отправка ─────────────────────────────────────────────────────── */
@@ -423,7 +416,7 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
   app.post('/chats/vendor/:vendorId', { preHandler: app.requireConsent }, async (request) => {
     const { vendorId } = request.params as { vendorId: string }
     if (!isUuid(vendorId)) throw notFound('Подрядчик не найден')
-    const userId = request.caller!.userId
+    const { userId, sessionId } = request.caller!
 
     const { rows: mine } = await db().query<{ wedding_id: string }>(
       `select m.wedding_id from wedding_members m join weddings w on w.id = m.wedding_id
@@ -446,50 +439,60 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
     }
     const weddingId = mine[0]!.wedding_id
 
-    /* Заблокированная анкета — тот же «не найден», что у снятой с публикации:
-     * каталог её не показывает, и прямая ссылка из избранного или старого
-     * уведомления не должна заводить чат и лид тому, кого модератор убрал. */
-    const { rows: vendor } = await db().query<{ name: string; photo_url: string | null }>(
-      `select v.name, v.photo_url from vendors v join users u on u.id = v.user_id
-        where v.id = $1 and v.published_at is not null and v.blocked_at is null and u.deleted_at is null`,
-      [vendorId],
-    )
-    if (vendor.length === 0) throw notFound('Подрядчик не найден')
+    return db().tx(async client => {
+      await lockOrderWedding(client, weddingId, false)
+      await lockOrderPrincipal(client, { userId, sessionId, policyVersion: app.appConfig.policyVersion })
+      const membership = await client.query(`select 1 from wedding_members
+        where wedding_id=$1 and user_id=$2 and role='couple' for share`, [weddingId, userId])
+      if (!membership.rows[0]) throw forbidden('Переписку с подрядчиками ведёт пара — у вашей роли к ней доступа нет')
 
-    // «Написать» нажимают дважды — второй раз должен открыть ТОТ ЖЕ чат,
-    // а не завести второй. Держит это уникальный индекс, не проверка.
-    const id = uuidv7()
-    const { rows } = await db().query<{ id: string; opens_at: Date | null }>(
-      `insert into chats (id, wedding_id, kind, vendor_id) values ($1,$2,'vendor',$3)
-       on conflict (wedding_id, vendor_id) where kind = 'vendor' do update set kind = 'vendor'
-       returning id, opens_at`,
-      [id, weddingId, vendorId],
-    )
+      /* Заблокированная анкета — тот же «не найден», что у снятой с публикации:
+       * каталог её не показывает, и прямая ссылка из избранного или старого
+       * уведомления не должна заводить чат и лид тому, кого модератор убрал. */
+      const { rows: vendor } = await client.query<{ name: string; photo_url: string | null }>(
+        `select v.name, v.photo_url from vendors v join users u on u.id = v.user_id
+          where v.id = $1 and v.published_at is not null and v.blocked_at is null and u.deleted_at is null
+          for share of u,v`,
+        [vendorId],
+      )
+      if (vendor.length === 0) throw notFound('Подрядчик не найден')
 
-    /* «Написать» — это и есть заявка. Лид заводится здесь, а не отдельной
-     * кнопкой: подрядчик должен увидеть обращение в кабинете, даже если
-     * пара после первого сообщения пропала. */
-    await openLead(db(), weddingId, vendorId, null)
+      // «Написать» нажимают дважды — второй раз должен открыть ТОТ ЖЕ чат,
+      // а не завести второй. Держит это уникальный индекс, не проверка.
+      const id = uuidv7()
+      const { rows } = await client.query<{ id: string; opens_at: Date | null }>(
+        `insert into chats (id, wedding_id, kind, vendor_id) values ($1,$2,'vendor',$3)
+         on conflict (wedding_id, vendor_id) where kind = 'vendor' do update set kind = 'vendor'
+         returning id, opens_at`,
+        [id, weddingId, vendorId],
+      )
 
-    /* Повторное «Написать» открывает уже живую переписку, в которой подрядчик
-     * мог ответить: непрочитанные считаются тем же подзапросом, что в списке,
-     * а не ставятся нулём. Нового чата это тоже касается — там и выйдет ноль. */
-    const { rows: state } = await db().query<{ text: string | null; unread: string }>(
-      `select (select m.text from messages m where m.chat_id = $1 order by m.created_at desc limit 1) as text,
-              ${unreadSql('$1', '$2')} as unread`,
-      [rows[0]!.id, userId],
-    )
-    return {
-      id: rows[0]!.id,
-      title: vendor[0]!.name,
-      avatarUrl: vendor[0]!.photo_url,
-      lastMessage: state[0]!.text ?? '',
-      unread: Number(state[0]!.unread),
-      kind: 'vendor',
-      closed: false,
-      openFrom: null,
-      // Квота Тиля — только у его чата; у остальных поле есть и пусто (контракт `Chat.tilly`).
-      tilly: null,
-    }
+      /* «Написать» — это и есть заявка. Лид заводится здесь, а не отдельной
+       * кнопкой: подрядчик должен увидеть обращение в кабинете, даже если
+       * пара после первого сообщения пропала. */
+      await openLead(client, weddingId, vendorId, null)
+
+      /* Повторное «Написать» открывает уже живую переписку, в которой подрядчик
+       * мог ответить: непрочитанные считаются тем же подзапросом, что в списке,
+       * а не ставятся нулём. Нового чата это тоже касается — там и выйдет ноль. */
+      const { rows: state } = await client.query<{ text: string | null; unread: string }>(
+        `select (select m.text from messages m where m.chat_id = $1 order by m.created_at desc limit 1) as text,
+                ${unreadSql('$1', '$2')} as unread`,
+        [rows[0]!.id, userId],
+      )
+      await assertSeatingToken(request)
+      return {
+        id: rows[0]!.id,
+        title: vendor[0]!.name,
+        avatarUrl: vendor[0]!.photo_url,
+        lastMessage: state[0]!.text ?? '',
+        unread: Number(state[0]!.unread),
+        kind: 'vendor',
+        closed: false,
+        openFrom: null,
+        // Квота Тиля — только у его чата; у остальных поле есть и пусто (контракт `Chat.tilly`).
+        tilly: null,
+      }
+    })
   })
 }

@@ -6,12 +6,13 @@ import { getSafeDealQueue, submitSafeDealOperatorAction, type SafeDealOperatorAc
 import { ApiError } from '@/lib/api/client'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { t } from '@/lib/i18n'
+import { uncertainLegacyCommand } from '@/lib/legacyCommandAttempt'
 import { fmt } from '@/lib/money'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { formatSafeDealTime, safeDealPhaseLabels } from '@/lib/safeDealPresentation'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 
-const actionClass = 'press card-s px-3 py-2 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2'
+const actionClass = 'press card-s min-h-11 px-3 py-2 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2'
 const fieldClass = 'block w-full rounded-xl border border-[var(--line)] bg-[var(--bg)] p-2'
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
@@ -19,7 +20,15 @@ const receiptLabels = {
   resolve: 'Решение по безопасной сделке записано',
   refund: 'Запрос на возврат обработан',
   'reconcile-payment': 'Сверка платежа завершена',
+  'reconcile-transfer': 'Статус операции получен. Повторного перевода не было.',
 } as const
+
+const operatorOperationLabels = {
+  resolve: 'Решение по безопасной сделке',
+  refund: 'Возврат покупателю',
+  'reconcile-payment': 'Сверка платежа',
+  'reconcile-transfer': 'Поиск отправленной операции',
+} as const satisfies Record<SafeDealOperatorAction['action'], string>
 
 export function AdminSafeDeals() {
   const key = useLegacySessionKey('admin-safe-deals')
@@ -35,6 +44,8 @@ function AdminSafeDealQueue() {
   const [blocked, setBlocked] = useState<403 | 503 | null>(null)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+  const [unconfirmed, setUnconfirmed] = useState<{ dealId: string; action: SafeDealOperatorAction['action'] } | null>(null)
+  const canShowOperation = online && blocked !== 403 && !q.forbidden && ![401, 404, 410].includes(q.failure?.status ?? 0)
   const heading = useRef<HTMLHeadingElement>(null)
   const unavailable = blocked === 503 || q.failure?.status === 503
   const items = online && !blocked && ready(q) && !q.refreshing ? q.data?.items : undefined
@@ -63,14 +74,21 @@ function AdminSafeDealQueue() {
       assertCurrent()
       if (receipt.ok !== true) throw new Error(t('Нет подтверждения действия'))
       setNotice(t(receiptLabels[command.action]))
+      setUnconfirmed(current => current?.dealId === dealId && (current.action === command.action ||
+        (current.action === 'refund' && command.action === 'reconcile-transfer' && command.body.kind === 'refund'))
+        ? null : current)
       heading.current?.focus()
       q.reload()
     } catch (cause) {
       if (!session.isCurrent() || controller.signal.aborted) return
       heading.current?.focus()
+      const refused = cause instanceof ApiError && [401, 403, 404, 410].includes(cause.status)
+      const unknown = !refused && (uncertainLegacyCommand(cause) || (cause instanceof ApiError && cause.status === 408))
+      if (refused) setUnconfirmed(null)
+      else if (unknown) setUnconfirmed({ dealId, action: command.action })
       if (cause instanceof ApiError && (cause.status === 403 || cause.status === 503)) setBlocked(cause.status)
       else {
-        setError(explainError(cause))
+        if (!unknown) setError(explainError(cause))
         q.reload()
       }
     } finally {
@@ -88,8 +106,14 @@ function AdminSafeDealQueue() {
         {!online ? <p role="status">{t('Нет связи с сервером')}</p>
           : blocked === 403 ? <p role="alert">{t('Раздел для сотрудников платформы')}</p>
           : unavailable ? <p role="alert">{t('Очередь безопасных сделок недоступна')}</p>
-          : <AsyncState q={q} forbiddenText={t('Раздел для сотрудников платформы')} />}
-        {online && !blocked && q.refreshing && <p role="status">{t('Обновляем…')}</p>}
+            : q.loading ? <p role="status">{t('Загружаем очередь…')}</p>
+              : <AsyncState q={q} forbiddenText={t('Раздел для сотрудников платформы')} />}
+        {online && !blocked && q.refreshing && <p role="status">{t('Проверяем очередь…')}</p>}
+        {canShowOperation && unconfirmed && <div className="card space-y-1 p-4">
+          <p role="status" className="font-semibold">{t('Результат операции не подтверждён')}</p>
+          <p className="text-sm">{t(operatorOperationLabels[unconfirmed.action])}</p>
+          <p className="break-all text-xs text-[var(--ink2)]">{t('Сделка')} {unconfirmed.dealId}</p>
+        </div>}
         {online && (items || unavailable) &&
           <button type="button" onClick={reload} disabled={busy} className={actionClass}>{t('Обновить очередь')}</button>}
         {online && !blocked && <p role="status">{busy ? t('Обновляем…') : notice}</p>}
@@ -118,7 +142,8 @@ function SafeDealQueueCard({ item, busy, live, onAction }: {
   const [confirmRefund, setConfirmRefund] = useState(false)
   const partialRefund = matchingPartialRefund(item)
   const canResolve = item.phase === 'manual_review' || item.phase === 'disputed'
-  const canRefund = item.phase === 'refund_ready' || item.phase === 'refund_processing'
+  const transferKind = item.phase === 'refund_processing' ? 'refund' : item.phase === 'payout_processing' ? 'payout' : null
+  const canRefund = item.phase === 'refund_ready' || transferKind === 'refund' && !item.requiresProcessorReview
 
   function resolve(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -156,6 +181,12 @@ function SafeDealQueueCard({ item, busy, live, onAction }: {
       <h3 id={heading} className="font-semibold break-all">{t('Сделка')} {item.dealId}</h3>
       <p>{t(safeDealPhaseLabels[item.phase])}</p>
       {item.requiresProcessorReview && <p>{t('Нужна сверка с платёжным сервисом')}</p>}
+      {transferKind && item.requiresProcessorReview && item.canReconcileTransfer && (
+        <button type="button" className={actionClass} disabled={busy}
+          onClick={() => onAction({ action: 'reconcile-transfer', body: { kind: transferKind } })}>
+          {t(transferKind === 'refund' ? 'Найти возврат по сделке' : 'Найти выплату по сделке')}
+        </button>
+      )}
       {item.checkoutCancellationRequestedAt && <p>{t('Запрошена отмена оплаты')}</p>}
       <dl className="space-y-1 text-sm">
         <dt>{t('Сумма безопасной сделки')}</dt><dd>{fmt(BigInt(item.amountMinor))}</dd>
@@ -186,10 +217,10 @@ function SafeDealQueueCard({ item, busy, live, onAction }: {
         <button className={actionClass} type="submit" disabled={busy}>{t('Сохранить решение')}</button>
       </form>}
       {canRefund && !live && <button className={actionClass} type="button" disabled={busy} onClick={() => onAction({ action: 'refund' })}>
-        {t(item.phase === 'refund_ready' ? 'Запустить возврат в песочнице' : 'Сверить возврат в песочнице')}
+        {t(item.phase === 'refund_ready' ? 'Запустить возврат в песочнице' : 'Возобновить тестовый возврат')}
       </button>}
       {canRefund && live && (confirmRefund ? <div className="space-y-2">
-        <p>{t('ЮKassa выполнит или сверит возврат покупателю. Это операция с реальными деньгами.')}</p>
+        <p>{t('ЮKassa обработает согласованный возврат покупателю. Это операция с реальными деньгами.')}</p>
         {item.plannedRefundMinor && <p>{t('Сумма возврата')} {fmt(BigInt(item.plannedRefundMinor))}</p>}
         <button type="button" className={actionClass} disabled={busy} onClick={() => {
           setConfirmRefund(false)
@@ -197,7 +228,7 @@ function SafeDealQueueCard({ item, busy, live, onAction }: {
         }}>{t('Подтвердить операцию с реальными деньгами')}</button>
         <button type="button" className={actionClass} disabled={busy} onClick={() => setConfirmRefund(false)}>{t('Отмена')}</button>
       </div> : <button className={actionClass} type="button" disabled={busy} onClick={() => setConfirmRefund(true)}>
-        {t(item.phase === 'refund_ready' ? 'Подготовить возврат покупателю' : 'Сверить возврат покупателю')}
+        {t(item.phase === 'refund_ready' ? 'Подготовить возврат покупателю' : 'Возобновить обработку возврата')}
       </button>)}
       {item.phase === 'unpaid' && <form className="space-y-2" onSubmit={reconcile}>
         <label className="block">{t('UUID платежа из кабинета ЮKassa')}

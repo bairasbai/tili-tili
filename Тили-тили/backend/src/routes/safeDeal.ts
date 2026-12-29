@@ -133,11 +133,14 @@ export function registerSafeDealRoutes(app: FastifyInstance, services: Services)
         s.customer_refund_minor::text as "customerRefundMinor",s.vendor_refund_minor::text as "vendorRefundMinor",
         s.delivery_revision as "deliveryRevision",s.checkout_cancel_requested_at as "checkoutCancellationRequestedAt",
         s.planned_refund_minor::text as "plannedRefundMinor",
-        review.required as "requiresProcessorReview"
+        review.required as "requiresProcessorReview",review.can_reconcile as "canReconcileTransfer"
         from vendor_safe_deals s
-        cross join lateral (select exists(select 1 from vendor_safe_deal_operations o where o.deal_id=s.deal_id and
+        cross join lateral (select count(*)>0 as required,
+          count(*) filter (where o.result='unconfirmed' and o.provider_id is null and o.kind in ('payout','refund')
+            and s.phase=o.kind||'_processing' and (o.lease_until is null or o.lease_until<=clock_timestamp()))>0 as can_reconcile
+          from vendor_safe_deal_operations o where o.deal_id=s.deal_id and
           (o.result='canceled' and o.kind in ('payout','refund') or
-          o.result='unconfirmed' and o.first_attempt_at<=clock_timestamp()-interval '23 hours')) as required) review
+          o.result='unconfirmed' and o.first_attempt_at<=clock_timestamp()-interval '23 hours')) review
         where s.provider_scope=$1 and (review.required
           or (phase in ('unpaid','payment_pending') and checkout_cancel_requested_at is not null)
           or (phase='review' and review_due_at<=clock_timestamp())
@@ -169,6 +172,14 @@ export function registerSafeDealRoutes(app: FastifyInstance, services: Services)
       const { dealId } = request.params as { dealId: string }
       const { providerPaymentId } = request.body as Schemas['VendorSafeDealReconciliation']
       await processor().reconcilePayment(dealId, providerPaymentId, async client => { await settlementStaff(request)(client) })
+      return { ok: true }
+    })
+  app.post(admin + '/:dealId/reconcile-transfer', { preHandler, schema: { params, body: ref('VendorSafeDealTransferReconciliation') } },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store')
+      const { dealId } = request.params as { dealId: string }
+      const { kind } = request.body as Schemas['VendorSafeDealTransferReconciliation']
+      await processor().reconcileTransfer(dealId, kind, settlementStaff(request))
       return { ok: true }
     })
   app.post(admin + '/:dealId/refund', { preHandler, schema: { params, body: ref('VendorSafeDealRefundCommand') } }, async (request, reply) => {

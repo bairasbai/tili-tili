@@ -305,7 +305,7 @@ localStorage.setItem('tt_wedding_date', JSON.stringify({json.dumps(fixture['date
         has_text=re.compile(r"^Ответы семьи сохранены$")
     )
     save = guest_page.locator("#main-rsvp").get_by_role(
-        "button", name=re.compile(r"^(Сохранить ответы семьи|Отправляем…)$")
+        "button", name=re.compile(r"^(Сохранить ответы семьи|Отправляем…|Проверить результат|Проверяем результат…)$")
     )
     refreshing = guest_page.get_by_text("Обновляем приглашение…", exact=True)
     held_reads = []
@@ -340,11 +340,26 @@ localStorage.setItem('tt_wedding_date', JSON.stringify({json.dumps(fixture['date
         with guest_page.expect_response(lambda r: r.url == rsvp_url and r.request.method == "POST") as unavailable:
             held_writes.pop(0).fulfill(status=503, json={"error": {"code": "service_unavailable"}})
         assert unavailable.value.status == 503
-        expect(guest_page.locator("#main-rsvp").get_by_role("alert")).to_have_text("Сервер недоступен. Попробуйте позже")
+        expect(save).to_have_text("Проверить результат")
         expect(first.get_by_role("textbox", name="Условия доступности", exact=True)).to_have_value("Вход без ступеней E2E")
         expect(save).to_be_enabled()
         expect(save).to_be_focused()
         assert len(post_requests) == 1, "Repeated Enter while saving sent an extra request"
+        with guest_page.expect_request(lambda r: r.url == rsvp_url and r.method == "GET"):
+            save.press("Enter")
+        expect(save).to_have_text("Проверяем результат…")
+        expect(save).to_be_focused()
+        expect(save).to_be_disabled()
+        with guest_page.expect_response(lambda r: r.url == rsvp_url and r.request.method == "GET") as outcome_read:
+            held_reads.pop(0).continue_()
+        checked(outcome_read.value, 200, "check the uncertain family RSVP")
+        expect(guest_page.locator("#main-rsvp").get_by_role("status")).to_have_text(
+            "Ответ пока не подтверждён. Проверьте выбор перед повторной отправкой."
+        )
+        expect(saved_status).to_have_count(0)
+        expect(first.get_by_role("textbox", name="Условия доступности", exact=True)).to_have_value("Вход без ступеней E2E")
+        assert len(post_requests) == 1, "Checking the result must not send another RSVP"
+        expect(save).to_be_enabled()
         with guest_page.expect_request(lambda r: r.url == rsvp_url and r.method == "POST"):
             guest_page.keyboard.down("Enter")
         expect(save).to_be_focused()
@@ -459,9 +474,10 @@ localStorage.setItem('tt_wedding_date', JSON.stringify({json.dumps(fixture['date
     gift_name = guest_page.get_by_text("Подарок семьи E2E", exact=True)
     expect(gift_name).to_be_visible(timeout=15_000)
     gift_card = gift_name.locator("xpath=ancestor::div[contains(@class,'card')][1]")
-    gift_card.get_by_role("button", name="Подарю", exact=True).click()
-    gift_card.get_by_role("button", name="Подтвердить", exact=True).click()
-    expect(guest_page.get_by_text("Вы зарезервировали этот подарок", exact=True)).to_be_visible(timeout=10_000)
+    gift_card.get_by_role("button", name="Выбрать подарок", exact=True).click()
+    confirmation = gift_card.get_by_role("group", name="Зарезервировать «Подарок семьи E2E»?", exact=True)
+    confirmation.get_by_role("button", name="Подтвердить", exact=True).click()
+    expect(gift_card.get_by_text("Вы зарезервировали этот подарок", exact=True)).to_be_visible(timeout=10_000)
     guest_page.screenshot(path=str(OUT / "04-family-gift.png"), full_page=True)
 
     gifts = checked(guest_api.get(f"/gifts/{guest_token}"), 200, "guest gifts")

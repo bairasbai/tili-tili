@@ -185,9 +185,8 @@ describe('хвосты планов: жалобы (§18.2)', () => {
       '/chats/ch2/messages': msgs([m('t1', null, 'Спрашивайте')]),
     }))
     await open('/us/chats/ch1', 'Переведите на карту')
-    expect(screen.getByLabelText('Пожаловаться на собеседника')).toBeTruthy()
-    fireEvent.click(screen.getByLabelText('Пожаловаться на собеседника'))
-    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Пожаловаться' })).toBeTruthy(), { timeout: 4000 })
+    fireEvent.click(screen.getByRole('button', { name: 'Пожаловаться на сообщение' }))
+    await screen.findByRole('dialog', { name: 'Жалоба на сообщение' }, { timeout: 4000 })
     fireEvent.click(screen.getByText('Спам'))
     fireEvent.click(screen.getByText('Отправить жалобу'))
     await waitFor(() => expect(posts(calls, '/complaints')).toHaveLength(1), { timeout: 4000 })
@@ -198,7 +197,7 @@ describe('хвосты планов: жалобы (§18.2)', () => {
       '/chats/ch2/messages': msgs([m('t1', null, 'Спрашивайте')]),
     }))
     await open('/us/chats/ch2', 'Спрашивайте')
-    expect(screen.queryByLabelText('Пожаловаться на собеседника'), 'на Тиля жаловаться некому').toBeNull()
+    expect(screen.queryByRole('button', { name: 'Пожаловаться на сообщение' }), 'на Тиля жаловаться некому').toBeNull()
   })
 })
 

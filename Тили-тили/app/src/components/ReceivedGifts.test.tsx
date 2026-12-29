@@ -79,6 +79,25 @@ it('cancels a late copy during access refresh and waits for the new authorized l
   expect(screen.queryByText(entry.giverName)).toBeNull()
 })
 
+it('distinguishes two gifts from the same giver and identifies only the selected entry after copying', async () => {
+  const other = { ...entry, id: 'gift-2', giftName: 'Чайник', cash: null }
+  read.mockResolvedValue({ ...filled, activeCount: 2, items: [entry, other] })
+  render(paint())
+  reveal()
+  const edit = await screen.findByRole('button', { name: 'Редактировать', description: /Чайник/ })
+  fireEvent.click(edit)
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Что подарили' }).value).toBe('Чайник')
+  fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+  expect(document.activeElement).toBe(edit)
+  fireEvent.click(screen.getByRole('button', { name: 'Скопировать благодарность', description: /Чайник/ }))
+  const status = await screen.findByRole('status')
+  expect(status.textContent).toContain('Синтетический даритель · Чайник')
+  expect(status.textContent).not.toContain('Книга')
+  expect(copy).toHaveBeenCalledTimes(1)
+  expect(copy.mock.calls[0][0]).toBe('Спасибо за подарок и за то, что разделили с нами этот день!')
+  expect(save).not.toHaveBeenCalled()
+})
+
 it('copies a neutral note without changing the record', async () => {
   read.mockResolvedValue(filled)
   render(paint())

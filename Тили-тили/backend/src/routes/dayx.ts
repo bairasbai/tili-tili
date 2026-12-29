@@ -95,12 +95,21 @@ export async function dayxRoutes(app: FastifyInstance): Promise<void> {
    * Отмечаются пункты обычным `PATCH /tasks/{id}`: это задачи, и второй
    * путь для того же действия разошёлся бы с первым при первой же правке.
    */
-  app.get('/weddings/:weddingId/planb', async (request) => {
+  app.get('/weddings/:weddingId/planb', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
     const weddingId = request.member!.weddingId
     return db().tx(async (client) => {
       const role = await lockPlanBReadAccess(client, request)
-      const { rows: w } = await client.query<{ planb_scenario: string | null; planb_at: Date | null; cancelled_at: Date | null }>(
-        'select planb_scenario, planb_at, cancelled_at from weddings where id = $1',
+      const { rows: w } = await client.query<{
+        planb_scenario: string | null
+        planb_at: Date | null
+        cancelled_at: Date | null
+        planb_guest_address: string | null
+      }>(
+        `select w.planb_scenario, w.planb_at, w.cancelled_at, b.planb_guest_address
+           from weddings w
+           left join broadcasts b on b.wedding_id=w.id and b.planb_current
+          where w.id=$1`,
         [weddingId],
       )
 
@@ -130,6 +139,7 @@ export async function dayxRoutes(app: FastifyInstance): Promise<void> {
       return {
         scenario: w[0]?.planb_scenario ?? null,
         activatedAt: w[0]?.planb_at?.toISOString() ?? null,
+        publishedGuestAddress: w[0]?.cancelled_at === null ? w[0].planb_guest_address : null,
         canActivate: hasCommandRole && w[0]?.cancelled_at === null,
         checklist: rows.map((r) => ({ id: r.id, title: r.title, done: r.done_at !== null })),
         ...delivery,

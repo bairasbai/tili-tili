@@ -38,12 +38,14 @@ vi.mock('@/lib/api/weddingWrite', async (orig) => ({
   },
 }))
 import { authorize, resetSlots } from '@/test/slotsMock'
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { StoreProvider } from './store'
 import { Logistics } from '@/pages/Logistics'
 import { WeddingTeam } from '@/pages/Wedding'
 import { projectFile } from '@/test/projectFiles'
+import { TabBar, TopBar } from '@/components/chrome'
+import App from '@/App'
 
 const html = projectFile('index.html')
 const css = projectFile('src/index.css')
@@ -132,7 +134,7 @@ describe('тема', () => {
 })
 
 describe('десктоп-раскладка (≥900px)', () => {
-  it('сайдбаром становится только nav.glass-tab — шапка и строка ввода чата, панель брони анкеты остаются на месте', () => {
+  it('сайдбаром становится только навигация: чат и панель брони сохраняют положение', () => {
     /* ERR-0263: голый `.glass-tab` в десктопных правилах уносил шапку и строку
        ввода чата в колонку 216px за левый край (чат открывался пустым), а панель
        «Написать / Добавить в свадьбу» анкеты ложилась под сайдбар. */
@@ -143,7 +145,7 @@ describe('десктоп-раскладка (≥900px)', () => {
       const bare = [...block.matchAll(/(^|[^\w.-])\.glass-tab\b/gm)].map(m => m[0])
       expect(bare).toEqual([])
     }
-    expect(desktop.join('\n')).toMatch(/nav\.glass-tab\s*\{/)
+    expect(desktop.join('\n')).toMatch(/nav\.tab-bar\s*\{/)
   })
 
   it('панель действий анкеты стоит над таб-баром, мастера под таб-баром держат pb-28', () => {
@@ -154,7 +156,7 @@ describe('десктоп-раскладка (≥900px)', () => {
     const bars = search.match(/className="[^"]*fixed bottom-0[^"]*glass-tab[^"]*"/g) ?? []
     expect(bars.length).toBeGreaterThanOrEqual(2)
     for (const bar of bars) expect(bar, 'панель без .action-bar — ляжет под таб-бар').toContain('action-bar')
-    expect(css).toMatch(/\.action-bar\s*\{\s*\n?\s*bottom: calc\(56px/)
+    expect(css).toMatch(/\.action-bar\s*\{\s*\n?\s*bottom: var\(--tab-bar-height/)
     for (const f of ['src/pages/VendorApp.tsx', 'src/pages/Tools.tsx']) {
       expect(projectFile(f), `${f}: корень мастера с pb-10 — кнопка под таб-баром`).not.toMatch(/min-h-dvh flex flex-col pb-10"/)
     }
@@ -163,6 +165,54 @@ describe('десктоп-раскладка (≥900px)', () => {
     for (const f of ['src/pages/VendorExtras.tsx']) {
       expect(projectFile(f), `${f}: корень заявки подрядчика с pb-10 — поле ответа под таб-баром кабинета`).not.toMatch(/min-h-dvh flex flex-col pb-10"/)
     }
+  })
+})
+
+describe('понятная навигация и общая шапка', () => {
+  it('активная вкладка одна, а кольца входят в ту же группу действий', () => {
+    const { rerender } = render(<MemoryRouter key="search" initialEntries={['/search/photo']}>
+      <StoreProvider><TabBar /></StoreProvider>
+    </MemoryRouter>)
+    const searchNav = screen.getByRole('navigation', { name: 'Навигация приложения' })
+    expect(within(searchNav).getAllByRole('button')).toHaveLength(5)
+    expect(within(searchNav).getByRole('button', { name: 'Поиск', current: 'page' })).toBeTruthy()
+    expect(within(searchNav).getByRole('button', { name: 'Свадьба' }).className).not.toContain('halo')
+    rerender(<MemoryRouter key="chats" initialEntries={['/us/chats']}>
+      <StoreProvider><TabBar /></StoreProvider>
+    </MemoryRouter>)
+    const chatNav = screen.getByRole('navigation', { name: 'Навигация приложения' })
+    expect(within(chatNav).getByRole('button', { name: 'Чаты', current: 'page' })).toBeTruthy()
+    expect(within(chatNav).getByRole('button', { name: 'Мы' }).getAttribute('aria-current')).toBeNull()
+  })
+
+  it('резервирует фактическую высоту панели и освобождает её при выходе', () => {
+    const bounds = new DOMRect(0, 0, 320, 81)
+    const measure = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(bounds)
+    try {
+      const view = render(<div className="app-shell"><MemoryRouter><StoreProvider><TabBar /></StoreProvider></MemoryRouter></div>)
+      const shell = view.container.querySelector<HTMLElement>('.app-shell')!
+      expect(shell.style.getPropertyValue('--tab-bar-height')).toBe('81px')
+      expect(document.documentElement.style.getPropertyValue('--tab-bar-scroll-padding')).toBe('81px')
+      view.unmount()
+      expect(document.documentElement.style.getPropertyValue('--tab-bar-scroll-padding')).toBe('')
+    } finally { measure.mockRestore() }
+  })
+
+  it('показывает длинный заголовок и отдельное действие', () => {
+    const caption = 'Куда уходят длинные названия разделов свадьбы'
+    render(<MemoryRouter><TopBar back title={caption} right={<button type="button">Справка</button>} /></MemoryRouter>)
+    expect(screen.getByRole('heading', { name: caption }).className).not.toContain('truncate')
+    expect(screen.getByRole('button', { name: 'Назад' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Справка' })).toBeTruthy()
+  })
+
+  it('ссылка «К содержимому» переводит фокус в приложение без изменения адреса', async () => {
+    authorize()
+    render(<MemoryRouter initialEntries={['/search']}><App /></MemoryRouter>)
+    const skip = await screen.findByRole('link', { name: 'К содержимому' })
+    fireEvent.click(skip)
+    expect(document.activeElement).toBe(screen.getByRole('main'))
+    expect(screen.getByRole('link', { name: 'К содержимому' }).getAttribute('href')).toBe('#app-content')
   })
 })
 

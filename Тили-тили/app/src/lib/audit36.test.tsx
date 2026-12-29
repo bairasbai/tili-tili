@@ -12,7 +12,7 @@
  *  — чат дня гостя: лента по времени, имя гостя у его реплик, «Команда» у
  *    людей, свои — по `guestName`, отправка добавляет реплику из ответа, опрос
  *    раз в 30 с через `reload()` без «Загружаем…», 423 — словами сервера и без
- *    поля, 410 — «Ссылка недействительна», «Назад» — к приглашению (T2);
+ *    поля, 410 — «Ссылка недействительна», «К приглашению» — прямой переход (T2);
  *  — тайминг пары: галочка «Показывать гостям» у блока и в форме, `PUT` всего
  *    списка несёт `forGuests` у каждого блока, снятая — «скрыт от гостей» (T3);
  *  — чат пары: реплика с `guestName` — имя и «гость», не «Участник вышел» (T4).
@@ -276,7 +276,7 @@ describe('T1: раздел «День свадьбы» на /invite — с ка�
   })
 })
 
-describe('T2: чат дня глазами гостя — лента, имена, отправка, опрос, 423/410, «Назад»', () => {
+describe('T2: чат дня глазами гостя — лента, имена, отправка, опрос, 423/410, «К приглашению»', () => {
   beforeEach(guest)
   afterEach(() => { cleanup(); saveGuestToken(null); vi.unstubAllGlobals(); vi.useRealTimers() })
 
@@ -302,7 +302,8 @@ describe('T2: чат дня глазами гостя — лента, имена
     expect(s.indexOf('Автобус задерживается')).toBeLessThan(s.indexOf('Тайминг сдвинут'))
     expect(screen.getByText('Ольга'), 'имени гостя у его реплики нет').toBeTruthy()
     expect(screen.getByText('Команда')).toBeTruthy()
-    expect(s).toContain('⚠ Тайминг сдвинут')
+    expect(screen.getByRole('note').textContent).toContain('Служебное сообщение')
+    expect(screen.getByRole('note').textContent).toContain('Тайминг сдвинут на 15 минут')
     expect(s).not.toContain('Участник вышел')
     const ownRow = screen.getByText('Еду').closest('div.flex')
     const otherRow = screen.getByText('Автобус задерживается').closest('div.flex')
@@ -335,6 +336,37 @@ describe('T2: чат дня глазами гостя — лента, имена
     await waitFor(() => expect(gets(calls, MSGS).length).toBe(2), { timeout: 4000 })
     expect(text(r), 'опрос стёр ленту').toContain('Мы на месте')
     expect(text(r)).not.toContain('Загружаем…')
+  })
+
+  it('не сдвигает читаемую реплику при новом объявлении, «К последним» возвращает к обновлениям', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let items = ITEMS
+    serve(guestRoutes({ [MSGS]: () => ({ items }) }))
+    openChat()
+    await screen.findByText('Мы на месте')
+    const list = screen.getByRole('log', { name: 'Чат дня свадьбы' })
+    let height = 800
+    Object.defineProperties(list, {
+      clientHeight: { value: 300 },
+      scrollHeight: { get: () => height },
+    })
+    list.scrollTop = 120
+    fireEvent.scroll(list)
+    items = [msg(5, 'Сбор у входа в сад', { system: true }), ...items]
+    height = 910
+    await act(async () => { vi.advanceTimersByTime(30_000) })
+    expect((await screen.findByText('Сбор у входа в сад')).closest('[role="note"]')).not.toBeNull()
+    expect(list.scrollTop).toBe(120)
+    fireEvent.click(screen.getByRole('button', { name: 'К последним' }))
+    expect(list.scrollTop).toBe(height)
+    expect(document.activeElement).toBe(list)
+    expect(screen.queryByRole('button', { name: 'К последним' })).toBeNull()
+
+    items = [msg(6, 'Спасибо'), ...items]
+    height = 980
+    await act(async () => { vi.advanceTimersByTime(30_000) })
+    await screen.findByText('Спасибо')
+    expect(list.scrollTop).toBe(height)
   })
 
   it('скрывает чат без сети и возвращает черновик только после свежего чтения', async () => {
@@ -384,6 +416,7 @@ describe('T2: чат дня глазами гостя — лента, имена
     const r = openChat()
     await waitFor(() => expect(text(r)).toContain('накануне свадьбы в 09:00'), { timeout: 4000 })
     expect(screen.queryByPlaceholderText('Сообщение…'), 'поле ввода открыто при закрытом окне').toBeNull()
+    expect(screen.queryByText('Сообщение не отправлено.')).toBeNull()
     expect(text(r)).not.toContain('Сервер недоступен')
   })
 
@@ -413,8 +446,31 @@ describe('T2: чат дня глазами гостя — лента, имена
     fireEvent.change(screen.getByPlaceholderText('Сообщение…'), { target: { value: 'Ещё еду' } })
     fireEvent.click(screen.getByLabelText('Отправить'))
     await waitFor(() => expect(text(r)).toContain('Чат дня закрыт — свадьба прошла'), { timeout: 4000 })
+    expect(screen.getByRole('alert').textContent).toContain('Сообщение не отправлено.')
     expect(screen.queryByPlaceholderText('Сообщение…')).toBeNull()
     expect(text(r)).toContain('Мы на месте')
+  })
+
+  it('при закрытии пустого чата после набора не предлагает писать и не повторяет отправку', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let closed = false
+    const calls = serve(guestRoutes({ [MSGS]: (c: Call) => {
+      if (c.method === 'POST') closed = true
+      return closed ? withStatus(423, 'chat_closed_for_guests', 'Чат дня закрыт — свадьба прошла') : { items: [] }
+    } }))
+    openChat()
+    const input = await screen.findByPlaceholderText('Сообщение…')
+    fireEvent.change(input, { target: { value: 'Первое сообщение' } })
+    fireEvent.click(screen.getByLabelText('Отправить'))
+    expect((await screen.findByRole('alert')).textContent).toContain('Сообщение не отправлено.')
+    expect(screen.queryByText(/напишите первым/)).toBeNull()
+    expect(screen.queryByPlaceholderText('Сообщение…')).toBeNull()
+    expect(screen.getByRole('link', { name: 'К приглашению' }).getAttribute('href')).toBe('/invite')
+    await act(async () => { vi.advanceTimersByTime(30_000) })
+    expect(gets(calls, MSGS)).toHaveLength(2)
+    expect(posts(calls, MSGS)).toHaveLength(1)
+    expect(screen.getByText('Чат дня закрыт — свадьба прошла')).toBeTruthy()
+    expect(screen.queryByText('Первое сообщение')).toBeNull()
   })
 
   it.each([403, 423])('не открывает отправку из чтения, начатого до отказа POST %s', async (status) => {
@@ -455,11 +511,11 @@ describe('T2: чат дня глазами гостя — лента, имена
     expect(text(r)).not.toContain('Сервер ответил 410')
   })
 
-  it('«Назад» — к приглашению', async () => {
+  it('«К приглашению» открывает личное приглашение при прямом входе в чат', async () => {
     serve(guestRoutes({ [MSGS]: { items: ITEMS, nextCursor: null } }))
     const r = openChat()
     await waitFor(() => expect(text(r)).toContain('Мы на месте'), { timeout: 4000 })
-    fireEvent.click(screen.getByLabelText('Назад'))
+    fireEvent.click(screen.getByRole('link', { name: 'К приглашению' }))
     await waitFor(() => expect(text(r)).toContain('Открыть приглашение'), { timeout: 4000 })
     expect(text(r)).not.toContain('Чат дня свадьбы')
   })
@@ -608,8 +664,9 @@ describe('T3: тайминг пары — «Показывать гостям» 
   })
 
   it('keeps a conflicted autogen preview and never rebases its version on refresh', async () => {
+    let reads = 0
     const calls = serve(base({
-      [TIMELINE]: (c: Call) => c.method === 'GET' ? snapshot([A, B], '"8"') : withStatus(409, 'timeline_conflict', 'Программа уже изменена — обновите её и проверьте свои правки'),
+      [TIMELINE]: (c: Call) => c.method === 'GET' ? snapshot([A, B], ++reads <= 2 ? '"7"' : '"8"') : withStatus(409, 'timeline_conflict', 'Программа уже изменена — обновите её и проверьте свои правки'),
       [TIMELINE + '/autogen']: () => snapshot({ events: [{ ...A, name: 'Preview stays', outdoor: true }], conflicts: [] }, '"7"'),
     }))
     openTimeline()
@@ -625,7 +682,7 @@ describe('T3: тайминг пары — «Показывать гостям» 
     expect(puts(calls, TIMELINE)[0]!.headers['if-match']).toBe('"7"')
     expect((puts(calls, TIMELINE)[0]!.body as { outdoor: boolean }[])[0]!.outdoor).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'Обновить' }))
-    await waitFor(() => expect(calls.filter(c => c.path === TIMELINE && c.method === 'GET')).toHaveLength(2))
+    await waitFor(() => expect(calls.filter(c => c.path === TIMELINE && c.method === 'GET')).toHaveLength(3))
     fireEvent.click(apply)
     expect(puts(calls, TIMELINE)).toHaveLength(1)
   })

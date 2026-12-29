@@ -23,3 +23,16 @@ export function readCatalogSearchFilters(query: URLSearchParams) {
     artistGenre: artistGenres.find(value => value === query.get('genre')),
   }
 }
+
+export type CatalogReturnPosition = { key: string; vendorId: string; pages: number; showFilters: boolean }
+
+export function readCatalogReturnPosition(state: unknown): CatalogReturnPosition | null {
+  if (!state || typeof state !== 'object' || !('catalogReturn' in state)) return null
+  const position = state.catalogReturn
+  if (!position || typeof position !== 'object' ||
+    !('key' in position) || typeof position.key !== 'string' ||
+    !('vendorId' in position) || typeof position.vendorId !== 'string' || !position.vendorId ||
+    !('pages' in position) || typeof position.pages !== 'number' || !Number.isSafeInteger(position.pages) || position.pages < 0 ||
+    !('showFilters' in position) || typeof position.showFilters !== 'boolean') return null
+  return { key: position.key, vendorId: position.vendorId, pages: position.pages, showFilters: position.showFilters }
+}

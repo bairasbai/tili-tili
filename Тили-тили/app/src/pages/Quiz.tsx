@@ -3,9 +3,10 @@ import { useNavigate } from 'react-router'
 import { ChevronLeft, Check, MapPin, Search, CalendarDays, Heart, UserRound } from 'lucide-react'
 import { useStore, EMPTY_QUIZ, type QuizAnswers } from '@/lib/store'
 import { useQuizDraft } from '@/lib/useQuizDraft'
-import { cn } from '@/lib/utils'
+import { cn, goBack } from '@/lib/utils'
 import { CityPicker } from '@/components/CityPicker'
 import { DatePicker } from '@/components/DatePicker'
+import { QuizReview } from '@/components/QuizReview'
 import { formatWeddingDate } from '@/lib/weddingDate'
 import { t } from '@/lib/i18n'
 import { api, ApiError, beginLocalSessionAction, consentOutdated, isAuthorized, onSessionChanged, onSessionExpired } from '@/lib/api/client'
@@ -143,17 +144,19 @@ function QuizView({ resetView }: { resetView: () => void }) {
      `setState`: профиль может прийти, когда человек уже печатает, и тогда
      напечатанное важнее. */
   const [profileName, setProfileName] = useState('')
+  const profileWrites = useRef(0)
   const [readRevision, setReadRevision] = useState(0)
   const reconnect = useCallback(() => setReadRevision(value => value + 1), [])
   const online = useProgramOnline(reconnect)
   useEffect(() => {
     if (!online || !navigator.onLine || !isAuthorized() || consentOutdated()) return
     let alive = true
+    const writesAtRead = profileWrites.current
     const owner = beginLocalSessionAction()
     const disconnect = () => { alive = false }
     window.addEventListener('offline', disconnect)
     const assertCurrent = () => {
-      if (!alive || !navigator.onLine) throw new Error('Profile read is no longer current')
+      if (!alive || !navigator.onLine || writesAtRead !== profileWrites.current) throw new Error('Profile read is no longer current')
       owner.assertCurrent()
     }
     // The same fence also guards the client's retry after access-token refresh.
@@ -161,7 +164,7 @@ function QuizView({ resetView }: { resetView: () => void }) {
       assertCurrent()
       setProfileName(profile.name?.trim() ?? '')
     }).catch(error => {
-      if (!alive || !navigator.onLine) return
+      if (!alive || !navigator.onLine || writesAtRead !== profileWrites.current) return
       try { owner.assertCurrent() } catch { return }
       if (error instanceof ApiError && [401, 403, 404, 410].includes(error.status)) setProfileName('')
     }).finally(() => owner.close())
@@ -170,8 +173,12 @@ function QuizView({ resetView }: { resetView: () => void }) {
     return () => { alive = false; owner.close(); window.removeEventListener('offline', disconnect) }
   }, [online, readRevision])
   const ownName = ownEdit ?? profileName
-  const [busy, setBusy] = useState(false)
+  const [busyPhase, setBusyPhase] = useState<'create' | 'check' | null>(null)
+  const busy = busyPhase !== null
   const [err, setErr] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const focusNextHeading = useRef(false)
   const live = useRef(true)
   const creation = useRef<{ disconnected: boolean } | null>(null)
   useEffect(() => {
@@ -185,6 +192,18 @@ function QuizView({ resetView }: { resetView: () => void }) {
   const s = i < CITY_STEP ? steps[i] : steps[i - 1]
   const sel = answers[i] ?? []
   const last = i === total - 1
+  const hasReview = draft.flow === 'short' || draft.flow === 'extended'
+  const review = last && hasReview && draft.review === 'shown'
+  const editing = draft.review === 'editing'
+  const final = review || (last && !hasReview)
+  const checking = final && draft.creationUncertain
+  const displayedTotal = draft.flow === 'short' || (!draft.flow && i <= CITY_STEP) ? 4 : total + Number(draft.flow === 'extended')
+  const displayedStep = review ? displayedTotal : draft.flow === 'short' && last ? 3 : i + 1
+  useEffect(() => {
+    if (!focusNextHeading.current) return
+    focusNextHeading.current = false
+    headingRef.current?.focus()
+  }, [i, review])
   // На шаге даты «дальше» открыт и без даты: «ещё не решили» — тоже ответ.
   const canNext = i === DATE_STEP ? date !== null || sel.includes(NOT_DECIDED)
     : i === CITY_STEP ? cityDone
@@ -206,17 +225,34 @@ function QuizView({ resetView }: { resetView: () => void }) {
   }
   const pickDate = (date: string | null, answer: string) =>
     updateDraft({ date, answers: { ...answers, [DATE_STEP]: [answer] } })
-  const next = () => {
-    if (!last) return updateDraft({ step: i + 1 })
-    void create()
+  const move = (patch: Parameters<typeof updateDraft>[0]) => {
+    setErr(null)
+    setNotice(null)
+    focusNextHeading.current = true
+    updateDraft(patch)
   }
+  const returnToReview = () => move({ step: NAME_STEP, review: 'shown' })
+  const next = () => {
+    if (final) { void create(); return }
+    if (editing || last) { returnToReview(); return }
+    if (i === CITY_STEP) { move({ step: NAME_STEP, flow: 'short' }); return }
+    move({ step: i + 1 })
+  }
+  const back = () => {
+    if (review) move({ step: NAME_STEP, review: undefined })
+    else if (editing) returnToReview()
+    else if (last && draft.flow === 'short') move({ step: CITY_STEP })
+    else if (i > 0) move({ step: i - 1 })
+    else goBack(n => nav(n), (to, options) => nav(to, options), '/auth')
+  }
+  const editReview = (step: number) => move({ step, review: 'editing' })
+  const details = () => move({ step: 2, review: undefined, flow: review ? 'extended' : 'full' })
   /* При пропуске выбранный вариант снимается. На шаге города очищается название площадки. */
   const skip = () => {
-    const step = i + 1
-    if (i === CITY_STEP) return updateDraft({ step, venue: '' })
+    if (i === CITY_STEP) return move({ step: i + 1, venue: '', flow: 'full' })
     const remaining = { ...answers }
     delete remaining[i]
-    updateDraft({ step, answers: remaining, date: i === DATE_STEP ? null : date })
+    move({ step: i + 1, answers: remaining, date: i === DATE_STEP ? null : date })
   }
 
   /*
@@ -234,7 +270,7 @@ function QuizView({ resetView }: { resetView: () => void }) {
   const create = async () => {
     // Connectivity is checked at invocation too: the offline event may not have
     // reached the render yet. A pending action is never replayed on reconnect.
-    if (creation.current || !live.current || !navigator.onLine) return
+    if (!final || (!canNext && !checking) || creation.current || !live.current || !navigator.onLine) return
     try { assertDraftCurrent() } catch { return }
     const owner = beginLocalSessionAction()
     const attempt = { disconnected: false }
@@ -249,7 +285,7 @@ function QuizView({ resetView }: { resetView: () => void }) {
     const assertCurrent = () => {
       if (!canApply()) throw new Error('Wedding creation is no longer current')
     }
-    setBusy(true); setErr(null)
+    setBusyPhase(checking ? 'check' : 'create'); setErr(null); setNotice(null)
     const one = (step: number) => answers[step]?.[0] ?? null
     const collected: QuizAnswers = {
       ...EMPTY_QUIZ,
@@ -263,13 +299,41 @@ function QuizView({ resetView }: { resetView: () => void }) {
       attentionMode,
       booked: answers[BOOKED_STEP] ?? [],
     }
+    let weddingRequestStarted = false
+    let savedName = false
     try {
+      if (checking) {
+        if (!isAuthorized()) throw new Error('Session expired')
+        const list = await listMyWeddings({ assertCurrent, requireList: true })
+        assertCurrent()
+        const existing = list.find(wedding => wedding.role === 'couple' && wedding.id)
+        if (existing?.id) {
+          finishDraft()
+          adoptWeddings(list)
+          setWeddingId(existing.id)
+          finishOnboarding()
+          nav('/home')
+        } else {
+          updateDraft({ creationUncertain: false })
+          setNotice(t('Свадьба ещё не найдена. Теперь можно повторить создание.'))
+        }
+        return
+      }
       /* Название свадьбы сервер собирает из имени в профиле, поэтому имя уходит
          туда первым — и только если в профиле его нет или его изменили. Не
          сохранилось — свадьбу не заводим: она называлась бы одним партнёром. */
       const own = ownName.trim()
-      if (own !== profileName) await patchMe({ name: own }, { assertCurrent })
+      if (own !== profileName) {
+        await patchMe({ name: own }, { assertCurrent })
+        assertCurrent()
+        // A refused wedding does not undo the name change. Ignore earlier profile reads.
+        profileWrites.current++
+        setProfileName(own)
+        savedName = true
+      }
       assertCurrent()
+      weddingRequestStarted = true
+      updateDraft({ creationUncertain: true })
       const id = await createWedding({
         partnerName: partner.trim(),
         city: { name: city, region: cityRegion },
@@ -294,6 +358,7 @@ function QuizView({ resetView }: { resetView: () => void }) {
       // A dispatched POST may already have committed. Keep this owner's
       // answers, but never apply a late result or automatically send it again.
       if (!canApply()) { saveQuizDraft(collected); return }
+      if (checking) { setErr(t('Не удалось проверить свадьбу. Попробуйте ещё раз.')); return }
       /*
        * 409 `wedding_exists` (контракт v0.29.0): живая свадьба уже есть —
        * партнёр завёл её с другого устройства, или телефон её не помнил.
@@ -319,15 +384,17 @@ function QuizView({ resetView }: { resetView: () => void }) {
           return
         }
       }
-      // Запрос не создал свадьбу: сохраняем только черновик квиза. Флаг
-      // завершённого онбординга и дата проекта появятся лишь после успешного
-      // POST /weddings (или подтверждённого wedding_exists).
       saveQuizDraft(collected)
-      setErr(e instanceof ApiError
+      const refused = e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 499 && e.code !== 'wedding_exists'
+      if (weddingRequestStarted && !refused) return
+      if (weddingRequestStarted) updateDraft({ creationUncertain: false })
+      const message = e instanceof ApiError
         ? (e.isDown ? t('Сервер недоступен. Попробуйте позже') : e.message)
-        : t('Что-то пошло не так'))
+        : t('Что-то пошло не так')
+      if (savedName) setNotice(t('Имя сохранено. Свадьбу пока не удалось создать.'))
+      setErr(message)
     } finally {
-      if (ownsView()) setBusy(false)
+      if (ownsView()) setBusyPhase(null)
       owner.close()
       window.removeEventListener('offline', disconnect)
       if (creation.current === attempt) creation.current = null
@@ -335,22 +402,32 @@ function QuizView({ resetView }: { resetView: () => void }) {
   }
 
   return (
-    <div className="min-h-dvh flex flex-col">
+    <div className="mx-auto flex min-h-dvh w-full max-w-xl flex-col">
       <div className="flex items-center gap-3 px-5 pt-6">
-        {i > 0 ? (
-          <button onClick={() => updateDraft({ step: i - 1 })} className="press w-10 h-10 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
-            <ChevronLeft size={18} />
-          </button>
-        ) : <div className="w-10" />}
-        <div className="flex-1 h-1.5 rounded-full bg-[var(--track)] overflow-hidden">
-          <div className="h-full grad rounded-full transition-all duration-500" style={{ width: `${((i + 1) / total) * 100}%` }} />
+        <button disabled={busy} onClick={back} className="press w-11 h-11 shrink-0 rounded-full bg-[var(--card)] flex items-center justify-center" aria-label={t('Назад')}>
+          <ChevronLeft size={18} aria-hidden="true" />
+        </button>
+        <div className="flex-1 h-1.5 rounded-full bg-[var(--track)] overflow-hidden" aria-hidden="true">
+          <div className="h-full rounded-full bg-[#7b2031]" style={{ width: `${displayedStep / displayedTotal * 100}%` }} />
         </div>
-        <span className="text-[11px] text-[var(--soft)] font-semibold w-8 text-right tabular">{i + 1}/{total}</span>
+        <span className="text-sm text-[var(--ink2)] font-semibold tabular">{displayedStep}/{displayedTotal}</span>
       </div>
 
-      {i === DATE_STEP ? (
+      {review ? (
+        <QuizReview headingRef={headingRef} onDetails={details} disabled={busy}
+          rows={[
+            { label: t('Дата свадьбы'), value: date ? formatWeddingDate(date) : t('Без даты'), edit: () => editReview(DATE_STEP) },
+            { label: t('Город свадьбы'), value: [...new Set([t(city), t(cityRegion)]), venue.trim()].filter(Boolean).join(' · '), edit: () => editReview(CITY_STEP) },
+            { label: t('Имена пары'), value: [ownName.trim(), partner.trim()].filter(Boolean).join(' · '), edit: () => editReview(NAME_STEP) },
+          ]}
+          details={[
+            { step: 2, label: t('Сколько гостей?') }, { step: 3, label: t('Общий бюджет?') },
+            { step: 4, label: t('Какой формат?') }, { step: 5, label: t('Стиль и настроение?') },
+            { step: 6, label: t('Кто планирует?') }, { step: 7, label: t('Что уже забронировано?') },
+          ].map(({ step, label }) => ({ label, value: answers[step]?.map(t).join(', ') || t('Не выбрано') }))} />
+      ) : i === DATE_STEP ? (
         <div key="date" className="flex-1 px-6 pt-8 fade-up">
-          <h1 className="font-serif-d text-[30px] leading-tight">{t(steps[DATE_STEP]!.q)}</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="font-serif-d text-[30px] leading-tight">{t(steps[DATE_STEP]!.q)}</h1>
           <p className="text-[12.5px] text-[var(--soft)] mt-2">{t('Дату можно изменить позже')}</p>
           <button onClick={() => setDatePicker(true)} className="press w-full mt-6 card-s p-4 flex items-center gap-3 text-left">
             <CalendarDays size={16} className="text-[var(--soft2)]" />
@@ -378,7 +455,7 @@ function QuizView({ resetView }: { resetView: () => void }) {
         </div>
       ) : i === NAME_STEP ? (
         <div key="name" className="flex-1 px-6 pt-8 fade-up">
-          <h1 className="font-serif-d text-[30px] leading-tight">{t('Как вас зовут?')}</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="font-serif-d text-[30px] leading-tight">{t('Как вас зовут?')}</h1>
           <p className="text-[12.5px] text-[var(--soft)] mt-2">{t('Из имён сложится название вашей свадьбы')}</p>
           <div className="card-s flex items-center gap-3 px-5 py-4 mt-6">
             <UserRound size={16} className="text-[var(--rose-ink)]" />
@@ -386,6 +463,7 @@ function QuizView({ resetView }: { resetView: () => void }) {
               <label htmlFor="quiz-own-name" className="block text-[12.5px] font-semibold">{t('Ваше имя')}</label>
               <input
                 id="quiz-own-name"
+                disabled={busy}
                 value={ownName}
                 onChange={e => updateDraft({ ownEdit: e.target.value.slice(0, 120) })}
                 autoComplete="given-name"
@@ -400,6 +478,7 @@ function QuizView({ resetView }: { resetView: () => void }) {
               <label htmlFor="quiz-partner-name" className="block text-[12.5px] font-semibold">{t('Имя партнёра')}</label>
               <input
                 id="quiz-partner-name"
+                disabled={busy}
                 value={partner}
                 onChange={e => updateDraft({ partner: e.target.value.slice(0, 120) })}
                 autoComplete="off"
@@ -426,7 +505,7 @@ function QuizView({ resetView }: { resetView: () => void }) {
         </div>
       ) : i === CITY_STEP ? (
         <div key="city" className="flex-1 px-6 pt-8 fade-up">
-          <h1 className="font-serif-d text-[30px] leading-tight">{t('Город праздника?')}</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="font-serif-d text-[30px] leading-tight">{t('Город праздника?')}</h1>
           <p className="text-[12.5px] text-[var(--soft)] mt-2">{t('Работаем по всей России — от Уфы до райцентров вроде Сибая и Баймака')}</p>
           <button onClick={() => setPicker(true)} className="press w-full mt-6 card-s p-4 flex items-center gap-3 text-left">
             <Search size={16} className="text-[var(--soft2)]" />
@@ -446,8 +525,11 @@ function QuizView({ resetView }: { resetView: () => void }) {
               const selected = sel.includes(n) && city === n && cityRegion === region
               return (
                 <button key={n} type="button" onClick={() => pickCity(n, region)} aria-pressed={selected}
-                  className={cn('press min-h-11 px-3.5 py-2 rounded-full text-[11.5px] font-semibold', selected ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)] text-[var(--ink2)]')}
-                  style={{ boxShadow: 'var(--shadow)' }}>{t(n)}</button>
+                  className={cn('press inline-flex items-center gap-1.5 min-h-11 px-3.5 py-2 rounded-full text-xs font-semibold', selected ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)] text-[var(--ink2)]')}
+                  style={{ boxShadow: 'var(--shadow)' }}>
+                  {selected && <Check aria-hidden="true" className="shrink-0" size={14} strokeWidth={3} />}
+                  {t(n)}
+                </button>
               )
             })}
           </div>
@@ -461,7 +543,7 @@ function QuizView({ resetView }: { resetView: () => void }) {
         </div>
       ) : (
       <div key={i} className="flex-1 px-6 pt-8 fade-up">
-        <h1 className="font-serif-d text-[30px] leading-tight">{t(s.q)}</h1>
+        <h1 ref={headingRef} tabIndex={-1} className="font-serif-d text-[30px] leading-tight">{t(s.q)}</h1>
         {s.hint && <p className="text-[12.5px] text-[var(--soft)] mt-2">{t(s.hint)}</p>}
         {s.multi && <p className="text-[12.5px] text-[var(--soft)] mt-2">{t('Можно выбрать несколько')}</p>}
         <div className="mt-6 space-y-2.5 stagger">
@@ -488,17 +570,28 @@ function QuizView({ resetView }: { resetView: () => void }) {
       )}
 
       <div className="px-6 pb-[max(28px,env(safe-area-inset-bottom))] pt-4">
-        {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)] text-center mb-3 leading-relaxed">{err}</p>}
-        {last && !online && <p role="status" className="text-[12px] text-[var(--soft)] text-center mb-3 leading-relaxed">{t('Подключитесь к интернету, чтобы создать свадьбу.')}</p>}
-        <button
-          onClick={next}
-          disabled={!canNext || busy || (last && !online)}
-          className={cn('press w-full h-[54px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px] tracking-wide transition-opacity', (!canNext || busy || (last && !online)) && 'opacity-40')}
-          style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}
-        >
-          {busy ? t('Создаём…') : last ? t('Создать мою свадьбу ✨') : t('Далее')}
+        {err && <p role="alert" className="mb-3 text-sm leading-relaxed text-[var(--rose-ink)]">{err}</p>}
+        {!err && !busy && checking && <p role="status" className="mb-3 text-sm text-[var(--ink2)]">{t('Ответ о создании не получен. Сначала проверьте, появилась ли свадьба.')}</p>}
+        {notice && <p role="status" className="mb-3 text-sm text-[var(--ink2)]">{notice}</p>}
+        {final && !online && <p role="status" className="mb-3 text-sm text-[var(--ink2)]">
+          {checking ? t('Подключитесь к интернету, чтобы проверить свадьбу.') : t('Подключитесь к интернету, чтобы создать свадьбу.')}
+        </p>}
+        <button type="button" onClick={next}
+          disabled={(!canNext && !checking) || busy || (final && !online)}
+          className="press w-full min-h-[52px] rounded-xl bg-[var(--burgundy-action)] px-4 py-3 font-semibold text-[var(--burgundy-action-ink)] disabled:opacity-50">
+          {busy ? (busyPhase === 'check' ? t('Загружаем…') : t('Создаём…'))
+            : checking ? t('Проверить, создана ли свадьба')
+            : final ? t('Создать мою свадьбу ✨')
+            : editing ? t('Вернуться к сводке')
+            : last ? t('Проверьте ответы')
+            : i === CITY_STEP ? t('Продолжить к именам') : t('Далее')}
         </button>
-        {!last && <button type="button" onClick={skip} className="w-full min-h-11 text-center text-[12px] text-[var(--soft)] mt-3 press">{t('Пропустить вопрос')}</button>}
+        {i === CITY_STEP && !editing && cityDone && <button type="button" onClick={details}
+          className="press mt-2 min-h-11 w-full text-sm font-semibold text-[var(--rose-ink)]">{t('Уточнить детали')}</button>}
+        {!last && !editing && <button type="button" onClick={skip}
+          className="press mt-2 min-h-11 w-full text-sm text-[var(--ink2)]">
+          {sel.length > 0 && i !== CITY_STEP ? t('Пропустить и очистить ответ') : t('Пропустить вопрос')}
+        </button>}
       </div>
 
       {datePicker && (

@@ -2,7 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SlotDetail } from './Wedding'
+import { Documents, SlotDetail, Timeline } from './Wedding'
+import WeekTerms from './WeekTerms'
 import { StoreProvider, useStore } from '@/lib/store'
 import { saveTokens } from '@/lib/api/client'
 import { setI18nLang } from '@/lib/i18n'
@@ -88,7 +89,8 @@ async function clickAction(kind: Action) {
     fireEvent.change(screen.getByPlaceholderText('Телефон'), { target: { value: '+70000000000' } })
     await enabledClick('Добавить в команду')
   } else if (kind === 'cancel' || kind === 'external-delete') {
-    await enabledClick(kind === 'cancel' ? 'Отменить бронь' : 'Удалить подрядчика'); await enabledClick('Точно отменить?')
+    await enabledClick(kind === 'cancel' ? 'Отменить бронь' : 'Удалить подрядчика')
+    await enabledClick(kind === 'cancel' ? 'Точно отменить?' : 'Подтвердить удаление подрядчика')
   } else await enabledClick(kind === 'invite' ? 'Создать ссылку-приглашение' : 'Нет, ещё ищем')
 }
 function expectedWrite(kind: Action, slotId = S) {
@@ -108,6 +110,62 @@ async function boundary(which: Boundary, mounted: ReturnType<typeof mount>) {
 }
 beforeEach(() => { localStorage.clear(); saveTokens(A); localStorage.setItem('tt_wedding_id', JSON.stringify(W)); localStorage.setItem('tt_wedding_date', JSON.stringify('2027-06-14')); setI18nLang('ru') })
 afterEach(() => { cleanup(); saveTokens(null); vi.unstubAllGlobals() })
+
+it('shows the exact contract edition on return and gives an invalid customer link a list exit', async () => {
+  const old = id(90), current = id(91)
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input).replace(/^\/api/, '')
+    if (path === '/weddings') return json([{ id: W, role: 'couple', tz: 'Europe/Moscow' }])
+    if (path === `/weddings/${W}/documents`) return json([
+      { id: current, templateCode: 'photo', version: 2 },
+      { id: old, templateCode: 'photo', version: 1 },
+    ])
+    return json([])
+  }))
+  render(<MemoryRouter initialEntries={[`/deal/bad/terms?document=${old}`]}><StoreProvider><Routes>
+    <Route path="/deal/:dealId/terms" element={<WeekTerms showMoves />} />
+    <Route path="/wedding/documents" element={<Documents />} />
+  </Routes></StoreProvider></MemoryRouter>)
+  expect(screen.getByRole('alert').textContent).toBe('Сделка не найдена')
+  fireEvent.click(screen.getByRole('link', { name: 'Вернуться к редакциям договора' }))
+  const row = await screen.findByRole('group', { name: /Редакция договора 1/ })
+  expect(row.getAttribute('aria-current')).toBe('true')
+  expect(document.activeElement).toBe(row)
+  expect(screen.getAllByRole('group', { name: /Редакция договора/ })[0]).toBe(row)
+})
+
+it('compares the autogen version against a new program read before issuing any timeline write', async () => {
+  let version = '"7"'
+  const reads: string[] = [], writes: string[] = []
+  const header = () => ({ 'content-type': 'application/json', etag: version })
+  const block = { id: id(92), name: 'Сверяемый блок', startsAt: '2027-06-14T12:00:00Z', forGuests: true }
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).replace(/^\/api/, '')
+    if (path === '/weddings') return json([{ id: W, role: 'couple', date: '2027-06-14', tz: 'Europe/Moscow' }])
+    if (path === `/weddings/${W}`) return json({ id: W, date: '2027-06-14', tz: 'Europe/Moscow' })
+    if (path === `/weddings/${W}/timeline/autogen`) return new Response(JSON.stringify({ events: [{ ...block, name: 'Вариант автоплана' }], conflicts: [] }), { headers: header() })
+    if (path === `/weddings/${W}/timeline`) {
+      if (init?.method === 'PUT') writes.push(new Headers(init.headers).get('If-Match') ?? '')
+      else reads.push(version)
+      return new Response(JSON.stringify([block]), { headers: header() })
+    }
+    return json([])
+  }))
+  render(<MemoryRouter><StoreProvider><Timeline /></StoreProvider></MemoryRouter>)
+  await screen.findByText('Сверяемый блок')
+  await enabledClick('✨ Собрать автоплан по команде')
+  await screen.findByText('Вариант автоплана')
+  version = '"8"'
+  await enabledClick('Заменить тайминг')
+  await screen.findByText('Предложение устарело. Соберите автоплан заново.')
+  expect((screen.getByRole('button', { name: 'Заменить тайминг' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.getByText('Вариант автоплана')).toBeTruthy()
+  expect(reads).toContain('"8"')
+  expect(writes).toEqual([])
+  await enabledClick('✨ Собрать автоплан по команде')
+  await enabledClick('Заменить тайминг')
+  await waitFor(() => expect(writes).toEqual(['"8"']))
+})
 
 it('keeps the add-to-team control disabled while the existing mock action is pending', async () => {
   const h = server('external-create')

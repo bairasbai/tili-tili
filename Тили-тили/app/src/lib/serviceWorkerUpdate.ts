@@ -1,6 +1,8 @@
 import { reloadToRoot } from './i18n'
 
 let waiting: ServiceWorker | null = null
+let activation: { worker: ServiceWorker; sentAt: number } | null = null
+export const UPDATE_WAIT_MS = 15000
 const listeners = new Set<() => void>()
 export const pendingUpdate = () => waiting
 export function subscribeUpdate(listener: () => void) {
@@ -37,8 +39,11 @@ export function observeController(container: ServiceWorkerContainer) {
   })
 }
 
-export function requestUpdate() {
-  if (!waiting || waiting.state !== 'installed') return false
-  waiting.postMessage({ type: 'SKIP_WAITING' })
+export function requestUpdate(worker = waiting) {
+  if (!worker || worker !== waiting || worker.state !== 'installed') return false
+  const sentAt = performance.now()
+  if (activation?.worker === worker && sentAt - activation.sentAt < UPDATE_WAIT_MS) return false
+  worker.postMessage({ type: 'SKIP_WAITING' })
+  activation = { worker, sentAt }
   return true
 }

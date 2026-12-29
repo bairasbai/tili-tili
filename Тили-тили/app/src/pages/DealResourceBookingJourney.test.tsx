@@ -73,6 +73,7 @@ function ScopeControls() {
     <button onClick={() => store.setWeddingId(W2)}>Другая свадьба</button>
     <button onClick={store.refreshSlots}>Перечитать сделку</button>
     <button onClick={() => nav(`/deal/${D2}`)}>Другой заказ</button>
+    <button onClick={() => nav(`/deal/${D}`)}>Первый заказ</button>
     <button onClick={() => { saveTokens(null); store.forgetSession() }}>Выход из сессии</button>
     <button onClick={() => saveTokens({ accessToken: 'new-subject-session', refreshToken: 'new-subject-refresh' })}>Новая сессия</button>
   </aside>
@@ -317,10 +318,21 @@ describe('ordinary financial card reaches deliberate resource booking', () => {
     await act(async () => slow.resolve({ mode: 'resources', revision: '7' })); await screen.findByText('Ресурсы не зарезервированы'); expect(writes(h.calls)).toEqual([])
   })
   it.each(['helper', 'coordinator', null])('fresh membership %j overrides remembered money visibility before policy or writes', async role => {
-    let reads = 0
-    const h = mount({ '/weddings': () => ++reads === 1 ? [{ ...wedding, role: 'couple' }] : role === null ? [] : [{ ...wedding, role }] })
-    fireEvent.click(await action()); await screen.findByRole('alert')
-    expect(reads).toBe(2); expect(policyCalls(h.calls)).toEqual([]); expect(writes(h.calls)).toEqual([]); expect(panel().open).toBe(false)
+    let membershipChanged = false
+    const h = mount({ '/weddings': () => {
+      if (!membershipChanged) return [{ ...wedding, role: 'couple' }]
+      return role === null ? [] : [{ ...wedding, role }]
+    } })
+    const booking = await action()
+    await action('Написать')
+    const beforeClick = h.calls.length
+    membershipChanged = true
+    fireEvent.click(booking)
+    expect((await screen.findByRole('alert')).textContent).toContain('Бронирование может согласовать только текущая пара')
+    expect(h.calls.slice(beforeClick).filter(call => call.method === 'GET' && call.path === '/weddings')).toHaveLength(1)
+    expect(policyCalls(h.calls)).toEqual([])
+    expect(writes(h.calls)).toEqual([])
+    expect(panel().open).toBe(false)
   })
   it.each([403, 404, 410])('policy HTTP %s refuses action without leaking private server error identity', async status => {
     const h = mount({ [POLICY]: failure(status, 'not_allowed', 'Доступ закрыт') }); fireEvent.click(await action()); await screen.findByRole('alert')
@@ -369,14 +381,84 @@ describe('current authority wins over late policy replies', () => {
 })
 
 describe('existing financial and journal paths retain their meaning', () => {
+  const reviewEligibility = `${PATCH}/review-eligibility`
+  const completedReview: Network = { [`GET ${reviewEligibility}`]: { status: 'unavailable', deadline: null } }
+
   it.each([['candidate', 'Написали', 'contacted'], ['contacted', 'Переговоры', 'negotiating'], ['paid_deposit', 'Выполнено', 'done']] as const)('ordinary %s advances to %s without querying booking policy', async (initial, label, next) => {
-    const h = mount({}, initial); fireEvent.click(await action(label)); await waitFor(() => expect(screen.getByLabelText('Текущая сделка').textContent).toBe(next))
-    expect(writes(h.calls).map(c => ({ path: c.path, body: c.body }))).toEqual([{ path: PATCH, body: { state: next } }]); expect(policyCalls(h.calls)).toEqual([])
+    const h = mount(next === 'done' ? completedReview : {}, initial)
+    const advance = await action(label)
+    expect(h.calls.some(c => c.path === reviewEligibility)).toBe(false)
+    fireEvent.click(advance)
+    await waitFor(() => expect(screen.getByLabelText('Текущая сделка').textContent).toBe(next))
+    if (next === 'done') await screen.findByText('По этому заказу сейчас нельзя оставить отзыв.')
+    expect(h.calls.filter(c => c.path === reviewEligibility).map(c => c.method)).toEqual(next === 'done' ? ['GET'] : [])
+    expect(writes(h.calls).map(c => ({ method: c.method, path: c.path, body: c.body }))).toEqual([
+      { method: 'PATCH', path: PATCH, body: { state: next } },
+    ])
+    expect(policyCalls(h.calls)).toEqual([])
   })
   it('booked payment uses the real pay endpoint, preserves price and never rebooks resources', async () => {
     const h = mount({}, 'booked'); fireEvent.click(await action('✓ Отметить оплату')); await action('Выполнено')
     expect(writes(h.calls).map(c => ({ path: c.path, body: c.body }))).toEqual([{ path: `/weddings/${W}/slots/${S}/pay`, body: { expectedSelectedDealId: D } }]); expect(policyCalls(h.calls)).toEqual([])
     expect(h.financial.price?.amount).toBe(300000); expect(h.financial.paid?.amount).toBe(300000)
+  })
+  it('после потерянного ответа сохраняет запрет повторной записи при выходе и возврате', async () => {
+    const endpoint = `/weddings/${W}/slots/${S}/pay`
+    const h = mount({ [`POST ${endpoint}`]: () => { throw new TypeError('Учебная потеря ответа') } }, 'booked')
+    const writesPayment = () => writes(h.calls).filter(c => c.path === endpoint)
+    const countReads = () => h.calls.filter(c => c.method === 'GET' && c.path === `/weddings/${W}/slots`).length
+
+    fireEvent.click(await action('✓ Отметить оплату'))
+    await screen.findByText('Запись оплаты не подтверждена')
+    expect(writesPayment()).toHaveLength(1)
+    expect(writesPayment()[0].headers.get('idempotency-key')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Другой заказ' }))
+    await screen.findByText('Второй заказ той же мастерской')
+    fireEvent.click(screen.getByRole('button', { name: 'Первый заказ' }))
+    await screen.findByText('Запись оплаты не подтверждена')
+    expect(screen.queryByRole('button', { name: '✓ Отметить оплату' })).toBeNull()
+
+    const reads = countReads()
+    fireEvent.click(await action('Обновить данные сделки'))
+    await screen.findByText('Данные сделки обновлены. Проверьте статус и историю платежей.')
+    expect(countReads()).toBeGreaterThan(reads)
+    expect(writesPayment()).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: '✓ Отметить оплату' })).toBeNull()
+  })
+
+  it('после потерянного ответа показывает уже обновлённую оплату без повторной записи', async () => {
+    const endpoint = `/weddings/${W}/slots/${S}/pay`
+    const h = mount({
+      [`POST ${endpoint}`]: () => {
+        h.financial.paid = { amount: 300000, currency: 'RUB' }
+        h.transition('paid_deposit')
+        throw new TypeError('Учебная потеря ответа после сохранения')
+      },
+    }, 'booked')
+    fireEvent.click(await action('✓ Отметить оплату'))
+    await screen.findByText('Запись оплаты не подтверждена')
+    fireEvent.click(await action('Обновить данные сделки'))
+    await action('Выполнено')
+    expect(screen.getByText('Данные сделки обновлены. Проверьте статус и историю платежей.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Повторить ту же отметку' })).toBeNull()
+    expect(writes(h.calls).filter(c => c.path === endpoint)).toHaveLength(1)
+  })
+  it('закрывает сумму и запись при отзыве доступа во время сверки', async () => {
+    const endpoint = `/weddings/${W}/slots/${S}/pay`
+    const f = fixtures('booked')
+    let denied = false
+    const h = mount({
+      [`/weddings/${W}/slots`]: () => denied ? failure(403, 'forbidden', 'Доступ отозван') : [f.slot],
+      [`POST ${endpoint}`]: () => { throw new TypeError('Учебная потеря ответа') },
+    }, 'booked')
+    fireEvent.click(await action('✓ Отметить оплату'))
+    await screen.findByText('Запись оплаты не подтверждена')
+    denied = true
+    fireEvent.click(await action('Обновить данные сделки'))
+    await screen.findByText('Данные оплаты по этой сделке недоступны.')
+    expect(screen.queryByText('Итого по договору')).toBeNull()
+    expect(screen.queryByRole('button', { name: '✓ Отметить оплату' })).toBeNull()
+    expect(writes(h.calls).filter(c => c.path === endpoint)).toHaveLength(1)
   })
   it('cancellation waits for explicit confirmation and uses the original slot cancel API', async () => {
     const h = mount({}, 'booked'); fireEvent.click(await action('Отменить сделку')); expect(writes(h.calls)).toEqual([])
@@ -384,8 +466,14 @@ describe('existing financial and journal paths retain their meaning', () => {
     expect(writes(h.calls).map(c => ({ path: c.path, body: c.body }))).toEqual([{ path: `/weddings/${W}/slots/${S}/cancel`, body: { expectedSelectedDealId: D } }]); expect(policyCalls(h.calls)).toEqual([])
   })
   it('done exposes neither cancellation nor a second completion action', async () => {
-    const h = mount({}, 'done'); await screen.findByText('Работа выполнена — отмена невозможна')
-    expect(screen.queryByRole('button', { name: 'Отменить сделку' })).toBeNull(); expect(screen.queryByRole('button', { name: 'Выполнено' })).toBeNull(); expect(writes(h.calls)).toEqual([])
+    const h = mount(completedReview, 'done')
+    await screen.findByText('Работа выполнена — отмена невозможна')
+    await screen.findByText('По этому заказу сейчас нельзя оставить отзыв.')
+    expect(h.calls.filter(c => c.path === reviewEligibility).map(c => c.method)).toEqual(['GET'])
+    expect(screen.queryByRole('button', { name: 'Отменить сделку' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Выполнено' })).toBeNull()
+    expect(writes(h.calls)).toEqual([])
+    expect(policyCalls(h.calls)).toEqual([])
   })
   it.each(['negotiating', 'booked', 'paid_deposit'].flatMap(state => ['helper', 'coordinator'].map(role => [state as NonNullable<SlotDeal['state']>, role] as const)))('a %s deal with current %s projection hides money, policy, payment and cancel actions', async (state, role) => {
     const f = fixtures(state); delete f.financial.price; delete f.financial.paid

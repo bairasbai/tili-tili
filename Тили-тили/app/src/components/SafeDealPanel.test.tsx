@@ -43,6 +43,14 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it.each(['payout_processing', 'refund_processing'])('показывает ожидание сверки без повторной отправки %s', async phase => {
+  const fetcher = serve(() => json({ ...initial, phase, requiresProcessorReview: true }))
+  render(<SafeDealPanel dealId="d1" />)
+  await screen.findByText('Нужна сверка с поддержкой. Повторять перевод не нужно.')
+  expect(screen.queryByLabelText('Токен выплаты из песочницы')).toBeNull()
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
 it.each([undefined, false, true])('монтирует пилот только по флагу API %s', async safeDealEnabled => {
   const fetcher = serve(route => {
     if (route === path) return json(initial)
@@ -188,6 +196,28 @@ it('отправляет причину спора и отдельно свер�
   await screen.findByText('Средства готовы к возврату')
   expect(String(fetcher.mock.calls[2]?.[0])).toMatch(/\/sync$/)
   expect(fetcher.mock.calls[2]?.[1]).toMatchObject({ method: 'POST', body: '{}' })
+})
+
+it('при потере ответа на подготовку ссылки показывает действие и обновляет статус чтением', async () => {
+  let reads = 0
+  const fetcher = serve(route => {
+    if (route === path) {
+      reads++
+      return json({ ...initial, canCheckout: reads === 1, phase: reads === 1 ? 'unpaid' : 'payment_pending' })
+    }
+    throw new TypeError('Учебная потеря ответа')
+  })
+  render(<SafeDealPanel dealId="d1" />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Создать ссылку для тестовой оплаты' }))
+  await screen.findByText('Результат операции не подтверждён')
+  expect(screen.getByText('Создание ссылки для оплаты')).toBeTruthy()
+  const update = await screen.findByRole('button', { name: 'Обновить статус сделки' })
+  await waitFor(() => expect((update as HTMLButtonElement).disabled).toBe(false))
+  const previous = reads
+  fireEvent.click(update)
+  await waitFor(() => expect(reads).toBeGreaterThan(previous))
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+  expect(screen.queryByRole('button', { name: 'Создать ссылку для тестовой оплаты' })).toBeNull()
 })
 
 it('сразу очищает токен песочницы и скрывает возможные реквизиты из ошибки сервера', async () => {

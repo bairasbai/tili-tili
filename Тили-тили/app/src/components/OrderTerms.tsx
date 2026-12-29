@@ -409,7 +409,7 @@ function TermsReader({ dealId, onPriceChanged, onChanged, paymentScheduleWedding
     {!catalog.draftEditable && <p className="text-xs">{t('Заказ закрыт для изменений. История условий доступна для просмотра.')}</p>}
     {message && <p role={needsRefresh ? 'alert' : 'status'} className="text-sm">{message}</p>}
     {pending ? <button className={button} disabled={busy} onClick={() => void execute(pending)}>{t('Проверить результат запроса')}</button> : <button className={button} disabled={busy} onClick={() => void reread()}>{t('Открыть актуальные условия')}</button>}
-    {terms.history.length > 0 && <label className="block text-sm">{t('Редакция для просмотра')}<select className="block min-h-11 max-w-full rounded-xl border border-[var(--line)] px-3" value={selected?.id ?? ''} disabled={blocked} onChange={e => void reread(e.target.value)}>{terms.history.map(term => <option key={term.id} value={term.id}>{t('Редакция')} {term.version}{term.id === terms.agreedTermsId ? ` · ${t('Согласована')}` : ''}{term.id === terms.proposedTermsId ? ` · ${t('Предложена')}` : ''}</option>)}</select></label>}
+    {terms.history.length > 0 && <label className="block text-sm">{t('Редакция для просмотра')}<select className="block min-h-11 max-w-full rounded-xl border border-[var(--line)] px-3" value={selected?.id ?? ''} disabled={blocked} onChange={e => void reread(e.target.value)}>{terms.history.map(term => <option key={term.id} value={term.id}>{t('Редакция условий')} {term.version}{term.id === terms.agreedTermsId ? ` · ${t('Согласована')}` : ''}{term.id === terms.proposedTermsId ? ` · ${t('Предложена')}` : ''}</option>)}</select></label>}
     {!selected && <p>{t('Условия ещё не опубликованы')}</p>}
     {selected && <>
       {priceAmendment && <div>
@@ -418,7 +418,7 @@ function TermsReader({ dealId, onPriceChanged, onChanged, paymentScheduleWedding
         {facts && catalog.actorRole === 'couple' && paymentScheduleWeddingId === catalog.weddingId &&
           <Link className="press inline-flex min-h-11 items-center text-sm underline" to="/wedding/payments">{t('Открыть график платежей')}</Link>}
       </div>}
-      <p className="text-sm">{t('Редакция')} {selected.version} · {t('Опубликована со стороны')} {t(selected.publishedSide === 'customer' ? 'пары' : 'исполнителя')}</p>
+      <p className="text-sm">{t('Редакция условий')} {selected.version} · {t('Опубликована со стороны')} {t(selected.publishedSide === 'customer' ? 'пары' : 'исполнителя')}</p>
       <p className="text-xs">{t('Время публикации')}: {clock(selected.publishedAt, facts?.zone ?? null)}</p>
       {selected.freshness !== 'current' && <p role="alert" className="text-sm">{t(selected.freshness === 'stale' ? 'Описание заказа изменилось. Эта редакция сохранена как история.' : selected.freshness === 'unavailable' ? 'Исполнитель недоступен для нового согласования.' : 'Текущий черновик нельзя проверить. История принятия сохранена.')}</p>}
       {!facts ? <p role="alert">{t('Эту редакцию нельзя полностью показать. Принятие недоступно.')}</p> : <details key={`${selected.id}:${terms.readToken ?? ''}`} className="min-w-0" onToggle={e => { if (e.currentTarget.open) setFactsOpened(true) }}><summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold">{t('Подробности сохранённой редакции')}</summary>

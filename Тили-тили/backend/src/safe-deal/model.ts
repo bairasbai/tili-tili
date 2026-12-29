@@ -2,6 +2,7 @@ import { conflict, forbidden, notFound, validationFailed } from '../errors.js'
 import type { OrderContext } from '../orders/context.js'
 import type { Queryable } from '../plugins/db.js'
 import { acceptsNewSafeDeals, type SafeDealConnection } from './activation.js'
+import { uncertainWindowMs } from './provider.js'
 import { deliveryPaymentPhase, safeDealDisplayPhase, safeDealResolutionAmount, type SafeDealPhase } from './review.js'
 
 export interface SafeDealRow {
@@ -150,6 +151,14 @@ export async function safeDealView(client: Queryable, order: OrderContext, actor
   }
   const permitted = financialParties(order, row, actorId)
   const phase = safeDealDisplayPhase({ phase: row.phase, reviewerId: row.reviewer_id, reviewDueAt: row.review_due_at }, row.now)
+  const kind = phase === 'payout_processing' ? 'payout' : phase === 'refund_processing' ? 'refund' : null
+  const transfer = kind && (await client.query<{ result: string; first_attempt_at: Date }>(
+    'select result,first_attempt_at from vendor_safe_deal_operations where deal_id=$1 and kind=$2',
+    [row.deal_id, kind])).rows[0]
+  const requiresProcessorReview = !!kind && (!transfer || transfer.result === 'canceled' ||
+    transfer.result === 'unconfirmed' && row.now.getTime() - transfer.first_attempt_at.getTime() >= uncertainWindowMs)
+  const canPayout = order.actorRole === 'vendor' && (phase === 'release_ready' ||
+    phase === 'payout_processing' && transfer?.result === 'unconfirmed' && !requiresProcessorReview)
   return {
     mode: connection.mode, phase, amountMinor: Number(row.amount_minor), refundedMinor: Number(row.refunded_minor),
     plannedDeliveryAt: row.planned_delivery_at.toISOString(), reviewDeadline: row.review_due_at?.toISOString() ?? null,
@@ -160,9 +169,8 @@ export async function safeDealView(client: Queryable, order: OrderContext, actor
       ['unpaid', 'payment_pending'].includes(row.phase),
     checkoutCancellationPending: row.checkout_cancel_requested_at !== null && ['unpaid', 'payment_pending'].includes(row.phase),
     canDispute: permitted && (disputePhases.has(row.phase) || row.phase === 'disputed'),
-    canPayout: order.actorRole === 'vendor' && ['release_ready', 'payout_processing'].includes(row.phase),
-    payoutAccountId: connection.mode === 'live' && order.actorRole === 'vendor' &&
-      ['release_ready', 'payout_processing'].includes(row.phase) ? connection.accountId : null,
+    canPayout, requiresProcessorReview,
+    payoutAccountId: connection.mode === 'live' && canPayout ? connection.accountId : null,
     canConsentToPartialRefund: permitted && row.phase === 'disputed',
     canSync: permitted && (row.checkout_cancel_requested_at !== null && row.phase === 'unpaid' ||
       !['unpaid', 'payment_canceled', 'paid_out', 'refunded'].includes(row.phase)),

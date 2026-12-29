@@ -1,6 +1,7 @@
 import { absoluteApiUrl, api, url } from './client'
 import type { components } from './schema'
 import { ARTIST_CATEGORY_ID, type ArtistGenre } from '../artistProfile'
+import type { VendorComparisonRate } from '../vendorComparisonRate'
 
 /*
  * Кабинет подрядчика.
@@ -27,6 +28,7 @@ export interface VendorDraftPackage {
    *  его без цены). Мастер `null` не подменяет нулём и сам пакет без цены не заводит
    *  (ERR-0281, R-281). */
   price: number | null
+  comparisonRate?: VendorComparisonRate | null
   /** Что входит — пунктами. Мастер, не знавший состава, стирал его при каждом «Далее». */
   includes: string[]
 }
@@ -82,6 +84,7 @@ export const saveVendorProfile = (draft: VendorDraft, options?: { assertCurrent?
       ...(p.id ? { id: p.id } : {}),
       name: p.name,
       ...(p.price === null ? {} : { price: { amount: p.price, currency: 'RUB' } }),
+      ...(p.comparisonRate === undefined ? {} : { comparisonRate: p.comparisonRate }),
       includes: p.includes,
     })),
   }, options)
@@ -193,11 +196,13 @@ export const ackVendorUpdate = (updateId: string) =>
 export type VendorProgram = components['schemas']['VendorProgramSnapshot']
 export type VendorProgramAck = components['schemas']['VendorProgramAck']
 
-export const getVendorPrograms = (cursor?: string) =>
-  api.get((cursor ? `/vendor/programs?cursor=${encodeURIComponent(cursor)}` : '/vendor/programs') as '/vendor/programs')
+type ProgramReadScope = { assertCurrent: () => void }
 
-export const getVendorProgram = (weddingId: string) =>
-  api.getSnapshot(url('/vendor/weddings/{weddingId}/timeline', { weddingId }))
+export const getVendorPrograms = (cursor?: string, scope?: ProgramReadScope) =>
+  api.get((cursor ? `/vendor/programs?cursor=${encodeURIComponent(cursor)}` : '/vendor/programs') as '/vendor/programs', scope)
+
+export const getVendorProgram = (weddingId: string, scope?: ProgramReadScope) =>
+  api.getSnapshot(url('/vendor/weddings/{weddingId}/timeline', { weddingId }), scope)
 
 export const acknowledgeVendorProgram = (weddingId: string, readToken: string, etag: string) =>
   api.post(url('/vendor/weddings/{weddingId}/timeline/ack', { weddingId }), { readToken }, { ifMatch: etag })

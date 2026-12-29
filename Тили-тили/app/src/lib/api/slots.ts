@@ -102,12 +102,13 @@ export const cancelSlot = (weddingId: string, slotId: string, options?: { assert
  * (доплата/полная)», а не «аванс». Первая оплата двигает сделку в
  * `paid_deposit`, дальше меняется только сумма оплаченного.
  */
-export const paySlotAmount = (weddingId: string, slotId: string, amount?: number, expectedSelectedDealId?: string) =>
+export type SlotPaymentOptions = Pick<EventWriteOptions, 'assertCurrent'>
+export const paySlotAmount = (weddingId: string, slotId: string, amount?: number, expectedSelectedDealId?: string, options?: SlotPaymentOptions) =>
   api.post(
     slotPath(weddingId, slotId, 'pay'),
     { ...(amount != null ? { amount: { amount, currency: 'RUB' as const } } : {}),
       ...(expectedSelectedDealId ? { expectedSelectedDealId } : {}) },
-    { idempotencyKey: newIdempotencyKey() },
+    { ...options, idempotencyKey: newIdempotencyKey() },
   )
 
 /** Свой подрядчик не из каталога: имя и телефон вводит пара. */

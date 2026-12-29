@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router'
-import { Search as SearchIcon, SlidersHorizontal, Play, MapPin, Check, Phone } from 'lucide-react'
+import { Link, useLocation, useNavigate, useNavigationType, useParams } from 'react-router'
+import { Search as SearchIcon, SlidersHorizontal, Play, MapPin, Check, Phone, X } from 'lucide-react'
 import { fmt, rub } from '@/lib/money'
 import { CATEGORY_TILE, DEFAULT_TILE } from '@/lib/categoryTiles'
 import { getAvailability, getCategories, getVendors, getVendor, requestConcierge, reviewsPendingRating, type Vendor, type VendorFilters } from '@/lib/api/catalog'
-import { useApi, explainError } from '@/lib/api/useApi'
+import { useApi, explainError, type AsyncData } from '@/lib/api/useApi'
 import { ARTIST_CATEGORY_ID, artistGenreLabel, artistGenres } from '@/lib/artistProfile'
-import { CATALOG_RADII, DEFAULT_CATALOG_RADIUS, catalogSearchContext, readCatalogSearchFilters, type CatalogFilterKey } from '@/lib/catalogSearchFilters'
+import { CATALOG_RADII, DEFAULT_CATALOG_RADIUS, catalogSearchContext, readCatalogReturnPosition, readCatalogSearchFilters, type CatalogFilterKey } from '@/lib/catalogSearchFilters'
 import { PublishedVenueHalls } from '@/components/VenueHallPlans'
 import { formatWeddingDate } from '@/lib/weddingDate'
 import { readReplacementSearch, replacementSearchQuery } from '@/lib/replacementSearch'
@@ -25,7 +25,9 @@ import type { components } from '@/lib/api/schema'
 import { useStore } from '@/lib/store'
 import { cn, copyText, currentMonth, plural } from '@/lib/utils'
 import { chatRouteForVendor } from '@/lib/api/chats'
-import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired, SIGN_IN_REQUIRED, type ProgramEventPrecondition } from '@/lib/api/client'
+import { vendorChatAccessMessage } from '@/lib/vendorChatAccess'
+import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired, SESSION_EXPIRED, SIGN_IN_REQUIRED, type ProgramEventPrecondition } from '@/lib/api/client'
+import { SESSION_EXPIRED_STATE } from '@/lib/api/auth'
 import { listMyWeddings } from '@/lib/api/wedding'
 import { t } from '@/lib/i18n'
 import { OfferRequestComposer } from '@/components/OfferRequestComposer'
@@ -34,6 +36,7 @@ import { slotEventContext, slotEventPrecondition } from '@/lib/slotEventContext'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { legacyCommandAttempt, uncertainLegacyCommand, type LegacyCommandAttempt } from '@/lib/legacyCommandAttempt'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
+import { catIcon } from '@/lib/icons'
 import { useVendorDayStatus, vendorDayDescription, vendorDayStatus } from '@/lib/vendorDayAvailability'
 
 type ReplacementCommand = { scope: string; weddingId: string; slotId: string; key: string } & (
@@ -238,90 +241,248 @@ function CandidateLoadState({ active, online, slotsState, roles, shortlist, read
 }
 
 /* Каталог категорий */
+type CatalogHomeTarget = { kind: 'category' | 'vendor' | 'assistant'; id: string }
+
+type CatalogHomeReturn = {
+  key: string
+  query: string
+  target: CatalogHomeTarget
+  isCurrent: () => boolean
+  close: () => void
+}
+
+let catalogHomeReturn: CatalogHomeReturn | null = null
+
+function rememberCatalogHome(key: string, query: string, target: CatalogHomeTarget) {
+  catalogHomeReturn?.close()
+  const session = beginLocalSessionAction()
+  const close = () => {
+    unsubscribe()
+    unsubscribeExpired()
+    session.close()
+    if (catalogHomeReturn?.close === close) catalogHomeReturn = null
+  }
+  const unsubscribe = onSessionChanged(close)
+  const unsubscribeExpired = onSessionExpired(close)
+  catalogHomeReturn = {
+    key, query, target, close,
+    isCurrent: () => { try { session.assertCurrent(); return true } catch { return false } },
+  }
+}
+
 export function SearchCategories() {
+  const location = useLocation()
+  const { sessionRevision, weddingId, city, weddingDate } = useStore()
+  const [sessionExpired, setSessionExpired] = useState(false)
+  // Причина истечения переживает очистку каталога при смене сеанса.
+  useLayoutEffect(() => {
+    const stopChanged = onSessionChanged(() => setSessionExpired(false))
+    const stopExpired = onSessionExpired(() => setSessionExpired(true))
+    return () => { stopChanged(); stopExpired() }
+  }, [])
+  const returnKey = JSON.stringify([location.key, weddingId, city, weddingDate])
+  const scope = useLegacySessionKey(JSON.stringify([sessionRevision, returnKey]))
+  if (sessionExpired && !isAuthorized()) {
+    return <div className="pb-28">
+      <TopBar title={t('Все специалисты')} />
+      <CatalogAccess message={t(SESSION_EXPIRED)} sessionExpired />
+    </div>
+  }
+  return <SearchCatalogHome key={scope} scope={scope} returnKey={returnKey} />
+}
+
+function SearchCatalogHome({ scope, returnKey }: { scope: string; returnKey: string }) {
   const nav = useNavigate()
-  const { slots, city, weddingDate } = useStore()
-  const [q, setQ] = useState('')
-  const stateOf = (id: string) => slots.find(s => s.categoryId === id)?.state
-
-  /* С городом свадьбы: под категорией — сколько опубликованных анкет в нём
-     (план миграции §2.7). Раньше число было выдумкой мока, потом его сняли;
-     теперь его считает сервер, и без ответа строки нет (R-178). */
-  const cats = useApi(() => getCategories(city), [city])
-  /* Подрядчиков ищем на сервере, а не фильтруем загруженное: в базе их
-     полторы тысячи, и «показать всех, потом отфильтровать» здесь не работает.
-     Спрашиваем от двух символов — на одном выдача бессмысленна. */
-  const search = q.trim()
-  const found = useApi(
-    () => search.length >= 2
-      ? getVendors({ q: search, city, date: weddingDate, limit: 5 })
-      : Promise.resolve({ items: [] }),
-    [search, city, weddingDate],
-  )
-
-  const list = (cats.data ?? []).filter(c => (c.title ?? '').toLowerCase().includes(q.toLowerCase()))
-  const foundVendors = found.data?.items ?? []
+  const navigation = useNavigationType()
+  const { city, weddingId, weddingDate } = useStore()
+  const [restore, setRestore] = useState(() => {
+    const previous = catalogHomeReturn
+    return navigation === 'POP' && previous?.key === returnKey && previous.isCurrent() ? previous : null
+  })
+  const [query, setQuery] = useState(restore?.query ?? '')
+  useEffect(() => { catalogHomeReturn?.close() }, [returnKey])
+  const cats = useScopedApi(options => getCategories(city, options), [city], scope, weddingId)
+  const queryTrimmed = query.trim()
+  const open = (to: string, target: CatalogHomeTarget) => {
+    rememberCatalogHome(returnKey, query, target)
+    nav(to)
+  }
 
   return (
     <div className="pb-28">
-      <TopBar title={t('Все специалисты')} sub={ready(cats) ? `${cats.data?.length ?? 0}${t(' категорий · ')}${t(city)}` : t(city)} />
+      <TopBar title={t('Все специалисты')} sub={t(city)} />
       <div className="px-5 mt-2">
-        <div className="card-s flex items-center gap-2.5 px-4 py-3.5">
-          <SearchIcon size={17} className="text-[var(--soft)]" />
-          <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder={t('Фотограф, торт, шатёр…')} className="bg-transparent outline-none text-[14px] w-full placeholder:text-[var(--soft2)]" />
-        </div>
+        <SearchCatalogField initialQuery={query} onQuery={value => { setRestore(null); setQuery(value) }} />
       </div>
-      {cats.loading && <p className="px-5 mt-6 text-[12px] text-[var(--soft)]">{t('Загружаем каталог…')}</p>}
-      {cats.error && <ErrorState error={cats.error} retry={cats.reload} />}
-      {cats.forbidden && (
-        <div className="py-6 text-center">
-          <p role="alert" className="text-[12px] text-[var(--rose-ink)] leading-relaxed px-6">{cats.forbiddenText}</p>
-          <button onClick={() => nav('/auth')} className="press mt-3 px-5 min-h-11 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
-        </div>
-      )}
-      <div className="px-5 grid grid-cols-3 gap-2.5 mt-4 stagger">
-        {list.map(c => {
-          const st = stateOf(c.id ?? '')
-          return (
-            <button key={c.id} onClick={() => nav(`/search/${c.id}`)} className="press card-s p-3 text-center fade-up">
-              <div className={cn('w-11 h-11 rounded-[14px] mx-auto flex items-center justify-center text-[19px]', CATEGORY_TILE[c.id ?? ''] ?? DEFAULT_TILE)}>{c.icon}</div>
-              <b className="text-[11px] block mt-2 leading-tight">{c.title}</b>
-              {typeof c.vendorsCount === 'number' && c.vendorsCount > 0 && (
-                <span className="block text-[11px] text-[var(--soft)] mt-0.5 tabular">{c.vendorsCount} {t('рядом')}</span>
-              )}
-              {/* «Уже забронировано вне приложения» из квиза (фича 018) — тоже «есть». */}
-              {(st === 'booked' || st === 'prebooked') && <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)] mt-1.5">{t('✓ Есть')}</span>}
-              {(st === 'hold' || st === 'candidate') && <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full bg-[var(--honey)] text-[var(--honey-ink)] mt-1.5">{t('⏳ Ищем')}</span>}
-            </button>
-          )
-        })}
+      <SearchCatalogResults key={queryTrimmed} query={queryTrimmed} cats={cats} city={city}
+        scope={scope} weddingId={weddingId} weddingDate={weddingDate} returnTarget={restore?.target} open={open} />
+    </div>
+  )
+}
+
+function SearchCatalogField({ initialQuery, onQuery }: { initialQuery: string; onQuery: (value: string) => void }) {
+  const [text, setText] = useState(initialQuery)
+  const [intro, setIntro] = useState(initialQuery.length === 0)
+  const input = useRef<HTMLInputElement>(null)
+  const ruler = useRef<HTMLSpanElement>(null)
+  const glow = useRef<HTMLSpanElement>(null)
+  const composing = useRef(false)
+  const hideCaret = () => { if (glow.current) glow.current.hidden = true }
+  const positionCaret = (element: HTMLInputElement) => {
+    const start = element.selectionStart
+    if (!ruler.current || !glow.current || composing.current || document.activeElement !== element ||
+      !element.value || start === null || start !== element.selectionEnd) {
+      hideCaret()
+      return
+    }
+    ruler.current.textContent = element.value.slice(0, start)
+    const offset = ruler.current.getBoundingClientRect().width - element.scrollLeft
+    glow.current.style.left = `${offset}px`
+    glow.current.hidden = offset < 0 || offset > element.clientWidth
+  }
+  const changeText = (value: string) => {
+    setText(value)
+    if (value.trim()) setIntro(false)
+    if (!composing.current) onQuery(value)
+  }
+
+  return (
+    <div className="search-catalog-field" data-intro={intro ? 'true' : undefined}>
+      <SearchIcon size={19} aria-hidden="true" className="shrink-0 text-[var(--soft)]" />
+      <div className="search-catalog-control">
+        <input ref={input} type="search" maxLength={100} value={text} aria-label={t('Поиск специалистов')}
+          placeholder={t('Фотограф, торт, шатёр…')} className="search-catalog-input"
+          onChange={event => { changeText(event.currentTarget.value); positionCaret(event.currentTarget) }}
+          onFocus={event => positionCaret(event.currentTarget)} onBlur={hideCaret}
+          onClick={event => positionCaret(event.currentTarget)} onSelect={event => positionCaret(event.currentTarget)}
+          onKeyUp={event => positionCaret(event.currentTarget)} onScroll={event => positionCaret(event.currentTarget)}
+          onCompositionStart={() => { composing.current = true; hideCaret() }}
+          onCompositionEnd={event => {
+            composing.current = false
+            changeText(event.currentTarget.value)
+            positionCaret(event.currentTarget)
+          }} />
+        <span ref={ruler} className="search-catalog-ruler" aria-hidden="true" />
+        <span ref={glow} className="search-catalog-caret" aria-hidden="true" hidden />
       </div>
-      {/* Поиск по имени — отдельный запрос со своими состояниями: раньше отказ
-          на нём выглядел как «никого не нашлось». */}
-      {search.length >= 2 && found.loading && <p className="px-5 mt-4 text-[12px] text-[var(--soft)]">{t('Ищем подрядчиков…')}</p>}
-      {found.error && <ErrorState error={found.error} retry={found.reload} />}
-      {found.forbidden && (
-        <div className="py-6 text-center">
-          <p role="alert" className="text-[12px] text-[var(--rose-ink)] leading-relaxed px-6">{found.forbiddenText}</p>
-          <button onClick={() => nav('/auth')} className="press mt-3 px-5 min-h-11 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Войти')}</button>
-        </div>
+      {text && <button type="button" aria-label={t('Очистить поиск')} className="search-catalog-clear"
+        onClick={() => { changeText(''); hideCaret(); input.current?.focus() }}>
+        <X size={18} aria-hidden="true" />
+      </button>}
+    </div>
+  )
+}
+
+function CatalogAccess({ message, sessionExpired = false }: { message?: string; sessionExpired?: boolean }) {
+  return <div className="py-5 text-center">
+    <p role="alert" className="text-sm text-[var(--rose-ink)]">{message ?? t('Войдите, чтобы продолжить')}</p>
+    <Link to="/auth" replace={sessionExpired} state={sessionExpired ? SESSION_EXPIRED_STATE : undefined}
+      className="press mt-3 inline-flex min-h-11 items-center rounded-[8px] bg-[var(--primary-action)] px-5 text-sm font-semibold text-[var(--primary-action-ink)]">{t('Войти')}</Link>
+  </div>
+}
+
+function SearchCatalogResults({ query, cats, city, scope, weddingId, weddingDate, returnTarget, open }: {
+  query: string
+  cats: AsyncData<Awaited<ReturnType<typeof getCategories>>>
+  city: string
+  scope: string
+  weddingId: string | null
+  weddingDate: string | null
+  returnTarget?: CatalogHomeTarget
+  open: (path: string, target: CatalogHomeTarget) => void
+}) {
+  const { slots } = useStore()
+  const region = useRef<HTMLDivElement>(null)
+  const restored = useRef(false)
+  const length = Array.from(query).length
+  const searchNames = length >= 2
+  const found = useScopedApi(options => searchNames ? getVendors({ q: query, city, date: weddingDate, limit: 5 }, options) : Promise.resolve({ items: [] }),
+    [query, city, weddingDate, searchNames], scope, weddingId)
+  const catsReady = ready(cats) && !cats.refreshing
+  const namesReady = !searchNames || (ready(found) && !found.refreshing)
+  const normalized = query.toLowerCase()
+  const categories = catsReady ? (cats.data ?? []).filter(cat =>
+    !!cat.id && (!query || [cat.title, t(cat.title ?? '')].some(title => title?.toLowerCase().includes(normalized))),
+  ) : []
+  const people = searchNames && namesReady ? found.data?.items ?? [] : []
+  const empty = catsReady && namesReady && length !== 1 && categories.length === 0 && people.length === 0
+  const returnedReady = returnTarget?.kind === 'category' ? !cats.loading && !cats.refreshing
+    : returnTarget?.kind === 'vendor' ? !found.loading && !found.refreshing
+      : catsReady && namesReady
+
+  useEffect(() => {
+    const root = region.current
+    if (!root || !returnTarget || !returnedReady || restored.current) return
+    const target = returnTarget.kind === 'assistant' ? root.querySelector<HTMLButtonElement>('[data-search-catalog-assistant]')
+      : Array.from(root.querySelectorAll<HTMLButtonElement>('[data-search-catalog-category],[data-catalog-vendor-open]'))
+        .find(button => returnTarget.kind === 'category'
+          ? button.dataset.searchCatalogCategory === returnTarget.id
+          : button.dataset.catalogVendorOpen === returnTarget.id)
+    restored.current = true
+    const element = target ?? root
+    element.focus({ preventScroll: true })
+    element.scrollIntoView?.({ block: 'center', behavior: 'auto' })
+  }, [returnTarget, returnedReady])
+
+  return (
+    <div ref={region} role="region" aria-label={t('Результаты поиска')} tabIndex={-1}
+      className="search-catalog-results mt-4 space-y-5 px-5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
+      {cats.loading || cats.refreshing ? <p role="status" className="text-sm text-[var(--soft)]">{t('Загружаем каталог…')}</p>
+        : <AsyncState q={cats} denied={<CatalogAccess message={cats.forbiddenText} />} />}
+      {categories.length > 0 && (
+        <section aria-label={t('Категории')}>
+          <h2 className="mb-2 text-sm font-semibold">{t('Категории')}</h2>
+          <ul className="search-category-grid">
+            {categories.map(cat => {
+              const id = cat.id ?? ''
+              const Icon = catIcon(id)
+              const status = slots.find(slot => slot.categoryId === id)?.state
+              return <li key={id}>
+                <button type="button" className="search-category-tile press card-s flex h-full min-h-20 w-full items-start gap-2 p-2.5 text-left" data-search-catalog-category={id}
+                  onClick={() => open(`/search/${encodeURIComponent(id)}`, { kind: 'category', id })}>
+                  <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-[8px]', CATEGORY_TILE[id] ?? DEFAULT_TILE)}>
+                    <Icon size={18} aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block break-words text-sm font-semibold leading-snug">{t(cat.title ?? '')}</span>
+                    {typeof cat.vendorsCount === 'number' && cat.vendorsCount > 0 && (
+                      <span className="mt-1 block text-xs text-[var(--soft)]">{cat.vendorsCount} {t('рядом')}</span>
+                    )}
+                    {(status === 'booked' || status === 'prebooked') && <span className="mt-1 block text-xs font-semibold text-[var(--sage-deep)]">{t('✓ Есть')}</span>}
+                    {(status === 'hold' || status === 'candidate') && <span className="mt-1 block text-xs font-semibold text-[var(--honey-deep)]">{t('⏳ Ищем')}</span>}
+                  </span>
+                </button>
+              </li>
+            })}
+          </ul>
+        </section>
       )}
-      {foundVendors.length > 0 && (
-        <div className="px-5 mt-5">
-          <span className="text-[10px] tracking-[.16em] uppercase text-[var(--soft)] font-semibold px-1">{t('Подрядчики')}</span>
-          <div className="space-y-2.5 mt-2 stagger">
-            {foundVendors.map(v => (
-              <VendorCard key={v.id} v={v} onOpen={() => nav(`/vendor/${v.id}`)} />
-            ))}
-          </div>
-        </div>
+      {length === 1 && <p role="status" className="text-sm text-[var(--soft)]">{t('Для поиска по имени введите ещё один символ.')}</p>}
+      {searchNames && (
+        <section aria-label={t('Специалисты')}>
+          <h2 className="mb-2 text-sm font-semibold">{t('Специалисты')}</h2>
+          {found.loading || found.refreshing ? <p role="status" className="text-sm text-[var(--soft)]">{t('Ищем подрядчиков…')}</p>
+            : <AsyncState q={found} denied={cats.forbidden ? <></> : <CatalogAccess message={found.forbiddenText} />} />}
+          {people.length > 0 && <div className="space-y-2.5">
+            {people.map(vendor => {
+              const id = vendor.id ?? ''
+              const category = catsReady ? cats.data?.find(cat => cat.id === vendor.categoryId) : undefined
+              return <VendorCard key={id} v={vendor} categoryTitle={category?.title} categoryIcon={category?.icon}
+                tile={CATEGORY_TILE[vendor.categoryId ?? ''] ?? DEFAULT_TILE}
+                onOpen={() => { if (id) open(`/vendor/${encodeURIComponent(id)}`, { kind: 'vendor', id }) }} />
+            })}
+          </div>}
+          {namesReady && people.length === 0 && categories.length > 0 && <p className="text-sm text-[var(--soft)]">{t('По этому запросу пока нет анкет специалистов.')}</p>}
+        </section>
       )}
-      {!cats.loading && !cats.error && !cats.forbidden && !found.forbidden && list.length === 0 && !foundVendors.length && (
-        <div className="px-5 mt-10 text-center fade-up">
-          <div className="w-16 h-16 rounded-[22px] bg-[var(--rose-soft)] mx-auto flex items-center justify-center text-[26px]">🔍</div>
-          <b className="text-[15px] block mt-4">{t('Ничего не нашлось')}</b>
-          <p className="text-[12px] text-[var(--soft)] mt-1.5">{t('Попробуйте другое слово — или спросите Тиля — он подскажет категорию')}</p>
-          <button onClick={() => nav('/assistant')} className="press mt-5 px-6 h-[44px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold">{t('Спросить Тиля')}</button>
+      {empty && (
+        <div className="py-8 text-center">
+          <p className="font-semibold">{t('Ничего не нашлось')}</p>
+          <p className="mt-2 text-sm text-[var(--soft)]">{t('Попробуйте другое слово или спросите Тиля.')}</p>
+          <button type="button" data-search-catalog-assistant onClick={() => open('/assistant', { kind: 'assistant', id: '' })}
+            className="press mt-4 min-h-11 rounded-[8px] bg-[var(--primary-action)] px-5 text-sm font-semibold text-[var(--primary-action-ink)]">
+            {t('Спросить Тиля')}
+          </button>
         </div>
       )}
     </div>
@@ -348,10 +509,9 @@ function VendorListView() {
   const replacement = readReplacementSearch(intent)
   const replacementDate = replacement?.date
   const detailsQuery = replacement ? replacementSearchQuery(replacement) : explicitSlot ? slotQuery(location.search) : ''
-  const { city: currentCity, weddingDate, weddingId, slots, slotsState, refreshSlots } = useStore()
+  const { city: currentCity, weddingDate, weddingId, slots, slotsState, refreshSlots, sessionRevision } = useStore()
   const city = replacement?.city ?? currentCity
   const connection = useCandidateConnection()
-  const [showFilters, setShowFilters] = useState(true)
   const { onDate, budget, rating, video, radius, artistGenre } = readCatalogSearchFilters(intent)
   const updateSearch = (params: URLSearchParams) => {
     if (params.toString() === intent.toString()) return
@@ -422,7 +582,14 @@ function VendorListView() {
     limit: 30,
     radiusKm: radius,
   }), [catId, artistGenre, city, date, video, rating, budget, radius])
+  const returnKey = JSON.stringify([sessionRevision, weddingId, context.toString(), slot?.programEvent, filters])
+  const previous = readCatalogReturnPosition(location.state)
+  const position = previous?.key === returnKey ? previous : null
+  const [showFilters, setShowFilters] = useState(() => position?.showFilters ?? true)
+  const results = useRef<HTMLDivElement>(null)
+  const restoredEntry = useRef<string | null>(null)
   const list = useApi(() => getVendors(filters), [filters])
+  const visibleList = ready(list) && !list.refreshing ? list.data : null
 
   /*
    * Страницы после первой.
@@ -433,7 +600,7 @@ function VendorListView() {
    * запроса: сменился фильтр или город — первая страница едет заново, а
    * хвост прошлого запроса к ней не пришивается.
    */
-  const pageScope = useMemo(() => ({ filters, pending: false }), [filters])
+  const pageScope = useMemo(() => ({ filters, head: visibleList, pending: false }), [filters, visibleList])
   const currentPageScope = useRef<typeof pageScope | null>(null)
   useLayoutEffect(() => {
     currentPageScope.current = pageScope
@@ -442,6 +609,7 @@ function VendorListView() {
   const [more, setMore] = useState<{
     scope: typeof pageScope
     items: Vendor[]
+    pages: number
     next: string | null
     busy: boolean
     error: string | null
@@ -477,27 +645,55 @@ function VendorListView() {
       setCz({ step: 'sent' })
     } catch (e) { setCzErr(explainError(e)) } finally { setCzBusy(false) }
   }
-  const visibleList = ready(list) && !list.refreshing ? list.data : null
-  const tail = visibleList && more?.scope === pageScope ? more : null
+  const tail = pageScope.head && more?.scope === pageScope ? more : null
   const nextCursor = tail ? tail.next : (visibleList?.nextCursor ?? null)
-  const shown = [...(visibleList?.items ?? []), ...(tail?.items ?? [])]
+  const shownIds = new Set<string>()
+  const shown = [...(visibleList?.items ?? []), ...(tail?.items ?? [])].filter(item => {
+    if (!item.id) return true
+    if (shownIds.has(item.id)) return false
+    shownIds.add(item.id)
+    return true
+  })
   const moreBusy = !!tail?.busy
   const moreErr = tail?.error
 
-  const loadMore = async () => {
+  const loadMore = useCallback(async () => {
     if (!nextCursor || pageScope.pending || currentPageScope.current !== pageScope) return
     pageScope.pending = true
-    const pending = { scope: pageScope, items: tail?.items ?? [], next: nextCursor, busy: true, error: null }
+    const pending = { scope: pageScope, items: tail?.items ?? [], pages: tail?.pages ?? 0,
+      next: nextCursor, busy: true, error: null }
     setMore(pending)
     try {
       const page = await getVendors({ ...pageScope.filters, cursor: nextCursor })
       if (currentPageScope.current !== pageScope) return
-      setMore({ ...pending, items: [...pending.items, ...(page?.items ?? [])], next: page?.nextCursor ?? null, busy: false })
+      setMore({ ...pending, items: [...pending.items, ...(page?.items ?? [])], pages: pending.pages + 1,
+        next: page?.nextCursor ?? null, busy: false })
     } catch (e) {
       if (currentPageScope.current === pageScope) setMore({ ...pending, busy: false, error: explainError(e) })
     } finally {
       pageScope.pending = false
     }
+  }, [nextCursor, pageScope, tail])
+
+  useEffect(() => {
+    if (!position || !visibleList || !explicitValid || moreBusy || restoredEntry.current === location.key || !results.current) return
+    const vendor = Array.from(results.current.querySelectorAll<HTMLButtonElement>('[data-catalog-vendor-open]'))
+      .find(button => button.dataset.catalogVendorOpen === position.vendorId)
+    if (!vendor && nextCursor && (tail?.pages ?? 0) < position.pages) {
+      if (!moreErr) void loadMore()
+      return
+    }
+    restoredEntry.current = location.key
+    const target = vendor ?? results.current
+    target.focus({ preventScroll: true })
+    target.scrollIntoView?.({ block: 'center', behavior: 'auto' })
+  }, [position, visibleList, explicitValid, moreBusy, location.key, nextCursor, tail?.pages, moreErr, loadMore])
+
+  function openVendor(vendorId: string | undefined) {
+    if (!vendorId) return
+    const catalogReturn = { key: returnKey, vendorId, pages: tail?.pages ?? 0, showFilters }
+    nav(location.pathname + location.search + location.hash, { replace: true, state: { ...location.state, catalogReturn } })
+    nav(`/vendor/${encodeURIComponent(vendorId)}${detailsQuery ? `?${detailsQuery}` : ''}`)
   }
 
   /* Подпись — по фактическому параметру запроса, а не «рекомендованные»:
@@ -517,19 +713,32 @@ function VendorListView() {
     { key: 'rating', label: t('Рейтинг 4.8+'), pressed: rating, next: rating ? undefined : '1' },
     { key: 'budget', label: t('до 100 тыс ₽'), pressed: budget, next: budget ? undefined : '1' },
   ]
+  const activeConditions = toggles.filter(item => item.pressed && item.key !== 'dateFilter').map(item => item.label)
+  if (catId === ARTIST_CATEGORY_ID && artistGenre) activeConditions.push(artistGenreLabel(artistGenre))
 
   return (
     <div className="pb-28">
-      <TopBar back title={cat?.title ?? t('Категория')} sub={sub} right={
-        <button onClick={() => setShowFilters(s => !s)} className={cn('press w-11 h-11 shrink-0 rounded-full flex items-center justify-center', showFilters ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)]')} style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Фильтры')}>
+      <TopBar back wrapTitle title={cat?.title ?? t('Категория')} sub={sub} right={
+        <button onClick={() => setShowFilters(s => !s)} className={cn('press w-11 h-11 shrink-0 rounded-full flex items-center justify-center', showFilters ? 'grad text-[var(--on-grad)]' : 'bg-[var(--card)]')} style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Фильтры')} aria-expanded={showFilters}>
           <SlidersHorizontal size={16} />
         </button>
       } />
       {/* Описание категории — из справочника (миграция 39): что делает
           подрядчик и что у него спросить. Нет описания — нет строки. */}
       {cat?.description && <p className="px-5 mt-1 text-[11.5px] text-[var(--soft)] leading-relaxed">{cat.description}</p>}
+      <section aria-label={t('Условия поиска')} className="mx-4 sm:mx-5 mt-2 rounded-[10px] border border-[var(--line)] bg-[var(--card)] px-3 py-2.5 text-sm">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <MapPin size={16} aria-hidden="true" className="text-[var(--rose-ink)]" />
+          <strong className="font-semibold">{city || t('Все города')}</strong>
+          <span aria-hidden="true">·</span>
+          <span>{date ? formatWeddingDate(date) : t('Любая дата')}</span>
+        </p>
+        {!showFilters && activeConditions.length > 0 && <p className="mt-1 text-xs text-[var(--soft)]">
+          {activeConditions.join(' · ')}
+        </p>}
+      </section>
       {replacement && <p className="px-5 mt-3 text-[12px] text-[var(--soft)]">
-        {replacement.city} · {formatWeddingDate(replacement.date)}. {t('Подтвердите время у подрядчика перед бронированием.')}
+        {t('Подтвердите время у подрядчика перед бронированием.')}
       </p>}
       {showFilters && <div className="px-5 flex gap-2 mt-2 overflow-x-auto no-scrollbar">
         {toggles.map(({ key, label, pressed, next }) => (
@@ -541,7 +750,7 @@ function VendorListView() {
         ))}
         {/* Сравниваем ту категорию, которую человек и открыл: без неё экран
             сравнения показывал бы избранное, а он пришёл из списка фотографов. */}
-        <button onClick={() => nav(slot?.id ? `/compare?slot=${slot.id}` : `/compare?cat=${catId}`)} className="press px-4 py-2.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap bg-[var(--card)] text-[var(--rose-deep)]" style={{ boxShadow: 'var(--shadow)' }}>{t('⇄ Сравнить')}</button>
+        <button onClick={() => nav(slot?.id ? `/compare?slot=${slot.id}` : `/compare?cat=${catId}`)} className="press px-4 py-2.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap bg-[var(--card)] text-[var(--rose-deep)]" style={{ boxShadow: 'var(--shadow)' }}>{slot?.id ? t('⇄ Сравнить') : t('Сравнить избранное')}</button>
         {/* Радиус — отдельным выбором, не чипом-переключателем: он сочетается с
             любым чипом. Смена — новый запрос и новая первая страница (ключ). */}
         <select value={radius} onChange={e => setFilter('radius', e.target.value === String(DEFAULT_CATALOG_RADIUS) ? undefined : e.target.value)} aria-label={t('Радиус поиска')}
@@ -572,7 +781,8 @@ function VendorListView() {
       </div>
       {showFilters && <button type="button" onClick={resetFilters} aria-disabled={!canResetFilters}
         className="press min-h-11 mx-5 text-xs underline aria-disabled:opacity-50">{t('Сбросить фильтры')}</button>}
-      <div className="px-5 mt-4 space-y-3.5 stagger">
+      <div ref={results} role="region" aria-label={t('Результаты поиска')} tabIndex={-1}
+        className="px-5 mt-4 space-y-3.5 stagger focus-visible:outline-2 focus-visible:outline-[var(--rose-ink)]">
         {(list.loading || list.refreshing) && <p className="text-[12px] text-[var(--soft)] py-6 text-center">{t('Загружаем каталог…')}</p>}
         {/* Перезапрашиваем оба: при недоступном сервере падает и список, и
             справочник категорий, а без второго у экрана нет даже названия. */}
@@ -604,7 +814,7 @@ function VendorListView() {
               onSettled={() => { shortlist.reload(); refreshSlots() }}
             /> : undefined}
             candidateStatus={candidateAccessReady && role === 'helper' && !slot ? t('Сначала пара должна добавить это место в свадьбу') : undefined}
-            onOpen={() => nav(`/vendor/${v.id}${detailsQuery ? `?${detailsQuery}` : ''}`)} />
+            onOpen={() => openVendor(v.id)} />
         ))}
         {/* Кнопка стоит, пока сервер отдаёт курсор: без него список дочитан. */}
         {ready(list) && nextCursor && (
@@ -677,7 +887,7 @@ export function VendorDetail() {
 function VendorDetailView({ id }: { id: string | undefined }) {
   const nav = useNavigate()
   const location = useLocation()
-  const { slots, slotsState, bookVendor, weddingDate, weddingId, refreshSlots, city: currentCity } = useStore()
+  const { slots, slotsState, bookVendor, weddingDate, weddingId, adoptWeddings, refreshSlots, city: currentCity } = useStore()
   const connection = useCandidateConnection()
   const [pkg, setPkg] = useState(0)
   const [added, setAdded] = useState(false)
@@ -819,8 +1029,21 @@ function VendorDetailView({ id }: { id: string | undefined }) {
   const mine = !!v?.id && (v.published !== undefined || v.blocked !== undefined)
   const exactSlots = useScopedApi(options => explicitSlot && weddingId ? getSlots(weddingId, options) : Promise.resolve(null), [explicitSlot, explicitId, weddingId], candidateReadScope, weddingId)
   const explicitValid = !explicitSlot || (!slotIntent.has('replaceSlot') && slotIntent.getAll('slotId').length === 1 && !!explicitId && ready(exactSlots) && !exactSlots.refreshing && !!slot && !!exactSlots.data?.some(s => s.id === explicitId && s.categoryId === v?.categoryId && JSON.stringify(s.programEvent) === JSON.stringify(slot.programEvent)))
-  const myWeddings = useScopedApi(options => weddingId ? listMyWeddings(options) : Promise.resolve([]), [weddingId], candidateReadScope, weddingId)
-  const role = ready(myWeddings) && !myWeddings.refreshing ? myWeddings.data?.find(w => w.id === weddingId)?.role : undefined
+  const signedIn = isAuthorized()
+  const myWeddings = useScopedApi(options => signedIn && connection.online
+    ? listMyWeddings({ ...options, requireList: true }) : Promise.resolve([]), [signedIn, connection.online], candidateReadScope, weddingId)
+  const freshWeddings = ready(myWeddings) && !myWeddings.refreshing ? myWeddings.data : null
+  const role = freshWeddings?.find(w => w.id === weddingId)?.role
+  const recoveringWedding = signedIn && connection.online && !weddingId && !!freshWeddings?.length
+  useEffect(() => {
+    if (recoveringWedding && freshWeddings && selectedWeddingIs(null)) adoptWeddings(freshWeddings)
+  }, [adoptWeddings, freshWeddings, recoveringWedding])
+  const chatAccessFailed = !!myWeddings.error || myWeddings.forbidden
+  const chatAccess = !signedIn ? null : !connection.online ? 'Нет связи с сервером' : vendorChatAccessMessage({
+    role, pending: myWeddings.loading || myWeddings.refreshing || recoveringWedding, failed: chatAccessFailed,
+    noWedding: !weddingId && freshWeddings?.length === 0,
+  })
+  const captureChat = useLegacyActionScope(JSON.stringify([id, role, chatAccess, signedIn]), weddingId)
   const canReadShortlist = role === 'couple' || role === 'helper' || role === 'coordinator'
   const shortlistSlot = replaceIntent ? requestedReplaceSlot : slot
   const eventContext = slotEventContext(shortlistSlot, weddingDate, myWeddings.data?.find(w => w.id === weddingId)?.tz)
@@ -1139,13 +1362,17 @@ function VendorDetailView({ id }: { id: string | undefined }) {
   }
 
   const openChat = async () => {
-    if (!v?.id) return
+    if (!v?.id || chatAccess) return
+    const action = captureChat()
+    if (!action.isCurrent()) return
+    if (!signedIn) { setErr(t(SIGN_IN_REQUIRED)); return }
     setErr(null)
     setChatBusy(true)
     try {
-      nav(await chatRouteForVendor(v.id))
+      const route = await chatRouteForVendor(v.id)
+      if (action.isCurrent()) nav(route)
     } catch (e) {
-      setErr(explainError(e))
+      if (action.isCurrent()) setErr(explainError(e))
     } finally {
       setChatBusy(false)
     }
@@ -1504,7 +1731,12 @@ function VendorDetailView({ id }: { id: string | undefined }) {
             своя. Создание — запрос (`POST /chats/vendor/{id}`), и отказ на
             нём показывается словами: плавающий промис без catch молча не
             делал ничего при 401/403/429 и обрыве сети (ревью D5-15). */}
-        <button disabled={chatBusy} onClick={openChat} className="press flex-1 h-[52px] rounded-full bg-[var(--card)] font-semibold text-[13.5px] disabled:opacity-60" style={{ boxShadow: 'var(--shadow)' }}>{chatBusy ? t('Открываем чат…') : t('Написать')}</button>
+        {chatAccess
+          ? <div className="flex-1 self-center text-[12px] leading-snug text-[var(--ink2)]">
+              <p role="status">{t(chatAccess)}</p>
+              {chatAccessFailed && connection.online && <button type="button" onClick={myWeddings.reload} className="min-h-11 font-semibold underline">{t('Повторить')}</button>}
+            </div>
+          : <button disabled={chatBusy} onClick={openChat} className="press flex-1 h-[52px] rounded-full bg-[var(--card)] font-semibold text-[13.5px] disabled:opacity-60" style={{ boxShadow: 'var(--shadow)' }}>{chatBusy ? t('Открываем чат…') : t('Написать')}</button>}
         {!replaceIntent && (dealHere && !added ? (
           <button onClick={() => nav(`/deal/${dealHere}`)} className="press flex-[1.4] h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px]" style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>{t('✓ В моей свадьбе · открыть сделку')}</button>
         ) : (

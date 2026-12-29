@@ -44,6 +44,7 @@
   "test/orderApi.test.ts",
   "test/orderExternalContact.test.ts",
   "test/orderTermsApi.test.ts",
+  "test/safeDealErasure.test.ts",
   "test/externalInviteCommit.test.ts",
   "test/vendorStaff.test.ts",
   "test/vendorResources.test.ts",

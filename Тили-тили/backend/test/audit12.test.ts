@@ -391,19 +391,18 @@ describe.skipIf(!live)('перепроверка этапов 1 и 2', () => {
     const b = await newUser('Тимур')
     await app.inject({ method: 'POST', url: `/invites/${invite.json().code}/accept`, headers: auth(b.token) })
 
-    // Оба одновременно удаляют друг друга. Проверка «есть ли ещё пара»
+    // Оба одновременно сами выходят. Проверка «есть ли ещё пара»
     // и удаление должны быть одним действием, иначе оба увидят «есть»
     // и оба удалят.
     const [first, second] = await Promise.all([
-      app.inject({ method: 'DELETE', url: `/weddings/${w.id}/members/${b.id}`, headers: auth(a.token) }),
-      app.inject({ method: 'DELETE', url: `/weddings/${w.id}/members/${a.id}`, headers: auth(b.token) }),
+      app.inject({ method: 'DELETE', url: `/weddings/${w.id}/members/${a.id}`, headers: auth(a.token) }),
+      app.inject({ method: 'DELETE', url: `/weddings/${w.id}/members/${b.id}`, headers: auth(b.token) }),
     ])
-    // Ровно один запрос проходит. Второй получает 404 (его автора уже убрали)
-    // или 409 (он ещё в команде, но убрать последнюю пару нельзя) — что именно,
-    // зависит от того, кто успел первым, и проверять это бессмысленно.
+    // Ровно один запрос проходит. Второй видит изменившийся состав команды
+    // или попытку убрать последнюю пару.
     const codes = [first.statusCode, second.statusCode]
     expect(codes.filter((c) => c === 204)).toHaveLength(1)
-    expect(codes.filter((c) => c === 404 || c === 409)).toHaveLength(1)
+    expect(codes.filter((c) => c === 409)).toHaveLength(1)
 
     const { rows } = await app.db!.query<{ couples: string }>(
       "select count(*)::text as couples from wedding_members where wedding_id = $1 and role = 'couple'",

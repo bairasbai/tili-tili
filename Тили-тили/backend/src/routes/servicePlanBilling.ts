@@ -4,7 +4,7 @@ import type { components } from '../contract/api.generated.js'
 import { ref } from '../contract/schemas.generated.js'
 import { AppError, forbidden, validationFailed } from '../errors.js'
 import type { OrderActor } from '../orders/context.js'
-import { publishServicePlanPrice, readAdminServicePlans, readServicePlans, requirePriceStaff } from '../service-plans/pricedCatalog.js'
+import { isServicePriceOperator, publishServicePlanPrice, readAdminServicePlans, readServicePlans, requirePriceStaff } from '../service-plans/pricedCatalog.js'
 import { UUID_ID } from '../ids.js'
 import {
   MANUAL_PROVIDER, claimServicePayment, claimServicePaymentRetry, expireUnregisteredServicePayment,
@@ -75,7 +75,7 @@ export const servicePlanBillingRoutes: FastifyPluginAsync<{ provider?: ServicePa
   }
 
   function operator(userId: string): string {
-    if (!operatorIds.includes(userId.toLowerCase())) {
+    if (!isServicePriceOperator(operatorIds, userId)) {
       throw forbidden('У вас нет доступа к управлению тарифами')
     }
     return userId

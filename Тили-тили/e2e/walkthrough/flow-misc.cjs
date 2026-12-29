@@ -1,4 +1,4 @@
-// Сценарии: язык EN↔RU; модерация новой анкеты DJ в панели; выход с устройства (помощник 095) и мёртвый токен.
+// Сценарии: язык этого устройства, модерация новой анкеты DJ, выход пары с устройства.
 const fs = require('fs')
 const { chromium } = require(process.env.PW_CORE || 'playwright-core')
 const { shimNoise, run, D, FE } = require('./flow-lib.cjs')
@@ -26,49 +26,59 @@ async function asRole(role, fn) {
 }
 
 run('flow-misc', async (step) => {
-  await step('язык: настройки → English → интерфейс на английском → Русский обратно; lang уходит на сервер', async () => {
+  await step('язык устройства: English → Settings → Русский → Настройки без изменения профиля на сервере', async () => {
     await asRole('couple', async (h) => {
       await h.goto('/settings')
+      const serverProfile = async () => {
+        const r = await h.page.request.get(`${FE}/api/users/me`, {
+          headers: { authorization: 'Bearer ' + (await h.token()).accessToken },
+        })
+        expect(r.ok(), `профиль доступен, HTTP ${r.status()}`)
+        return r.json()
+      }
+      const { id, lang } = await serverProfile()
+      expect(typeof id === 'string' && id.length > 0 && ['ru', 'en'].includes(lang), 'сервер вернул пользователя и его язык')
       await h.btn(/^English$/)
       await h.page.waitForURL(/127\.0\.0\.1:3000\/(settings)?$/, { timeout: 10000 }).catch(() => {})
-      await h.settle(1000)
       await h.goto('/settings')
-      const en = await h.text()
-      expect(/Settings/.test(en) && !/Настройки/.test(en), 'после English — «Settings»: ' + en.slice(0, 200).replace(/\n/g, ' '))
-      const tok = await h.token()
-      const me = await (await h.page.request.get('http://127.0.0.1:3001/users/me', { headers: { authorization: 'Bearer ' + tok.accessToken } })).json()
-      // язык — свойство устройства (CLAUDE.md §5.12): на сервер не уходит; users.lang сервер сам не читает
-      const serverLang = me.lang
+      await h.page.getByRole('heading', { name: 'Settings', exact: true }).waitFor({ state: 'visible' })
+      await h.page.getByRole('button', { name: 'English', exact: true, pressed: true }).waitFor({ state: 'visible' })
+      const english = await serverProfile()
+      expect(english.id === id && english.lang === lang, 'английский интерфейс не изменил профиль на сервере')
       await h.btn(/^Русский$/)
-      await h.settle(1000)
       await h.goto('/settings')
-      const ru = await h.text()
-      expect(/Настройки/.test(ru), 'после Русский — «Настройки»')
-      const me2 = await (await h.page.request.get('http://127.0.0.1:3001/users/me', { headers: { authorization: 'Bearer ' + (await h.token()).accessToken } })).json()
-      return { serverLangAfterEnglish: serverLang, serverLangAfterRussian: me2.lang }
+      await h.page.getByRole('heading', { name: 'Настройки', exact: true }).waitFor({ state: 'visible' })
+      await h.page.getByRole('button', { name: 'Русский', exact: true, pressed: true }).waitFor({ state: 'visible' })
+      const russian = await serverProfile()
+      expect(russian.id === id && russian.lang === lang, 'возврат языка не изменил профиль на сервере')
+      return { serverLanguageUnchanged: true }
     })
   })
   await step('панель: модерация новой анкеты DJ → «Одобрить» → анкеты нет в очереди', async () => {
     await asRole('staff', async (h) => {
       await h.goto('/admin/moderation')
-      const tokQ = await h.token()
-      const q0 = ((await (await h.page.request.get('http://127.0.0.1:3001/admin/moderation/vendors?limit=100', { headers: { authorization: 'Bearer ' + tokQ.accessToken } })).json()).items || [])
-      if (!q0.some((v) => v.id === ids.vendorId)) return { alreadyModerated: true }
+      const headers = { authorization: 'Bearer ' + (await h.token()).accessToken }
+      const queueUrl = `${FE}/api/admin/moderation/vendors?limit=100`
+      const before = await h.page.request.get(queueUrl, { headers })
+      expect(before.ok(), `очередь модерации доступна, HTTP ${before.status()}`)
+      expect((await before.json()).items.some(v => v.id === ids.vendorId && v.name === ids.name), 'новая анкета DJ есть в очереди')
       await h.goto(`/admin/moderation/${ids.vendorId}`)
-      const t0 = await h.text()
-      expect(new RegExp(ids.name.split(' ')[0]).test(t0), 'карточка анкеты в панели: ' + t0.slice(0, 200).replace(/\n/g, ' '))
-      await h.btn(/^Одобрить$/)
-      await h.settle(1000)
-      const t1 = await h.text()
-      expect(/одобрен|Одобрен|опубликован|Очередь|Модерация/.test(t1) || h.url() === '/admin/moderation', 'после одобрения — подтверждение или возврат в очередь: ' + h.url() + ' ' + t1.slice(0, 200).replace(/\n/g, ' '))
-      const tok = await h.token()
-      const r = await h.page.request.get('http://127.0.0.1:3001/admin/moderation/vendors?limit=100', { headers: { authorization: 'Bearer ' + tok.accessToken } })
-      const items = (await r.json()).items || []
+      await h.page.getByRole('heading', { name: ids.name, exact: true }).waitFor({ state: 'visible' })
+      const [approved] = await Promise.all([
+        h.page.waitForResponse(response => response.request().method() === 'POST' &&
+          new URL(response.url()).pathname === `/api/admin/moderation/vendors/${ids.vendorId}`),
+        h.page.getByRole('button', { name: 'Одобрить', exact: true }).click(),
+      ])
+      expect(approved.ok() && approved.request().postDataJSON().action === 'approve', 'сервер подтвердил одобрение этой анкеты')
+      await h.page.waitForURL(`${FE}/admin/moderation`)
+      const after = await h.page.request.get(queueUrl, { headers })
+      expect(after.ok(), `очередь перечитана, HTTP ${after.status()}`)
+      const { items } = await after.json()
       expect(!items.some((v) => v.id === ids.vendorId), 'DJ больше не в очереди модерации')
       expect(!h.bad.length, 'без ≥400: ' + h.bad.join('; '))
     })
   })
-  await step('выход с устройства: пара 092 → «Выйти только с этого устройства» → вход; старый токен мёртв', async () => {
+  await step('новая пара: выход только с этого устройства → вход → старый токен отвергнут', async () => {
     await asRole('newcouple', async (h) => {
       await h.goto('/settings')
       const tok = await h.token()

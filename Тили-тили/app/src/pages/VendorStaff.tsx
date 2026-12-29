@@ -17,6 +17,7 @@ import { StaffCopyButton } from '@/components/StaffCopyButton'
 import { shortWeddingDate } from '@/lib/weddingDate'
 
 const button = 'press min-h-11 rounded-xl bg-[var(--sage-soft)] px-4 py-2 text-sm font-semibold disabled:opacity-50'
+const primaryButton = 'press min-h-11 rounded-xl bg-[var(--primary-action)] px-4 py-2 text-sm font-semibold text-[var(--primary-action-ink)] disabled:opacity-50'
 const field = 'min-h-11 w-full rounded-xl border border-[var(--line)] bg-transparent px-3 py-2 text-sm'
 const dutyFocus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]'
 const tokenFormat = /^[A-Za-z0-9_-]{43}$/
@@ -83,19 +84,27 @@ function TeamPage({ scope }: { scope: string }) {
 function TeamBoard({ scope, vendorId }: { scope: string; vendorId: string }) {
   const capture = useLegacyActionScope(scope)
   const q = useApi(() => getVendorStaff(vendorId, capture()), [vendorId, capture])
-  const { busy, error, run } = useStaffAction(capture, q.reload)
+  const { online, busy, error, run } = useStaffAction(capture, q.reload)
   const [target, setTarget] = useState('')
   const [role, setRole] = useState<VendorStaffRole>('worker')
-  const [invitation, setInvitation] = useState<VendorStaffInvitation | null>(null)
+  const [invitations, setInvitations] = useState<Record<string, VendorStaffInvitation>>({})
   const [remove, setRemove] = useState<string | null>(null)
-  const waiting = busy || q.refreshing
-  const link = invitation ? new URL(appRoot() + 'staff-duties#' + invitation.token, window.location.origin).href : ''
+  const cancelRevoke = useRef<HTMLButtonElement>(null)
+  const revokeTrigger = useRef<HTMLButtonElement>(null)
+  const [restoreTrigger, setRestoreTrigger] = useState<string | null>(null)
+  const codeHint = useId()
+  const invalidCode = target.trim() !== '' && !userIdFormat.test(target.trim())
+  const waiting = busy || q.refreshing || !online
+  useEffect(() => {
+    if (remove) cancelRevoke.current?.focus()
+    else if (restoreTrigger) revokeTrigger.current?.focus()
+  }, [remove, restoreTrigger])
   function invite(event: FormEvent) {
     event.preventDefault()
     const targetUserId = target.trim()
     if (!userIdFormat.test(targetUserId)) return
     void run(origin => inviteVendorStaff(vendorId, { targetUserId, role }, origin), result => {
-      setInvitation(result)
+      setInvitations(previous => ({ ...previous, [result.id]: result }))
       setTarget('')
     })
   }
@@ -105,82 +114,138 @@ function TeamBoard({ scope, vendorId }: { scope: string; vendorId: string }) {
     {ready(q) && <>
       <form onSubmit={invite} className="card space-y-3 p-4">
         <label className="block text-sm">{t('Код сотрудника')}
-          <input className={field} value={target} onChange={e => setTarget(e.target.value)} required autoComplete="off" spellCheck={false} />
+          <input className={field} value={target} onChange={e => setTarget(e.target.value)} required autoComplete="off" spellCheck={false}
+            aria-invalid={invalidCode || undefined} aria-describedby={invalidCode ? codeHint : undefined} />
         </label>
+        {invalidCode && <p id={codeHint} className="text-sm">{t('Вставьте полный код из раздела «Мой код сотрудника».')}</p>}
         <label className="block text-sm">{t('Роль сотрудника')}
           <select className={field} value={role} onChange={e => setRole(e.target.value as VendorStaffRole)}>
             {Object.entries(staffRoles).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
           </select>
         </label>
-        <button className={button} disabled={waiting || !userIdFormat.test(target.trim())}>{t('Создать приглашение')}</button>
+        <button className={primaryButton} disabled={waiting || !userIdFormat.test(target.trim())}>{t('Создать приглашение')}</button>
       </form>
-      {link && <div className="card space-y-2 p-4">
-        <input className={field} aria-label={t('Ссылка для сотрудника')} value={link} readOnly onFocus={e => e.target.select()} />
-        <StaffCopyButton key={link} value={link} label={t('Скопировать ссылку')} className={button} />
-      </div>}
-      {q.data?.map(member => <article key={member.id} className="card space-y-2 p-4">
-        <p className="text-sm font-semibold">{t(states[member.state])}</p>
-        {member.userId && <p className="break-all text-xs">{member.userId}</p>}
-        {member.state === 'active' && <label className="block text-sm">{t('Роль в команде')}
-          <select className={field} value={member.role} disabled={waiting}
-            onChange={e => { const next = e.target.value as VendorStaffRole; void run(origin => updateVendorStaffRole(member, next, origin)) }}>
-            {Object.entries(staffRoles).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
-          </select>
-        </label>}
-        {(member.state === 'active' || member.state === 'invited') && (
-          remove === member.id ? <div className="flex flex-wrap gap-2">
-            <button type="button" className={button} disabled={waiting} onClick={() => void run(
-              origin => revokeVendorStaff(member, origin), () => {
-                if (invitation?.id === member.id) setInvitation(null)
+      {q.data?.map(member => {
+        const invitation = invitations[member.id]
+        const link = online && !q.refreshing && member.state === 'invited' && invitation &&
+          invitation.userId === member.userId && invitation.version === member.version
+          ? new URL(appRoot() + 'staff-duties#' + invitation.token, window.location.origin).href : ''
+        return <article key={member.id} className="card space-y-2 p-4">
+          <p className="text-sm font-semibold">{t(states[member.state])}</p>
+          {member.state === 'invited' && <p className="text-sm">{t(staffRoles[member.role])}</p>}
+          {member.state === 'active' && <>
+            <p className="text-sm">{t('Выбор роли сразу изменит доступ.')}</p>
+            <label className="block text-sm">{t('Роль в команде')}
+              <select className={field} value={member.role} disabled={waiting}
+                onChange={e => { const next = e.target.value as VendorStaffRole; void run(origin => updateVendorStaffRole(member, next, origin)) }}>
+                {Object.entries(staffRoles).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+              </select>
+            </label>
+          </>}
+          {member.userId && <p className="break-all text-xs">{member.userId}</p>}
+          {link && <div className="space-y-2">
+            <p className="text-sm">{t('Передайте ссылку сотруднику самостоятельно.')}</p>
+            <input className={field} aria-label={t('Ссылка для сотрудника')} value={link} readOnly onFocus={e => e.target.select()} />
+            <StaffCopyButton key={link} value={link} label={t('Скопировать ссылку')} className={button} />
+          </div>}
+          {(member.state === 'active' || member.state === 'invited') && (
+            remove === member.id ? <div className="flex flex-wrap gap-2">
+              <button type="button" className={button} disabled={waiting} onClick={() => void run(
+                origin => revokeVendorStaff(member, origin), () => {
+                  setInvitations(previous => {
+                    const next = { ...previous }
+                    delete next[member.id]
+                    return next
+                  })
+                  setRemove(null)
+                })}>{t('Подтвердить отзыв доступа')}</button>
+              <button ref={cancelRevoke} type="button" className={button} onClick={() => {
+                setRestoreTrigger(member.id)
                 setRemove(null)
-              })}>{t('Подтвердить отзыв доступа')}</button>
-            <button type="button" className={button} onClick={() => setRemove(null)}>{t('Отмена')}</button>
-          </div> : <button type="button" className={button} disabled={waiting} onClick={() => setRemove(member.id)}>{t('Отозвать доступ')}</button>
-        )}
-      </article>)}
+              }}>{t('Отмена')}</button>
+            </div> : <button ref={restoreTrigger === member.id ? revokeTrigger : undefined}
+              type="button" className={button} disabled={waiting} onClick={() => { setRestoreTrigger(null); setRemove(member.id) }}>{t('Отозвать доступ')}</button>
+          )}
+        </article>
+      })}
     </>}
   </>
 }
 
 export function StaffDuties() {
+  const session = useLegacySessionKey('staff-duties')
+  return <ScopedStaffDuties key={session} />
+}
+
+function ScopedStaffDuties() {
   const location = useLocation()
+  const navigate = useNavigate()
   const token = location.hash.slice(1)
   const code = tokenFormat.test(token) ? token : ''
-  const scope = useLegacySessionKey(JSON.stringify([location.key, code]))
+  const outcomeId = useId()
+  const serial = useRef(0)
+  const [outcome, setOutcome] = useState<{ stamp: string; accepted: boolean; focus: boolean } | null>(null)
   if (!isAuthorized()) return <div className="space-y-4 pb-12">
     <TopBar back title={t('Мои рабочие назначения')} />
     <div className="px-5"><Link className={button} to="/auth" replace state={{ vendorStaffCode: code }}>{t('Войти')}</Link></div>
   </div>
-  return <StaffDutiesBoard key={scope} scope={scope} code={code} />
+  const receipt = !code && outcome && location.state?.staffInvitation === outcome.stamp ? outcome : null
+  return <StaffDutiesBoard key={location.key} scope={location.key} code={code} receipt={receipt}
+    onAnswer={(accepted, focus) => {
+      const stamp = `${outcomeId}-${++serial.current}`
+      setOutcome({ stamp, accepted, focus })
+      navigate('/staff-duties', { replace: true, state: { staffInvitation: stamp } })
+    }} />
 }
 
-function StaffDutiesBoard({ scope, code }: { scope: string; code: string }) {
-  const navigate = useNavigate()
+function StaffDutiesBoard({ scope, code, receipt, onAnswer }: {
+  scope: string; code: string; receipt: { accepted: boolean; focus: boolean } | null
+  onAnswer: (accepted: boolean, focus: boolean) => void
+}) {
   const capture = useLegacyActionScope(scope)
   const [after, setAfter] = useState<string | null>(null)
   const [showCode, setShowCode] = useState(false)
   const q = useApi(() => getOwnStaffDuties(after, capture()), [after, capture])
   const me = useApi(() => showCode ? getMe(capture()) : Promise.resolve(null), [showCode, capture])
   const { online, busy, error, run } = useStaffAction(capture, q.reload)
+  const result = useRef<HTMLParagraphElement>(null)
+  const invitePanel = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (receipt?.focus && document.activeElement === document.body) result.current?.focus()
+  }, [receipt])
   return <div className="pb-12">
     <TopBar back title={t('Мои рабочие назначения')} />
     <div className="space-y-3 px-5">
+      {code && <section ref={invitePanel} aria-label={t('Приглашение в команду')} className="card space-y-2 p-4">
+        <h2 className="font-semibold">{t('Приглашение в команду')}</h2>
+        <p className="text-sm">{t('Принятие приглашения добавит вас в команду подрядчика.')}</p>
+        <div className="flex flex-wrap gap-2">
+          {[true, false].map(accept => <button key={String(accept)} type="button" className={accept ? primaryButton : button} disabled={busy || !online || q.refreshing}
+            onClick={() => void run(origin => answerVendorStaffInvitation(code, accept, origin), member => {
+              if (member.state === 'active' || member.state === 'declined') {
+                onAnswer(member.state === 'active', invitePanel.current?.contains(document.activeElement) === true)
+              }
+            })}>
+            {t(accept ? 'Принять приглашение' : 'Отклонить приглашение')}
+          </button>)}
+        </div>
+      </section>}
+      {receipt && <p ref={result} tabIndex={-1} role="status" className="card p-4 text-sm font-semibold">
+        {t(receipt.accepted ? 'Вы приняли приглашение в команду' : 'Вы отклонили приглашение в команду')}
+      </p>}
       <div className="card space-y-2 p-4">
         <button type="button" className={button} aria-expanded={showCode} onClick={() => setShowCode(show => !show)}>
           {t('Мой код сотрудника')}
         </button>
         {showCode && <>
           <AsyncState q={me} />
-          {me.data?.id && <input readOnly className={field} aria-label={t('Код сотрудника')} value={me.data.id} onFocus={e => e.target.select()} />}
-          {me.data?.id && <StaffCopyButton key={me.data.id} value={me.data.id} label={t('Скопировать код сотрудника')} className={button} />}
+          {online && ready(me) && !me.refreshing && me.data?.id && <>
+            <p className="text-sm">{t('Передайте этот код владельцу компании.')}</p>
+            <input readOnly className={field} aria-label={t('Код сотрудника')} value={me.data.id} onFocus={e => e.target.select()} />
+            <StaffCopyButton key={me.data.id} value={me.data.id} label={t('Скопировать код сотрудника')} className={button} />
+          </>}
         </>}
       </div>
-      {code && <section aria-label={t('Приглашение в команду')} className="card flex flex-wrap gap-2 p-4">
-        {[true, false].map(accept => <button key={String(accept)} type="button" className={button} disabled={busy || !online || q.refreshing}
-          onClick={() => void run(origin => answerVendorStaffInvitation(code, accept, origin), () => navigate('/staff-duties', { replace: true }))}>
-          {t(accept ? 'Принять приглашение' : 'Отклонить приглашение')}
-        </button>)}
-      </section>}
       {error && <p role="alert" className="card p-3 text-sm">{error}</p>}
       {!online ? <p role="status">{t('Нет связи с сервером')}</p>
         : q.refreshing ? <p role="status">{t('Проверяем доступ…')}</p>
@@ -190,7 +255,7 @@ function StaffDutiesBoard({ scope, code }: { scope: string; code: string }) {
         {q.data.items.map(duty => <article key={duty.id} className="card space-y-2 p-4">
           <h2 className="break-words font-semibold">{duty.label}</h2>
           <p className="text-sm">{t(dutyRoles[duty.role])} · {duty.event.name}</p>
-          <p className="text-sm">{[duty.event.date && shortWeddingDate(duty.event.date), duty.event.timeZone, duty.event.location].filter(Boolean).join(' · ')}</p>
+          <p className="break-words text-sm [overflow-wrap:anywhere]">{[duty.event.date && shortWeddingDate(duty.event.date), duty.event.timeZone, duty.event.location].filter(Boolean).join(' · ')}</p>
         </article>)}
         {q.data.nextAfter && <button type="button" className={button} onClick={() => setAfter(q.data!.nextAfter)}>{t('Следующие назначения')}</button>}
         {after && <button type="button" className={button} onClick={() => setAfter(null)}>{t('К первым назначениям')}</button>}

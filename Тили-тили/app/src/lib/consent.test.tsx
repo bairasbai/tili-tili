@@ -95,14 +95,10 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('ссылки на документы открываются отдельно от галочки', () => {
-  it.each([
-    { name: 'вход', renderForm: () => <Auth /> },
-    { name: 'повторное согласие', renderForm: () => <ConsentGate onDone={() => {}} /> },
-  ])('$name', async ({ renderForm }) => {
+  it('повторное согласие открывает документы отдельно от отметок и сохраняет их прямые адреса', async () => {
     let releasePolicy!: (value: { policyVersion: string }) => void
     serverPolicy.replies.push(new Promise(resolve => { releasePolicy = resolve }))
-    wrap(<>{renderForm()}<RouteMarker /></>)
-
+    wrap(<><ConsentGate onDone={() => {}} /><RouteMarker /></>)
     const box = consentBox()
     const offer = screen.getByRole('link', { name: 'Оферта' })
     const privacy = screen.getByRole('link', { name: 'Политика конфиденциальности' })
@@ -110,18 +106,49 @@ describe('ссылки на документы открываются отдел
     expect(box.contains(offer) || box.contains(privacy)).toBe(false)
     expect(offer.getAttribute('href')).toBe('/legal/offer')
     expect(privacy.getAttribute('href')).toBe('/legal/privacy')
-
     fireEvent.click(offer)
-    expect(screen.getByLabelText('Маршрут').textContent).toBe('/legal/offer')
+    expect(await screen.findByRole('dialog', { name: 'Оферта' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуться к согласию' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     fireEvent.click(privacy)
-    expect(screen.getByLabelText('Маршрут').textContent).toBe('/legal/privacy')
-    expect(box.getAttribute('aria-checked')).toBe('false')
-
+    expect(await screen.findByRole('dialog', { name: 'Политика конфиденциальности' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуться к согласию' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByLabelText('Маршрут').textContent).toBe('/')
     await act(async () => { releasePolicy({ policyVersion: LEGAL_TEXT_VERSION }) })
     await waitFor(() => expect(box.hasAttribute('disabled')).toBe(false))
-    fireEvent.click(box)
-    expect(box.getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByLabelText('Маршрут').textContent).toBe('/legal/privacy')
+    expect(box.getAttribute('aria-checked')).toBe('false')
+    expect(transport.calls).not.toContain('/users/me/consent')
+  })
+
+  it('оферта и политика оставляют номер, отметки и форму входа на месте', async () => {
+    wrap(<><Auth /><RouteMarker /></>)
+    await waitFor(() => expect(consentBox().hasAttribute('disabled')).toBe(false))
+    fireEvent.change(screen.getByPlaceholderText('917 123-45-67'), { target: { value: '9000000000' } })
+    fireEvent.click(adultBox())
+    const offer = screen.getByRole('link', { name: 'Оферта' })
+    const privacy = screen.getByRole('link', { name: 'Политика конфиденциальности' })
+    expect(offer.getAttribute('href')).toBe('/legal/offer')
+    expect(privacy.getAttribute('href')).toBe('/legal/privacy')
+
+    fireEvent.click(offer)
+    expect(await screen.findByRole('dialog', { name: 'Оферта' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: '5. Возраст' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуться к форме входа' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(offer))
+    expect(consentBox().getAttribute('aria-checked')).toBe('false')
+
+    fireEvent.click(consentBox())
+    fireEvent.click(privacy)
+    expect(await screen.findByRole('heading', { name: '5. Гости' })).toBeTruthy()
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(privacy))
+    expect(screen.getByLabelText('Маршрут').textContent).toBe('/')
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Телефон' }).value).toBe('9000000000')
+    expect(consentBox().getAttribute('aria-checked')).toBe('true')
+    expect(adultBox().getAttribute('aria-checked')).toBe('true')
     expect(transport.calls).not.toContain('/auth/otp')
     expect(transport.calls).not.toContain('/users/me/consent')
   })
@@ -235,9 +262,7 @@ describe('согласие не зафиксировано — значит и �
     fireEvent.change(screen.getByPlaceholderText('917 123-45-67'), { target: { value: '9171234567' } })
     fireEvent.click(screen.getByText('Получить код').closest('button')!)
     await waitFor(() => expect(transport.calls).toContain('/auth/otp'))
-    for (let k = 0; k < 4; k++) {
-      fireEvent.change(document.getElementById(`otp-${k}`)!, { target: { value: String(k + 1) } })
-    }
+    fireEvent.change(document.getElementById('otp-code')!, { target: { value: '1234' } })
     fireEvent.click(screen.getByText('Войти').closest('button')!)
   }
 
@@ -284,7 +309,7 @@ describe('юридические экраны', () => {
   it('оферта открывается, помечена черновиком и называет свою редакцию', () => {
     wrap(<Offer />)
     expect(screen.getByText('Черновик.')).toBeTruthy()
-    expect(screen.getByText(/Площадка не является стороной сделки/)).toBeTruthy()
+    expect(screen.getByRole('heading', { name: /Площадка не является стороной сделки/ })).toBeTruthy()
     /* Номер редакции на самом документе: по нему фиксируется согласие. */
     expect(screen.getByText(/Редакция от/)).toBeTruthy()
   })
@@ -407,14 +432,14 @@ describe('Auth: свежая policy после reconnect', () => {
     await act(async () => { old.resolve(); await old.promise })
     expect(serverPolicy.calls).toBe(1)
     expect(transport.calls).toEqual([])
-    expect(screen.queryByText('С возвращением')).toBeNull()
+    expect(screen.queryByText('Войти по телефону')).toBeNull()
   })
 
   it('шаг OTP и четыре цифры сохраняются, но verify ждёт свежую policy', async () => {
     await checkedPhone()
     fireEvent.click(screen.getByText('Получить код').closest('button')!)
     await waitFor(() => expect(screen.getByText('Код из SMS')).toBeTruthy())
-    for (let k = 0; k < 4; k++) fireEvent.change(document.getElementById(`otp-${k}`)!, { target: { value: String(k + 1) } })
+    fireEvent.change(document.getElementById('otp-code')!, { target: { value: '1234' } })
     const fresh = policyReply(); serverPolicy.replies.push(fresh.promise)
     network(false)
     await act(async () => { await Promise.resolve() })
@@ -425,10 +450,10 @@ describe('Auth: свежая policy после reconnect', () => {
     await waitFor(() => expect(serverPolicy.calls).toBe(2))
     expect(screen.getByText('Войти').closest('button')!.hasAttribute('disabled')).toBe(true)
     expect(screen.getByText('Код из SMS')).toBeTruthy()
-    expect([0, 1, 2, 3].map(k => (document.getElementById(`otp-${k}`) as HTMLInputElement).value)).toEqual(['1', '2', '3', '4'])
+    expect((document.getElementById('otp-code') as HTMLInputElement).value).toBe('1234')
     await act(async () => { fresh.resolve(); await fresh.promise })
     await waitFor(() => expect(screen.getByText('Войти').closest('button')!.hasAttribute('disabled')).toBe(false))
-    expect([0, 1, 2, 3].map(k => (document.getElementById(`otp-${k}`) as HTMLInputElement).value)).toEqual(['1', '2', '3', '4'])
+    expect((document.getElementById('otp-code') as HTMLInputElement).value).toBe('1234')
     expect(transport.calls).toEqual(['/auth/otp'])
   })
 

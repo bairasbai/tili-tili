@@ -289,6 +289,55 @@ describe.skipIf(!DB)('selected additional guest programme: exact person, invitat
     expect(defaultRead.json().coordinator).toEqual({ name: 'MAIN-only coordinator', phone: f.coordinator.phone })
     expect(await footprint(f)).toEqual(before)
   })
+  it('keeps prior directions for the couple and hides them from the guest until explicit reconfirmation', async () => {
+    const f = await fixture(true)
+    const directions = { entrance: 'Synthetic south gate', parking: 'Synthetic parking on Pine Street', accessibleRoute: 'Synthetic lift from the courtyard' }
+    const patch = async (payload: Record<string, unknown>, match?: string) => {
+      const headers = f.owner.headers
+      const snapshot = await app.inject({ method: 'GET', url: f.base + '/events', headers })
+      expect(snapshot.statusCode, snapshot.body).toBe(200)
+      return app.inject({ method: 'PATCH', url: f.base + '/events/' + f.eventId,
+        headers: { ...headers, 'if-match': match ?? snapshot.headers.etag! }, payload })
+    }
+    const readGuestRoutes = async () => {
+      const token = encodeURIComponent(f.token)
+      const selected = await get(f)
+      const rsvp = await app.inject({ method: 'GET', url: '/rsvp/' + token + '/events' })
+      const invite = await app.inject({ method: 'GET', url: '/rsvp/' + token })
+      for (const response of [selected, rsvp, invite]) expect(response.statusCode, response.body).toBe(200)
+      return [selected.json(), rsvp.json().events.find((item: { event: { id: string } }) => item.event.id === f.eventId).event,
+        invite.json().events.find((item: { id: string }) => item.id === f.eventId)]
+    }
+    const saved = await patch({ arrival: directions })
+    expect(saved.statusCode, saved.body).toBe(200)
+    for (const event of await readGuestRoutes()) expect(event.arrival).toEqual(directions)
+
+    const moved = await patch({ location: 'Synthetic new venue' })
+    expect(moved.statusCode, moved.body).toBe(200)
+    expect(moved.json()).toMatchObject({ location: 'Synthetic new venue', arrivalNeedsReview: true, arrival: directions })
+    expect((await get(f)).json().venue).toBe('Synthetic new venue')
+    for (const event of await readGuestRoutes()) {
+      expect(event.arrivalNeedsReview).toBe(true)
+      expect(event).not.toHaveProperty('arrival')
+    }
+    const wrongPerson = await get(f, f.eventId, f.primaryId)
+    expect(wrongPerson.statusCode).toBe(404)
+    expect(wrongPerson.json()).not.toHaveProperty('arrivalNeedsReview')
+    const stale = await patch({ arrival: directions }, saved.headers.etag)
+    expect(stale.statusCode, stale.body).toBe(409)
+    const renamed = await patch({ name: 'Synthetic updated title' })
+    expect(renamed.statusCode, renamed.body).toBe(200)
+    expect(renamed.json().arrivalNeedsReview).toBe(true)
+
+    const reconfirmed = await patch({ arrival: directions })
+    expect(reconfirmed.statusCode, reconfirmed.body).toBe(200)
+    expect(reconfirmed.headers.etag).not.toBe(renamed.headers.etag)
+    for (const event of await readGuestRoutes()) {
+      expect(event.arrival).toEqual(directions)
+      expect(event).not.toHaveProperty('arrivalNeedsReview')
+    }
+  })
+
   it('unknown, declined and attending answers do not gate an invited programme', async () => {
     const f = await fixture()
     for (const status of ['unknown', 'declined', 'attending'] as const) {

@@ -1,57 +1,57 @@
 import { createElement, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
-import { Download, Check, FileText, Plus, Armchair, Bus, Pencil, Trash2, RefreshCw } from 'lucide-react'
-import { contractTemplates } from '@/lib/contractTemplates'
+import type { GuestFamilyLocation } from './Wedding'
+import { Check, FileText, Plus, Armchair, Bus, Pencil, Trash2, RefreshCw } from 'lucide-react'
 import { dressPalettes } from '@/lib/dressPalettes'
 import { fmt } from '@/lib/money'
 import type { DealState, Slot } from '@/lib/types'
 import { inviteThemes } from '@/lib/inviteThemes'
 import { useStore } from '@/lib/store'
-import { Bar, Tile, TopBar } from '@/components/chrome'
+import { Bar, TopBar } from '@/components/chrome'
 import { AsyncState } from '@/components/AsyncState'
 import { ComplaintSheet } from '@/components/ComplaintSheet'
 import { OfferComparisonTerms } from '@/components/OfferComparisonTerms'
 import { OfferPriceBreakdownView } from '@/components/OfferPriceBreakdown'
 import { OrderPricePreview } from '@/components/OrderPricePreview'
-import { explainError, useApi, type AsyncData } from '@/lib/api/useApi'
+import { explainError, noWeddingText, useApi, type AsyncData } from '@/lib/api/useApi'
 import { OrderDraft } from '@/components/OrderDraft'
 import { OrderDelivery } from '@/components/OrderDelivery'
 import { OrderTerms } from '@/components/OrderTerms'
 import { DealEventMoveLinks } from '@/components/EventMoveReview'
 import { DealJournal } from '@/components/DealJournal'
+import { DealReview } from '@/components/DealReview'
 import { OrderResourcePlan } from '@/components/OrderResourcePlan'
 import { OrderResourceCommitments } from '@/components/OrderResourceCommitments'
 import { ResourceReplacementDeal, ResumeResourceReplacement } from '@/components/OrderResourceReplacement'
 import { getVendorBookingPolicy } from '@/lib/api/orders'
 import { deliveryNoticeDealId } from '@/lib/api/notifications'
 import { listMyWeddings, saveInviteDesign } from '@/lib/api/wedding'
-import { createContract, guestInviteLink } from '@/lib/api/weddingWrite'
+import { guestInviteLink } from '@/lib/api/weddingWrite'
 import { chatRouteForVendor } from '@/lib/api/chats'
+import { vendorChatAccessMessage } from '@/lib/vendorChatAccess'
 import { ApiError, beginLocalSessionAction, isAuthorized, newIdempotencyKey, onSessionChanged, onSessionExpired } from '@/lib/api/client'
 import { ready } from '@/components/AsyncState'
-import { getBuses, getGuests, getWedding, getDocuments } from '@/lib/api/weddingData'
+import { getBuses, getGuests, getSlots, getWedding } from '@/lib/api/weddingData'
 import { addTable, deleteTable, patchGuest, patchTable } from '@/lib/api/weddingWrite'
 import { catIcon } from '@/lib/icons'
-import { cn, escapeHtml, pct } from '@/lib/utils'
+import { cn, pct } from '@/lib/utils'
 import { isGuestInviteUrl } from '@/lib/guestInviteUrl'
 import { getI18nLang, t } from '@/lib/i18n'
 import { formatWeddingDate } from '@/lib/weddingDate'
 import { useSeating, type SeatingRead } from '@/lib/useSeating'
 import { useLiveAccess, useRegisteredProgramNamespace } from '@/lib/offlineProgramHooks'
 import { offlineGeneration, onOfflineSeatingRefused } from '@/lib/offlineAccess'
-import { OwnedPdfButton } from '@/components/OwnedPdfButton'
 import { SeatingPdfButton } from '@/components/SeatingPdfButton'
 import { SeatingFloorPlan } from '@/components/SeatingFloorPlan'
 import { SeatingHallImport, type HallImportFeedback } from '@/components/SeatingHallImport'
 import { BanquetSummaryCard } from '@/components/BanquetSummaryCard'
 import { ToolTabs } from '@/components/ToolTabs'
-import { contractDateHeader, contractPdfBody } from '@/lib/documentPdf'
 import { InvitationDesigner } from '@/components/InvitationDesigner'
 import { GuestInviteQr } from '@/components/GuestInviteQr'
 import { GuestInviteCopy } from '@/components/GuestInviteCopy'
 import { GuestInviteShare } from '@/components/GuestInviteShare'
 import { WeddingMicrositeSettings } from '@/components/WeddingMicrositeSettings'
-import { slotEventContext, slotEventPrecondition } from '@/lib/slotEventContext'
+import { slotEventPrecondition } from '@/lib/slotEventContext'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { legacyCommandAttempt, uncertainLegacyCommand, type LegacyCommandAttempt } from '@/lib/legacyCommandAttempt'
@@ -77,8 +77,11 @@ const DEAL_STEPS: ReadonlyArray<{ state: DealState; label: string }> = [
   { state: 'done', label: 'Выполнено' },
 ]
 
+const dealPaymentReviewScope = (revision: number, weddingId: string | null, dealId: string | undefined) =>
+  JSON.stringify([revision, weddingId, dealId])
+
 export function Deal() {
-  const { slots, slotsState, slotsRefreshing, weddingsState, weddingId, refreshSlots } = useStore()
+  const { slots, slotsState, slotsRefreshing, weddingsState, weddingId, refreshSlots, sessionRevision, slotPaymentReviews } = useStore()
   const { id } = useParams()
   const { pathname, search, hash } = useLocation()
   const deliveryDealId = deliveryNoticeDealId(pathname + search + hash)
@@ -100,7 +103,9 @@ export function Deal() {
       {/* Три случая, и раньше все три выглядели как «Загружаем…»: при
           недоступном сервере экран обещал загрузку до конца сеанса. */}
       <p className="px-5 mt-6 text-[13px] text-[var(--soft)]">
-        {slotsRefreshing ? t('Загружаем…') : slotsState === 'error'
+        {slotPaymentReviews[dealPaymentReviewScope(sessionRevision, weddingId, id)]?.status === 'denied'
+          ? t('Данные оплаты по этой сделке недоступны.')
+          : slotsRefreshing ? t('Загружаем…') : slotsState === 'error'
           ? t('Сервер недоступен. Попробуйте позже')
           : slotsState === 'ready' ? t('Сделка не найдена')
           : slotsState === 'idle' ? noWeddingText(weddingsState) : t('Загружаем…')}
@@ -118,12 +123,6 @@ export function Deal() {
  * слота (`Wedding.tsx`); `idle` списка при живом входе — сверка ещё не
  * началась, как на главной.
  */
-function noWeddingText(weddingsState: 'idle' | 'loading' | 'ready' | 'error'): string {
-  if (!isAuthorized()) return t('Войдите, чтобы увидеть свою свадьбу')
-  if (weddingsState === 'ready') return t('Свадьбы пока нет')
-  if (weddingsState === 'error') return t('Сервер недоступен. Попробуйте позже')
-  return t('Загружаем…')
-}
 
 /*
  * Видит ли этот человек деньги сделки.
@@ -176,6 +175,8 @@ function DealRoutes({ dealId }: { dealId: string }) {
   )
 }
 
+const paymentAccessDenied = (error: unknown) => error instanceof ApiError && [401, 403, 404, 410].includes(error.status)
+
 function DealView({ s }: { s: Slot }) {
   const nav = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -188,7 +189,8 @@ function DealView({ s }: { s: Slot }) {
     setSearchParams(next, { replace: true })
     return true
   }, [searchParams, setSearchParams])
-  const { weddingId, weddingDate, paySlot, cancelBooking, advanceDealTo, refreshSlots } = useStore()
+  const { weddingId, weddingDate, paySlot, cancelBooking, advanceDealTo, refreshSlots, slotsState, slotsRefreshing,
+    sessionRevision, slotPaymentReviews, rememberSlotPaymentReview } = useStore()
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [complaintOpen, setComplaintOpen] = useState(false)
@@ -224,7 +226,14 @@ function DealView({ s }: { s: Slot }) {
   /* Выполненную сделку не отменяют: услуга оказана и оплачена, дата прошла.
      Сервер отвечает на такой переход 409, и кнопки здесь быть не должно. */
   const finished = s.dealState === 'done'
-  const money = seesMoney(s)
+  const paymentScope = dealPaymentReviewScope(sessionRevision, weddingId, s.dealId)
+  const capturePayment = useLegacyActionScope(paymentScope, weddingId)
+  const recovery = slotPaymentReviews[paymentScope]
+  const money = seesMoney(s) && recovery?.status !== 'denied'
+  const paidShown = recovery ? recovery.observedPaid : (s.paid ?? 0)
+  const paymentReviewHeading = useRef<HTMLHeadingElement>(null)
+  const reviewingPayment = !!recovery && recovery.status !== 'sending'
+  useEffect(() => { if (reviewingPayment) paymentReviewHeading.current?.focus() }, [reviewingPayment])
 
   /* Каждое действие здесь необратимо на той стороне: двигает сделку, освобождает
      дату в календаре подрядчика или фиксирует деньги. Ошибку показываем словами. */
@@ -232,6 +241,55 @@ function DealView({ s }: { s: Slot }) {
     const selected = scope.current
     setErr(null)
     try { await fn() } catch (e) { if (active.current && scope.current === selected) setErr(explainError(e)) }
+  })
+  const markPayment = () => guard(async () => {
+    if (!weddingId || !s.dealId || !money || s.dealState !== 'booked' || slotsState !== 'ready' || slotsRefreshing || recovery) return
+    const action = capturePayment()
+    action.assertCurrent()
+    rememberSlotPaymentReview(paymentScope, sessionRevision, { status: 'sending' })
+    try {
+      await paySlot(s.id, undefined, s.dealId, { assertCurrent: action.assertCurrent })
+      action.assertCurrent()
+      rememberSlotPaymentReview(paymentScope, sessionRevision, null)
+    } catch (problem) {
+      if (!action.isCurrent()) {
+        rememberSlotPaymentReview(paymentScope, sessionRevision, { status: 'unconfirmed' })
+        return
+      }
+      if (paymentAccessDenied(problem)) {
+        rememberSlotPaymentReview(paymentScope, sessionRevision, { status: 'denied' })
+        refreshSlots()
+        return
+      }
+      if (uncertainLegacyCommand(problem) || (problem instanceof ApiError && problem.status === 408)) {
+        rememberSlotPaymentReview(paymentScope, sessionRevision, { status: 'unconfirmed' })
+        return
+      }
+      rememberSlotPaymentReview(paymentScope, sessionRevision, null)
+      throw problem
+    }
+  })
+  const reviewPayment = () => guard(async () => {
+    if (!recovery || recovery.status === 'sending' || !weddingId) return
+    const action = capturePayment()
+    rememberSlotPaymentReview(paymentScope, sessionRevision, { status: recovery.status === 'denied' ? 'denied' : 'unconfirmed' })
+    try {
+      const received = await getSlots(weddingId, { assertCurrent: action.assertCurrent })
+      action.assertCurrent()
+      const recorded = received.find(item => item.id === s.id && item.deal?.id === s.dealId)?.deal
+      const paid = recorded?.paid
+      const available = paid?.currency === 'RUB' && typeof paid.amount === 'number' && Number.isSafeInteger(paid.amount)
+      rememberSlotPaymentReview(paymentScope, sessionRevision, available
+        ? { status: 'refreshed', observedPaid: paid.amount }
+        : { status: 'denied' })
+      refreshSlots()
+    } catch (problem) {
+      if (!action.isCurrent()) return
+      const denied = paymentAccessDenied(problem) || recovery.status === 'denied'
+      rememberSlotPaymentReview(paymentScope, sessionRevision, { status: denied ? 'denied' : 'unconfirmed' })
+      if (denied) refreshSlots()
+      else throw problem
+    }
   })
   const cancel = () => guard(async () => {
     const session = beginLocalSessionAction(), initialScope = currentScope, gen = sessionGeneration.current
@@ -298,10 +356,29 @@ function DealView({ s }: { s: Slot }) {
      сеть). Раньше промис висел без `catch`: кнопка молча не делала ничего, а
      ошибка уходила в `unhandledrejection` (RF-04, R-148). */
   const [chatBusy, setChatBusy] = useState(false)
+  const captureChatRole = useLegacyActionScope(String(sessionRevision), weddingId)
+  const chatRoles = useApi(() => weddingId && s.vendorId
+    ? listMyWeddings({ ...captureChatRole(), requireList: true }) : Promise.resolve([]), [weddingId, s.vendorId, captureChatRole])
+  const chatOnline = useLiveAccess(chatRoles.reload, true)
+  const chatRole = ready(chatRoles) && !chatRoles.refreshing ? chatRoles.data?.find(w => w.id === weddingId)?.role : undefined
+  const chatAccessFailed = !!chatRoles.error || chatRoles.forbidden
+  const chatAccess = !s.vendorId ? null : !chatOnline ? 'Нет связи с сервером'
+    : vendorChatAccessMessage({ role: chatRole, pending: chatRoles.loading || chatRoles.refreshing, failed: chatAccessFailed })
+  const captureChat = useLegacyActionScope(JSON.stringify([sessionRevision, s.dealId, s.vendorId, chatRole, chatAccess]), weddingId)
   const openChat = async () => {
+    if (chatAccess) return
+    const action = captureChat()
+    if (!action.isCurrent()) return
     setErr(null)
     setChatBusy(true)
-    try { nav(await chatRouteForVendor(s.vendorId)) } catch (e) { setErr(explainError(e)) } finally { setChatBusy(false) }
+    try {
+      const route = await chatRouteForVendor(s.vendorId)
+      if (action.isCurrent()) nav(route)
+    } catch (e) {
+      if (action.isCurrent()) setErr(explainError(e))
+    } finally {
+      setChatBusy(false)
+    }
   }
 
   return (
@@ -341,6 +418,9 @@ function DealView({ s }: { s: Slot }) {
           </div>
         </div>
 
+        {finished && weddingId && s.dealId && s.vendorId && <DealReview
+          weddingId={weddingId} dealId={s.dealId} vendorId={s.vendorId} vendorName={s.vendor ?? s.label} />}
+
         {/* Сумма — та, что записана в сделке, и та, что по ней уже внесена.
             Этапы и сроки живут на экране «График платежей» (018-A) — отсюда
             ссылка на него, а не своя копия графика: раньше здесь стояли «аванс
@@ -350,24 +430,22 @@ function DealView({ s }: { s: Slot }) {
           <span className="text-[10px] tracking-[.2em] uppercase text-[var(--soft)] font-semibold">{t('Оплаты')}</span>
           {money ? (
             <>
-              {/* Сумму платежей считает сервер: до этого её в ответе не было, и
-                  строка могла показать только факт оплаты, но не остаток долга. */}
-              <div className="flex justify-between items-center mt-3">
-                <span className="text-[12.5px]">{t('Оплачено')}</span>
-                <b className={cn('tabular text-[13px]', (s.paid ?? 0) > 0 ? 'text-[var(--sage-deep)]' : 'text-[var(--soft)]')}>
-                  {fmt(s.paid ?? 0)}{s.price != null && ` ${t('из')} ${fmt(s.price)}`}
-                </b>
-              </div>
-              {s.price != null && s.price > 0 && (
-                <div className="mt-2.5">
-                  <Bar pct={pct(s.paid ?? 0, s.price)} />
-                  <p className="text-[10.5px] text-[var(--soft)] mt-1.5">
-                    {s.price - (s.paid ?? 0) > 0
-                      ? `${t('осталось')} ${fmt(s.price - (s.paid ?? 0))}`
-                      : t('оплачено полностью')}
-                  </p>
+              {paidShown == null ? <p className="mt-3 text-sm text-[var(--ink2)]">{t('Сумма оплаты уточняется')}</p> : <>
+                <div className="flex justify-between items-center mt-3">
+                  <span className="text-[12.5px]">{t('Оплачено')}</span>
+                  <b className={cn('tabular text-[13px]', paidShown > 0 ? 'text-[var(--sage-deep)]' : 'text-[var(--soft)]')}>
+                    {fmt(paidShown)}{s.price != null && ` ${t('из')} ${fmt(s.price)}`}
+                  </b>
                 </div>
-              )}
+                {s.price != null && s.price > 0 && (
+                  <div className="mt-2.5">
+                    <Bar pct={pct(paidShown, s.price)} />
+                    <p className="text-[10.5px] text-[var(--soft)] mt-1.5">
+                      {s.price - paidShown > 0 ? `${t('осталось')} ${fmt(s.price - paidShown)}` : t('оплачено полностью')}
+                    </p>
+                  </div>
+                )}
+              </>}
               <div className="h-[1.5px] bg-[var(--track)] my-3" />
               <div className="flex justify-between items-center">
                 <b className="text-[13px]">{t('Итого по договору')}</b>
@@ -407,8 +485,34 @@ function DealView({ s }: { s: Slot }) {
           <DealRoutes dealId={s.dealId} />
         )}
 
+        {recovery && (money || recovery.status === 'denied') && (
+          <section aria-labelledby="manual-payment-review" className="card space-y-3 rounded-2xl border border-[var(--line)] p-4">
+            <h2 id="manual-payment-review" ref={paymentReviewHeading} tabIndex={-1} className="font-serif-d text-xl">
+              {t(recovery.status === 'sending' ? 'Сохраняем отметку оплаты…' : 'Запись оплаты не подтверждена')}
+            </h2>
+            {money && <p className="text-sm text-[var(--ink2)]">{t('Ручная отметка оплаты')} · {s.vendor || t(s.label)}</p>}
+            {money && recovery.observedPaid != null && <p className="text-sm">{t('Отмечено в сделке')} · <b>{fmt(recovery.observedPaid)}</b></p>}
+            {recovery.status !== 'sending' && <>
+              <p role="status" className="text-sm text-[var(--ink2)]">
+                {t(recovery.status === 'denied' ? 'Данные оплаты по этой сделке недоступны.'
+                  : recovery.status === 'refreshed' ? 'Данные сделки обновлены. Проверьте статус и историю платежей.'
+                    : 'Сначала обновите данные сделки и посмотрите историю платежей.')}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={busy || slotsRefreshing} onClick={reviewPayment}
+                  className="press min-h-11 rounded-full bg-[var(--bg)] px-4 text-sm font-semibold text-[var(--rose-ink)] disabled:opacity-50">{t('Обновить данные сделки')}</button>
+                {money && <Link to="/wedding/payments" className="flex min-h-11 items-center px-3 text-sm underline">{t('График платежей')}</Link>}
+              </div>
+            </>}
+          </section>
+        )}
         <div className="grid grid-cols-2 gap-2.5">
-          <button disabled={chatBusy} onClick={() => void openChat()} className="press card-s py-3.5 text-[13px] font-semibold disabled:opacity-50">{chatBusy ? t('Открываем чат…') : t('Написать')}</button>
+          {chatAccess
+            ? <div className="card-s px-3 py-3.5 text-center text-[12px] leading-snug text-[var(--ink2)]">
+                <p role="status">{t(chatAccess)}</p>
+                {chatAccessFailed && chatOnline && <button type="button" onClick={chatRoles.reload} className="min-h-11 font-semibold underline">{t('Повторить')}</button>}
+              </div>
+            : <button disabled={chatBusy} onClick={() => void openChat()} className="press card-s py-3.5 text-[13px] font-semibold disabled:opacity-50">{chatBusy ? t('Открываем чат…') : t('Написать')}</button>}
           <button onClick={() => nav(`/wedding/documents/new?deal=${s.dealId ?? ''}`)} className="press card-s py-3.5 text-[13px] font-semibold flex items-center justify-center gap-1.5"><FileText size={14} />{t('Договор')}</button>
           {/* «Внести аванс» — отдельный путь контракта, остальные шаги двигает
               PATCH сделки. Разные адреса, поэтому и кнопки разные. Двигать
@@ -421,7 +525,7 @@ function DealView({ s }: { s: Slot }) {
           ) : s.resourceAgreementPending ? (
             <div className="card-s py-3.5 text-[13px] font-semibold text-center">{t('Согласование времени и ресурсов')}</div>
           ) : s.dealState === 'booked' ? (
-            <button disabled={busy} onClick={() => guard(() => paySlot(s.id, undefined, s.dealId))} className="press card-s py-3.5 text-[13px] font-semibold text-[var(--sage-deep)] disabled:opacity-50">{busy ? t('Проводим…') : t('✓ Отметить оплату')}</button>
+            !recovery && <button type="button" disabled={busy || slotsRefreshing || slotsState !== 'ready'} onClick={markPayment} className="press card-s py-3.5 text-[13px] font-semibold text-[var(--sage-deep)] disabled:opacity-50">{busy ? t('Проводим…') : t('✓ Отметить оплату')}</button>
           ) : next ? (
             <button disabled={busy || !s.dealId} onClick={() => guard(() => next.state === 'booked' ? agreeBooking() : advance(next.state))} className="press card-s py-3.5 text-[13px] font-semibold disabled:opacity-50">{busy ? t('Проводим…') : t(next.state === 'booked' ? 'Согласовать бронирование' : next.label)}</button>
           ) : (
@@ -460,249 +564,7 @@ function DealView({ s }: { s: Slot }) {
   )
 }
 
-/*
- * Журнал сделки: что и когда с ней происходило.
- *
- * Раньше на этом экране стояла выдуманная история из четырёх событий —
- * одинаковая у всех пар. Настоящие события писались в базу с самого начала,
- * но прочитать их было негде: при споре «мы договаривались о другой сумме»
- * доказательство лежало и молчало.
- *
- * Автор события приходит ролью, а не именем: ни пара, ни подрядчик не
- * получают отсюда чужой идентификатор.
- */
-/*
- * Договор из шаблона.
- *
- * Документ оформляет сервер: `POST /deals/{dealId}/contract` подставляет
- * стороны, дату, сумму и город и кладёт запись в документы свадьбы —
- * экран «Документы» показывает её черновиком. До ревью D2-03 кнопка
- * «Сгенерировать договор» меняла только экран: запрос не уходил, поле
- * паспортных данных было неуправляемым, и введённое исчезало, а список
- * документов оставался пустым (R-176, R-174).
- *
- * Скачивание DOCX (Word-совместимый HTML) и PDF (локальный файл) остаётся на
- * клиенте: файлы на сервере появятся вместе с хранилищем (`pdfUrl` честно
- * `null`). Текст собирается из тех же данных, что ушли на сервер, — в нём
- * стоят ФИО из формы, а не название свадьбы. Раньше здесь были константы:
- * «г. Уфа», «Алина Козлова и Тимур Волков» и «торжество 14.06.2027».
- */
-export interface ContractFacts {
-  city: string
-  customer: string
-  /** Паспортные данные заказчика — так, как введены в форме. */
-  passport: string
-  vendor: string
-  date: string
-  amount: string
-}
-
-function contractHTML(name: string, f: ContractFacts) {
-  // строки переводим заранее: внутри шаблонной строки работает только ${…}
-  const [cust, exec, subject, price, p3, p4] = [
-    t('Заказчик:'), t('Исполнитель:'),
-    t('1. Предмет договора: услуги на свадебное торжество '),
-    t('2. Стоимость услуг: '),
-    t('3. Ответственность сторон и форс-мажор — по ГК РФ.'),
-    t('4. Сформировано в приложении «Тили-тили» (tili-tili.ru).'),
-  ]
-  // f.vendor — чужая анкета (имя подрядчика), f.customer/f.passport — форма
-  // пользователя: оба идут в HTML не как код, а как экранированная строка
-  // (R-273, F-RL5-01 — document.write отдавал их разметке без экранирования).
-  const customer = f.passport ? `${f.customer}, ${f.passport}` : f.customer
-  return `<h1>${escapeHtml(name)}</h1><p>${escapeHtml(contractDateHeader(f.city, new Date().toLocaleDateString('ru-RU')))}</p>
-  <p><b>${cust}</b> ${escapeHtml(customer)}<br><b>${exec}</b> ${escapeHtml(f.vendor)}</p>
-  <p>${subject}${escapeHtml(f.date)}.</p><p>${price}${escapeHtml(f.amount)}.</p><p>${p3}</p><p>${p4}</p>`
-}
-
-/*
- * Шаблон экрана → код шаблона сервера. У сервера пять шаблонов, у экрана
- * шесть карточек: декоратор и кондитер идут универсальным договором.
- */
-const TEMPLATE_CODE: Record<string, string> = {
-  c1: 'photographer',
-  c2: 'venue',
-  c3: 'host',
-  c4: 'universal',
-  c5: 'universal',
-  c6: 'universal',
-}
-function downloadDocx(name: string, f: ContractFacts) {
-  const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"></head><body style="font-family:Georgia,serif">${contractHTML(name, f)}</body></html>`
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob(['﻿', html], { type: 'application/msword' }))
-  a.download = 'dogovor-tili-tili.doc'
-  a.click(); URL.revokeObjectURL(a.href)
-}
-
-/* Мастер договора: шаблон → данные → запрос на сервер → готово */
-export function ContractWizard() {
-  const { weddingDate, weddingId, slots, slotsState, weddingsState } = useStore()
-  /* Договор всегда про конкретную сделку: её идентификатор приходит из адреса
-     (`?deal=`), имя исполнителя и сумма берутся из мозаики. Без сделки
-     оформлять нечего — сервер принимает договор только по ней. */
-  const [params, setParams] = useSearchParams()
-  const dealId = params.get('deal')
-  const slot = dealId ? slots.find(x => x.dealId === dealId) : undefined
-  /*
-   * Без `?deal=` — выбор сделки из мозаики (фича 005): мастер открывают и с
-   * экрана «Документы», а не только из карточки сделки, и «недоступно»
-   * там читалось как поломка. Предлагаются только те, по которым сервер
-   * договор примет — забронированные, с авансом и выполненные (иначе 409
-   * `not_booked`). Выбор пишется в адрес: дальше мастер работает как из
-   * карточки. Мозаика не пришла — «не знаю», а не «сделок нет».
-   */
-  const contractable = slots.filter(x => x.dealId && (x.dealState === 'booked' || x.dealState === 'paid_deposit' || x.dealState === 'done'))
-  const wq = useApi(() => weddingId ? getWedding(weddingId) : Promise.resolve(null), [weddingId])
-  const [step, setStep] = useState(0)
-  const [tpl, setTpl] = useState(0)
-  /* Стороны договора — поля формы (сервер требует оба), паспортные данные
-     уходят вместе с ними в `fields`. Исполнитель подставляется из сделки,
-     но правится: в договоре стоит ФИО, а в каталоге — название студии. */
-  const [customerName, setCustomerName] = useState('')
-  const [performerDraft, setPerformerDraft] = useState<string | null>(null)
-  const [passport, setPassport] = useState('')
-  const [created, setCreated] = useState<{ id?: string; version?: number } | null>(null)
-  const [err, setErr] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const ctpl = contractTemplates[tpl]
-  const performerName = performerDraft ?? slot?.vendor ?? ''
-  const serviceDate = slotEventContext(slot, weddingDate).date
-
-  const facts: ContractFacts = {
-    /* «г.» отдельным ключом переводить нечего — в английском такого сокращения
-       нет, а пустой перевод неотличим от забытого. Пишем полной строкой. */
-    city: wq.data?.city?.name ? `${t('Город: ')}${wq.data.city.name} · ` : '',
-    customer: customerName.trim() || t('уточняется'),
-    passport: passport.trim(),
-    vendor: performerName.trim() || '______________________',
-    date: serviceDate ? formatWeddingDate(serviceDate) : t('уточняется'),
-    amount: slot?.price != null ? fmt(slot.price) : t('уточняется'),
-  }
-
-  /* Пока запрос идёт, кнопка выключена: второе нажатие оформило бы вторую
-     версию того же договора. */
-  const generate = () => void (async () => {
-    if (!dealId || busy) return
-    setBusy(true)
-    setErr(null)
-    try {
-      const doc = await createContract(dealId, TEMPLATE_CODE[ctpl.id] ?? 'universal', {
-        customerFullName: customerName.trim(),
-        performerFullName: performerName.trim(),
-        ...(passport.trim() ? { customerPassport: passport.trim() } : {}),
-      })
-      setCreated({ id: doc?.id, version: doc?.version })
-    } catch (e) {
-      /* 409 `not_booked`, 422 `fields_missing`, 403 для команды — словами
-         сервера: он один знает, чего не хватило. */
-      setErr(explainError(e))
-    } finally { setBusy(false) }
-  })()
-
-  if (created) return (
-    <div className="min-h-dvh flex flex-col items-center justify-center px-8 text-center fade-up">
-      <div className="w-[92px] h-[92px] rounded-full grad flex items-center justify-center text-[var(--on-grad)] pop" style={{ boxShadow: 'var(--shadow-lift)' }}><Check size={38} strokeWidth={2.5} /></div>
-      <h1 className="font-serif-d text-[28px] mt-7">{t('Договор готов')}</h1>
-      <p className="text-[13px] text-[var(--soft)] mt-3 font-light leading-relaxed">
-        «{t(ctpl.name)}»{created.version != null ? ` · ${t('версия')} ${created.version}` : ''}{t(' — черновик сохранён. Скачайте текст для подписания вне приложения. Подписанный PDF можно приложить к редакции, если загрузка доступна.')}
-      </p>
-      <div className="flex gap-2.5 mt-8 w-full">
-        <OwnedPdfButton weddingId={weddingId} snapshot={facts} disabled={!ready(wq)} label="PDF"
-          verifyAccess={() => getDocuments(weddingId!)}
-          createDocument={() => ({ title: t(ctpl.name), body: contractPdfBody(facts, new Date().toLocaleDateString(getI18nLang() === 'en' ? 'en-GB' : 'ru-RU')), filename: 'tili-contract.pdf' })}
-          className="press flex-1 h-[52px] rounded-full bg-[var(--card)] font-semibold text-[13px] flex items-center justify-center gap-2 disabled:opacity-50" />
-        <button onClick={() => downloadDocx(t(ctpl.name), facts)} className="press flex-1 h-[52px] rounded-full bg-[var(--card)] font-semibold text-[13px] flex items-center justify-center gap-2" style={{ boxShadow: 'var(--shadow)' }}><Download size={15} /> DOCX</button>
-      </div>
-      <Link to={{ pathname: '/wedding/documents', search: created.id ? '?' + new URLSearchParams({ document: created.id }).toString() : '' }}
-        className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px] mt-2.5 flex items-center justify-center"
-        style={{ boxShadow: 'var(--shadow-lift)' }}>{t('Открыть редакцию')}</Link>
-    </div>
-  )
-
-  const canGenerate = !!dealId && !busy
-
-  /* `pb-28` под таб-бар: с `pb-10` «Далее» на телефоне лежала под ним (живая проверка 2026-09-18). */
-  return (
-    <div className="min-h-dvh flex flex-col pb-28">
-      <TopBar back title={t('Новый договор')} sub={`${t('Шаг ')}${step + 1}${t(' из 2')}`} />
-      {/* Заказчик и город берутся из свадьбы: если она не пришла, «уточняется»
-          в договоре должно сопровождаться причиной, а не молчанием. */}
-      {wq.error && <p role="alert" className="px-5 mt-2 text-[12px] text-[var(--rose-ink)] leading-relaxed">{wq.error}</p>}
-      {/* Без сделки кнопка недоступна, и человек выбирает сделку здесь — а не
-          жмёт в пустоту (см. `contractable`). */}
-      {!dealId && (
-        <div className="px-5 mt-2">
-          <p className="text-[12px] text-[var(--rose-ink)] leading-relaxed">{t('Договор оформляется по сделке — выберите, с кем он:')}</p>
-          {slotsState === 'ready' && !contractable.length && (
-            <p className="text-[12px] text-[var(--soft)] leading-relaxed mt-1.5">{t('Забронированных сделок пока нет — договор появится вместе с первой бронью.')}</p>
-          )}
-          {slotsState === 'error' && <p role="alert" className="text-[12px] text-[var(--rose-ink)] leading-relaxed mt-1.5">{t('Сервер недоступен. Попробуйте позже')}</p>}
-          {slotsState === 'loading' && <p className="text-[12px] text-[var(--soft)] mt-1.5">{t('Загружаем…')}</p>}
-          {slotsState === 'idle' && <p className="text-[12px] text-[var(--soft)] mt-1.5">{noWeddingText(weddingsState)}</p>}
-          <div className="space-y-2 mt-2.5">
-            {contractable.map(x => (
-              <button key={x.dealId} onClick={() => setParams({ deal: x.dealId! }, { replace: true })} className="press w-full card-s p-3.5 flex items-center gap-3 text-left">
-                <div className="flex-1 min-w-0">
-                  <b className="text-[13px] block truncate">{x.vendor ?? t('Исполнитель не выбран')}</b>
-                  <p className="text-[10.5px] text-[var(--soft)]">{t(x.label)}{x.price != null ? ` · ${fmt(x.price)}` : ''}</p>
-                </div>
-                <FileText size={14} className="text-[var(--soft)] shrink-0" />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-      {step === 0 ? (
-        <div className="px-5 mt-3 space-y-2.5 stagger">
-          {contractTemplates.map((c, k) => (
-            <button key={c.id} type="button" aria-pressed={tpl === k} onClick={() => setTpl(k)} className={cn('press w-full card-s p-4 flex items-center gap-3 text-left fade-up', tpl === k && 'ring-2 ring-[var(--rose)]')}>
-              <Tile icon={c.icon} tile={c.tile} size={42} />
-              <div className="flex-1"><b className="text-[13px]">{t(c.name)}</b><p className="text-[10.5px] text-[var(--soft)]">{t(c.desc)}</p></div>
-              <span className={cn('w-5 h-5 rounded-full border-2', tpl === k ? 'bg-[var(--rose)] border-[var(--rose)]' : 'border-[var(--line)]')} />
-            </button>
-          ))}
-        </div>
-      ) : (
-        <div className="px-5 mt-3 fade-up">
-          <div className="card p-5 space-y-3.5">
-            {/* Аванс из списка убран: его размер брался константой 30 000 ₽ и
-                не был связан ни с какой сделкой. */}
-            <label className="block">
-              <span className="text-[10px] tracking-[.14em] uppercase text-[var(--rose-deep)] font-semibold">{t('Заказчик *')}</span>
-              <input value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder={t('ФИО заказчика — как в паспорте')} className="w-full mt-1 bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] placeholder:text-[var(--soft2)]" />
-            </label>
-            <label className="block">
-              <span className="text-[10px] tracking-[.14em] uppercase text-[var(--rose-deep)] font-semibold">{t('Исполнитель *')}</span>
-              <input value={performerName} onChange={e => setPerformerDraft(e.target.value)} placeholder={t('ФИО или название исполнителя')} className="w-full mt-1 bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] placeholder:text-[var(--soft2)]" />
-            </label>
-            {[[t('Дата оказания услуги'), facts.date], [t('Сумма'), facts.amount]].map(([l, v]) => (
-              <div key={l}>
-                <span className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{l}</span>
-                <p className="text-[13.5px] font-medium mt-0.5">{v}</p>
-              </div>
-            ))}
-            <label className="block">
-              <span className="text-[10px] tracking-[.14em] uppercase text-[var(--soft)] font-semibold">{t('Паспортные данные заказчика')}</span>
-              <input value={passport} onChange={e => setPassport(e.target.value)} placeholder={t('Заполните перед подписанием')} className="w-full mt-1 bg-[var(--bg)] rounded-xl px-4 py-3 text-[13px] placeholder:text-[var(--soft2)]" />
-            </label>
-          </div>
-          <p className="text-[10px] text-[var(--soft2)] mt-3 text-center">{t('Шаблон — информационный, не заменяет консультацию юриста')}</p>
-          {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)] mt-3 text-center leading-relaxed">{err}</p>}
-        </div>
-      )}
-      <div className="px-5 mt-auto pt-6">
-        {step === 0 ? (
-          <button disabled={!dealId} onClick={() => { if (dealId) setStep(1) }} className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px] disabled:opacity-50" style={{ boxShadow: 'var(--shadow-lift)' }}>{t('Далее')}</button>
-        ) : (
-          <button disabled={!canGenerate} onClick={generate} className="press w-full h-[52px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13.5px] disabled:opacity-50" style={{ boxShadow: 'var(--shadow-lift)' }}>
-            {busy ? t('Оформляем…') : t('Сгенерировать договор ✨')}
-          </button>
-        )}
-      </div>
-    </div>
-  )
-}
+export { ContractWizard, type ContractFacts } from './ContractWizard'
 
 /* Рассадка */
 /*
@@ -802,13 +664,21 @@ function SeatingReader({ weddingId, scope }: { weddingId: string | null; scope: 
     autoNotice.error instanceof ApiError && autoNotice.error.code === 'table_full'
       ? t(TABLE_FULL_MESSAGE) : explainError(autoNotice.error)
   )
-  const notice = !denied && autoNotice && <p role="alert" className="px-5 mt-3 text-[12px] text-[var(--rose-ink)]">
-    {autoNotice.saved > 0 && t(q.refreshing
-      ? 'Часть гостей уже рассажена. Список обновляется — проверьте места перед повтором.'
-      : 'Часть гостей уже рассажена. Проверьте места перед повтором.')}
-    {autoNotice.saved === 0 && autoNotice.interrupted && t('Автоматическая рассадка прервана. Проверьте места перед повтором.')}
-    {failureDetail && `${autoNotice.saved > 0 ? ' ' : ''}${failureDetail}`}
-  </p>
+  const canRefresh = online && !denied && !q.loading && !q.refreshing && !autoBusy
+  const refreshPlaces = canRefresh && <button type="button" onClick={q.reload}
+    className="press mx-5 mt-2 inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-[12px] font-semibold">
+    <RefreshCw size={16} />{t('Обновить места')}
+  </button>
+  const notice = !denied && autoNotice && <div>
+    <p role="alert" className="px-5 mt-3 text-[12px] text-[var(--rose-ink)]">
+      {autoNotice.saved > 0 && t(q.refreshing
+        ? 'Часть гостей уже рассажена. Список обновляется — проверьте места перед повтором.'
+        : 'Часть гостей уже рассажена. Проверьте места перед повтором.')}
+      {autoNotice.saved === 0 && autoNotice.interrupted && t('Автоматическая рассадка прервана. Проверьте места перед повтором.')}
+      {failureDetail && `${autoNotice.saved > 0 ? ' ' : ''}${failureDetail}`}
+    </p>
+    {(!live || needsFreshRead) && refreshPlaces}
+  </div>
   const attending = copy?.guests.filter(g => g.status !== 'no') ?? []
   const fallback = (onFocus?: () => void) => <div className="pb-28" onFocusCapture={onFocus}>
     <TopBar back title={t('Рассадка')} />
@@ -841,7 +711,7 @@ function SeatingReader({ weddingId, scope }: { weddingId: string | null; scope: 
       </div>
     </div>}
     {!refusal && !copy && !online && <p className="px-5 py-3 text-[12px]">{t('Сохранённой рассадки для этой сессии и свадьбы нет')}</p>}
-    {!refusal && online && !q.loading && !q.refreshing && !q.error && !q.forbidden && !live && <button onClick={q.reload} aria-label={t('Перечитать рассадку')} title={t('Перечитать рассадку')} className="mx-5 h-11 w-11 flex items-center justify-center"><RefreshCw size={18} /></button>}
+    {!autoNotice && !q.error && !live && refreshPlaces}
   </div>
   if (!weddingId || !online || denied) return fallback()
   // Keep same-session edits in memory while seating and access are refreshed.
@@ -1165,7 +1035,10 @@ export function InviteEditor() {
 
 function InviteEditorContent() {
   const nav = useNavigate()
+  const { state } = useLocation()
   const { weddingDate, weddingId } = useStore()
+  const guestFamily = (state as GuestFamilyLocation | null)?.guestFamily
+  const family = guestFamily?.weddingId === weddingId ? guestFamily : null
   /*
    * Текст, тема и дресс-код хранятся у свадьбы: их видит гость. Редактор
    * начинается с того, что лежит на сервере, — правка живёт в состоянии
@@ -1243,6 +1116,16 @@ function InviteEditorContent() {
     reloadMembership()
   }, [reloadGuests, reloadMembership])
   const invitesOnline = useLiveAccess(recheckInvites)
+  const guestAnswersReady = invitesOnline && ready(gq) && !gq.refreshing
+  const familyRow = useRef<HTMLLIElement>(null)
+  const focusedFamily = useRef(false)
+  const targetPrimary = inviteRoleReady && guestAnswersReady && family && guestList.find(g =>
+    g.partyId === family.partyId && g.isPrimary !== false && (g.partyPosition ?? 1) === 1)
+  useEffect(() => {
+    if (!targetPrimary || focusedFamily.current || !familyRow.current) return
+    focusedFamily.current = true
+    familyRow.current.focus()
+  }, [targetPrimary])
   useEffect(() => {
     const visible = () => { if (document.visibilityState === 'visible') recheckInvites() }
     const restored = (event: PageTransitionEvent) => { if (event.persisted) recheckInvites() }
@@ -1302,6 +1185,8 @@ function InviteEditorContent() {
   return (
     <div className="pb-28">
       <TopBar back title={t('Приглашения')} sub={t('10 сценариев · ссылка · RSVP')} />
+      {family && <Link to="/wedding/guests" replace state={{ guestFamily: family }}
+        className="mx-5 inline-flex min-h-11 items-center text-[13px] font-semibold underline">{t('Вернуться к семье')}</Link>}
       {weddingId && ready(wq) && roleKnown && <div className="px-5"><InvitationDesigner weddingId={weddingId} legacyText={inviteText} canEdit={iAmCouple} /></div>}
       {weddingId && ready(wq) && wq.data && roleKnown && iAmCouple && <WeddingMicrositeSettings weddingId={weddingId} />}
       {/* Свадьба — свой запрос: название, город, текст, тема и дресс-код
@@ -1425,9 +1310,9 @@ function InviteEditorContent() {
           *
           * Пара может отправить именную ссылку напрямую гостю или его семье.
           */}
-        <div className="card p-5 mt-4">
-          <span className="text-[10px] tracking-[.18em] uppercase text-[var(--soft)] font-semibold">{t('Именные ссылки')}</span>
-          <p className="text-[10.5px] text-[var(--soft)] mt-2 leading-relaxed">
+        <div className="card mt-4 p-4 sm:p-5">
+          <h2 className="font-serif-d text-xl">{t('Именные ссылки')}</h2>
+          <p className="mt-2 text-xs leading-relaxed text-[var(--ink2)]">
             {t('Именная ссылка открывает приглашение гостя. Отправьте её лично гостю или его семье.')}
             {' '}{t('Семья получает одну ссылку на основного гостя.')}
           </p>
@@ -1438,57 +1323,62 @@ function InviteEditorContent() {
             {!guestList.length && ready(gq) && (
               <p className="text-[12px] text-[var(--soft)] py-2">{t('Список гостей пуст — добавьте гостей, чтобы выдать ссылки')}</p>
             )}
-            {guestList.map(g => {
-              if (g.isPrimary === false || (g.partyPosition ?? 1) !== 1) {
-                return <div key={g.id} className="truncate text-[12.5px]"><span>{g.name}</span></div>
-              }
-              const id = g.id ?? ''
-              /* Выданная и ещё не открытая ссылка приходит в списке гостей —
-                 её копируют, а не выпускают заново. */
-              const nextUrl = gq.refreshing && issuedLink?.guestId === id && issuedLink.previous === gq.data
-                ? issuedLink.url : null
-              const url = nextUrl ?? (!gq.refreshing ? g.inviteUrl : null)
-              const actionsReady = inviteRoleReady && invitesOnline && ready(gq) && (!gq.refreshing || !!nextUrl)
-              const busyHere = busyId === id
-              return (
-                <div key={g.id} className="flex flex-wrap items-center gap-2">
-                  <span className="min-w-0 flex-1 text-[12.5px] truncate">{g.name}</span>
-                  {/* Не паре ссылки сервер не отдаёт и выдавать не даёт: только
-                      факт, что гость уже открыл свою (RF-09). */}
-                  {!iAmCouple ? (
-                    g.inviteUrlUsed ? <span className="text-[10.5px] text-[var(--sage-deep)] font-semibold shrink-0">{t('Открыта ✓')}</span> : null
-                  ) : !actionsReady ? null : url != null && !isGuestInviteUrl(url, window.location.origin) ? (
-                    <span role="alert" className="text-[10.5px] text-[var(--rose-ink)]">{t('Не удалось проверить именную ссылку.')}</span>
-                  ) : url ? (
-                    <>
-                    {weddingId && id && g.inviteUrl && ready(gq) && !gq.refreshing && ready(mine) && !mine.refreshing && <>
-                      <GuestInviteQr weddingId={weddingId} guestId={id} guestName={g.name} issuedUrl={g.inviteUrl}
-                        onAccessCheckFailed={invalidateInvite} />
-                      <GuestInviteShare weddingId={weddingId} guestId={id} issuedUrl={g.inviteUrl}
-                        onAccessCheckFailed={invalidateInvite} />
-                    </>}
-                    {weddingId && id && <GuestInviteCopy weddingId={weddingId} guestId={id} url={url} onCopyStarted={startCopy} />}
-                    </>
-                  ) : g.inviteUrlUsed ? (
-                    reissueFor === id ? (
-                      <button disabled={busyHere} onClick={() => issueLink(id)} className="press text-[10.5px] font-bold px-3 py-1.5 rounded-full bg-[var(--rose-deep)] text-[var(--card)] text-left leading-tight disabled:opacity-50">
-                        {busyHere ? t('Выдаём…') : t('Точно перевыпустить? Гость потеряет ссылку и резерв подарка')}
-                      </button>
-                    ) : (
-                      <>
-                        <span className="text-[10.5px] text-[var(--sage-deep)] font-semibold shrink-0">{t('Открыта ✓')}</span>
-                        <span className="text-[10.5px] text-[var(--soft2)]">·</span>
-                        <button onClick={() => setReissueFor(id)} className="press text-[11px] font-bold px-3 py-1.5 rounded-full bg-[var(--bg)] text-[var(--rose-deep)]">{t('Перевыпустить')}</button>
-                      </>
-                    )
-                  ) : (
-                    <button disabled={busyHere} onClick={() => issueLink(id)} className="press text-[11px] font-bold px-3 py-1.5 rounded-full grad text-[var(--on-grad)] disabled:opacity-50">
-                      {busyHere ? t('Выдаём…') : t('Выдать ссылку')}
-                    </button>
-                  )}
-                </div>
-              )
-            })}
+            {!!guestList.length && <ul aria-label={t('Именные ссылки')} className="space-y-2.5">
+              {guestList.map(g => {
+                const id = g.id ?? ''
+                const primary = g.isPrimary !== false && (g.partyPosition ?? 1) === 1
+                const nextUrl = gq.refreshing && issuedLink?.guestId === id && issuedLink.previous === gq.data
+                  ? issuedLink.url : null
+                const url = nextUrl ?? (!gq.refreshing ? g.inviteUrl : null)
+                const actionsReady = inviteRoleReady && invitesOnline && ready(gq) && (!gq.refreshing || !!nextUrl)
+                const answer = guestAnswersReady && (
+                  g.status === 'yes' ? t('Придёт') :
+                  g.status === 'no' ? t('Не придёт') :
+                  g.status === 'pending' ? t('Ждём ответа') : null
+                )
+                const busyHere = busyId === id
+                return (
+                  <li key={g.id} ref={g === targetPrimary ? familyRow : undefined} tabIndex={g === targetPrimary ? -1 : undefined}
+                    className={`flex flex-wrap items-baseline gap-x-3 gap-y-2 rounded-2xl border border-[var(--line)] px-2.5 py-3 sm:px-3${g === targetPrimary ? ' bg-[var(--rose-soft)]' : ''}`}>
+                    <span className="min-w-0 basis-full break-words text-sm font-semibold sm:flex-1">{g.name}</span>
+                    {answer && <span className="text-xs text-[var(--ink2)]">{t('Участие')} · <b>{answer}</b></span>}
+                    {primary && <div className="flex basis-full flex-wrap items-center gap-2">
+                      {!iAmCouple ? (
+                        guestAnswersReady && g.inviteUrlUsed && <span className="text-xs font-semibold text-[var(--sage-ink)]">{t('Открыта ✓')}</span>
+                      ) : !actionsReady ? null : url != null && !isGuestInviteUrl(url, window.location.origin) ? (
+                        <span role="alert" className="text-xs text-[var(--rose-ink)]">{t('Не удалось проверить именную ссылку.')}</span>
+                      ) : url ? (
+                        <>
+                          <span className="basis-full text-xs font-semibold text-[var(--ink2)]">{t('Ссылка готова')}</span>
+                          {weddingId && id && <GuestInviteCopy weddingId={weddingId} guestId={id} url={url} onCopyStarted={startCopy} />}
+                          {weddingId && id && g.inviteUrl && ready(gq) && !gq.refreshing && ready(mine) && !mine.refreshing && <>
+                            <GuestInviteQr weddingId={weddingId} guestId={id} guestName={g.name} issuedUrl={g.inviteUrl}
+                              onAccessCheckFailed={invalidateInvite} />
+                            <GuestInviteShare weddingId={weddingId} guestId={id} issuedUrl={g.inviteUrl}
+                              onAccessCheckFailed={invalidateInvite} />
+                          </>}
+                        </>
+                      ) : g.inviteUrlUsed ? (
+                        <>
+                          <span className="text-xs font-semibold text-[var(--sage-ink)]">{t('Открыта ✓')}</span>
+                          {reissueFor === id ? (
+                            <button disabled={busyHere} onClick={() => issueLink(id)} className="press min-h-11 rounded-full bg-[var(--rose-deep)] px-3 text-left text-xs font-bold text-[var(--card)] disabled:opacity-50">
+                              {busyHere ? t('Выдаём…') : t('Точно перевыпустить? Гость потеряет ссылку и резерв подарка')}
+                            </button>
+                          ) : (
+                            <button onClick={() => setReissueFor(id)} className="press min-h-11 rounded-full bg-[var(--bg)] px-3 text-xs font-bold text-[var(--rose-ink)]">{t('Перевыпустить')}</button>
+                          )}
+                        </>
+                      ) : (
+                        <button disabled={busyHere} onClick={() => issueLink(id)} className="press grad min-h-11 rounded-full px-3 text-xs font-bold text-[var(--on-grad)] disabled:opacity-50">
+                          {busyHere ? t('Выдаём…') : t('Выдать ссылку')}
+                        </button>
+                      )}
+                    </div>}
+                  </li>
+                )
+              })}
+            </ul>}
           </div>
           <button onClick={() => nav('/wedding/guests')} className="press mt-4 w-full card-s py-3 text-[12px] font-semibold">{t('К списку гостей →')}</button>
         </div>

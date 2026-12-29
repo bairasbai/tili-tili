@@ -181,6 +181,11 @@ describe('album table card PDF', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Скачать QR-карточку альбома' }))
     await waitFor(() => expect(state.albumCalls).toHaveLength(1))
     expect(state.albumCalls[0].theme).toBe('rose')
+    expect(state.albumCalls[0].instructions.split('\n')).toEqual([
+      '1. Откройте личное приглашение от пары.',
+      '2. Отсканируйте QR в том же браузере.',
+    ])
+    expect(screen.getByText('Гость сначала открывает личное приглашение, затем сканирует QR в том же браузере.')).toBeTruthy()
     const qr = new URL(state.albumCalls[0].qrValue)
     expect(qr.pathname).toMatch(/\/invite\/album$/)
     expect(qr.hash).toBe(`#album=${state.albumMarker}`)

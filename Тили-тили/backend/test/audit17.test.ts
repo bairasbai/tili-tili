@@ -179,6 +179,36 @@ describe.skipIf(!live)('блок 4: сбой одной строки не глу
     expect(await countTitled(a.userId, 'Дата забронирована')).toBe(0)
   })
 
+  it('сбой на втором получателе откатывает обе записи и отметку, параллельный повтор доставляет по одной', async () => {
+    const pair = await newUser(), vendor = await newUser()
+    const wedding = await newWedding(pair.token), deal = uuidv7(), event = uuidv7(), company = uuidv7()
+    const link = '/deal/' + deal
+    await app.db!.query(`insert into vendors(id,user_id,category_id,name) values($1,$2,'photo','Тест уведомления')`,
+      [company, vendor.userId])
+    await app.db!.query(`insert into deals(id,wedding_id,slot_id,vendor_id,state,price,currency)
+      values($1,$2,$3,$4,'booked',1000000,'RUB')`, [deal, wedding, await firstSlot(pair.token, wedding), company])
+    await app.db!.query(`insert into deal_events(id,deal_id,from_state,to_state,note,at)
+      values($1,$2,'negotiating','booked','Тест повтора',now()-interval '47 hours')`, [event, deal])
+    const inbox = async () => (await app.db!.query(
+      "select user_id from notifications where link=$1 and kind='deal' order by user_id", [link])).rows
+    const marked = async () => (await app.db!.query(
+      'select notified_at is not null as done from deal_events where id=$1', [event])).rows[0]!.done
+    await withTrigger('notifications', 'insert', `
+      if new.link='${link}' and exists(select 1 from notifications where link=new.link) then
+        raise exception 'synthetic second recipient failure';
+      end if;`, async () => {
+      await announceDealEvents(app)
+      expect(await marked()).toBe(false)
+      expect(await inbox()).toEqual([])
+    })
+    await Promise.all([announceDealEvents(app), announceDealEvents(app)])
+    expect(await marked()).toBe(true)
+    const expected = [pair.userId, vendor.userId].sort().map(user_id => ({ user_id }))
+    expect(await inbox()).toEqual(expected)
+    await announceDealEvents(app)
+    expect(await inbox()).toEqual(expected)
+  })
+
   it('напоминание об истечении брони: сбой на одной сделке не глушит остальные', async () => {
     const a = await newUser()
     const aWedding = await newWedding(a.token)

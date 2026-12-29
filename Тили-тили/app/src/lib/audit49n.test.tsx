@@ -20,10 +20,13 @@
  * Харнесс — вариант `serve`/`withStatus`/`renderAt` из audit34.test.tsx (тот
  * же файл держит `VendorDetail`), урезанный под три экрана каталога.
  */
-import { render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
+import { act, render, cleanup, waitFor, fireEvent, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { StoreProvider } from './store'
+import { isAuthorized, saveTokens } from './api/client'
+import { LEGAL_TEXT_VERSION } from './legal'
+import App from '@/App'
 import { SearchCategories, VendorList, VendorDetail } from '@/pages/Search'
 
 type RoutesMap = Record<string, unknown>
@@ -67,9 +70,7 @@ const couple = () => {
   localStorage.setItem('tt_wedding_id', JSON.stringify('w1'))
   localStorage.setItem('tt_wedding_date', JSON.stringify('2027-06-14'))
 }
-/** Вошедший без свадьбы: `forgetSession` на смерти сессии не меняет `city`/
- * `weddingDate` (нечего забывать), поэтому зависимости `useApi`-блоков не
- * переигрываются гонкой — нужно только для теста смерти сессии ниже. */
+/** Вошедший пользователь без свадьбы. */
 const signedIn = () => {
   localStorage.clear()
   localStorage.setItem('tt_onboarded', '1')
@@ -111,28 +112,60 @@ const SEARCH_PLACEHOLDER = 'Фотограф, торт, шатёр…'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-/* ── T1 (= F-RL-8-02): смерть сессии — ErrorState с «Войти», не голый alert ── */
+/* ── T1 (= F-RL-8-02): восстановление после ошибки или истечения сессии ── */
 
-describe('T1 (= F-RL-8-02): Search.tsx — смерть сессии на found.error / similar.error даёт ErrorState с «Войти»', () => {
-  it('поиск по имени (found.error): кнопка «Войти» есть, голого <p role="alert"> без кнопки нет', async () => {
+describe('T1 (= F-RL-8-02): восстановление при ошибках поиска по имени и похожих анкет', () => {
+  const expiry = {
+    '/catalog/vendors': withStatus(401, 'unauthorized', 'irrelevant'),
+    '/auth/refresh': withStatus(401, 'refresh_expired', 'Сессия истекла'),
+  }
+  const categories = [{ id: 'photo', title: 'Фотограф', icon: '📷' }]
+
+  it('истечение сессии очищает каталог, показывает причину и ведёт на вход по ссылке', async () => {
+    signedIn()
+    const calls = serve(guest({
+      ...expiry,
+      '/catalog/categories': categories,
+      '/auth/recovery/availability': { enabled: false },
+      '/legal/policy': { policyVersion: LEGAL_TEXT_VERSION },
+    }))
+    render(<MemoryRouter initialEntries={['/search']}><App /></MemoryRouter>)
+    await screen.findByRole('button', { name: 'Фотограф' }, { timeout: 4000 })
+    fireEvent.change(screen.getByPlaceholderText(SEARCH_PLACEHOLDER), { target: { value: 'Торт' } })
+    expect((await screen.findByRole('alert', {}, { timeout: 4000 })).textContent).toBe(SESSION_EXPIRED_TEXT)
+    expect(screen.queryByRole('button', { name: 'Фотограф' })).toBeNull()
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(isAuthorized()).toBe(false)
+    const refresh = calls.findIndex(call => call.method === 'POST' && call.path === '/auth/refresh')
+    expect(refresh).toBeGreaterThanOrEqual(0)
+    expect(calls.slice(refresh + 1).filter(call => call.path.startsWith('/catalog/'))).toEqual([])
+
+    fireEvent.click(screen.getByRole('link', { name: 'Войти' }))
+    await screen.findByRole('button', { name: 'Получить код' }, { timeout: 4000 })
+    expect(screen.getByRole('alert').textContent).toBe(SESSION_EXPIRED_TEXT)
+  })
+
+  it('новый вход очищает причину прошлого сеанса, обычный выход её не возвращает', async () => {
     signedIn()
     serve(guest({
-      '/catalog/categories': [{ id: 'photo', title: 'Фотограф', icon: '📷' }],
-      '/catalog/vendors': withStatus(401, 'unauthorized', 'irrelevant'),
-      '/auth/refresh': withStatus(401, 'refresh_expired', 'Сессия истекла'),
+      ...expiry,
+      '/catalog/categories': () => isAuthorized()
+        ? categories
+        : withStatus(401, 'unauthorized', 'Нужен заголовок Authorization: Bearer'),
     }))
-    const r = renderAt('/search', <>
-      <Route path="/search" element={<SearchCategories />} />
-      {AUTH_PROBE}
-    </>)
-    await waitFor(() => expect(text(r)).toContain('Фотограф'), { timeout: 4000 })
+    render(<MemoryRouter initialEntries={['/search']}><App /></MemoryRouter>)
+    await screen.findByRole('button', { name: 'Фотограф' }, { timeout: 4000 })
     fireEvent.change(screen.getByPlaceholderText(SEARCH_PLACEHOLDER), { target: { value: 'Торт' } })
-    await waitFor(() => {
-      expect(screen.getByRole('alert').textContent).toBe(SESSION_EXPIRED_TEXT)
-      expect(screen.getByRole('button', { name: 'Войти' })).toBeTruthy()
-    }, { timeout: 4000 })
-    fireEvent.click(screen.getByRole('button', { name: 'Войти' }))
-    await waitFor(() => expect(text(r)).toContain('ЭКРАН ВХОДА'), { timeout: 4000 })
+    await screen.findByText(SESSION_EXPIRED_TEXT, {}, { timeout: 4000 })
+
+    await act(async () => { saveTokens({ accessToken: 'new-user', refreshToken: 'new-refresh' }) })
+    await screen.findByRole('button', { name: 'Фотограф' }, { timeout: 4000 })
+    expect(screen.queryByText(SESSION_EXPIRED_TEXT)).toBeNull()
+    expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('')
+
+    await act(async () => { saveTokens(null) })
+    await screen.findByText('Войдите, чтобы продолжить', {}, { timeout: 4000 })
+    expect(screen.queryByText(SESSION_EXPIRED_TEXT)).toBeNull()
   })
 
   it('похожие специалисты (similar.error): ErrorState с «Повторить», голого <p role="alert"> без кнопки нет', async () => {
@@ -175,7 +208,7 @@ describe('T2 (= F-RL-8-11): Search.tsx — 403 рендерит forbiddenText и
     </>)
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(CONSENT_TEXT), { timeout: 4000 })
     expect(screen.queryByText('Ничего не нашлось'), 'закрытые права прочитаны как пустая выдача').toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Войти' }))
+    fireEvent.click(screen.getByRole('link', { name: 'Войти' }))
     await waitFor(() => expect(text(r)).toContain('ЭКРАН ВХОДА'), { timeout: 4000 })
   })
 
@@ -193,7 +226,7 @@ describe('T2 (= F-RL-8-11): Search.tsx — 403 рендерит forbiddenText и
     fireEvent.change(screen.getByPlaceholderText(SEARCH_PLACEHOLDER), { target: { value: 'Торт' } })
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(CONSENT_TEXT), { timeout: 4000 })
     expect(screen.queryByText('Ничего не нашлось'), 'закрытые права прочитаны как пустая выдача').toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Войти' }))
+    fireEvent.click(screen.getByRole('link', { name: 'Войти' }))
     await waitFor(() => expect(text(r)).toContain('ЭКРАН ВХОДА'), { timeout: 4000 })
   })
 

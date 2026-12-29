@@ -318,7 +318,14 @@ function coupleFixture(options: {
       state.eventsEtag = '"2"'
       return json(state.event, 200, { etag: state.eventsEtag })
     }
-    if (path === '/weddings/w1/events/e1/rsvp' && call.method === 'GET') {
+    if (path === '/weddings/w1/guests' && call.method === 'GET') {
+      return json(state.people.map(person => ({
+        id: person.guestId, name: person.name,
+        status: person.status === 'attending' ? 'yes' : person.status === 'declined' ? 'no' : 'pending',
+      })))
+    }
+    if (path === '/weddings/w1/events/' + state.event.id + '/rsvp' && call.method === 'GET') {
+      if (state.event.isMain) return refusal(404, 'not_found')
       if (options.roster) return options.roster(call)
       return json({ deadline: state.deadline, people: state.people, requests: state.requests })
     }
@@ -354,9 +361,37 @@ function coupleFixture(options: {
   return state
 }
 
-const screenAt = () => <MemoryRouter initialEntries={['/wedding/events/e1/rsvp']}><Routes><Route path="/wedding/events/:eventId/rsvp" element={<EventRsvp />} /></Routes></MemoryRouter>
+const screenAt = (eventId = 'e1') => <MemoryRouter initialEntries={['/wedding/events/' + eventId + '/rsvp']}><Routes><Route path="/wedding/events/:eventId/rsvp" element={<EventRsvp />} /></Routes></MemoryRouter>
 
 describe('пара: экран ответов мероприятия (T012)', () => {
+  it('считает людей отдельно для основного дня и ужина и обновляет сводку после чтения', async () => {
+    const elena: EventRsvpCouplePerson = { guestId: 'g1', name: 'Елена', status: 'attending', source: 'legacy_main_rsvp', version: '1', request: null, partyId: 'p1', partyLabel: 'Семья' }
+    const mikhail: EventRsvpCouplePerson = { ...elena, guestId: 'g2', name: 'Михаил', status: 'declined' }
+    const counts = async () => {
+      const summary = await screen.findByRole('region', { name: 'Ответы гостей' })
+      const labels = ['Приглашены', 'Придут', 'Не придут', 'Ждём ответа']
+      return labels.map(label => within(summary).getByText(label).nextElementSibling?.textContent)
+    }
+
+    const main = coupleFixture({ event: { id: 'main', name: 'Основной день', isMain: true }, people: [elena, mikhail] })
+    const mainView = render(screenAt('main'))
+    expect(await counts()).toEqual(['2', '1', '1', '0'])
+    expect(main.calls.some(call => call.path === '/weddings/w1/guests')).toBe(true)
+    expect(main.calls.some(call => call.path === '/weddings/w1/events/main/rsvp')).toBe(false)
+    expect(main.calls.every(call => call.method === 'GET')).toBe(true)
+    mainView.unmount()
+
+    const dinner = coupleFixture({ event: { id: 'dinner', name: 'Ужин' }, people: [{ ...elena, status: 'unknown', source: null }] })
+    render(screenAt('dinner'))
+    expect(await counts()).toEqual(['1', '0', '0', '1'])
+    expect(screen.queryByText('Михаил')).toBeNull()
+    dinner.people[0] = { ...elena, status: 'declined', source: 'guest_response', version: '2' }
+    fireEvent.click(button('Обновить мероприятия'))
+    await waitFor(async () => expect(await counts()).toEqual(['1', '0', '1', '0']))
+    expect(dinner.calls.filter(call => call.path === '/weddings/w1/events/dinner/rsvp')).toHaveLength(2)
+    expect(dinner.calls.every(call => call.method === 'GET')).toBe(true)
+  })
+
   it('связывает ошибку срока ответа с полем и убирает связь после исправления', async () => {
     const state = coupleFixture({ deadlinePatch: () => refusal(422, 'validation_failed', 'Fixture validation message') })
     render(screenAt())
@@ -590,7 +625,7 @@ describe('пара: экран ответов мероприятия (T012)', ()
   it('основное мероприятие: срока нет, объяснение вместо редактора, коррекция недоступна', async () => {
     coupleFixture({
       event: { isMain: true },
-      people: [{ guestId: 'g1', name: 'Марина', status: 'unknown', source: 'legacy_main_rsvp', version: '0', request: null, partyId: 'p1', partyLabel: null }],
+      people: [{ guestId: 'g1', name: 'Марина', status: 'attending', source: 'legacy_main_rsvp', version: '0', request: null, partyId: 'p1', partyLabel: null }],
     })
     render(screenAt())
     await screen.findByText('У основного мероприятия нет срока ответа — за него отвечает основная анкета гостя')

@@ -29,11 +29,13 @@ let lists: ReturnType<typeof deferred<Response>>[] = []
 let refreshes: ReturnType<typeof deferred<Response>>[] = []
 let deferPost = false
 let deferList = false
+let delayedProfile: ReturnType<typeof deferred<Response>> | undefined
 
 beforeEach(() => {
   localStorage.clear(); setI18nLang('ru')
   online = true; calls = []; patches = []; posts = []; lists = []; refreshes = []
   deferPost = false; deferList = false
+  delayedProfile = undefined
   vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => online)
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), 'http://localhost').pathname.replace(/^\/api/, '')
@@ -43,7 +45,7 @@ beforeEach(() => {
     if (path === '/users/me' && method === 'PATCH') {
       const response = deferred<Response>(); patches.push(response); return response.promise
     }
-    if (path === '/users/me' && method === 'GET') return Promise.resolve(json({
+    if (path === '/users/me' && method === 'GET') return delayedProfile?.promise ?? Promise.resolve(json({
       id: authorization === `Bearer ${tokens('person-b', 'session-b').accessToken}` ? 'person-b' : 'person-a',
       name: 'Profile name',
     }))
@@ -78,6 +80,7 @@ const state = () => JSON.parse(screen.getByTestId('creation-store').textContent!
 const own = () => screen.getByRole('textbox', { name: t('Ваше имя') }) as HTMLInputElement
 const partner = () => screen.getByRole('textbox', { name: t('Имя партнёра') }) as HTMLInputElement
 const create = () => screen.getByRole('button', { name: t('Создать мою свадьбу ✨') }) as HTMLButtonElement
+const checkWedding = () => screen.getByRole<HTMLButtonElement>('button', { name: t('Проверить, создана ли свадьба') })
 const postCalls = () => calls.filter(call => call.method === 'POST' && call.path === '/weddings')
 async function mount(strict = false) {
   const content = <MemoryRouter initialEntries={['/quiz']}><StoreProvider><Witness /><Routes>
@@ -234,7 +237,7 @@ describe('Quiz creation action lifecycle', () => {
     await settle(refreshes[0]!, tokens('person-a', 'session-a', 'refreshed'))
     expect(patches).toHaveLength(1); expect(postCalls()).toHaveLength(method === 'POST' ? 1 : 0)
     expect(state()).toMatchObject({ weddingId: null, onboarded: false, path: '/quiz', quiz: { guests: '60–100' } })
-    expect(create().disabled).toBe(false)
+    expect((method === 'POST' ? checkWedding() : create()).disabled).toBe(false)
   })
   it.each(['PATCH', 'POST'] as const)('in-flight %s refresh cannot retry or replace B credentials', async method => {
     if (method === 'PATCH') { await mount(); names(); await startPatch() } else await startPost()
@@ -282,7 +285,7 @@ describe('Quiz creation action lifecycle', () => {
     await startPost()
     const enteredOwn = own().value, enteredPartner = partner().value
     await settle(posts[0]!, {}, 201)
-    await waitFor(() => expect(create().disabled).toBe(false))
+    await waitFor(() => expect(checkWedding().disabled).toBe(false))
     expect(state()).toMatchObject({ weddingId: null, weddingDate: null, onboarded: false, path: '/quiz', quiz: { guests: '60–100', date: null } })
     expect(own().value).toBe(enteredOwn); expect(partner().value).toBe(enteredPartner)
     expect(JSON.parse(localStorage.getItem('tt_quiz')!)).toMatchObject({ guests: '60–100', date: null })
@@ -290,7 +293,7 @@ describe('Quiz creation action lifecycle', () => {
     expect(localStorage.getItem('tt_onboarded')).not.toBe('1')
     expect(screen.queryByText(t('Создаём…'))).toBeNull()
     expect(screen.queryByText('Creation home fixture')).toBeNull()
-    expect(screen.getByRole('alert').textContent).toBe(t('Что-то пошло не так'))
+    expect(screen.getByText(t('Ответ о создании не получен. Сначала проверьте, появилась ли свадьба.')).getAttribute('role')).toBe('status')
     expect(postCalls()).toHaveLength(1); expect(patches).toHaveLength(1)
     expect(refreshes).toHaveLength(0); expect(lists).toHaveLength(0)
   })
@@ -324,29 +327,62 @@ describe('Quiz creation action lifecycle', () => {
     await settle(lists[0]!, [{ id: 'current-existing', role: 'couple', date: '2030-05-06' }])
     if (kind === 'offline then online') {
       expect(state()).toMatchObject({ weddingId: null, onboarded: false, path: '/quiz', quiz: { guests: '60–100' } })
-      expect(create().disabled).toBe(false)
+      expect(checkWedding().disabled).toBe(false)
     } else untouched(current, auth)
     expect(postCalls()).toHaveLength(1)
   })
-  it.each([200, 503])('explicit current owner retry recovers the dispatched wedding through 409, list status %i', async listStatus => {
+  it.each([200, 503])('явная сверка читает список без второго POST, статус списка %i', async listStatus => {
     await startPost(); await network(false); await settle(posts[0]!, { id: 'already-created-on-server' }, 201)
     expect(state().weddingId).toBeNull(); await network(true)
     expect(postCalls()).toHaveLength(1); expect(own().value).toBe('Edited A')
     deferList = true
-    fireEvent.click(create()); await waitFor(() => expect(patches).toHaveLength(2))
-    await settle(patches[1]!, { id: 'person-a', name: 'Edited A' })
-    await waitFor(() => expect(posts).toHaveLength(2))
-    await settle(posts[1]!, refusal('wedding_exists', 'Exists', { weddingId: 'already-created-on-server' }), 409)
-    await waitFor(() => expect(lists).toHaveLength(1))
+    fireEvent.click(checkWedding()); await waitFor(() => expect(lists).toHaveLength(1))
     await settle(lists[0]!, listStatus === 200 ? [{ id: 'already-created-on-server', role: 'couple', date: '2030-05-06' }] : refusal(), listStatus)
-    await waitFor(() => expect(state().path).toBe('/home'))
-    expect(state()).toMatchObject({ weddingId: 'already-created-on-server', onboarded: true })
-    expect(postCalls()).toHaveLength(2)
+    expect(postCalls()).toHaveLength(1)
+    expect(patches).toHaveLength(1)
+    if (listStatus === 200) {
+      await waitFor(() => expect(state().path).toBe('/home'))
+      expect(state()).toMatchObject({ weddingId: 'already-created-on-server', onboarded: true })
+    } else {
+      expect(state()).toMatchObject({ weddingId: null, onboarded: false, path: '/quiz' })
+      expect(checkWedding().disabled).toBe(false)
+      expect(screen.getByRole('alert').textContent).toBe(t('Не удалось проверить свадьбу. Попробуйте ещё раз.'))
+    }
   })
-  it('409 without a current wedding ID stays on Quiz with the current draft/error', async () => {
+  it('409 without a wedding ID preserves the draft and requires a list check', async () => {
     await startPost(); await settle(posts[0]!, refusal('wedding_exists', 'No current wedding ID'), 409)
     expect(state()).toMatchObject({ weddingId: null, onboarded: false, path: '/quiz', quiz: { guests: '60–100' } })
-    expect(screen.getByText('No current wedding ID')).toBeTruthy(); expect(create().disabled).toBe(false)
+    expect(screen.getByText(t('Ответ о создании не получен. Сначала проверьте, появилась ли свадьба.'))).toBeTruthy()
+    expect(checkWedding().disabled).toBe(false)
+  })
+  it('locks the submitted names and back step through PATCH and POST, then unlocks on refusal', async () => {
+    deferPost = true
+    await mount(); names(); await startPatch()
+    const locked = (expected: boolean) => {
+      expect(own().disabled).toBe(expected)
+      expect(partner().disabled).toBe(expected)
+      expect((screen.getByRole('button', { name: t('Назад') }) as HTMLButtonElement).disabled).toBe(expected)
+    }
+    locked(true)
+    await patchReply(); await waitFor(() => expect(posts).toHaveLength(1))
+    locked(true)
+    await settle(posts[0]!, refusal(), 422)
+    locked(false)
+  })
+  it.each([false, true])('restores the original name before retrying a refused wedding (late profile: %s)', async late => {
+    if (late) delayedProfile = deferred<Response>()
+    await startPost()
+    if (delayedProfile) await settle(delayedProfile, { id: 'person-a', name: 'Profile name' })
+    await settle(posts[0]!, refusal(), 422)
+    fireEvent.change(own(), { target: { value: 'Profile name' } })
+    fireEvent.click(create())
+    await waitFor(() => expect(patches.length + posts.length).toBe(3))
+    expect(posts).toHaveLength(1)
+    expect(calls.filter(call => call.method === 'PATCH')[1]?.body).toEqual({ name: 'Profile name' })
+    await settle(patches[1]!, { id: 'person-a', name: 'Profile name' })
+    await waitFor(() => expect(posts).toHaveLength(2))
+    await settle(posts[1]!, { id: 'new-wedding' }, 201)
+    expect(state().path).toBe('/home')
   })
   it('unchanged profile name omits PATCH and creates exactly once', async () => {
     await mount(); names(); fireEvent.change(own(), { target: { value: 'Profile name' } })
@@ -365,5 +401,6 @@ describe('Quiz creation action lifecycle', () => {
     expect(create().disabled).toBe(false); expect(state().onboarded).toBe(false)
     expect(state().quiz.guests).toBe('60–100'); expect(partner().value).toBe('Partner A')
     expect(screen.getByText('Current creation refused')).toBeTruthy()
+    expect(screen.getByText(t('Имя сохранено. Свадьбу пока не удалось создать.')).getAttribute('role')).toBe('status')
   })
 })

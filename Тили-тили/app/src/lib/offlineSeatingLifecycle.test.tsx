@@ -14,6 +14,7 @@ vi.mock('@/lib/store', () => ({ useStore: () => ({ weddingId: currentWedding.id 
 const KEY = 'tt_seating_offline'
 function serve(allSeated = true) {
   let down = false
+  let loseWriteResponse = false
   let rejection = 0
   let rejectionCode = 'seating_closed'
   let role = 'couple'
@@ -35,6 +36,11 @@ function serve(allSeated = true) {
       status: 404, headers: { 'content-type': 'application/json' },
     })
     if (method === 'PATCH') { const p = people.find(p => path.endsWith('/' + p.id)); if (p) Object.assign(p, JSON.parse(String(init!.body))) }
+    if (method === 'PATCH' && loseWriteResponse) {
+      loseWriteResponse = false
+      down = true
+      throw new TypeError('Failed to fetch')
+    }
     const localPeople = path.includes('/weddings/w2/') ? people.map(p => ({ ...p, id: 'w2-' + p.id, name: 'New wedding ' + p.name, tableId: p.tableId ? 'w2-' + p.tableId : null })) : people
     const tableId = path.includes('/weddings/w2/') ? 'w2-t1' : 't1'
     const body = path.endsWith('/guests') ? localPeople : path.endsWith('/tables') ? [{ id: tableId, name: 'Known table', capacity: 2, guestIds: localPeople.filter(p => p.tableId === tableId).map(p => p.id) }]
@@ -48,6 +54,8 @@ function serve(allSeated = true) {
     hold: (promise: Promise<void> | null) => { hold = promise },
     denyLater: (path: string) => { denyAfterWait = path },
     down: () => { down = true },
+    loseNextWriteResponse: () => { loseWriteResponse = true },
+    restoreNetwork: () => { down = false },
     online: () => { down = false; vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true); fireEvent(window, new Event('online')) },
     offline: () => { down = true; vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false); fireEvent(window, new Event('offline')) } }
 }
@@ -74,6 +82,22 @@ describe('seating actual person-shaped DTO and offline lifecycle', () => {
     await waitFor(() => expect(control.writes).toEqual([{ path: '/weddings/w1/guests/g2', body: { tableId: 't1', expectedTableId: null } }]))
     await screen.findByText('2/2')
   })
+  it('recovers an unknown automatic assignment by explicitly reading the guests and tables', async () => {
+    const control = serve(false)
+    open()
+    const autoSeat = await screen.findByRole('button', { name: /Рассадить автоматически/ })
+    control.loseNextWriteResponse()
+    fireEvent.click(autoSeat)
+    const refresh = await screen.findByRole('button', { name: 'Обновить места' })
+    expect(screen.queryByRole('button', { name: /Рассадить автоматически/ })).toBeNull()
+    expect(control.writes).toEqual([{ path: '/weddings/w1/guests/g2', body: { tableId: 't1', expectedTableId: null } }])
+    control.restoreNetwork()
+    fireEvent.click(refresh)
+    await screen.findByText('2/2')
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /Рассадить автоматически/ }).disabled).toBe(true)
+    expect(control.writes).toHaveLength(1)
+  })
+
   it('keeps the permitted seating copy after a payment-required write refusal', async () => {
     const control = serve()
     open()

@@ -2,6 +2,7 @@ import type { Queryable } from '../plugins/db.js'
 import { notFound } from '../errors.js'
 import { publicRating } from '../reviews/rating.js'
 import { ARTIST_CATEGORY_ID, type ArtistGenre } from '../vendor/artist-profile.js'
+import type { components } from '../contract/api.generated.js'
 
 /**
  * Сборка карточек подрядчика в один слой.
@@ -129,6 +130,7 @@ export interface PackageRow {
   price: string | null
   currency: string
   items: string[]
+  comparison_rate: components['schemas']['VendorPackageComparisonRate'] | null
 }
 
 export interface MediaRow {
@@ -168,7 +170,7 @@ type DetailAccess = { owner: true } | { viewerId: string }
 export async function loadDetail(db: Queryable, vendorId: string, row: VendorRow, access: DetailAccess) {
   const isOwner = 'owner' in access
   const { rows: packages } = await db.query<PackageRow>(
-    `select id, name, price::text as price, currency, items from vendor_packages
+    `select id, name, price::text as price, currency, items, comparison_rate from vendor_packages
       where vendor_id = $1 order by sort, name`,
     [vendorId],
   )
@@ -226,6 +228,7 @@ export async function loadDetail(db: Queryable, vendorId: string, row: VendorRow
       name: p.name,
       price: p.price === null ? null : { amount: Number(p.price), currency: p.currency },
       includes: p.items,
+      ...(p.comparison_rate ? { comparisonRate: p.comparison_rate } : {}),
     })),
     reviews,
   }

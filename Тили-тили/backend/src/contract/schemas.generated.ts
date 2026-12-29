@@ -1,5 +1,5 @@
 /* СГЕНЕРИРОВАНО. Не править руками — правится контракт, потом `pnpm run gen:schemas`.
- * Схем: 414. */
+ * Схем: 416. */
 
 export const CONTRACT_SCHEMA_ID = "contract"
 
@@ -217,6 +217,10 @@ export const CONTRACT_SCHEMAS = {
           "type": "object",
           "description": "Показатели платформы на сейчас. Каждое число считается сервером —\nклиент их не складывает и не досчитывает, иначе на двух экранах\nполучились бы два разных ответа.\n",
           "properties": {
+              "canManageServicePlans": {
+                  "type": "boolean",
+                  "description": "Текущий сотрудник может управлять тарифами сервиса."
+              },
               "users": {
                   "type": "integer",
                   "description": "живые аккаунты"
@@ -3806,6 +3810,10 @@ export const CONTRACT_SCHEMAS = {
               "arrival": {
                   "$ref": "contract#/definitions/VenueArrival"
               },
+              "arrivalNeedsReview": {
+                  "type": "boolean",
+                  "description": "Пара ещё не подтвердила инструкции для нового места."
+              },
               "isMain": {
                   "type": "boolean"
               },
@@ -6273,6 +6281,10 @@ export const CONTRACT_SCHEMAS = {
                       "coordinator",
                       "vendor"
                   ]
+              },
+              "isOwner": {
+                  "type": "boolean",
+                  "description": "Текущий владелец свадьбы. Поле возвращает список участников команды."
               },
               "joinedAt": {
                   "type": "string",
@@ -15367,7 +15379,6 @@ export const CONTRACT_SCHEMAS = {
                           "$ref": "contract#/definitions/Money"
                       }
                   ],
-                  "description": "`null` — цена не названа («по запросу»), а не 0 ₽ (R-281).",
                   "type": [
                       "object",
                       "array",
@@ -15377,12 +15388,46 @@ export const CONTRACT_SCHEMAS = {
                       "null"
                   ]
               },
+              "comparisonRate": {
+                  "$ref": "contract#/definitions/VendorPackageComparisonRate",
+                  "description": "`null` — цена не названа («по запросу»), а не 0 ₽ (R-281)."
+              },
               "includes": {
                   "type": "array",
                   "description": "Что входит в пакет — пунктами.",
                   "items": {
                       "type": "string"
                   }
+              }
+          }
+      },
+      "VendorPackageComparisonRate": {
+          "type": "object",
+          "description": "Ставка для сравнения опубликованных пакетов. Не изменяет цену пакета и расчёт заказа.",
+          "additionalProperties": false,
+          "required": [
+              "amount",
+              "currency",
+              "unit"
+          ],
+          "properties": {
+              "amount": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+              },
+              "currency": {
+                  "type": "string",
+                  "enum": [
+                      "RUB"
+                  ]
+              },
+              "unit": {
+                  "type": "string",
+                  "enum": [
+                      "hour",
+                      "shift"
+                  ]
               }
           }
       },
@@ -15404,6 +15449,22 @@ export const CONTRACT_SCHEMAS = {
               },
               "price": {
                   "$ref": "contract#/definitions/Money"
+              },
+              "comparisonRate": {
+                  "allOf": [
+                      {
+                          "$ref": "contract#/definitions/VendorPackageComparisonRate"
+                      }
+                  ],
+                  "description": "Отсутствие поля сохраняет ставку существующего пакета, null удаляет её.",
+                  "type": [
+                      "object",
+                      "array",
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                  ]
               },
               "includes": {
                   "type": "array",
@@ -16153,6 +16214,9 @@ export const CONTRACT_SCHEMAS = {
                           "requiresProcessorReview": {
                               "type": "boolean"
                           },
+                          "canReconcileTransfer": {
+                              "type": "boolean"
+                          },
                           "checkoutCancellationRequestedAt": {
                               "type": [
                                   "string",
@@ -16303,6 +16367,22 @@ export const CONTRACT_SCHEMAS = {
               }
           }
       },
+      "VendorSafeDealTransferReconciliation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "kind"
+          ],
+          "properties": {
+              "kind": {
+                  "type": "string",
+                  "enum": [
+                      "payout",
+                      "refund"
+                  ]
+              }
+          }
+      },
       "VendorSafeDealView": {
           "type": "object",
           "additionalProperties": false,
@@ -16391,6 +16471,9 @@ export const CONTRACT_SCHEMAS = {
                   "type": "boolean"
               },
               "canPayout": {
+                  "type": "boolean"
+              },
+              "requiresProcessorReview": {
                   "type": "boolean"
               },
               "canConsentToPartialRefund": {
@@ -18072,6 +18155,10 @@ export const CONTRACT_SCHEMAS = {
               "arrival": {
                   "$ref": "contract#/definitions/VenueArrival"
               },
+              "arrivalNeedsReview": {
+                  "type": "boolean",
+                  "description": "Инструкции дополнительного мероприятия требуют проверки после смены места. Гостевые ответы скрывают прежний текст."
+              },
               "isMain": {
                   "type": "boolean"
               },
@@ -19537,6 +19624,13 @@ export const CONTRACT_SCHEMAS = {
                                   "null"
                               ],
                               "format": "date-time"
+                          },
+                          "blockingReason": {
+                              "type": "string",
+                              "enum": [
+                                  "invalid_interval"
+                              ],
+                              "description": "Интервал этого блока нужно исправить до подтверждения переноса."
                           }
                       }
                   }
@@ -20140,6 +20234,7 @@ export type ContractSchemaName =
   | "VendorDetail"
   | "VendorOrderNextAction"
   | "VendorPackage"
+  | "VendorPackageComparisonRate"
   | "VendorPackageInput"
   | "VendorPage"
   | "VendorPaymentRecord"
@@ -20163,6 +20258,7 @@ export type ContractSchemaName =
   | "VendorSafeDealReconciliation"
   | "VendorSafeDealRefundCommand"
   | "VendorSafeDealResolution"
+  | "VendorSafeDealTransferReconciliation"
   | "VendorSafeDealView"
   | "VendorStaffDutiesPage"
   | "VendorStaffDuty"

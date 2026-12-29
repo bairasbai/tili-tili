@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import PreParty from './PreParty'
@@ -66,6 +66,42 @@ it('keeps a stale private draft until the user loads the latest revision', async
   expect(screen.queryByDisplayValue('Мой черновик')).toBeNull()
   fireEvent.click(retry)
   expect(await screen.findByDisplayValue('Новый зал')).toBeTruthy()
+  expect(writes).toHaveLength(1)
+})
+
+it('keeps the saved party kind until an explicit save and hides it after an account switch', async () => {
+  let saved = false
+  let changedUser = false
+  const writes: PrePartyWrite[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'PUT') {
+      writes.push(JSON.parse(String(init.body)))
+      saved = true
+    }
+    return Response.json(changedUser ? initial : saved ? {
+      ...confirmed, revision: 'd'.repeat(64), plan: { ...confirmed.plan, kind: 'bachelorette', budgetAmount: 10000 },
+    } : confirmed)
+  }))
+  open()
+  const kind = await screen.findByLabelText('Вид вечеринки')
+  expect(screen.getByText('Сохранённый вид вечеринки · Мальчишник')).toBeTruthy()
+  fireEvent.change(kind, { target: { value: 'bachelorette' } })
+  fireEvent.change(screen.getByLabelText('Общий бюджет, ₽'), { target: { value: '100,00' } })
+  expect(screen.getByText('Сохранённый вид вечеринки · Мальчишник')).toBeTruthy()
+  expect(screen.getByText('2 × 33,33 ₽ · 1 × 33,34 ₽')).toBeTruthy()
+  expect(writes).toEqual([])
+  const save = screen.getByRole('button', { name: 'Сохранить личный план' })
+  save.focus()
+  fireEvent.click(save)
+  const receipt = await screen.findByText('Личный план сохранён.')
+  await waitFor(() => expect(document.activeElement).toBe(receipt))
+  expect(screen.getByText('Сохранённый вид вечеринки · Девичник')).toBeTruthy()
+  expect(writes[0]).toMatchObject({ revision: confirmed.revision, plan: { kind: 'bachelorette', budgetAmount: 10000, participants: 3 } })
+  changedUser = true
+  act(() => saveTokens({ accessToken: `header.${btoa(JSON.stringify({ sub: 'u2', sid: 'next' }))}.signature`, refreshToken: 'next' }))
+  expect(await screen.findByText('Личный план ещё не сохранён')).toBeTruthy()
+  expect(screen.queryByText('Сохранённый вид вечеринки · Девичник')).toBeNull()
+  expect(screen.getByLabelText('Место вечеринки')).toHaveProperty('value', '')
   expect(writes).toHaveLength(1)
 })
 

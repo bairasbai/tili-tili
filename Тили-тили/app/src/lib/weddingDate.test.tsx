@@ -150,7 +150,7 @@ describe('квиз', () => {
     fireEvent.click(screen.getByText('Далее'))
     // Город: берём готовую подсказку, чтобы не открывать второй оверлей.
     fireEvent.click(screen.getByText('Уфа'))
-    fireEvent.click(screen.getByText('Далее'))
+    fireEvent.click(screen.getByText('Уточнить детали'))
     /* Остальные шаги — первый вариант из списка. Последний шаг спрашивает оба
        имени полями ввода, а не выбором: без них свадьбу не создать (фича 018). */
     for (let step = 0; step < 7; step++) {
@@ -181,7 +181,7 @@ describe('стили в квизе', () => {
     fireEvent.click(screen.getByText('Ещё не решили'))
     fireEvent.click(screen.getByText('Далее'))
     fireEvent.click(screen.getByText('Уфа'))
-    fireEvent.click(screen.getByText('Далее'))
+    fireEvent.click(screen.getByText('Уточнить детали'))
     for (let step = 0; step < 3; step++) {
       const options = screen.getAllByRole('button').filter(b => b.className.includes('card-s'))
       fireEvent.click(options[0]!)

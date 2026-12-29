@@ -172,10 +172,10 @@ export async function dayChatRoute(): Promise<string> {
  * достаточно найти. Ответов от модели пока нет, и сервер об этом говорит
  * прямо: вопрос сохраняется, ответ придёт, когда помощник заработает.
  */
-export async function tillyChatRoute(): Promise<string> {
+export async function tillyChatRoute(weddingId: string | null): Promise<string> {
   const chats = await getChats()
-  const tilly = (chats ?? []).find(c => c.kind === 'tilly')
-  return tilly?.id ? `/us/chats/${tilly.id}` : '/us/chats'
+  const tilly = weddingId && (chats ?? []).find(chat => chat.kind === 'tilly' && chat.weddingId === weddingId && chat.id)
+  return tilly && tilly.id ? '/us/chats/' + encodeURIComponent(tilly.id) : '/us/chats'
 }
 
 /** Командный чат свадьбы: пара, помощники и забронированные подрядчики. */

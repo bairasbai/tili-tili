@@ -4,13 +4,15 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { signAccessToken } from '../src/auth/tokens.js'
 import type { components, paths } from '../src/contract/api.generated.js'
+import { assertWeddingReschedulePreview, issueWeddingReschedulePreview } from '../src/wedding/reschedule-preview.js'
+import { rescheduleWedding } from '../src/wedding/reschedule.js'
 
 const DB = process.env.TEST_DATABASE_URL
 const POLICY = '2026-09-02'
 const SECRET = 'a'.repeat(48)
 const year = new Date().getUTCFullYear() + 1
 const day = (number: number) => `${year}-06-${String(number).padStart(2, '0')}`
-type Actor = { id: string; token: string }
+type Actor = { id: string; sid: string; token: string }
 type Schema = components['schemas']
 type QuizFields = Pick<paths['/weddings']['post']['requestBody']['content']['application/json'],
   'venue' | 'guestsPlanned' | 'format' | 'planner'>
@@ -33,7 +35,7 @@ describe.skipIf(!DB)('FR009: предпросмотр переноса даты'
   async function session(id: string): Promise<Actor> {
     const sid = randomUUID()
     await app.db!.query('insert into sessions(id,user_id,refresh_hash) values($1,$2,$3)', [sid, id, randomUUID()])
-    return { id, token: await signAccessToken(SECRET, { sub: id, sid }) }
+    return { id, sid, token: await signAccessToken(SECRET, { sub: id, sid }) }
   }
   async function user(name: string) {
     const id = randomUUID()
@@ -72,6 +74,82 @@ describe.skipIf(!DB)('FR009: предпросмотр переноса даты'
     return response.json<T>()
   }
   const savedDate = async (actor: Actor, path: string) => (await get<Schema['Wedding']>(actor, path)).date
+
+  it.each(['wedding', 'event'])('первая дата и новый пояс одним PATCH (%s) сохраняют местные часы шаблона', async route => {
+    const { id, owner, path } = await wedding()
+    const date = day(15), tz = 'Europe/Moscow'
+    const events = await call(owner, 'GET', path + '/events')
+    expect(events.statusCode, events.body).toBe(200)
+    const main = events.json<{ id: string }[]>()[0]!
+    const response = route === 'wedding'
+      ? await call(owner, 'PATCH', path, { date, tz })
+      : await app.inject({ method: 'PATCH', url: path + '/events/' + main.id, payload: { date, timeZone: tz },
+        headers: { authorization: `Bearer ${owner.token}`, 'if-match': events.headers.etag as string } })
+    expect(response.statusCode, response.body).toBe(200)
+    const { rows } = await app.db!.query(`select (starts_at at time zone w.tz) =
+      ((w.date + template_day_offset) + template_start) as matches, w.tz
+      from timeline_events t join weddings w on w.id=t.wedding_id
+      where t.wedding_id=$1 and template_start is not null`, [id])
+    expect(rows.length).toBeGreaterThan(0)
+    for (const row of rows) expect(row).toEqual({ matches: true, tz })
+  })
+
+  it('при переносе блока через переход на летнее время сохраняет местное начало, длительность и фиксированный блок', async () => {
+    const { id, owner, path } = await wedding()
+    const initial = await call(owner, 'PATCH', path, { tz: 'Europe/Berlin' })
+    expect(initial.statusCode, initial.body).toBe(200)
+    const lastSunday = 31 - new Date(Date.UTC(year, 2, 31)).getUTCDay()
+    const transitionDate = `${year}-03-${lastSunday}`
+    const dated = await call(owner, 'PATCH', path, { date: transitionDate })
+    expect(dated.statusCode, dated.body).toBe(200)
+    const read = async () => (await app.db!.query<{ id: string; starts_at: Date; ends_at: Date }>(
+      'select id, starts_at, ends_at from timeline_events where wedding_id=$1 order by sort,id', [id])).rows
+    const [first, fixed] = await read()
+    // 01:30 CET → 04:30 CEST is two hours of elapsed time.
+    await app.db!.query('update timeline_events set starts_at=$2,ends_at=$3,duration_minutes=120 where id=$1',
+      [first!.id, transitionDate + 'T00:30:00Z', transitionDate + 'T02:30:00Z'])
+    await app.db!.query('update timeline_events set fixed=true where id=$1', [fixed!.id])
+    const target = day(15)
+    const proposed = await preview(owner, path, target)
+    expect(proposed.timeline.some(block => block.id === fixed!.id)).toBe(false)
+    const block = proposed.timeline.find(row => row.id === first!.id)!
+    const start = new Date(target + 'T01:30:00+02:00')
+    const end = new Date(target + 'T03:30:00+02:00')
+    expect(new Date(block.afterStart!)).toEqual(start)
+    expect(new Date(block.afterEnd!)).toEqual(end)
+    const moved = await move(owner, path, target, proposed.previewToken)
+    expect(moved.statusCode, moved.body).toBe(200)
+    const saved = await read()
+    expect(saved[0]).toEqual({ id: first!.id, starts_at: start, ends_at: end })
+    expect(saved[1]).toEqual(fixed)
+  })
+
+  it('показывает известное окончание исторического блока и отклоняет перенос до записи', async () => {
+    const { id, path, owner } = await wedding(day(10))
+    const date = day(15), originalEnd = new Date(day(10) + 'T10:00:00Z')
+    const origin = { weddingId: id, date, userId: owner.id, sessionId: owner.sid }
+    await app.db!.tx(async client => {
+      // Recreate historical data in a transaction-local shadow without changing the real constraint.
+      await client.query('create temp table preview_timeline on commit drop as select * from timeline_events where wedding_id=$1', [id])
+      await client.query('alter table preview_timeline rename to timeline_events')
+      const { rows: [block] } = await client.query<{ id: string }>(`update pg_temp.timeline_events
+        set starts_at=null,ends_at=$2,duration_minutes=null
+        where id=(select id from pg_temp.timeline_events where wedding_id=$1 order by sort,id limit 1)
+        returning id`, [id, originalEnd])
+      const proposed = await issueWeddingReschedulePreview(client, origin, SECRET)
+      expect(proposed.canConfirm).toBe(false)
+      const affected = proposed.timeline.find(row => row.id === block!.id)
+      expect(affected).toMatchObject({ afterStart: null, blockingReason: 'invalid_interval' })
+      expect(new Date(affected!.afterEnd!)).toEqual(new Date(date + 'T10:00:00Z'))
+      await expect(assertWeddingReschedulePreview(client, origin, proposed.previewToken, SECRET))
+        .rejects.toMatchObject({ statusCode: 409, code: 'reschedule_preview_blocked' })
+      await expect(rescheduleWedding(client, id, date, owner.id))
+        .rejects.toMatchObject({ statusCode: 409, code: 'reschedule_preview_blocked' })
+      expect((await client.query('select starts_at,ends_at from pg_temp.timeline_events where id=$1', [block!.id])).rows)
+        .toEqual([{ starts_at: null, ends_at: originalEnd }])
+    })
+    expect(await savedDate(owner, path)).toBe(day(10))
+  })
 
   it('предлагает первую дату и сохраняет сроки, прежнюю внешнюю отметку и отдельное мероприятие после повторного входа', async () => {
     const { id, path, owner } = await wedding()
@@ -298,6 +376,51 @@ describe.skipIf(!DB)('FR009: предпросмотр переноса даты'
     expect(blocked.canConfirm).toBe(false)
     expect(blocked.bookings.find(row => row.name === 'Ведущий FR009')?.availability).toBe('busy')
     expect((await move(owner, path, day(15), blocked.previewToken)).json().error.code).toBe('reschedule_preview_blocked')
+    expect(await savedDate(owner, path)).toBe(day(10))
+  })
+
+  it('блокирует перенос при неразрешённом обязательстве другой компании с общим участником', async () => {
+    const { path, owner } = await wedding(day(10))
+    const slots = await get<Schema['Slot'][]>(owner, path + '/slots')
+    const host = slots.find(slot => slot.categoryId === 'host')!
+    const [vendor, otherVendor] = await Promise.all([user('Ведущий FR009'), user('Связанная компания FR009')])
+    async function profile(actor: Actor, name: string) {
+      const result = await call(actor, 'PUT', '/vendor/profile', {
+        name, categoryId: 'host', city: { name: 'Уфа', region: 'Башкортостан' },
+        priceFrom: { amount: 100, currency: 'RUB' },
+      })
+      expect(result.statusCode, result.body).toBe(200)
+      const publish = await call(actor, 'POST', '/vendor/profile/publish')
+      expect(publish.statusCode, publish.body).toBe(200)
+      return result.json<{ id: string }>().id
+    }
+    const vendorId = await profile(vendor, 'Ведущий FR009'), otherId = await profile(otherVendor, 'Связанная компания FR009')
+    const booked = await call(owner, 'POST', `${path}/slots/${host.id}/book`, {
+      vendorId, price: { amount: 100, currency: 'RUB' },
+    }, randomUUID())
+    expect(booked.statusCode, booked.body).toBe(200)
+    const date = day(15), initial = await preview(owner, path, date)
+    expect(initial.canConfirm).toBe(true)
+
+    const retained = await call(otherVendor, 'POST', '/vendor/calendar/busy', { dates: [day(20)], status: 'busy' })
+    expect(retained.statusCode, retained.body).toBe(204)
+    const invitation = await call(otherVendor, 'POST', `/vendor/companies/${otherId}/staff`, { role: 'worker', targetUserId: vendor.id })
+    expect(invitation.statusCode, invitation.body).toBe(201)
+    const joined = await call(vendor, 'POST', '/users/me/vendor-staff/invitations/accept', { token: invitation.json<{ token: string }>().token })
+    expect(joined.statusCode, joined.body).toBe(200)
+
+    const blocked = await preview(owner, path, date)
+    expect(blocked.canConfirm).toBe(false)
+    expect(blocked.bookings).toEqual([expect.objectContaining({ name: 'Ведущий FR009', availability: 'agreement_required', moves: true })])
+    const stale = await move(owner, path, date, initial.previewToken)
+    expect(stale.statusCode, stale.body).toBe(409)
+    expect(stale.json().error.code).toBe('reschedule_preview_changed')
+    const denied = await move(owner, path, date, blocked.previewToken)
+    expect(denied.statusCode, denied.body).toBe(409)
+    expect(denied.json().error.code).toBe('reschedule_preview_blocked')
+    const legacy = await call(owner, 'POST', path + '/reschedule', { date }, randomUUID())
+    expect(legacy.statusCode, legacy.body).toBe(409)
+    expect(legacy.json().error.code).toBe('resource_booking_required')
     expect(await savedDate(owner, path)).toBe(day(10))
   })
 })

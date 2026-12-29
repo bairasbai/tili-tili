@@ -614,8 +614,11 @@ paths:
         при входе тем же номером восстанавливается: `deleted_at` снимается,
         в журнал аудита пишется `user.restored`, данные на месте. Отозванное
         при удалении согласие даётся заново — ответ несёт `consentRequired`
-        как у нового аккаунта. Старше 30 дней строка стирается при входе (или
-        уборкой раньше), и вход заводит новый аккаунт (фичи 005/014). Код
+        как у нового аккаунта. После 30 дней восстановление невозможно.
+        Обычно вход стирает прежнюю запись и создаёт новый аккаунт, если запись
+        ещё не стёрла уборка. Если стирание уничтожило бы незавершённую безопасную
+        сделку или нарушило бы защиту расчётов подрядчика, вход по этому номеру
+        возвращает 401 без выдачи токенов до снятия ограничения. Код
         сверяется со всеми живыми кодами номера: чужой запрос кода на ваш
         номер ваш код не отменяет; попытки считаются, после пяти неверных —
         429 `too_many_requests` (ревью 015). Номер не похож на телефон — 422
@@ -1394,7 +1397,9 @@ paths:
       tags:
         - weddings
       summary: Сменить роль участника (только couple)
-      description: Последнюю пару из свадьбы убрать нельзя (`last_couple`, 409) — у свадьбы должен остаться хотя бы один couple.
+      description: >
+        Последнюю пару из свадьбы убрать нельзя (`last_couple`, 409).
+        Другой участник пары не может понизить владельца (`wedding_owner_protected`, 403).
       security:
         - bearerAuth: []
       parameters:
@@ -1421,6 +1426,8 @@ paths:
       responses:
         '200':
           description: OK
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           description: '`last_couple` — последнюю пару из свадьбы убрать нельзя'
           content:
@@ -1431,7 +1438,9 @@ paths:
       tags:
         - weddings
       summary: Удалить участника
-      description: Последнюю пару из свадьбы убрать нельзя (`last_couple`, 409).
+      description: >
+        Последнюю пару из свадьбы убрать нельзя (`last_couple`, 409).
+        Другой участник пары не может удалить владельца (`wedding_owner_protected`, 403).
       security:
         - bearerAuth: []
       parameters:
@@ -1444,6 +1453,8 @@ paths:
       responses:
         '204':
           description: Удалён
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           description: '`last_couple` — последнюю пару из свадьбы убрать нельзя'
           content:
@@ -7560,12 +7571,17 @@ paths:
                   maximum: 5
                 text:
                   type: string
+                dealId:
+                  type: string
+                  format: uuid
+                  description: Ожидаемая сделка, если отзыв открыт из заказа.
       description: |
         Право на отзыв — завершённая (`done`) сделка этой пары с подрядчиком, ещё без
         отзыва и не старше 14 дней после завершения: берётся свежайшая такая
         (у фотографа с двумя слотами — вторая сделка получает свой отзыв, ревью 015).
         Нет ни одной — 403; все завершённые уже с отзывом — 409 `review_exists`;
-        подрядчика с таким идентификатором нет — 404.
+        подрядчика с таким идентификатором нет — 404. Если передан dealId и текущий
+        выбор сервера отличается, запись не создаётся и возвращается 409 review_eligibility_changed.
       responses:
         '201':
           description: Создан
@@ -7575,6 +7591,50 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /deals/{dealId}/review-eligibility:
+    get:
+      tags:
+        - deals
+      summary: Проверить доступность отзыва по конкретному завершённому заказу
+      description: |
+        Доступно паре этой свадьбы. Использует те же 14 дней и выбор заказа, что
+        при отправке отзыва об исполнителе. Чужой заказ возвращает 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: dealId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Текущая доступность. Дата указана для действующего или истёкшего срока.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - status
+                  - deadline
+                properties:
+                  status:
+                    type: string
+                    enum:
+                      - available
+                      - already_reviewed
+                      - expired
+                      - unavailable
+                  deadline:
+                    type: string
+                    format: date-time
+                    nullable: true
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /notifications:
     get:
       tags:
@@ -9233,6 +9293,9 @@ paths:
                     nullable: true
                   arrival:
                     $ref: '#/components/schemas/VenueArrival'
+                  arrivalNeedsReview:
+                    type: boolean
+                    description: Инструкции по приезду к выбранному мероприятию ожидают подтверждения пары.
                   planB:
                     type: object
                     description: Только гостевая информация действующей активации. Не сохраняется офлайн.
@@ -10093,7 +10156,11 @@ paths:
       tags:
         - auth
       summary: Отозвать согласие
-      description: Отзывает согласие и помечает аккаунт на удаление. Общая свадьба может сохраниться у второго участника пары.
+      description: >-
+        Согласие отзывается и сессии закрываются сразу. Аккаунт помечается на удаление.
+        Общая свадьба может сохраниться у второго участника пары. После 30 дней
+        окончательное стирание откладывается, если оно уничтожило бы незавершённую
+        безопасную сделку или нарушило бы защиту расчётов подрядчика.
       security:
         - bearerAuth: []
       responses:
@@ -10421,7 +10488,9 @@ paths:
         - auth
       summary: Удалить аккаунт
       description: |
-        Soft-delete на 30 дней, затем полное удаление кроном (План §19.1).
+        Восстановление возможно в течение 30 дней. Затем фоновая уборка стирает аккаунт,
+        если это не уничтожит незавершённую безопасную сделку и не нарушит защиту
+        расчётов подрядчика. Отсрочка стирания не продлевает срок восстановления.
         Активные сделки требуют подтверждения второй стороны — 409
         `active_deals` со списком.
       security:
@@ -12266,6 +12335,10 @@ paths:
                     type: string
                     format: date-time
                     nullable: true
+                  publishedGuestAddress:
+                    type: string
+                    nullable: true
+                    description: Точка сбора, опубликованная для гостей в текущей активации Плана Б.
                   canActivate:
                     type: boolean
                     description: Текущая роль может открыть предпросмотр и активировать План Б.
@@ -14393,6 +14466,46 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
+        '503':
+          description: 'safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина.'
+  /admin/safe-deals/{dealId}/reconcile-transfer:
+    post:
+      tags: [admin]
+      operationId: reconcileVendorSafeDealTransfer
+      summary: Найти выплату или возврат с потерянным ответом без повторной отправки денег
+      description: >-
+        Сотрудник (для боевого магазина только назначенный оператор) проверяет
+        операцию без номера после истечения 23 часов с первой попытки.
+        Сервер сам ищет и перепроверяет единственную операцию в исходном магазине.
+        409 `safe_deal_provider_changed` — требуется исходный магазин сделки.
+        409 `safe_deal_unavailable` — операция не подходит для ручной сверки.
+        409 `safe_deal_operation_in_progress` — операция ещё выполняется.
+        409 `safe_deal_needs_reconciliation` — результат не подтверждён, повторный перевод запрещён.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: dealId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorSafeDealTransferReconciliation' }
+      responses:
+        '200':
+          description: Статус сверенной операции сохранён. Операция может ещё обрабатываться.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VendorSafeDealAdminReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '502':
+          description: Платёжный сервис недоступен или не подтвердил данные.
         '503':
           description: 'safe_deal_sandbox_disabled — безопасная сделка недоступна без настроенного магазина.'
   /admin/safe-deals/{dealId}/refund:
@@ -20139,6 +20252,9 @@ components:
             - helper
             - coordinator
             - vendor
+        isOwner:
+          type: boolean
+          description: Текущий владелец свадьбы. Поле возвращает список участников команды.
         joinedAt:
           type: string
           format: date-time
@@ -20761,6 +20877,15 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/Review'
+    VendorPackageComparisonRate:
+      type: object
+      description: Ставка для сравнения опубликованных пакетов. Не изменяет цену пакета и расчёт заказа.
+      additionalProperties: false
+      required: [amount, currency, unit]
+      properties:
+        amount: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        currency: { type: string, enum: [RUB] }
+        unit: { type: string, enum: [hour, shift] }
     VendorPackage:
       type: object
       description: |
@@ -20781,6 +20906,8 @@ components:
           allOf:
             - $ref: '#/components/schemas/Money'
           nullable: true
+        comparisonRate:
+          $ref: '#/components/schemas/VendorPackageComparisonRate'
           description: '`null` — цена не названа («по запросу»), а не 0 ₽ (R-281).'
         includes:
           type: array
@@ -21512,6 +21639,11 @@ components:
           maxLength: 120
         price:
           $ref: '#/components/schemas/Money'
+        comparisonRate:
+          allOf:
+            - $ref: '#/components/schemas/VendorPackageComparisonRate'
+          nullable: true
+          description: Отсутствие поля сохраняет ставку существующего пакета, null удаляет её.
         includes:
           type: array
           maxItems: 40
@@ -22659,6 +22791,10 @@ components:
               afterStart: { type: string, format: date-time, nullable: true }
               beforeEnd: { type: string, format: date-time, nullable: true }
               afterEnd: { type: string, format: date-time, nullable: true }
+              blockingReason:
+                type: string
+                enum: [invalid_interval]
+                description: Интервал этого блока нужно исправить до подтверждения переноса.
         events:
           type: array
           items:
@@ -25213,6 +25349,9 @@ components:
           nullable: true
         arrival:
           $ref: '#/components/schemas/VenueArrival'
+        arrivalNeedsReview:
+          type: boolean
+          description: Инструкции дополнительного мероприятия требуют проверки после смены места. Гостевые ответы скрывают прежний текст.
         isMain:
           type: boolean
         rsvpDeadline:
@@ -25279,6 +25418,9 @@ components:
           nullable: true
         arrival:
           $ref: '#/components/schemas/VenueArrival'
+        arrivalNeedsReview:
+          type: boolean
+          description: Пара ещё не подтвердила инструкции для нового места.
         isMain:
           type: boolean
         guestIds:
@@ -26115,6 +26257,9 @@ components:
         клиент их не складывает и не досчитывает, иначе на двух экранах
         получились бы два разных ответа.
       properties:
+        canManageServicePlans:
+          type: boolean
+          description: Текущий сотрудник может управлять тарифами сервиса.
         users:
           type: integer
           description: живые аккаунты
@@ -28614,6 +28759,7 @@ components:
         checkoutCancellationPending: { type: boolean }
         canDispute: { type: boolean }
         canPayout: { type: boolean }
+        requiresProcessorReview: { type: boolean }
         canConsentToPartialRefund: { type: boolean }
         canSync: { type: boolean }
         ownPartialConsentMinor: { type: integer, minimum: 1, maximum: 9007199254740991, nullable: true }
@@ -28658,6 +28804,12 @@ components:
       additionalProperties: false
       properties:
         providerPaymentId: { type: string, format: uuid }
+    VendorSafeDealTransferReconciliation:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [payout, refund] }
     VendorSafeDealAdminReceipt:
       type: object
       additionalProperties: false
@@ -28697,6 +28849,7 @@ components:
               vendorRefundMinor: { type: string, nullable: true }
               deliveryRevision: { type: integer, nullable: true }
               requiresProcessorReview: { type: boolean }
+              canReconcileTransfer: { type: boolean }
               checkoutCancellationRequestedAt: { type: string, format: date-time, nullable: true }
               plannedRefundMinor: { type: string, nullable: true }
     OrderDeliveryView:

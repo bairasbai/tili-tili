@@ -6,7 +6,7 @@ import { createHash, randomInt, randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { AppError } from '../src/errors.js'
 import type { SafeDealProvider } from '../src/safe-deal/provider.js'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { signAccessToken } from '../src/auth/tokens.js'
 import type { Db, Queryable } from '../src/plugins/db.js'
@@ -52,6 +52,7 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
       return { id: input.paymentId, status: input.paymentId === reportedCanceledPayment ? 'canceled' : 'succeeded', confirmationUrl: null }
     },
     async findCheckoutPayment() { return null },
+    async findTransfer() { throw new Error('Unexpected provider lookup') },
     async createRefund(input) {
       safeDealRefundCommands.push(input.amountMinor)
       return { id: randomUUID(), status: 'succeeded' }
@@ -631,6 +632,55 @@ describe.skipIf(!DB)('actual order terms HTTP, current authority and atomic retr
     expect(safeDealPayoutCommands[0]).toEqual(safeDealPayoutCommands[1])
     expect(safeDealPayoutCommands[0]?.amount).toBe(380000)
     expect((await app.db!.query('select count(*)::int as n from payments where deal_id=$1', [f.deal])).rows[0]?.n).toBe(0)
+  })
+
+  it.each(['payout', 'refund'] as const)('queues and reconciles one lost %s without a second transfer', async kind => {
+    const f = await fixture(), staff = await actor('Оператор сверки')
+    await prepareSafeDeal(f)
+    await app.db!.query('update users set is_staff=true where id=$1', [staff.id])
+    const path = '/deals/' + f.deal + '/order/safe-deal', admin = '/admin/safe-deals'
+    const local = (url: string, caller: Actor, payload?: object) => app.inject({
+      method: payload === undefined ? 'GET' : 'POST', url, headers: caller.headers, ...(payload === undefined ? {} : { payload }),
+    })
+    expect((await local(path + '/checkout', f.owner, {})).statusCode).toBe(200)
+    expect((await local(path + '/sync', f.owner, {})).json().phase).toBe('held')
+    const payout = kind === 'payout'
+    await app.db!.query(`update vendor_safe_deals set phase=$2,planned_refund_minor=$3,
+      created_at=clock_timestamp()-interval '25 hours' where deal_id=$1`,
+    [f.deal, payout ? 'release_ready' : 'refund_ready', payout ? null : '420001'])
+    const create = vi.spyOn(safeDealProvider, payout ? 'createPayout' : 'createRefund')
+      .mockRejectedValue(new AppError(502, 'test_lost_response', 'Ответ потерян'))
+    const id = randomUUID()
+    const lookup = vi.spyOn(safeDealProvider, 'findTransfer').mockResolvedValueOnce(null).mockResolvedValue({ id, status: 'succeeded' })
+    const send = () => payout ? local(path + '/payout', f.vendorOwner, { payoutToken: 'test-token-tili' })
+      : local(admin + '/' + f.deal + '/refund', staff, {})
+    const resolve = (caller = staff) => local(admin + '/' + f.deal + '/reconcile-transfer', caller, { kind })
+    try {
+      expect((await send()).statusCode).toBe(502)
+      expect((await resolve()).statusCode).toBe(409)
+      await app.db!.query("update vendor_safe_deal_operations set first_attempt_at=clock_timestamp()-interval '24 hours' where deal_id=$1 and kind=$2", [f.deal, kind])
+      expect((await send()).statusCode).toBe(409)
+      expect((await resolve(f.owner)).statusCode).toBe(403)
+      expect(lookup).not.toHaveBeenCalled()
+      const queue = await local(admin, staff)
+      expect(queue.json().items).toContainEqual(expect.objectContaining({ dealId: f.deal, requiresProcessorReview: true, canReconcileTransfer: true }))
+      expect((await resolve()).statusCode).toBe(409)
+      expect((await local(path, f.vendorOwner)).json()).toMatchObject({ phase: kind + '_processing', requiresProcessorReview: true, canPayout: false })
+      const verified = await resolve()
+      expect(verified.statusCode, verified.body).toBe(200)
+      expect((await local(path, f.vendorOwner)).json()).toMatchObject({ phase: payout ? 'paid_out' : 'refunded', refundedMinor: payout ? 0 : 420001 })
+      expect((await resolve()).statusCode).toBe(409)
+      expect(create).toHaveBeenCalledTimes(1)
+      expect(lookup).toHaveBeenCalledTimes(2)
+      const saved = await app.db!.query('select provider_id,result from vendor_safe_deal_operations where deal_id=$1 and kind=$2', [f.deal, kind])
+      expect(saved.rows).toEqual([{ provider_id: id, result: 'succeeded' }])
+      const audit = await app.db!.query(`select actor_id,diff from audit_log
+        where action='safe_deal_transfer_reconciliation' and entity='deal' and entity_id=$1`, [f.deal])
+      expect(audit.rows).toEqual([{ actor_id: staff.id, diff: { kind, status: 'succeeded' } }])
+    } finally {
+      create.mockRestore()
+      lookup.mockRestore()
+    }
   })
 
   it('requires provider evidence before recording a refund after escrow expiry', async () => {

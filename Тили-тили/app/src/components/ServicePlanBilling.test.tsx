@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ServicePlans } from './ServicePlans'
 import { ManualServiceReview } from './ManualServiceReview'
+import { AdminServicePlans } from '@/pages/AdminServicePlans'
 
 const link = 'https://www.sberbank.com/sms/pbpn?requisiteNumber=79990000000'
 const fakeJpeg = '/9gg/9k='
@@ -51,9 +52,13 @@ describe('Manual payment review', () => {
     render(<MemoryRouter initialEntries={['/admin/service-plans?manualOrder=' + orderId]}>
       <ManualServiceReview assertOrigin={() => {}} />
     </MemoryRouter>)
-    const confirm = await screen.findByRole('button', { name: 'Подтвердить оплату и открыть доступ' })
+    const confirm = await screen.findByRole('button', {
+      name: 'Подтвердить оплату и открыть доступ', description: 'Номер заказа · ' + orderId + ' · 299 ₽',
+    })
     expect((confirm as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.change(screen.getByLabelText('Полученная сумма в рублях'), { target: { value: '299' } })
+    const received = screen.getByLabelText('Полученная сумма в рублях')
+    fireEvent.change(received, { target: { value: '298' } })
+    expect(screen.getByRole('alert').textContent).toContain('Сумма перевода отличается от суммы заказа · 299 ₽')
     fireEvent.change(screen.getByLabelText('Номер операции в Сбере'), { target: { value: 'TEST123' } })
     fireEvent.change(screen.getByLabelText('Дата и время поступления по времени устройства'), {
       target: { value: '2026-11-20T12:00' },
@@ -61,17 +66,138 @@ describe('Manual payment review', () => {
     const receiptInput = screen.queryByLabelText('Ссылка на выданный чек из «Моего налога»')
     if (saveReceiptCopy) {
       expect(receiptInput).not.toBeNull()
+      expect(screen.getByText('Для запрошенной копии укажите ссылку на выданный чек.')).toBeTruthy()
       fireEvent.change(receiptInput!, { target: { value: receipt } })
     } else {
       expect(receiptInput).toBeNull()
     }
     fireEvent.click(screen.getByRole('checkbox', { name: 'Чек выдан клиенту' }))
+    expect((confirm as HTMLButtonElement).disabled).toBe(true)
+    expect(fetch.mock.calls.some(([input]) => input.endsWith('/confirm'))).toBe(false)
+    fireEvent.change(received, { target: { value: '299' } })
+    expect(screen.queryByRole('alert')).toBeNull()
     fireEvent.click(confirm)
     await waitFor(() => expect(fetch.mock.calls.some(([input]) => input.endsWith('/confirm'))).toBe(true))
     const request = fetch.mock.calls.find(([input]) => input.endsWith('/confirm'))?.[1]
     expect(JSON.parse(String(request?.body))).toMatchObject({ amount: 29900, receiptDelivered: true })
     expect(JSON.parse(String(request?.body)).receiptUrl).toBe(saveReceiptCopy ? receipt : undefined)
     await screen.findByText(/Оплата подтверждена/)
+  })
+
+  it('возвращает к нужному заказу после чтения очереди', async () => {
+    const review = (id: string) => ({ order: { id, code: 'wedding', amount: 29900, state: 'pending',
+      manual: { saveReceiptCopy: false, submittedAt: null, receiptUrl: null } } })
+    const fetch = vi.fn(async (input: string, options?: RequestInit) => {
+      if (options?.method !== 'GET') throw new Error('Только чтение')
+      const focused = new URL(input, 'https://example.invalid').searchParams.get('orderId')
+      return Response.json({ reviews: focused === orderId ? [review(orderId)] : [review(targetId), review(orderId)] })
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter initialEntries={['/admin/service-plans?manualOrder=' + orderId]}>
+      <ManualServiceReview assertOrigin={() => {}} />
+    </MemoryRouter>)
+    await screen.findByText('Номер заказа · ' + orderId)
+    const back = screen.getByRole('button', { name: 'К очереди оплат' })
+    back.focus()
+    fireEvent.click(back)
+    await waitFor(() => expect(document.activeElement?.getAttribute('data-manual-order')).toBe(orderId))
+    expect(screen.getByText('Номер заказа · ' + targetId)).toBeTruthy()
+    expect(fetch.mock.calls.map(([, options]) => options?.method)).toEqual(['GET', 'GET'])
+  })
+})
+
+describe('Тарифы администратора', () => {
+  const denied = 'У вас нет доступа к управлению тарифами'
+  const forbidden = () => Response.json({ error: { code: 'forbidden', message: denied } }, { status: 403 })
+
+  function openCatalog(plans: object[]) {
+    const fetch = vi.fn(async (input: string, options?: RequestInit) => {
+      if (options?.method !== 'GET') throw new Error('Только чтение')
+      return Response.json(input.includes('/manual-orders') ? { reviews: [] } : { plans })
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter initialEntries={['/admin/service-plans']}><AdminServicePlans /></MemoryRouter>)
+    return fetch
+  }
+
+  it('различает пустую очередь и отсутствие тарифов', async () => {
+    openCatalog([])
+    await screen.findByText('Открытых заказов на перевод нет')
+    await screen.findByText('Тарифов пока нет')
+    expect(screen.getByRole('heading', { name: 'Оплаты к проверке' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Цены тарифов' })).toBeTruthy()
+  })
+
+  it('показывает один отказ по прямой ссылке и не читает очередь', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => forbidden())
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter initialEntries={['/admin/service-plans?manualOrder=' + orderId]}>
+      <AdminServicePlans />
+    </MemoryRouter>)
+    expect((await screen.findByRole('alert')).textContent).toBe(denied)
+    expect(screen.queryByRole('heading', { name: 'Оплаты к проверке' })).toBeNull()
+    expect(fetch.mock.calls.map(([input]) => input)).toEqual(['/api/admin/service-plans'])
+  })
+
+  it('после отказа очереди при обновлении скрывает обе части управления', async () => {
+    let revoked = false
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      if (input.includes('/manual-orders')) return revoked ? forbidden() : Response.json({ reviews: [] })
+      return Response.json({ plans: [] })
+    }))
+    render(<MemoryRouter initialEntries={['/admin/service-plans']}><AdminServicePlans /></MemoryRouter>)
+    await screen.findByText('Открытых заказов на перевод нет')
+    revoked = true
+    fireEvent.click(screen.getByRole('button', { name: 'Обновить статус' }))
+    expect((await screen.findByRole('alert')).textContent).toBe(denied)
+    expect(screen.queryByRole('heading', { name: 'Оплаты к проверке' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Цены тарифов' })).toBeNull()
+  })
+
+  it('сохраняет заказ по прямой ссылке, пока каталог восстанавливается после ошибки', async () => {
+    let unavailable = true
+    const fetch = vi.fn(async (input: string) => {
+      if (input.includes('/manual-orders')) {
+        return Response.json({ reviews: [{ order: { id: orderId, code: 'wedding', amount: 29900,
+          state: 'pending', manual: { saveReceiptCopy: false, submittedAt: null, receiptUrl: null } } }] })
+      }
+      return unavailable ? Response.json({}, { status: 500 }) : Response.json({ plans: [] })
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter initialEntries={['/admin/service-plans?manualOrder=' + orderId]}>
+      <AdminServicePlans />
+    </MemoryRouter>)
+    const order = await screen.findByText('Номер заказа · ' + orderId)
+    expect(screen.getByRole('button', { name: 'Повторить' })).toBeTruthy()
+    unavailable = false
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+    await screen.findByText('Тарифов пока нет')
+    expect(screen.getByText('Номер заказа · ' + orderId)).toBe(order)
+    expect(fetch.mock.calls.map(([input]) => input)).toEqual([
+      '/api/admin/service-plans', '/api/admin/service-plans/manual-orders?orderId=' + orderId, '/api/admin/service-plans',
+    ])
+  })
+
+  it('показывает действующую и будущую цены и не отправляет прошедшую дату', async () => {
+    const active = { id: 'active', amount: 29900, currency: 'RUB', publishedBy: null,
+      effectiveAt: '2026-08-01T06:00:00Z', publishedAt: '2026-07-31T06:00:00Z' }
+    const fetch = openCatalog([{ code: 'wedding', activeVersionId: 'active', scheduledVersionId: 'next',
+      latestVersionId: 'next', history: [
+        { ...active, id: 'next', amount: 49999, effectiveAt: '2099-01-01T06:00:00Z', publishedBy: targetId }, active,
+      ] }])
+    const current = await screen.findByText('Действующая цена')
+    expect(current.nextElementSibling?.textContent).toBe('299 ₽')
+    expect(screen.getByText('Запланированная цена').nextElementSibling?.textContent).toBe('499,99 ₽')
+    fireEvent.click(screen.getByText('Последние публикации'))
+    expect(screen.getAllByText(/^Опубликовано ·/)).toHaveLength(2)
+    expect(screen.getByText('Автор · ' + targetId)).toBeTruthy()
+    expect(screen.getByText('Автор · Профиль автора недоступен')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Применить цену сейчас' })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Новая цена в рублях'), { target: { value: '400' } })
+    fireEvent.change(screen.getByLabelText('Дата начала по времени устройства'), { target: { value: '2001-01-01T10:00' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Запланировать цену' }))
+    expect(screen.getByRole('alert').textContent).toBe('Укажите будущую дату или опубликуйте сейчас')
+    expect(fetch.mock.calls.map(([, options]) => options?.method)).toEqual(['GET', 'GET'])
   })
 })
 

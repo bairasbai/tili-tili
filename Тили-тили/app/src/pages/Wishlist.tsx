@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useNavigate } from 'react-router'
 import { MessageSquareHeart, Plus, ShieldCheck, Star, Trash2, Users } from 'lucide-react'
-import { fmt } from '@/lib/money'
-import { rub } from '@/lib/money'
+import { fmt, rub } from '@/lib/money'
 import { Bar, SectionHead, Tile, TopBar } from '@/components/chrome'
 import { AsyncState, ready } from '@/components/AsyncState'
 import { useApi, explainError, noWedding } from '@/lib/api/useApi'
@@ -14,9 +13,12 @@ import { useStore } from '@/lib/store'
 import { WishlistSbpAccess } from '@/components/WishlistSbpQr'
 import { cn, goBack, pct } from '@/lib/utils'
 import { t } from '@/lib/i18n'
-import { beginGiftContribution, finishGiftContribution, readGiftContribution } from '@/lib/giftContributionAttempt'
+import { beginGiftContribution, finishGiftContribution, readGiftContribution, type GiftContributionAttempt } from '@/lib/giftContributionAttempt'
 import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { AntiGiftRemoveButton } from '@/components/AntiGiftRemoveButton'
+
+const primaryAction = 'press min-h-12 rounded-[8px] bg-[var(--primary-action)] text-[var(--primary-action-ink)] px-4 py-2 text-sm font-semibold disabled:opacity-50'
+const giftPrice = (price: number | undefined) => price == null ? t('Стоимость не указана') : fmt(price)
 
 /* ── Сторона пары: управление списком желаний ── */
 
@@ -88,14 +90,18 @@ export function WishlistManage() {
         {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{err}</p>}
 
         {!adding ? (
-          <button ref={triggerRef} onClick={() => setAdding(true)} className="press w-full card-s p-4 flex items-center justify-center gap-2 text-[13px] font-semibold">
+          <button ref={triggerRef} onClick={() => setAdding(true)} className={cn(primaryAction, 'w-full flex items-center justify-center gap-2')}>
             <Plus size={16} />{t('Добавить желание')}
           </button>
         ) : (
           <div className="card p-4 space-y-3 fade-up">
-            <input ref={fieldRef} value={name} onChange={e => setName(e.target.value)} placeholder={t('Название подарка')} className="w-full bg-[var(--track)] rounded-[14px] px-4 py-3 text-[13px] outline-none" />
-            <input value={price} onChange={e => setPrice(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder={t('Цена, ₽')} className="w-full bg-[var(--track)] rounded-[14px] px-4 py-3 text-[13px] outline-none" />
-            <button onClick={() => setGroup(g => !g)} className="press w-full flex items-center justify-between text-[12.5px] font-medium">
+            <label className="block text-sm">{t('Название подарка')}
+              <input ref={fieldRef} value={name} onChange={e => setName(e.target.value)} placeholder={t('Название подарка')} className="w-full mt-1 bg-[var(--track)] rounded-[12px] px-4 py-3 text-base" />
+            </label>
+            <label className="block text-sm">{t('Цена, ₽')}
+              <input value={price} onChange={e => setPrice(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder={t('Цена, ₽')} className="w-full mt-1 bg-[var(--track)] rounded-[12px] px-4 py-3 text-base" />
+            </label>
+            <button aria-pressed={group} onClick={() => setGroup(g => !g)} className="press w-full min-h-11 flex items-center justify-between gap-2 text-sm font-medium">
               <span className="flex items-center gap-2"><Users size={15} className="text-[var(--soft)]" />{t('Можно складчину (дорогой подарок)')}</span>
               <span className={cn('w-10 h-6 rounded-full transition-all relative', group ? 'grad' : 'bg-[var(--track)]')}>
                 <span className={cn('absolute top-[3px] w-[18px] h-[18px] rounded-full bg-white transition-all', group ? 'left-[19px]' : 'left-[3px]')} />
@@ -103,7 +109,7 @@ export function WishlistManage() {
             </button>
             <div className="flex gap-2">
               <button onClick={() => setAdding(false)} className="press flex-1 card-s py-3 text-[12.5px] font-semibold">{t('Отмена')}</button>
-              <button disabled={busyId === 'new'} onClick={submit} className="press flex-1 py-3 rounded-[16px] grad text-[var(--on-grad)] text-[12.5px] font-semibold disabled:opacity-50">{busyId === 'new' ? t('Сохраняем…') : t('Добавить')}</button>
+              <button disabled={busyId === 'new'} onClick={submit} className={cn(primaryAction, 'flex-1')}>{busyId === 'new' ? t('Сохраняем…') : t('Добавить')}</button>
             </div>
           </div>
         )}
@@ -168,8 +174,8 @@ function FundsManage({ weddingId, funds, busyId, write }: {
             <div className="flex items-center gap-3">
               <Tile icon={f.icon ?? '💌'} tile="bg-[var(--rose-soft)]" />
               <div className="flex-1 min-w-0">
-                <p className="text-[13.5px] font-semibold truncate">{f.name}</p>
-                <p className="text-[11px] text-[var(--soft)]">{t('цель')} {fmt(f.target?.amount ?? 0)}</p>
+                <p className="text-sm font-semibold [overflow-wrap:anywhere]">{f.name}</p>
+                <p className="text-xs text-[var(--soft)]">{t('цель')} {giftPrice(f.target?.amount)}</p>
               </div>
               <button disabled={busyId === f.id} onClick={() => write(f.id ?? '', () => deleteFund(weddingId!, f.id ?? ''))} className="press w-8 h-8 rounded-full bg-[var(--track)] flex items-center justify-center text-[var(--track-ink)] disabled:opacity-50" aria-label={t('Удалить')}><Trash2 size={14} /></button>
             </div>
@@ -190,11 +196,15 @@ function FundsManage({ weddingId, funds, busyId, write }: {
           </button>
         ) : (
           <div className="card p-4 space-y-3 fade-up">
-            <input ref={fieldRef} value={name} onChange={e => setName(e.target.value)} placeholder={t('Название цели')} className="w-full bg-[var(--track)] rounded-[14px] px-4 py-3 text-[13px] outline-none" />
-            <input value={target} onChange={e => setTarget(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder={t('Сумма цели, ₽')} className="w-full bg-[var(--track)] rounded-[14px] px-4 py-3 text-[13px] outline-none" />
+            <label className="block text-sm">{t('Название цели')}
+              <input ref={fieldRef} value={name} onChange={e => setName(e.target.value)} placeholder={t('Название цели')} className="w-full mt-1 bg-[var(--track)] rounded-[12px] px-4 py-3 text-base" />
+            </label>
+            <label className="block text-sm">{t('Сумма цели, ₽')}
+              <input value={target} onChange={e => setTarget(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder={t('Сумма цели, ₽')} className="w-full mt-1 bg-[var(--track)] rounded-[12px] px-4 py-3 text-base" />
+            </label>
             <div className="flex gap-2">
               <button onClick={() => setAdding(false)} className="press flex-1 card-s py-3 text-[12.5px] font-semibold">{t('Отмена')}</button>
-              <button disabled={busyId === 'fund'} onClick={submit} className="press flex-1 py-3 rounded-[16px] grad text-[var(--on-grad)] text-[12.5px] font-semibold disabled:opacity-50">{busyId === 'fund' ? t('Сохраняем…') : t('Добавить')}</button>
+              <button disabled={busyId === 'fund'} onClick={submit} className={cn(primaryAction, 'flex-1')}>{busyId === 'fund' ? t('Сохраняем…') : t('Добавить')}</button>
             </div>
           </div>
         )}
@@ -241,15 +251,15 @@ function AntiManage({ weddingId, anti, shown, busy, write }: {
         <div className="card p-4">
           <div className="flex flex-wrap gap-2">
             {anti.map(a => (
-              <span key={a} className="flex items-center gap-1.5 text-[11.5px] font-medium px-3 py-1.5 rounded-full bg-[var(--track)] text-[var(--track-ink)]">
-                {a}
+              <span key={a} className="flex min-w-0 max-w-full items-center gap-1.5 text-sm font-medium pl-3 rounded-[12px] bg-[var(--track)] text-[var(--track-ink)]">
+                <span className="min-w-0 py-2 [overflow-wrap:anywhere]">{a}</span>
                 <AntiGiftRemoveButton key={weddingId} label={a} weddingId={weddingId} base={base} shown={shown} locked={locked} onConfirm={() => save(base.filter(y => y !== a))} focusFallback={() => antiInput.current?.focus()} />
               </span>
             ))}
           </div>
-          <div className="flex gap-2 mt-3">
-            <input ref={antiInput} value={val} onChange={e => setVal(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()} placeholder={t('Например: сервизы')} className="flex-1 bg-[var(--track)] rounded-[12px] px-3.5 py-2.5 text-[12.5px] outline-none" />
-            <button disabled={locked} onClick={add} className="press px-4 py-2.5 rounded-[12px] card-s text-[12px] font-bold disabled:opacity-50">{t('Добавить')}</button>
+          <div className="flex flex-wrap gap-2 mt-3">
+            <input ref={antiInput} aria-label={t('Просим не дарить')} value={val} onChange={e => setVal(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()} placeholder={t('Например: сервизы')} className="min-w-0 flex-[1_1_10rem] min-h-11 bg-[var(--track)] rounded-[12px] px-3.5 text-base" />
+            <button disabled={locked} onClick={add} className="press flex-auto min-h-11 px-4 py-2.5 rounded-[12px] card-s text-xs font-bold disabled:opacity-50">{t('Добавить')}</button>
           </div>
         </div>
       </div>
@@ -272,8 +282,8 @@ function CoupleGiftRow({ g, i, busy, onRemove }: {
       <div className="flex items-center gap-3">
         <Tile icon={g.icon ?? '🎁'} tile={palette[i % palette.length]!} />
         <div className="flex-1 min-w-0">
-          <p className="text-[13.5px] font-semibold truncate">{g.name}</p>
-          <p className="text-[11px] text-[var(--soft)]">{fmt(g.price?.amount ?? 0)}{g.group && ` · ${t('складчина')}`}</p>
+          <p className="text-sm font-semibold [overflow-wrap:anywhere]">{g.name}</p>
+          <p className="text-xs text-[var(--soft)]">{giftPrice(g.price?.amount)}{g.group && ` · ${t('складчина')}`}</p>
         </div>
         {g.reserved
           ? <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)]">{t('Зарезервирован')}</span>
@@ -297,6 +307,34 @@ function CoupleGiftRow({ g, i, busy, onRemove }: {
 
 /* ── Сторона гостя: выбор подарка (анонимно) ── */
 
+type Pledge = Pick<GiftContributionAttempt, 'kind' | 'id' | 'amount'>
+const pledgeTitle = (kind: Pledge['kind'], name?: string) =>
+  [kind === 'gift' ? t('Сбор на подарок') : t('Денежный фонд'), name].filter(Boolean).join(' · ')
+
+function GiftChoice({ open, label, title, onOpen, onCancel, onConfirm, busy, pledge }: {
+  open: boolean; label: string; title: string; onOpen: () => void; onCancel: () => void; onConfirm: () => void
+  busy: boolean; pledge?: { amount: string; setAmount: (value: string) => void; pending: boolean }
+}) {
+  const { triggerRef, fieldRef } = useInlineFormFocus<HTMLInputElement | HTMLButtonElement>(open)
+  if (!open) return <button type="button" ref={triggerRef} onClick={onOpen}
+    className="press card-s mt-3 min-h-11 w-full px-3 py-2 text-sm font-semibold">{label}</button>
+  return <div role="group" aria-label={title} className="mt-3 space-y-3 border-t border-[var(--line)] pt-3 text-sm">
+    <p className="font-semibold [overflow-wrap:anywhere]">{title}</p>
+    {pledge && <>
+      <label className="block">{t('Сумма, ₽')}
+        <input ref={fieldRef} value={pledge.amount} onChange={e => pledge.setAmount(e.target.value.replace(/\D/g, ''))}
+          inputMode="numeric" placeholder={t('Сумма, ₽')} className="mt-1 min-h-11 w-full rounded-[12px] bg-[var(--track)] px-3 text-base" />
+      </label>
+      <p>{t('Деньги передадите паре самостоятельно.')}</p>
+    </>}
+    <div className="flex flex-wrap gap-2">
+      <button type="button" ref={pledge ? undefined : fieldRef} disabled={busy || pledge?.pending} onClick={onConfirm}
+        className={cn(primaryAction, 'grow')}>{pledge ? t('Записать обещание') : busy ? t('Резервируем…') : t('Подтвердить')}</button>
+      <button type="button" className="press min-h-11 px-3 font-semibold" onClick={onCancel} disabled={busy}>{t('Отмена')}</button>
+    </div>
+  </div>
+}
+
 /*
  * Гость приходит сюда по своей ссылке-приглашению — тем же токеном, что и на
  * страницу RSVP. Раньше экран читал `tt_gifts` и `tt_funds` из браузера, и это
@@ -314,20 +352,33 @@ export function GiftPick() {
 function GuestGiftPick({ token, generation }: { token: string | null; generation: number }) {
   const nav = useNavigate()
   const q = useApi(() => token && guestDayIsCurrent(token, generation) ? getGuestGifts(token) : Promise.resolve(null), [token, generation])
-  const [confirmId, setConfirmId] = useState<string | null>(null)
-  const [fundFor, setFundFor] = useState<string | null>(null)
+  const [editor, setEditor] = useState<string | null>(null)
   const [amount, setAmount] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [pending, setPending] = useState(() => readGiftContribution(token))
+  const [confirmed, setConfirmed] = useState<Pledge | null>(null)
+  const pledge = { amount, setAmount, pending: !!pending }
+  const choose = (target: string | null) => { setEditor(target); setAmount('') }
+  const cancel = () => choose(null)
+  const back = () => {
+    if (editor) cancel()
+    else goBack(x => nav(x), (to, o) => nav(to, o), '/invite')
+  }
   const contribution = async (kind: 'gift' | 'fund', id: string, value: number) => {
     if (!token || !guestDayIsCurrent(token, generation)) return
     const attempt = beginGiftContribution(token, kind, id, value)
     setPending(attempt)
-    if (kind === 'gift') await fundGift(token, id, value, attempt.key)
-    else await contributeToFund(token, id, value, attempt.key)
+    setConfirmed(null)
+    const saved = kind === 'gift'
+      ? await fundGift(token, id, value, attempt.key)
+      : await contributeToFund(token, id, value, attempt.key)
     finishGiftContribution(token, attempt.key)
-    if (guestDayIsCurrent(token, generation)) setPending(null)
+    if (guestDayIsCurrent(token, generation)) {
+      setPending(null)
+      if (saved?.id === id) setConfirmed({ kind, id, amount: value })
+      cancel()
+    }
   }
 
   const gifts = q.data?.gifts ?? []
@@ -341,6 +392,10 @@ function GuestGiftPick({ token, generation }: { token: string | null; generation
   const mine = gifts.filter(g => g.mine)
   const available = gifts.filter(g => !g.reserved)
   const taken = gifts.filter(g => g.reserved && !g.mine)
+  const pledgeSummary = ({ kind, id, amount }: Pledge) => {
+    const target = (kind === 'gift' ? gifts : funds).find(item => item.id === id)
+    return `${pledgeTitle(kind, target?.name)} · ${fmt(amount)}`
+  }
 
   const write = async (id: string, fn: () => Promise<unknown>) => {
     if (!token || !guestDayIsCurrent(token, generation)) return
@@ -351,19 +406,27 @@ function GuestGiftPick({ token, generation }: { token: string | null; generation
       if (guestDayIsCurrent(token, generation)) setErr(explainError(e))
     } finally { if (guestDayIsCurrent(token, generation)) setBusyId(null) }
   }
-  const doReserve = (id: string) => void write(id, async () => { await reserveGift(token!, id); setConfirmId(null) })
+  const doReserve = (id: string) => void write(id, async () => {
+    try { await reserveGift(token!, id) }
+    catch (error) {
+      if (token && guestDayIsCurrent(token, generation) && error instanceof ApiError && error.code === 'gift_reserved') {
+        cancel()
+        q.reload()
+      }
+      throw error
+    }
+    cancel()
+  })
   const doRelease = (id: string) => void write(id, () => releaseGift(token!, id))
   const doFund = (id: string) => void write(id, async () => {
     const a = Number(amount)
     if (!a) return
     await contribution('gift', id, rub(a))
-    setAmount(''); setFundFor(null)
   })
   const doFundMoney = (id: string) => void write(id, async () => {
     const a = Number(amount)
     if (!a) return
     await contribution('fund', id, rub(a))
-    setAmount(''); setFundFor(null)
   })
 
   if (!token) return (
@@ -378,7 +441,7 @@ function GuestGiftPick({ token, generation }: { token: string | null; generation
   return (
     <div className="pb-28">
       {/* «Назад» — к приглашению: сюда гость приходит с него (ревью 015, FB5). */}
-      <TopBar back fallback="/invite" title={t('Подарки')} sub={t('анонимно · резерв виден только вам')} />
+      <TopBar back={back} fallback="/invite" title={t('Подарки')} sub={t('анонимно · резерв виден только вам')} />
       <AsyncState q={q} />
       <div className="px-5 mt-3">
         <div className="card p-4 flex gap-3 items-start">
@@ -391,63 +454,22 @@ function GuestGiftPick({ token, generation }: { token: string | null; generation
           <p className="text-[10.5px] text-[var(--soft)] mt-2.5 px-1">{t('Деликатный ориентир: банкет на гостя ≈')} {fmt(fairPrice)}</p>
         )}
         {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)] mt-2.5">{err}</p>}
-        {pending && <div className="card-s p-3.5 mt-3 text-[12px]">
-          <p>{t('У предыдущего обещания пока нет подтверждения. Повторите его перед новым взносом.')} {fmt(pending.amount)}</p>
+        {confirmed && ready(q) && q.data && <div role="status" className="card-s p-3.5 mt-3 text-sm [overflow-wrap:anywhere]">
+          <p className="font-semibold">{t('Вы обещали')} · {pledgeSummary(confirmed)}</p>
+          <p className="mt-1">{t('Деньги передадите паре самостоятельно.')}</p>
+        </div>}
+        {pending && <div className="card-s p-3.5 mt-3 text-sm [overflow-wrap:anywhere]">
+          <p className="font-semibold">{pledgeSummary(pending)}</p>
+          <p>{busyId === pending.id ? t('Сохраняем…') : t('У предыдущего обещания пока нет подтверждения. Повторите его перед новым взносом.')}</p>
           <button disabled={!!busyId} onClick={() => void write(pending.id, () => contribution(pending.kind, pending.id, pending.amount))}
-            className="press mt-2 px-4 py-2 rounded-full grad text-[var(--on-grad)] disabled:opacity-50">{t('Повторить обещание')}</button>
+            className={cn(primaryAction, 'mt-2')}>{t('Повторить обещание')}</button>
           <p className="mt-2">{t('Предыдущее обещание могло сохраниться. Новое отдельное обещание будет учтено дополнительно.')}</p>
           <button disabled={!!busyId} onClick={() => {
             if (!token || !guestDayIsCurrent(token, generation)) return
-            finishGiftContribution(token!, pending.key); setPending(null); setFundFor(null); setAmount(''); setErr(null)
-          }} className="press mt-2 px-4 py-2 rounded-full card-s disabled:opacity-50">{t('Новое отдельное обещание')}</button>
+            finishGiftContribution(token!, pending.key); setPending(null); cancel(); setErr(null)
+          }} className="press mt-2 min-h-11 px-4 py-2 rounded-[8px] card-s disabled:opacity-50">{t('Новое отдельное обещание')}</button>
         </div>}
       </div>
-
-      {anti.length > 0 && (
-        <div className="px-5 mt-3">
-          <div className="card p-3.5">
-            <p className="text-[11px] font-semibold mb-2">🙏 {t('Молодожёны просят не дарить')}:</p>
-            <div className="flex flex-wrap gap-1.5">
-              {anti.map(a => <span key={a} className="text-[10.5px] px-2.5 py-1 rounded-full bg-[var(--track)] text-[var(--track-ink)]">{a}</span>)}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/*
-        * Фонды и складчина — обещания, а не переводы. Платёжного провайдера
-        * нет: сервер записывает сумму, которую гость обещал внести, и больше
-        * ничего — деньги гость передаёт паре сам. До ревью D3-02 кнопка
-        * называлась «Перевести на цель», подзаголовок — «анонимный перевод», и
-        * гость, нажав «Внести», считал, что деньги ушли (R-174, R-203).
-        */}
-      {funds.length > 0 && (
-        <>
-          <SectionHead title={t('Денежные фонды')} sub={t('обещание внести — анонимно; деньги передаёте паре сами')} />
-          <div className="px-5 space-y-2.5">
-            {funds.map(f => (
-              <div key={f.id} className="card p-3.5">
-                <div className="flex items-center gap-3">
-                  <Tile icon={f.icon ?? '💌'} tile="bg-[var(--rose-soft)]" />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-[13.5px] font-semibold truncate">{f.name}</p>
-                    <p className="text-[11px] text-[var(--soft)]">{t('Обещано')} {fmt(f.collected?.amount ?? 0)} {t('из')} {fmt(f.target?.amount ?? 0)}</p>
-                  </div>
-                </div>
-                <div className="mt-3"><Bar pct={pct(f.collected?.amount, f.target?.amount)} /></div>
-                {fundFor === f.id ? (
-                  <div className="flex gap-2 mt-2.5">
-                    <input value={amount} onChange={e => setAmount(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder={t('Сумма, ₽')} className="flex-1 bg-[var(--track)] rounded-[12px] px-3.5 py-2.5 text-[12.5px] outline-none" />
-                    <button disabled={!!busyId || !!pending} onClick={() => doFundMoney(f.id ?? '')} className="press px-4 py-2.5 rounded-[12px] grad text-[var(--on-grad)] text-[12px] font-bold disabled:opacity-50">{t('Записать обещание')}</button>
-                  </div>
-                ) : (
-                  <button onClick={() => { setFundFor(f.id ?? null); setAmount('') }} className="press mt-2.5 text-[11px] font-bold px-3.5 py-2 rounded-full card-s">{t('Обещаю внести')}</button>
-                )}
-              </div>
-            ))}
-          </div>
-        </>
-      )}
 
       {mine.length > 0 && (
         <>
@@ -457,60 +479,86 @@ function GuestGiftPick({ token, generation }: { token: string | null; generation
               <div key={g.id} className="card p-3.5 flex items-center gap-3 border-[1.5px] border-[var(--sage)]">
                 <Tile icon={g.icon ?? '🎁'} tile="bg-[var(--sage-soft)]" />
                 <div className="flex-1 min-w-0">
-                  <p className="text-[13.5px] font-semibold truncate">{g.name}</p>
-                  <p className="text-[11px] text-[var(--sage-deep)] font-medium">{t('Вы зарезервировали этот подарок')}</p>
+                  <p className="text-sm font-semibold [overflow-wrap:anywhere]">{g.name}</p>
+                  <p className="text-xs text-[var(--sage-deep)] font-medium">{t('Вы зарезервировали этот подарок')}</p>
                 </div>
-                <button disabled={busyId === g.id} onClick={() => doRelease(g.id ?? '')} className="press min-h-[44px] shrink-0 text-[10.5px] font-bold px-3 py-1.5 rounded-full bg-[var(--track)] text-[var(--track-ink)] disabled:opacity-50">{t('Снять резерв')}</button>
+                <button disabled={busyId === g.id} onClick={() => doRelease(g.id ?? '')} className="press min-h-[44px] shrink-0 text-xs font-bold px-3 py-1.5 rounded-full bg-[var(--track)] text-[var(--track-ink)] disabled:opacity-50">{t('Снять резерв')}</button>
               </div>
             ))}
           </div>
         </>
       )}
 
+      {anti.length > 0 && (
+        <div className="px-5 mt-3">
+          <div className="card p-3.5">
+            <p className="text-[11px] font-semibold mb-2">🙏 {t('Молодожёны просят не дарить')}:</p>
+            <div className="flex flex-wrap gap-1.5">
+              {anti.map(a => <span key={a} className="min-w-0 max-w-full [overflow-wrap:anywhere] text-sm px-2.5 py-1 rounded-[12px] bg-[var(--track)] text-[var(--track-ink)]">{a}</span>)}
+            </div>
+          </div>
+        </div>
+      )}
+
       <SectionHead title={t('Свободные желания')} />
       <div className="px-5 space-y-2.5">
         {available.map((g, i) => {
-          const price = g.price?.amount ?? 0
+          const price = g.price?.amount
           const funded = g.funded?.amount ?? 0
+          const target = `${g.group ? 'gift' : 'reserve'}:${g.id}`
           return (
             <div key={g.id} className="card p-3.5 fade-up" style={{ animationDelay: `${i * 40}ms` }}>
               <div className="flex items-center gap-3">
                 <Tile icon={g.icon ?? '🎁'} tile="bg-[var(--rose-soft)]" />
-                <div className="flex-1 min-w-0">
-                  <p className="text-[13.5px] font-semibold truncate">{g.name}</p>
-                  <p className="text-[11px] text-[var(--soft)]">{g.desc ? `${g.desc} · ` : ''}{fmt(price)}</p>
+                <div className="flex-1 min-w-0 [overflow-wrap:anywhere]">
+                  <p className="text-sm font-semibold">{g.name}</p>
+                  <p className="text-xs text-[var(--soft)]">{g.desc ? `${g.desc} · ` : ''}{giftPrice(price)}</p>
                 </div>
-                {/* «Купить в приложении» убрано: магазина и оплаты в приложении
-                    нет, кнопка лишь ставила отметку «заказ оформлен». Гость
-                    резервирует подарок и покупает его сам. */}
-                {!g.group && (confirmId === g.id
-                  ? <button disabled={busyId === g.id} onClick={() => doReserve(g.id ?? '')} className="press min-h-[44px] shrink-0 text-[11px] font-bold px-3.5 py-2 rounded-full grad text-[var(--on-grad)] disabled:opacity-50">{busyId === g.id ? t('Резервируем…') : t('Подтвердить')}</button>
-                  : <button onClick={() => setConfirmId(g.id ?? null)} className="press min-h-[44px] shrink-0 text-[11px] font-bold px-3.5 py-2 rounded-full card-s">{t('Подарю')}</button>)}
               </div>
-              {g.group && (
-                <div className="mt-3">
-                  {/* Складчина — обещания гостей, как и фонды (см. выше). */}
-                  <div className="flex justify-between text-[10.5px] text-[var(--soft)] mb-1">
-                    <span>{t('Обещано')} {fmt(funded)} {t('из')} {fmt(price)}</span><span>{pct(funded, price)}%</span>
-                  </div>
-                  <Bar pct={pct(funded, price)} />
-                  {fundFor === g.id ? (
-                    <div className="flex gap-2 mt-2.5">
-                      <input value={amount} onChange={e => setAmount(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder={t('Сумма, ₽')} className="flex-1 bg-[var(--track)] rounded-[12px] px-3.5 py-2.5 text-[12.5px] outline-none" />
-                      <button disabled={!!busyId || !!pending} onClick={() => doFund(g.id ?? '')} className="press px-4 py-2.5 rounded-[12px] grad text-[var(--on-grad)] text-[12px] font-bold disabled:opacity-50">{t('Записать обещание')}</button>
-                    </div>
-                  ) : (
-                    <button onClick={() => { setFundFor(g.id ?? null); setAmount('') }} className="press mt-2.5 text-[11px] font-bold px-3.5 py-2 rounded-full card-s">
-                      {t('Скинуться')} · {t('осталось')} {fmt(Math.max(0, price - funded))}
-                    </button>
-                  )}
-                </div>
-              )}
+              {g.group && <div className="mt-3">
+                <p className="text-xs text-[var(--soft)] mb-1">
+                  {t('Обещано')} {fmt(funded)}{price != null && ` ${t('из')} ${fmt(price)} · ${pct(funded, price)}%`}
+                </p>
+                {price != null && <Bar pct={pct(funded, price)} />}
+              </div>}
+              {g.id && <GiftChoice open={editor === target} onOpen={() => choose(target)} onCancel={cancel}
+                label={g.group ? t('Скинуться') + (price == null ? '' : ` · ${t('осталось')} ${fmt(Math.max(0, price - funded))}`) : t('Выбрать подарок')}
+                title={g.group ? pledgeTitle('gift', g.name) : g.name ? t('Зарезервировать «{name}»?').replace('{name}', g.name) : t('Выбрать подарок')}
+                busy={g.group ? !!busyId : busyId === g.id} pledge={g.group ? pledge : undefined}
+                onConfirm={() => g.group ? doFund(g.id!) : doReserve(g.id!)} />}
             </div>
           )
         })}
         {!available.length && ready(q) && <p className="text-center text-[12px] text-[var(--soft)] py-6">{gifts.length ? t('Все желания уже зарезервированы 🎉') : t('Список желаний пока пуст')}</p>}
       </div>
+
+      {funds.length > 0 && (
+        <>
+          <SectionHead title={t('Денежные фонды')} sub={t('обещание внести — анонимно; деньги передаёте паре сами')} />
+          <div className="px-5 space-y-2.5">
+            {funds.map(f => {
+              const goal = f.target?.amount
+              const collected = f.collected?.amount ?? 0
+              const target = `fund:${f.id}`
+              return <div key={f.id} className="card p-3.5">
+                <div className="flex items-center gap-3">
+                  <Tile icon={f.icon ?? '💌'} tile="bg-[var(--rose-soft)]" />
+                  <div className="flex-1 min-w-0 [overflow-wrap:anywhere]">
+                    <p className="text-sm font-semibold">{f.name}</p>
+                    <p className="text-xs text-[var(--soft)]">
+                      {t('Обещано')} {fmt(collected)} · {goal == null ? t('Стоимость не указана') : `${t('цель')} ${fmt(goal)} · ${t('осталось')} ${fmt(Math.max(0, goal - collected))}`}
+                    </p>
+                  </div>
+                </div>
+                {goal != null && <div className="mt-3"><Bar pct={pct(collected, goal)} /></div>}
+                {f.id && <GiftChoice open={editor === target} onOpen={() => choose(target)} onCancel={cancel}
+                  label={t('Обещаю внести')} title={pledgeTitle('fund', f.name)} pledge={pledge}
+                  busy={!!busyId} onConfirm={() => doFundMoney(f.id!)} />}
+              </div>
+            })}
+          </div>
+        </>
+      )}
 
       {taken.length > 0 && (
         <>
@@ -520,8 +568,8 @@ function GuestGiftPick({ token, generation }: { token: string | null; generation
               <div key={g.id} className="card p-3.5 flex items-center gap-3 opacity-55">
                 <Tile icon={g.icon ?? '🎁'} tile="bg-[var(--track)]" />
                 <div className="flex-1 min-w-0">
-                  <p className="text-[13.5px] font-semibold truncate">{g.name}</p>
-                  <p className="text-[11px] text-[var(--soft)]">{fmt(g.price?.amount ?? 0)}</p>
+                  <p className="text-sm font-semibold [overflow-wrap:anywhere]">{g.name}</p>
+                  <p className="text-xs text-[var(--soft)]">{giftPrice(g.price?.amount)}</p>
                 </div>
                 <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-[var(--track)] text-[var(--track-ink)]">{t('Занято')}</span>
               </div>
@@ -536,7 +584,7 @@ function GuestGiftPick({ token, generation }: { token: string | null; generation
       <GuestReviewForm />
 
       <div className="px-5 mt-6">
-        <button onClick={() => goBack(x => nav(x), (to, o) => nav(to, o), '/invite')} className="press w-full card-s py-4 text-[13px] font-semibold">{t('Назад')}</button>
+        <button onClick={back} className="press w-full card-s py-4 text-[13px] font-semibold">{t('Назад')}</button>
       </div>
     </div>
   )

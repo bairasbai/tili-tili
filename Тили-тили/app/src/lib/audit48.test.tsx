@@ -2,7 +2,7 @@
 /*
  * Живой обход ролей и кнопок (2026-09-19) — фронт.
  *
- *  О1 онбординг: декоративные пятна не перехватывают нажатия — на 390 px «Далее» и «Пропустить» лежали под ними (ERR-0269).
+ *  О1 знакомство: первый кадр декоративный, прямой вход доступен сразу (ERR-0269).
  *  Б1 главная помощника: бюджет закрыт матрицей (403) — «ведёт пара», а не «не загрузился».
  *  В1 анкета подрядчика, который уже в слоте: CTA «открыть сделку» вместо «Забронировать» (409 slot_taken).
  *  В2 «Поделиться» без Web Share подтверждает копирование словом «Скопировано».
@@ -84,6 +84,7 @@ const base = (over: Routes = {}): Routes => ({
   '/weddings/w1/budget': { total: { amount: 100_000_000, currency: 'RUB' }, spent: { amount: 0, currency: 'RUB' }, reserve: { amount: 10_000_000, currency: 'RUB' }, categories: [] },
   '/weddings/w1/tips': { items: [] },
   '/weddings/w1/tasks': [],
+  '/weddings/w1/events': [],
   '/weddings/w1/guests': [],
   '/notifications': [],
   '/me/favorites': [],
@@ -101,23 +102,88 @@ describe('обход ролей: онбординг', () => {
   beforeEach(() => localStorage.clear())
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-  it('О1: декоративные пятна первого экрана не ловят нажатия (pointer-events-none, aria-hidden)', async () => {
+  it('О1: первый экран открывает вход сразу и предоставляет необязательное знакомство', async () => {
     serve({})
-    const r = await open('/', 'Далее')
-    const blobs = [...r.container.querySelectorAll('div.blur-3xl')]
-    expect(blobs.length).toBe(2)
-    for (const b of blobs) {
-      expect(b.className).toContain('pointer-events-none')
-      expect(b.getAttribute('aria-hidden')).toBe('true')
-    }
-    fireEvent.click(screen.getByRole('button', { name: /Далее/ }))
-    await waitFor(() => expect(text(r)).toContain('Один день'), { timeout: 4000 })
+    const r = await open('/', 'Спланируйте свадьбу вместе')
+    expect(r.container.querySelector('.welcome-art img')?.getAttribute('alt')).toBe('')
+    expect(screen.getByRole('link', { name: 'Войти по телефону' }).getAttribute('href')).toBe('/auth')
+    fireEvent.click(screen.getByRole('button', { name: 'Как это работает' }))
+    await waitFor(() => expect(text(r)).toContain('Соберите команду'), { timeout: 4000 })
   })
 })
 
 describe('обход ролей: главная помощника', () => {
   beforeEach(signedIn)
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  it('показывает ближайшее открытое дело до бюджета со ссылкой на задачу этой свадьбы', async () => {
+    serve(base({
+      '/weddings/w1/tasks': [
+        { id: 'done', title: 'Закрытая задача', done: true, due: '2027-04-01' },
+        { id: 'later', title: 'Выбрать меню', done: false, due: '2027-06-01' },
+        { id: 'next', title: 'Забронировать зал', done: false, due: '2027-05-01' },
+      ],
+    }))
+    await open('/home', 'Забронировать зал')
+    const next = screen.getByRole('link', { name: /Забронировать зал/ })
+    expect(next.getAttribute('href')).toBe('/wedding/checklist?task=next&wedding=w1')
+    expect(next.compareDocumentPosition(screen.getByRole('button', { name: /Бюджет/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.queryByText('Выбрать меню')).toBeNull()
+  })
+
+  it('ставит ближайшую требующую проверки перемену перед обычным делом и бюджетом', async () => {
+    serve(base({
+      '/weddings/w1': { ...WEDDING, date: '2099-06-14' },
+      '/weddings/w1/events': [
+        { id: 'plain', name: 'Без изменений', date: '2099-06-11', timeZone: WEDDING.tz },
+        { id: 'later', name: 'Сбор семьи', date: '2099-06-16', timeZone: WEDDING.tz, arrivalNeedsReview: true },
+        { id: 'review', name: 'Второй день', date: '2099-06-15', timeZone: WEDDING.tz, arrivalNeedsReview: true },
+        { id: 'past', name: 'Старая встреча', date: '2000-01-01', timeZone: WEDDING.tz, arrivalNeedsReview: true },
+      ],
+      '/weddings/w1/tasks': [{ id: 'next', title: 'Проверить бронирование', done: false, due: '2099-06-12' }],
+    }))
+    await open('/home', 'Проверить бронирование')
+    const review = screen.getByRole('link', { name: /Второй день.*15\.06\.2099.*Открыть мероприятия/ })
+    const next = screen.getByRole('link', { name: /Проверить бронирование/ })
+    expect(review.getAttribute('href')).toBe('/wedding/events')
+    expect(review.compareDocumentPosition(next)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(screen.queryByText('Без изменений')).toBeNull()
+    expect(screen.queryByText('Сбор семьи')).toBeNull()
+    expect(screen.queryByText('Старая встреча')).toBeNull()
+  })
+
+  it('открывает обычное дело, когда сервер не возвращает сведения о мероприятиях', async () => {
+    serve(base({
+      '/weddings/w1': { ...WEDDING, date: '2099-06-14' },
+      '/weddings/w1/events': withStatus(503, 'unavailable', 'Сервер недоступен'),
+      '/weddings/w1/tasks': [{ id: 'next', title: 'Проверить бронирование', done: false }],
+    }))
+    await open('/home', 'Проверить бронирование')
+    expect(screen.getByRole('link', { name: /Проверить бронирование/ }).getAttribute('href')).toBe('/wedding/checklist?task=next&wedding=w1')
+    expect(screen.queryByRole('heading', { name: 'Проверьте инструкции по приезду' })).toBeNull()
+  })
+
+  it('сохраняет длинное название рядом с H01 и показывает ближайшее дело перед бюджетом', async () => {
+    const longTitle = 'Александра-Елизавета Константинопольская ♥ Константин Александр-Сергеевич'
+    serve(base({
+      '/weddings/w1': { ...WEDDING, title: longTitle },
+      '/weddings/w1/tasks': [{ id: 'first', title: 'Уточнить меню', done: false }],
+    }))
+    await open('/home', 'Уточнить меню')
+    const title = await screen.findByRole('heading', { name: longTitle })
+    const art = screen.getByTestId('home-couple-art')
+    const next = screen.getByRole('link', { name: /Уточнить меню/ })
+    expect(art.getAttribute('aria-hidden')).toBe('true')
+    expect(title.closest('header')?.contains(art)).toBe(true)
+    expect(next.getAttribute('href')).toBe('/wedding/checklist?task=first&wedding=w1')
+    expect(next.compareDocumentPosition(screen.getByRole('button', { name: /Бюджет/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('для старой задачи без идентификатора даёт открыть общий чек-лист', async () => {
+    serve(base({ '/weddings/w1/tasks': [{ title: 'Дело из старого плана', done: false }] }))
+    await open('/home', 'Дело из старого плана')
+    expect(screen.getByRole('link', { name: /Дело из старого плана.*Открыть чек-лист/ }).getAttribute('href')).toBe('/wedding/checklist')
+  })
 
   it.each(['helper', 'coordinator', 'vendor'])('Б1: роль %s не запрашивает бюджет и tips; переход к бюджету закрыт', async role => {
     const calls = serve(base({
@@ -487,6 +553,7 @@ describe('обход ролей: главная помощника', () => {
   })
 
   it('Б1: смена свадьбы ждёт свежую роль и сразу убирает сведения о прежней свадьбе', async () => {
+    const initialWedding = { ...WEDDING, date: '2099-06-14' }
     const nextWedding = { ...WEDDING, id: 'w2', title: 'Галя ♥ Дима', date: '2027-08-22' }
     const firstNewFrame: Array<string | null> = []
     const counters = (root: HTMLElement) => ['готово', 'гостей'].map(label =>
@@ -495,8 +562,10 @@ describe('обход ролей: главная помощника', () => {
     let resolveMembership!: (value: Response) => void
     const pending = new Promise<Response>(resolve => { resolveMembership = resolve })
     const calls = serve(base({
-      '/weddings': [{ ...WEDDING, role: 'couple' }, { ...nextWedding, role: 'couple' }],
+      '/weddings': [{ ...initialWedding, role: 'couple' }, { ...nextWedding, role: 'couple' }],
+      '/weddings/w1': initialWedding,
       '/weddings/w1/tips': { items: [{ title: 'PRIVATE_BUDGET_TIP', body: 'PRIVATE_BUDGET_BODY' }] },
+      '/weddings/w1/events': [{ id: 'old', name: 'PRIVATE_ARRIVAL_REVIEW', date: '2099-06-15', timeZone: WEDDING.tz, arrivalNeedsReview: true }],
       '/weddings/w1/tasks': [{ id: 't1', title: 'Первая задача', done: true }],
       '/weddings/w1/guests': [{ id: 'g1', name: 'Первый гость', status: 'yes' }],
       '/weddings/w2': nextWedding, '/weddings/w2/slots': [],
@@ -517,18 +586,22 @@ describe('обход ролей: главная помощника', () => {
     const r = render(<MemoryRouter><StoreProvider><SwitchWedding /></StoreProvider></MemoryRouter>)
     await waitFor(() => expect(text(r)).toContain('PRIVATE_BUDGET_TIP'))
     await waitFor(() => expect(counters(r.container)).toEqual(['100%', '1']))
+    expect(await screen.findByText('PRIVATE_ARRIVAL_REVIEW')).toBeTruthy()
     expect(await screen.findByRole('heading', { name: 'Инструменты по этапам подготовки' })).toBeTruthy()
+    expect(screen.getByTestId('home-couple-art')).toBeTruthy()
     switching = true
     fireEvent.click(screen.getByRole('button', { name: 'Switch wedding' }))
     expect(firstNewFrame).toEqual(['—', '—'])
+    expect(screen.queryByTestId('home-couple-art')).toBeNull()
+    expect(screen.queryByText('PRIVATE_ARRIVAL_REVIEW')).toBeNull()
     await waitFor(() => expect(calls.some(c => c.path === '/weddings/w2')).toBe(true))
     expect(text(r)).not.toContain('PRIVATE_BUDGET_TIP')
     expect(text(r)).not.toContain(WEDDING.title)
-    expect(text(r)).not.toContain(formatWeddingDate(WEDDING.date))
+    expect(text(r)).not.toContain(formatWeddingDate(initialWedding.date))
     expect(text(r)).not.toContain(nextWedding.title)
     expect(text(r)).not.toContain(formatWeddingDate(nextWedding.date))
     expect(screen.queryByRole('heading', { name: 'Инструменты по этапам подготовки' })).toBeNull()
-    expect(calls.filter(c => /\/weddings\/w2\/(budget|tips)$/.test(c.path))).toHaveLength(0)
+    expect(calls.filter(c => /\/weddings\/w2\/(budget|tips|events)$/.test(c.path))).toHaveLength(0)
     expect((screen.getByRole('button', { name: /Бюджет/ }) as HTMLButtonElement).disabled).toBe(true)
     resolveMembership(new Response(JSON.stringify([{ ...nextWedding, role: 'helper' }]), { headers: { 'Content-Type': 'application/json' } }))
     await waitFor(() => {
@@ -537,9 +610,10 @@ describe('обход ролей: главная помощника', () => {
       expect(text(r)).toContain(formatWeddingDate(nextWedding.date))
     })
     expect(text(r)).not.toContain(WEDDING.title)
-    expect(text(r)).not.toContain(formatWeddingDate(WEDDING.date))
+    expect(text(r)).not.toContain(formatWeddingDate(initialWedding.date))
     expect(screen.queryByRole('heading', { name: 'Инструменты по этапам подготовки' })).toBeNull()
-    expect(calls.filter(c => /\/weddings\/w2\/(budget|tips)$/.test(c.path))).toHaveLength(0)
+    expect(screen.queryByTestId('home-couple-art')).toBeNull()
+    expect(calls.filter(c => /\/weddings\/w2\/(budget|tips|events)$/.test(c.path))).toHaveLength(0)
   })
 
   it('Б1: сетевой отказ на бюджете по-прежнему «не загрузился»', async () => {
@@ -551,6 +625,92 @@ describe('обход ролей: главная помощника', () => {
 
 describe('обход ролей: команда и бюджет', () => {
   beforeEach(signedIn)
+
+  const emptyPlanImage = (root: HTMLElement) => root.querySelector<HTMLImageElement>('img[src*="empty-plan-w02"]')
+
+  it('показывает W02 после ссылки на чек-лист только после ответа о пустых задачах', async () => {
+    const calls = serve(base())
+    const respond = globalThis.fetch
+    let readStarted = false
+    let finishTasks!: (response: Response) => void
+    const tasks = new Promise<Response>(resolve => { finishTasks = resolve })
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/tasks?includeExcluded=true')) return respond(input, init)
+      readStarted = true
+      return tasks
+    }))
+    const view = render(<MemoryRouter><StoreProvider><WeddingTeam /></StoreProvider></MemoryRouter>)
+    await waitFor(() => expect(readStarted).toBe(true))
+    expect(emptyPlanImage(view.container)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Открыть чек-лист' })).toBeNull()
+    finishTasks(new Response('[]', { headers: { 'Content-Type': 'application/json' } }))
+    const start = await screen.findByRole('link', { name: 'Открыть чек-лист' })
+    const image = emptyPlanImage(view.container)
+    expect(image?.alt).toBe('')
+    expect(image && start.compareDocumentPosition(image) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(start.getAttribute('href')).toBe('/wedding/checklist')
+    expect(calls.some(call => call.path === '/weddings/w1/slots' && call.method === 'GET')).toBe(true)
+  })
+
+  it.each([
+    ['работа в плане', [{ id: 't1', title: 'Найти площадку', done: false }]],
+    ['выполненные задачи', [{ id: 't1', title: 'Найти площадку', done: true }]],
+    ['исключённые задачи', [{ id: 't1', title: 'Найти площадку', done: false, excludedReason: 'Выбрали сами' }]],
+    ['отказ', withStatus(403, 'forbidden', 'Нет доступа к чек-листу')],
+    ['сбой', withStatus(500, 'unavailable', 'Чек-лист недоступен')],
+    ['успешный ответ без тела', withStatus(204, 'empty', '')],
+  ])('состояние задач «%s» не показывает иллюстрацию пустого плана', async (_label, tasks) => {
+    const calls = serve(base({ '/weddings/w1/tasks': tasks }))
+    const view = await open('/wedding', 'Команда собрана')
+    await waitFor(() => expect(calls.some(call => call.url === '/weddings/w1/tasks?includeExcluded=true')).toBe(true))
+    expect(emptyPlanImage(view.container)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Открыть чек-лист' })).toBeNull()
+  })
+
+  it.each([
+    ['занята', [{ id: 's1', categoryId: 'photo', label: 'Фотограф', deal: DEAL, tileState: 'booked' }], VENDOR.name],
+    ['недоступна', withStatus(403, 'forbidden', 'Нет доступа к слотам'), 'Сервер недоступен — команда не загрузилась'],
+  ])('не показывает W02, если команда %s', async (_label, slots, visible) => {
+    const calls = serve(base({ '/weddings/w1/slots': slots }))
+    const view = await open('/wedding', visible === VENDOR.name ? 'забронирован' : visible)
+    expect(emptyPlanImage(view.container)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Открыть чек-лист' })).toBeNull()
+    expect(calls.filter(call => call.path === '/weddings/w1/tasks')).toEqual([])
+  })
+
+  it('сразу убирает W02 при смене свадьбы и не показывает его поверх нового плана с задачами', async () => {
+    const nextWedding = { ...WEDDING, id: 'w2', title: 'Галя ♥ Дима' }
+    serve(base({
+      '/weddings': [{ ...WEDDING, role: 'couple' }, { ...nextWedding, role: 'couple' }],
+      '/weddings/w2': nextWedding,
+      '/weddings/w2/slots': [],
+    }))
+    const respond = globalThis.fetch
+    let readStarted = false
+    let finishNextTasks!: (response: Response) => void
+    const nextTasks = new Promise<Response>(resolve => { finishNextTasks = resolve })
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/w2/tasks?includeExcluded=true')) return respond(input, init)
+      readStarted = true
+      return nextTasks
+    }))
+    function SwitchWedding() {
+      const { setWeddingId } = useStore()
+      return <><button onClick={() => setWeddingId('w2')}>Сменить свадьбу</button><WeddingTeam /></>
+    }
+    const view = render(<MemoryRouter><StoreProvider><SwitchWedding /></StoreProvider></MemoryRouter>)
+    await screen.findByRole('link', { name: 'Открыть чек-лист' })
+    expect(emptyPlanImage(view.container)).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Сменить свадьбу' }))
+    expect(emptyPlanImage(view.container)).toBeNull()
+    await waitFor(() => expect(readStarted).toBe(true))
+    expect(emptyPlanImage(view.container)).toBeNull()
+    await act(async () => {
+      finishNextTasks(new Response('[{"id":"t2","title":"Заказать торт","done":false}]', { headers: { 'Content-Type': 'application/json' } }))
+    })
+    expect(emptyPlanImage(view.container)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Открыть чек-лист' })).toBeNull()
+  })
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
   it.each(['helper', 'coordinator', 'vendor'].flatMap(role => ['/wedding', '/wedding/budget'].map(route => ({ role, route }))))('$role на $route не запрашивает бюджет и tips', async ({ role, route }) => {

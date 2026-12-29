@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { useLocation, useNavigate, useParams } from 'react-router'
-import { ChevronRight, ClipboardCheck, ConciergeBell, Flag, Headset, Plus, Search, ShieldCheck, Tags, Trash2 } from 'lucide-react'
+import { ChevronRight, ClipboardCheck, ConciergeBell, Headset, Plus, Search, Tags, Trash2 } from 'lucide-react'
 import { Tile, TopBar } from '@/components/chrome'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { AsyncState, ErrorState, num, ready } from '@/components/AsyncState'
 import { explainError, useApi } from '@/lib/api/useApi'
-import { ApiError } from '@/lib/api/client'
+import { ApiError, beginLocalSessionAction } from '@/lib/api/client'
 import { getI18nLang, t } from '@/lib/i18n'
 import { complaintReasonDetailLabels } from '@/lib/complaintReasonDetails'
 import { fmt } from '@/lib/money'
@@ -13,6 +14,7 @@ import { plural } from '@/lib/utils'
 import { useEscape } from '@/lib/useEscape'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { AdminCitySupply } from '@/components/AdminCitySupply'
+import { useVendorReturn } from './useVendorReturn'
 import { useLiveAccess } from '@/lib/offlineProgramHooks'
 import { getCategories, getVendor } from '@/lib/api/catalog'
 import { getMe } from '@/lib/api/auth'
@@ -89,24 +91,57 @@ export function AdminHome() {
 }
 
 function AdminHomeContent() {
-  const nav = useNavigate()
   const q = useApi(() => getAdminMetrics(), [])
-  const m = q.data
+  const online = useLiveAccess(q.reload, true)
+  const visible = online && ready(q) && !q.refreshing
+  const { region, row, open } = useVendorReturn('admin-home', visible)
+  const m = visible ? q.data : null
+  const queues = [
+    { to: '/admin/moderation', title: t('Модерация анкет'), label: t('Анкет в очереди'), count: m?.moderationQueue,
+      sub: t('Новые анкеты: одобрить, снять с публикации, отметить проверенным') },
+    { to: '/admin/verifications', title: t('Верификация'), label: t('Заявок на верификацию'), count: m?.verificationQueue,
+      sub: t('Заявки на проверку документов: подтвердить или отклонить с причиной') },
+    { to: '/admin/complaints', title: t('Жалобы'), label: t('Жалоб открыто'), count: m?.complaintsOpen,
+      sub: m?.complaintsOverdue != null ? t('Из них просрочено') + ': ' + m.complaintsOverdue : t('Нерассмотренные жалобы и санкции') },
+  ]
 
   /* Постороннему — отказ и ничего больше: ни показателей, ни ссылок на
      разделы, которые ему всё равно не откроются (FR-001). */
   if (q.forbidden) return (
-    <div className="pb-10">
+    <main className="pb-10">
       <TopBar title={t('Платформа')} />
       <AsyncState q={q} forbiddenText={denied()} />
-    </div>
+    </main>
   )
 
   return (
-    <div className="pb-10">
+    <main className="pb-10">
       <TopBar title={t('Платформа')} sub={t('Панель сотрудника')} />
       <div className="px-5 mt-3">
         <AsyncState q={q} forbiddenText={denied()} />
+
+        <div ref={region} tabIndex={-1} className="card p-4 mb-3">
+          <h2 className="font-serif-d text-lg mb-1">{t('Очереди')}</h2>
+          <div className="divide-y divide-[var(--line)]">
+            {queues.map(queue => {
+              const count = <span className="flex flex-wrap items-baseline gap-x-2 text-sm text-[var(--ink2)]">
+                <strong className="font-serif-d text-lg text-[var(--ink)] tabular">{queue.count ?? '—'}</strong>
+                <span>{queue.label}</span>
+              </span>
+              return visible ? (
+                <button key={queue.to} ref={button => row(queue.to, button)} type="button" onClick={() => open(queue.to, queue.to)}
+                  className="press flex min-h-11 w-full items-center gap-3 py-3 text-left">
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold">{queue.title}</span>
+                    {count}
+                    <span className="mt-1 block text-xs text-[var(--soft)]">{queue.sub}</span>
+                  </span>
+                  <ChevronRight size={18} aria-hidden="true" className="shrink-0 text-[var(--rose-ink)]" />
+                </button>
+              ) : <div key={queue.to} className="py-2">{count}</div>
+            })}
+          </div>
+        </div>
 
         {/* Платформа: сколько всего людей и анкет. Три плитки — ровно один
             ряд, без хвоста из одной клетки. */}
@@ -120,22 +155,6 @@ function AdminHomeContent() {
           ].map(it => (
             <div key={it.label}>
               <b className="font-serif-d text-[22px] block tabular">{it.value}</b>
-              <span className="text-[9.5px] text-[var(--soft)] leading-tight block mt-0.5">{it.label}</span>
-            </div>
-          ))}
-        </div>
-
-        {/* Очереди: то, что ждёт разбора прямо сейчас. Четыре плитки 2×2 — в
-            ряду по три четвёртая висела бы одна. */}
-        <div className="card p-4 grid grid-cols-2 gap-2 text-center mt-2.5">
-          {[
-            { label: t('Анкет в очереди'), value: num(q, m?.moderationQueue ?? '—') },
-            { label: t('Заявок на верификацию'), value: num(q, m?.verificationQueue ?? '—') },
-            { label: t('Жалоб открыто'), value: num(q, m?.complaintsOpen ?? '—') },
-            { label: t('Просрочено'), value: num(q, m?.complaintsOverdue ?? '—') },
-          ].map(it => (
-            <div key={it.label}>
-              <b className="font-serif-d text-[20px] block tabular">{it.value}</b>
               <span className="text-[9.5px] text-[var(--soft)] leading-tight block mt-0.5">{it.label}</span>
             </div>
           ))}
@@ -198,23 +217,19 @@ function AdminHomeContent() {
 
         {/* Города — только по ответу сервера: пустой список без ответа читался
             бы как «платформы нет ни в одном городе». */}
-        {ready(q) && <AdminCitySupply cities={m?.cities} />}
+        {visible && <AdminCitySupply cities={m?.cities} />}
 
-        {/* Разделы панели. Порядок — по частоте разбора: очереди сверху,
-            справочник и поддержка ниже. */}
+        {visible && <>
         <div className="card px-4 py-1.5 mt-3.5">
           {[
-            { icon: ClipboardCheck, tile: 'bg-[var(--sage-soft)]', to: '/admin/moderation', label: t('Модерация анкет'), sub: t('Новые анкеты: одобрить, снять с публикации, отметить проверенным') },
-            { icon: ShieldCheck, tile: 'bg-[var(--honey)]', to: '/admin/verifications', label: t('Верификация'), sub: t('Заявки на проверку документов: подтвердить или отклонить с причиной') },
-            { icon: Flag, tile: 'bg-[var(--rose-soft)]', to: '/admin/complaints', label: t('Жалобы'), sub: t('Нерассмотренные жалобы и санкции') },
             { icon: ClipboardCheck, tile: 'bg-[var(--honey)]', to: '/admin/appeals', label: t('Очередь апелляций'), sub: t('Пересмотр решений по жалобам') },
             { icon: Headset, tile: 'bg-[var(--rose-soft)]', to: '/admin/support', label: t('Очередь поддержки'), sub: t('Обращения пользователей') },
             { icon: ConciergeBell, tile: 'bg-[var(--peach)]', to: '/admin/concierge', label: t('Консьерж'), sub: t('Заявки «подобрать вручную»: позвонить паре, отметить подобранное') },
             { icon: Tags, tile: 'bg-[var(--lav)]', to: '/admin/categories', label: t('Категории и синонимы'), sub: t('Названия, значки, порядок и словарь поиска') },
             { icon: Tags, tile: 'bg-[var(--lav)]', to: '/admin/service-plans', label: t('Тарифы сервиса'), sub: t('Цены и даты публикации') },
             { icon: Search, tile: 'bg-[var(--blue)]', to: '/admin/wedding', label: t('Карточка свадьбы'), sub: t('Просмотр по обращению пары — записывается в журнал') },
-          ].map(it => (
-            <button key={it.to} onClick={() => nav(it.to)} className="press w-full flex items-center gap-3 py-3.5 text-left border-b border-[var(--track)] last:border-none">
+          ].filter(it => it.to !== '/admin/service-plans' || m?.canManageServicePlans === true).map(it => (
+            <button key={it.to} ref={button => row(it.to, button)} type="button" onClick={() => open(it.to, it.to)} className="press w-full flex items-center gap-3 py-3.5 text-left border-b border-[var(--track)] last:border-none">
               <Tile icon={<it.icon aria-hidden="true" size={16} className="text-[var(--ink2)]" />} tile={it.tile} size={38} />
               <span className="flex-1 min-w-0 ml-1">
                 <b className="text-[13px] font-medium block">{it.label}</b>
@@ -228,8 +243,9 @@ function AdminHomeContent() {
         <p className="text-[10.5px] text-[var(--soft2)] leading-relaxed mt-4">
           {t('Каждое решение записывается в журнал действий: кто, когда и что сделал. Из журнала нельзя ничего удалить.')}
         </p>
+        </>}
       </div>
-    </div>
+    </main>
   )
 }
 
@@ -238,6 +254,57 @@ function AdminHomeContent() {
  * Страницы копятся, а не сменяют друг друга: «Показать ещё» не должна уносить
  * с экрана то, что модератор уже просмотрел глазами.
  */
+const moderationQueuePath = '/admin/moderation'
+
+type QueuePosition = {
+  kind: 'moderation' | 'complaints'
+  vendorId: string
+  rowId: string
+  index: number
+  loadedPages: number
+}
+type VendorOrigin = QueuePosition | { kind: 'verification'; vendorId: string; requestId: string }
+
+function readVendorOrigin(state: unknown): VendorOrigin | null {
+  if (!state || typeof state !== 'object' || !('vendorOrigin' in state)) return null
+  const origin = state.vendorOrigin
+  if (!origin || typeof origin !== 'object' || !('kind' in origin) ||
+    !('vendorId' in origin) || typeof origin.vendorId !== 'string' || !origin.vendorId) return null
+  if (origin.kind === 'verification') {
+    return 'requestId' in origin && typeof origin.requestId === 'string' && origin.requestId ? origin as VendorOrigin : null
+  }
+  if ((origin.kind !== 'moderation' && origin.kind !== 'complaints') ||
+    !('rowId' in origin) || typeof origin.rowId !== 'string' || !origin.rowId ||
+    !('index' in origin) || typeof origin.index !== 'number' || !Number.isSafeInteger(origin.index) || origin.index < 0 ||
+    !('loadedPages' in origin) || typeof origin.loadedPages !== 'number' || !Number.isSafeInteger(origin.loadedPages) || origin.loadedPages < 0) return null
+  return origin as QueuePosition
+}
+
+function useQueuePosition(kind: QueuePosition['kind'], visible: boolean, loadedPages: number,
+  next: string | null, busy: boolean, requestFailed: boolean, more: () => void) {
+  const location = useLocation()
+  const origin = readVendorOrigin(location.state)
+  const position = origin?.kind === kind ? origin : null
+  const region = useRef<HTMLDivElement>(null)
+  const restored = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!position || !visible || busy || restored.current === location.key || !region.current) return
+    const rows = Array.from(region.current.querySelectorAll<HTMLElement>('[data-admin-queue-row]'))
+    const previous = rows.find(row => row.dataset.adminQueueRow === position.rowId)
+    if (!previous && next && loadedPages < position.loadedPages) {
+      if (!requestFailed) more()
+      return
+    }
+    restored.current = location.key
+    const closest = rows[Math.min(position.index, rows.length - 1)]
+    const target = previous ?? closest ?? region.current
+    target.focus()
+  }, [position, visible, busy, loadedPages, next, requestFailed, more, location.key])
+
+  return region
+}
+
 type QueuePage = Awaited<ReturnType<typeof getModerationQueue>>
 
 export function AdminModeration() {
@@ -247,6 +314,7 @@ export function AdminModeration() {
 
 function AdminModerationQueue() {
   const nav = useNavigate()
+  const location = useLocation()
   const capture = useLegacyActionScope('admin-moderation')
   const q = useApi(() => getModerationQueue(null, capture()), [capture])
   /* Названия категорий живут в справочнике каталога: очередь отдаёт `photo`,
@@ -307,18 +375,26 @@ function AdminModerationQueue() {
     }
   })()
 
+  const region = useQueuePosition('moderation', visible, pages.length, next, busy, !!pageFailure, more)
+  function openVendor(vendorId: string, index: number) {
+    const vendorOrigin: QueuePosition = { kind: 'moderation', vendorId, rowId: vendorId, index, loadedPages: pages.length }
+    nav(location.pathname + location.search, { replace: true, state: { vendorOrigin } })
+    nav(`${moderationQueuePath}/${encodeURIComponent(vendorId)}`, { state: { vendorOrigin } })
+  }
+
   return (
     <div className="pb-10">
       <TopBar back fallback="/admin" title={t('Модерация анкет')} sub={t('Опубликованные и ещё не проверенные')} />
-      <div className="px-5 mt-3 space-y-2.5">
+      <div ref={region} tabIndex={-1} role="region" aria-label={t('Модерация анкет')} className="px-5 mt-3 space-y-2.5">
         {online ? <AsyncState q={state} forbiddenText={denied()} /> : <p role="status">{t('Нет связи с сервером')}</p>}
         {visible && items.length === 0 && (
           <p className="text-[12.5px] text-[var(--soft)] py-6 text-center">{t('Очередь пуста — все анкеты проверены')}</p>
         )}
-        {visible && items.map(v => (
-          <button key={v.id} onClick={() => nav(`/admin/moderation/${v.id ?? ''}`)} className="press w-full card p-4 text-left flex items-center gap-3">
+        {visible && items.map((v, index) => (
+          <button key={v.id} data-admin-queue-row={v.id} disabled={!v.id} onClick={() => v.id && openVendor(v.id, index)}
+            className="press w-full card p-4 text-left flex items-center gap-3">
             <span className="flex-1 min-w-0">
-              <b className="font-serif-d text-[15px] block truncate">{v.name}</b>
+              <b className="font-serif-d text-[15px] block break-words">{v.name}</b>
               <span className="text-[10.5px] text-[var(--soft)] block mt-0.5">
                 {[catTitle(v.categoryId), v.city, fmtDate(v.publishedAt)].filter(Boolean).join(' · ')}
               </span>
@@ -359,7 +435,15 @@ function AdminModerationQueue() {
  */
 export function AdminVendorDecision() {
   const nav = useNavigate()
+  const location = useLocation()
   const { vendorId } = useParams()
+  const capture = useLegacyActionScope(`admin-vendor-decision:${vendorId ?? ''}`)
+  const origin = readVendorOrigin(location.state)
+  const source = origin?.vendorId === vendorId ? origin : null
+  const returnToSource = () => {
+    if (source) nav(-1)
+    else nav(moderationQueuePath, { replace: true })
+  }
   /* Право здесь спрашивает экран, а не сервер: карточку отдаёт публичный
      `GET /catalog/vendors/{id}`, 403 на нём не наступает, и посторонний по
      прямой ссылке видел бы три модераторские кнопки. Остальные адреса панели
@@ -387,19 +471,24 @@ export function AdminVendorDecision() {
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const deciding = useRef(false)
 
   const decide = (action: 'approve' | 'reject' | 'verify') => void (async () => {
-    if (!vendorId) return
+    const scope = capture()
+    if (!vendorId || deciding.current || !scope.isCurrent()) return
+    deciding.current = true
     setBusy(true)
     setErr(null)
     try {
       await decideVendor(vendorId, action, action === 'reject' ? reason.trim() : undefined)
-      nav('/admin/moderation')
+      scope.assertCurrent()
+      returnToSource()
     } catch (e) {
-      /* 422 называет поле: текст сервера про причину точнее общего «не прошёл проверку». */
-      setErr((e instanceof ApiError && e.field('reason')) || explainError(e))
+      if (scope.isCurrent()) setErr((e instanceof ApiError && e.field('reason')) || explainError(e))
+    } finally {
+      deciding.current = false
+      if (scope.isCurrent()) setBusy(false)
     }
-    finally { setBusy(false) }
   })()
 
   /* Пока право не подтверждено — ни карточки, ни решений, ни имени анкеты:
@@ -420,7 +509,7 @@ export function AdminVendorDecision() {
     <div className="pb-10">
       {/* «Назад» ведёт в очередь, а не на главную панели: при прямом заходе по
           ссылке истории нет, и без fallback человек вылетал бы из раздела. */}
-      <TopBar back fallback="/admin/moderation" title={v?.name ?? t('Анкета')} sub={t('Решение модератора')} />
+      <TopBar back={source ? returnToSource : true} wrapTitle fallback={moderationQueuePath} title={v?.name ?? t('Анкета')} sub={t('Решение модератора')} />
       <div className="px-5 mt-3 space-y-3">
         <AsyncState q={q} forbiddenText={denied()} />
         {gone && (
@@ -523,15 +612,44 @@ const kindLabel = (kind: string | undefined) =>
   : ''
 
 type VerificationPage = Awaited<ReturnType<typeof getVerifications>>
+type VerificationReturn = { key: string; index: number; conflict: boolean; session: ReturnType<typeof beginLocalSessionAction> }
+let verificationReturn: VerificationReturn | null = null
+
+function currentVerificationReturn(key: string) {
+  const entry = verificationReturn
+  if (entry?.key !== key) return null
+  try {
+    entry.session.assertCurrent()
+    return entry
+  } catch { return null }
+}
 
 export function AdminVerifications() {
+  const key = useLegacySessionKey('admin-verifications')
+  return <AdminVerificationsQueue key={key} />
+}
+
+function AdminVerificationsQueue() {
   const nav = useNavigate()
   const loc = useLocation()
-  const q = useApi(() => getVerifications(), [])
+  const capture = useLegacyActionScope('admin-verifications')
+  const q = useApi(() => getVerifications(), [capture])
   const [pages, setPages] = useState<VerificationPage[]>([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
+  const request = useRef<symbol | null>(null)
+  const reload = q.reload
+  const retryQueue = useCallback(() => {
+    request.current = null
+    setPages([])
+    setBusy(false)
+    setErr(null)
+    reload()
+  }, [reload])
+  const online = useLiveAccess(retryQueue, true)
+  const visible = online && ready(q) && !q.refreshing
+  const { region, row, open } = useVendorReturn('admin-verifications', visible)
   const items = [...(q.data?.items ?? []), ...pages.flatMap(p => p.items ?? [])]
   const next = pages.length ? (pages[pages.length - 1]?.nextCursor ?? null) : (q.data?.nextCursor ?? null)
   /* Карточка ушла из-под сотрудника: заявку разобрал кто-то другой. Признак
@@ -539,7 +657,25 @@ export function AdminVerifications() {
      русский ключ, а не перевод (R-07).
      Читаем его один раз, при монтировании: дальше он живёт в локальном
      состоянии, а из записи истории снимается (эффект ниже). */
-  const [conflict] = useState(() => (loc.state as { conflict?: unknown } | null)?.conflict === true)
+  const [returnEntry] = useState(() => currentVerificationReturn(loc.key))
+  const [conflict] = useState(() => returnEntry?.conflict ?? loc.state?.conflict === true)
+  const [returnIndex] = useState(() => {
+    const index: unknown = returnEntry?.index ?? loc.state?.verificationIndex
+    return typeof index === 'number' && Number.isSafeInteger(index) && index >= 0 ? index : null
+  })
+  useEffect(() => {
+    if (!returnEntry || verificationReturn !== returnEntry) return
+    returnEntry.session.close()
+    verificationReturn = null
+  }, [returnEntry])
+  const recoveredFocus = useRef(false)
+  useEffect(() => {
+    if (returnIndex == null || !visible || !region.current || recoveredFocus.current) return
+    recoveredFocus.current = true
+    const rows = region.current.querySelectorAll<HTMLElement>('[data-verification-row]')
+    const target = rows[Math.min(returnIndex, rows.length - 1)] ?? region.current
+    if (document.activeElement === document.body || document.activeElement === region.current) target.focus()
+  }, [region, returnIndex, visible])
 
   /*
    * Извещение одноразовое.
@@ -551,36 +687,51 @@ export function AdminVerifications() {
    * Индикатор, который «горит всегда», состоянием не является (R-180).
    */
   useEffect(() => {
-    if (loc.state != null) nav(loc.pathname, { replace: true, state: null })
-  }, [loc.state, loc.pathname, nav])
+    if (loc.state != null) nav(loc.pathname + loc.search + loc.hash, { replace: true, state: null })
+  }, [loc.state, loc.pathname, loc.search, loc.hash, nav])
 
   const more = () => void (async () => {
-    if (!next) return
+    if (!next || !visible || request.current) return
+    const action = capture()
+    const attempt = Symbol()
+    request.current = attempt
     setBusy(true)
     setErr(null)
+    const isCurrent = () => action.isCurrent() && request.current === attempt
     try {
       const page = await getVerifications(next)
-      setPages(p => [...p, page])
+      if (isCurrent()) setPages(p => [...p, page])
+    } catch (e) {
+      if (!isCurrent()) return
+      if (e instanceof ApiError && e.status === 403) retryQueue()
+      else setErr(explainError(e))
+    } finally {
+      if (isCurrent()) {
+        request.current = null
+        setBusy(false)
+      }
     }
-    catch (e) { setErr(explainError(e)) }
-    finally { setBusy(false) }
   })()
 
   return (
-    <div className="pb-10">
+    <main className="pb-10">
       <TopBar back fallback="/admin" title={t('Верификация')} sub={t('Заявки на проверку документов, старейшие сверху')} />
-      <div className="px-5 mt-3 space-y-2.5">
+      <div ref={region} tabIndex={-1} className="px-5 mt-3 space-y-2.5">
         <AsyncState q={q} forbiddenText={denied()} />
         {conflict && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{t('Заявка уже разобрана')}</p>}
         {/* Пусто — только после ответа: «Заявок нет» рядом с лежащим сервером
             читается как «разбирать нечего», и документы стоят непроверенными. */}
-        {ready(q) && items.length === 0 && (
+        {visible && items.length === 0 && (
           <p className="text-[12.5px] text-[var(--soft)] py-6 text-center">{t('Заявок нет')}</p>
         )}
-        {ready(q) && items.map(r => (
-          <button key={r.id} onClick={() => nav(`/admin/verifications/${r.id ?? ''}`)} className="press w-full card p-4 text-left flex items-center gap-3">
+        {visible && items.flatMap((r, index) => {
+          const id = r.id
+          if (!id) return []
+          return [<button key={id} ref={button => row(id, button)} type="button" data-verification-row
+            onClick={() => open(id, '/admin/verifications/' + encodeURIComponent(id), { verificationIndex: index, verificationQueueKey: loc.key })}
+            className="press w-full min-h-11 card p-4 text-left flex items-center gap-3">
             <span className="flex-1 min-w-0">
-              <b className="font-serif-d text-[15px] block truncate">{r.vendorName}</b>
+              <b className="font-serif-d text-base block [overflow-wrap:anywhere]">{r.vendorName}</b>
               <span className="text-[10.5px] text-[var(--soft)] block mt-0.5">
                 {[kindLabel(r.kind), fmtDate(r.createdAt)].filter(Boolean).join(' · ')}
               </span>
@@ -591,10 +742,10 @@ export function AdminVerifications() {
               )}
             </span>
             <ChevronRight size={16} className="text-[var(--soft2)] shrink-0" />
-          </button>
-        ))}
+          </button>]
+        })}
         {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{err}</p>}
-        {ready(q) && next && (
+        {visible && next && (
           <div className="text-center pt-1">
             <button disabled={busy} onClick={more} className="press px-5 h-[40px] rounded-full card-s text-[12px] font-semibold disabled:opacity-50">
               {busy ? t('Загружаем…') : t('Показать ещё')}
@@ -602,7 +753,7 @@ export function AdminVerifications() {
           </div>
         )}
       </div>
-    </div>
+    </main>
   )
 }
 
@@ -641,6 +792,10 @@ export function AdminVerification() {
 
 function AdminVerificationView({ requestId }: { requestId?: string }) {
   const nav = useNavigate()
+  const location = useLocation()
+  const returnIndex: unknown = location.state?.verificationIndex
+  const queueKey: unknown = location.state?.verificationQueueKey
+  const deciding = useRef(false)
   const scope = useLegacyActionScope('admin-verification:' + (requestId ?? ''))
   const q = useApi(async () => {
     if (!requestId) return null
@@ -673,20 +828,34 @@ function AdminVerificationView({ requestId }: { requestId?: string }) {
   })()
 
   const decide = (action: 'approve' | 'reject') => void (async () => {
-    if (!requestId) return
+    if (!requestId || deciding.current || !ready(q) || q.refreshing || !r || decided) return
+    const current = scope()
+    if (!current.isCurrent()) return
+    deciding.current = true
     setBusy(true)
     setErr(null)
+    const toQueue = (conflict = false) => {
+      if (typeof queueKey === 'string' && queueKey && typeof returnIndex === 'number' && Number.isSafeInteger(returnIndex) && returnIndex >= 0) {
+        verificationReturn?.session.close()
+        verificationReturn = { key: queueKey, index: returnIndex, conflict, session: beginLocalSessionAction() }
+        nav(-1)
+      } else {
+        nav('/admin/verifications', { replace: true, state: { conflict } })
+      }
+    }
     try {
       await decideVerification(requestId, action, action === 'reject' ? reason.trim() : undefined)
-      nav('/admin/verifications')
+      if (current.isCurrent()) toQueue()
     } catch (e) {
-      /* Двое сотрудников открыли одну заявку: второй должен увидеть, что
-         опоздал. Карточки уже нет — сообщение уезжает вместе с ним в очередь,
-         иначе он вернулся бы туда молча и решил, что нажатие не сработало. */
-      if (e instanceof ApiError && e.status === 409) nav('/admin/verifications', { state: { conflict: true } })
-      /* 422 называет поле: текст сервера про причину точнее общего отказа. */
+      if (!current.isCurrent()) return
+      if (e instanceof ApiError && e.status === 409) toQueue(true)
       else setErr((e instanceof ApiError && e.field('reason')) || explainError(e))
-    } finally { setBusy(false) }
+    } finally {
+      if (current.isCurrent()) {
+        deciding.current = false
+        setBusy(false)
+      }
+    }
   })()
 
   return (
@@ -758,7 +927,9 @@ function AdminVerificationView({ requestId }: { requestId?: string }) {
         {ready(q) && r && (
           <div className="card p-4">
             {r.vendorPublished && r.vendorId ? (
-              <button onClick={() => nav(`/admin/moderation/${r.vendorId ?? ''}`)} className="press text-[12px] font-bold text-[var(--sage-deep)]">{t('Открыть анкету →')}</button>
+              <button onClick={() => nav(`${moderationQueuePath}/${encodeURIComponent(r.vendorId ?? '')}`, {
+                state: { vendorOrigin: { kind: 'verification', vendorId: r.vendorId ?? '', requestId: requestId ?? '' } satisfies VendorOrigin },
+              })} className="press text-[12px] font-bold text-[var(--sage-deep)]">{t('Открыть анкету →')}</button>
             ) : (
               <p className="text-[11.5px] text-[var(--soft)] leading-relaxed">{t('Анкета не опубликована — решение по документам это не задерживает')}</p>
             )}
@@ -881,6 +1052,7 @@ export function AdminComplaints() {
 
 function AdminComplaintQueue() {
   const nav = useNavigate()
+  const location = useLocation()
   const capture = useLegacyActionScope('admin-complaints')
   const q = useApi(() => getComplaints(null, capture()), [capture])
   /* Время снимаем один раз: `Date.now()` в теле компонента запрещён (R-04),
@@ -892,6 +1064,7 @@ function AdminComplaintQueue() {
   const [busy, setBusy] = useState<string | null>(null)
   const pending = useRef(false)
   const [err, setErr] = useState<string | null>(null)
+  const [pageDenied, setPageDenied] = useState(false)
   const [history, setHistory] = useState<ComplaintMessageHistory | null>(null)
   const historyRequest = useRef<symbol | null>(null)
   const closeHistory = useCallback(() => {
@@ -930,7 +1103,8 @@ function AdminComplaintQueue() {
     return () => window.clearTimeout(timer)
   }, [history])
 
-  const reload = () => { closeHistory(); setPages([]); q.reload() }
+  const reload = () => { closeHistory(); setPages([]); setPageDenied(false); q.reload() }
+  const visible = ready(q) && !q.refreshing && !pageDenied
 
   const loadHistory = async (complaintId: string, checking = false) => {
     const scope = capture()
@@ -994,7 +1168,7 @@ function AdminComplaintQueue() {
 
   const more = () => void (async () => {
     const scope = capture()
-    if (!next || pending.current || !scope.isCurrent()) return
+    if (!visible || !next || pending.current || !scope.isCurrent()) return
     pending.current = true
     setBusy('more')
     setErr(null)
@@ -1004,7 +1178,11 @@ function AdminComplaintQueue() {
       setPages(p => [...p, page])
     } catch (e) {
       if (scope.isCurrent()) {
-        if (e instanceof ApiError && e.status === 403) closeHistory()
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+          closeHistory()
+          setPageDenied(true)
+          setPages([])
+        }
         setErr(explainError(e))
       }
     } finally {
@@ -1013,22 +1191,29 @@ function AdminComplaintQueue() {
     }
   })()
 
+  const region = useQueuePosition('complaints', visible, pages.length, next, !!busy, !!err, more)
+  function openComplaintVendor(vendorId: string, rowId: string, index: number) {
+    const vendorOrigin: QueuePosition = { kind: 'complaints', vendorId, rowId, index, loadedPages: pages.length }
+    nav(location.pathname + location.search, { replace: true, state: { vendorOrigin } })
+    nav(`${moderationQueuePath}/${encodeURIComponent(vendorId)}`, { state: { vendorOrigin } })
+  }
+
   return (
     <div className="pb-10">
       <TopBar back fallback="/admin" title={t('Жалобы')} sub={t('Нерассмотренные, старейшие сверху')} />
-      <div className="px-5 mt-3 space-y-2.5">
+      <div ref={region} tabIndex={-1} role="region" aria-label={t('Жалобы')} className="px-5 mt-3 space-y-2.5">
         <AsyncState q={{ ...q, reload }} forbiddenText={denied()} />
-        {ready(q) && items.length === 0 && (
+        {visible && items.length === 0 && (
           <p className="text-[12.5px] text-[var(--soft)] py-6 text-center">{t('Нерассмотренных жалоб нет')}</p>
         )}
         {err && <p role="alert" className="text-[12px] text-[var(--rose-ink)]">{err}</p>}
-        {ready(q) && items.map(c => {
+        {visible && items.map((c, index) => {
           const id = c.id ?? ''
           const shownHistory = history?.complaintId === id ? history : null
           const historyRegion = `complaint-message-history-${id}`
           const historyButton = `${historyRegion}-toggle`
           return (
-            <div key={id} className="card p-4">
+            <div key={id} data-admin-queue-row={id} tabIndex={-1} className="card p-4">
               <div className="flex items-start gap-2">
                 <b className="text-[13px] flex-1">{reasonLabel(c.category)}</b>
                 {overdue(c.createdAt) && (
@@ -1044,7 +1229,7 @@ function AdminComplaintQueue() {
               {/* Жалоба на подрядчика разбирается по его анкете: без неё
                   решение принимается вслепую. */}
               {c.targetKind === 'vendor' && c.targetId && (
-                <button onClick={() => nav(`/admin/moderation/${c.targetId ?? ''}`)} className="press text-[11px] font-bold text-[var(--sage-deep)] mt-2.5">{t('Открыть анкету →')}</button>
+                <button onClick={() => c.targetId && openComplaintVendor(c.targetId, id, index)} className="press text-[11px] font-bold text-[var(--sage-deep)] mt-2.5">{t('Открыть анкету →')}</button>
               )}
               {id && c.status === 'new' && (c.targetKind === 'message' || c.hasRelatedMessage) && (
                 <div className="mt-2">
@@ -1105,7 +1290,7 @@ function AdminComplaintQueue() {
             </div>
           )
         })}
-        {ready(q) && next && (
+        {visible && next && (
           <div className="text-center pt-1">
             <button disabled={busy !== null} onClick={more} className="press px-5 h-[40px] rounded-full card-s text-[12px] font-semibold disabled:opacity-50">
               {busy === 'more' ? t('Загружаем…') : t('Показать ещё')}
@@ -1131,12 +1316,40 @@ type ConciergeStatus = 'in_progress' | 'done' | 'cancelled'
 const conciergeStatusLabel = (status: string | undefined) =>
   status === 'in_progress' ? t('в работе') : status === 'new' ? t('новая') : ''
 
+const adminPrimary = 'press min-h-12 rounded-[8px] px-4 py-2 text-sm font-semibold bg-[var(--primary-action)] text-[var(--primary-action-ink)] disabled:opacity-50'
+
 export function AdminConcierge() {
+  const session = useLegacySessionKey('admin-concierge')
+  return <ConciergeQueue key={session} />
+}
+
+function ConciergeQueue() {
   const q = useApi(() => getConcierge(), [])
   const [now] = useState(() => Date.now())
   const [pages, setPages] = useState<ConciergePage[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [closing, setClosing] = useState<{ id: string; status: 'done' | 'cancelled'; trigger: HTMLButtonElement } | null>(null)
+  const callLink = useRef<HTMLAnchorElement | null>(null)
+
+  useEffect(() => {
+    const resume = () => {
+      const link = callLink.current
+      if (!link || document.visibilityState === 'hidden') return
+      callLink.current = null
+      if (!link.isConnected || (document.activeElement !== document.body && document.activeElement !== link)) return
+      link.focus({ preventScroll: true })
+      link.closest('article')?.scrollIntoView?.({ block: 'nearest' })
+    }
+    window.addEventListener('focus', resume)
+    window.addEventListener('pageshow', resume)
+    document.addEventListener('visibilitychange', resume)
+    return () => {
+      window.removeEventListener('focus', resume)
+      window.removeEventListener('pageshow', resume)
+      document.removeEventListener('visibilitychange', resume)
+    }
+  }, [])
 
   const items = [...(q.data?.items ?? []), ...pages.flatMap(p => p.items ?? [])]
   const next = pages.length ? (pages[pages.length - 1]?.nextCursor ?? null) : (q.data?.nextCursor ?? null)
@@ -1152,7 +1365,10 @@ export function AdminConcierge() {
       reload()
     } catch (e) {
       /* Двое сотрудников взяли одну заявку: второй видит, что опоздал. */
-      if (e instanceof ApiError && (e.status === 409 || e.status === 404)) { setErr(t('Заявка уже закрыта')); reload() }
+      if (e instanceof ApiError && (e.status === 409 || e.status === 404)) {
+        setErr(e.status === 409 ? t('Заявка уже закрыта') : explainError(e))
+        reload()
+      }
       else setErr(explainError(e))
     } finally { setBusy(null) }
   })()
@@ -1182,45 +1398,45 @@ export function AdminConcierge() {
           const id = r.id ?? ''
           const phoneHref = storedPhoneHref(r.phone)
           return (
-            <div key={id} className="card p-4">
-              <div className="flex items-start gap-2">
-                <b className="text-[13px] flex-1">{r.categoryName ?? r.categoryId}</b>
+            <article key={id} className="card p-4 [overflow-wrap:anywhere]">
+              <div className="flex flex-wrap items-start gap-2">
+                <h2 className="text-base font-bold flex-1 min-w-[8rem]">{r.categoryName ?? r.categoryId}</h2>
                 {overdue(r.createdAt) && (
-                  <span className="text-[9px] font-bold px-2 py-1 rounded-full bg-[var(--rose-soft)] text-[var(--rose-ink)] shrink-0">{t('просрочено')}</span>
+                  <span className="text-xs font-bold px-2 py-1 rounded-full bg-[var(--rose-soft)] text-[var(--rose-ink)]">{t('просрочено')}</span>
                 )}
-                <span className="text-[9px] font-bold px-2 py-1 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)] shrink-0">{conciergeStatusLabel(r.status)}</span>
+                <span className="text-xs font-bold px-2 py-1 rounded-full bg-[var(--sage-soft)] text-[var(--sage-ink)]">{conciergeStatusLabel(r.status)}</span>
               </div>
-              <span className="text-[10.5px] text-[var(--soft)] block mt-0.5">
+              <span className="text-sm text-[var(--soft)] block mt-1">
                 {[r.city, r.budget?.amount != null ? `${t('до')} ${fmt(r.budget.amount)}` : null, fmtDateTime(r.createdAt)].filter(Boolean).join(' · ')}
               </span>
-              {r.comment && <p className="text-[12.5px] text-[var(--ink2)] leading-relaxed mt-2">{r.comment}</p>}
+              {r.comment && <p className="text-sm text-[var(--ink2)] leading-relaxed whitespace-pre-wrap mt-2">{r.comment}</p>}
 
               {/* Кому звонить: пара попросила связаться — номер здесь по делу,
                   и чтение очереди сервер пишет в журнал. */}
-              <div className="flex items-center gap-3 mt-2.5">
-                <p className="text-[12.5px] flex-1 min-w-0 truncate">{r.name ? `${r.name} · ` : ''}<b className="tabular">{r.phone}</b></p>
-                {phoneHref && (
-                  <a href={phoneHref} className="press shrink-0 px-4 h-[34px] rounded-full grad text-[var(--on-grad)] text-[11px] font-semibold flex items-center">{t('Позвонить')}</a>
-                )}
+              <div className="flex flex-wrap items-center gap-3 my-4">
+                <p className="text-sm flex-[1_1_9rem] min-w-0">{r.name && <span className="block">{r.name}</span>}<b className="tabular">{r.phone}</b></p>
+                {phoneHref ? (
+                  <a href={phoneHref} onClick={event => { callLink.current = event.currentTarget }}
+                    className={adminPrimary + ' inline-flex items-center'}>{t('Позвонить')}</a>
+                ) : <span className="text-sm text-[var(--soft)]">{t('Звонок недоступен')}</span>}
               </div>
 
-              <div className="grid grid-cols-3 gap-2 mt-2.5">
-                {([
-                  ['in_progress', t('В работу')],
-                  ['done', t('Подобрано')],
-                  ['cancelled', t('Снять')],
-                ] as Array<[ConciergeStatus, string]>).filter(([status]) => !(status === 'in_progress' && r.status === 'in_progress')).map(([status, label]) => (
-                  <button
-                    key={status}
-                    disabled={busy === id}
-                    onClick={() => decide(id, status)}
-                    className="press h-10 rounded-full card-s text-[11.5px] font-semibold disabled:opacity-50"
-                  >
-                    {label}
-                  </button>
-                ))}
+              <div className="flex flex-wrap gap-2 border-t border-[var(--line)] pt-3 text-sm font-semibold">
+                {r.status !== 'in_progress' && <button type="button" disabled={busy === id} onClick={() => decide(id, 'in_progress')}
+                  className="press card-s grow px-3 min-h-11 disabled:opacity-50">{t('В работу')}</button>}
+                <button type="button" disabled={busy === id} onClick={event => setClosing({ id, status: 'done', trigger: event.currentTarget })}
+                  className="press card-s grow px-3 min-h-11 disabled:opacity-50">{t('Подобрано')}</button>
+                <button type="button" disabled={busy === id} onClick={event => setClosing({ id, status: 'cancelled', trigger: event.currentTarget })}
+                  className="press w-full px-3 min-h-11 text-[var(--soft)] disabled:opacity-50">{t('Снять заявку с подбора')}</button>
               </div>
-            </div>
+              {closing?.id === id && <AdminConfirmation trigger={closing.trigger} busy={busy === id}
+                title={closing.status === 'done' ? t('Закрыть заявку с результатом подбора?') : t('Закрыть заявку без подбора?')}
+                action={t('Подтвердить')} onCancel={() => setClosing(null)}
+                onConfirm={() => { setClosing(null); decide(id, closing.status) }}>
+                <b className="block mb-2">{[r.categoryName ?? r.categoryId, r.name, r.city].filter(Boolean).join(' · ')}</b>
+                {t('После подтверждения заявку нельзя открыть снова.')}
+              </AdminConfirmation>}
+            </article>
           )
         })}
         {ready(q) && next && (
@@ -1259,39 +1475,48 @@ type SynRow = { key: number; word: string; categoryId: string }
  * либо получало отказ на ровном месте, либо (что хуже) проходило поверх чужой
  * правки. Поля нет — сервер сохраняет без проверки (FR-006).
  */
-type CategoriesDraft = { categories: AdminCategory[]; synonyms: SynRow[]; version?: string }
+type CategoriesDraft = { categories: AdminCategory[]; originalCount: number; synonyms: SynRow[]; version?: string }
 
 /** Идентификатор новой категории: латиница, цифры, дефис, подчёркивание. */
 const CATEGORY_ID = /^[a-z0-9_-]{1,40}$/
 
-/** Подтверждение замены словаря. Свой оверлей: `window.confirm` в проекте не используется. */
-function ConfirmSave({ words, busy, onCancel, onConfirm }: { words: number; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
-  useEscape(onCancel)
-  return (
-    <div role="dialog" aria-modal="true" aria-label={t('Сохранение справочника')} className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center" onClick={onCancel}>
-      <div className="w-full max-w-[430px] bg-[var(--bg)] rounded-t-[32px] p-6 pb-[max(28px,env(safe-area-inset-bottom))] fade-up" onClick={e => e.stopPropagation()}>
-        <b className="font-serif-d text-[20px] block">{t('Сохранить справочник?')}</b>
-        <p className="text-[12px] text-[var(--soft)] leading-relaxed mt-2">
-          {t('Словарь синонимов заменится целиком: на сервере останутся только строки с этого экрана.')}
-        </p>
-        <p className="text-[12.5px] text-[var(--ink2)] mt-2">
-          {t('Уйдёт строк словаря:')} {words}
-        </p>
-        <div className="flex gap-2.5 mt-4">
-          <button onClick={onCancel} className="press flex-1 h-[46px] rounded-full card-s text-[12.5px] font-semibold">{t('Отмена')}</button>
-          <button autoFocus disabled={busy} onClick={onConfirm} className="press flex-1 h-[46px] rounded-full grad text-[var(--on-grad)] text-[12.5px] font-semibold disabled:opacity-50">
-            {busy ? t('Сохраняем…') : t('Сохранить')}
-          </button>
-        </div>
+function AdminConfirmation({ trigger, title, action, children, busy, onCancel, onConfirm }: {
+  trigger: HTMLButtonElement; title: string; action: string; children: ReactNode
+  busy: boolean; onCancel: () => void; onConfirm: () => void
+}) {
+  const cancel = useRef<HTMLButtonElement>(null)
+  useEscape(onCancel, !busy)
+  return <Dialog open onOpenChange={open => { if (!open && !busy) onCancel() }}>
+    <DialogContent aria-modal="true" showCloseButton={false} className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]"
+      onOpenAutoFocus={event => { event.preventDefault(); cancel.current?.focus() }}
+      onCloseAutoFocus={event => {
+        event.preventDefault()
+        if (trigger.isConnected && !trigger.disabled && document.activeElement === document.body) trigger.focus()
+      }}>
+      <DialogTitle className="leading-tight">{title}</DialogTitle>
+      <DialogDescription className="leading-relaxed">{children}</DialogDescription>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" ref={cancel} disabled={busy} onClick={onCancel}
+          className="press flex-1 min-h-12 card-s px-4 py-2 text-sm font-semibold disabled:opacity-50">{t('Отмена')}</button>
+        <button type="button" disabled={busy} onClick={onConfirm} className={adminPrimary + ' flex-1'}>
+          {busy ? t('Сохраняем…') : action}
+        </button>
       </div>
-    </div>
-  )
+    </DialogContent>
+  </Dialog>
 }
 
+const categoryField = 'mt-1 block min-h-11 w-full min-w-0 rounded-lg bg-[var(--bg)] px-3 text-base'
+
 export function AdminCategories() {
+  const session = useLegacySessionKey('admin-categories')
+  return <CategoriesEditor key={session} />
+}
+
+function CategoriesEditor() {
   const q = useApi(() => getAdminCategories(), [])
   const [draft, setDraft] = useState<CategoriesDraft | null>(null)
-  const [confirm, setConfirm] = useState(false)
+  const [confirm, setConfirm] = useState<HTMLButtonElement | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   /* Сервер называет виноватое слово (`synonyms.<слово>` в `error.fields`):
@@ -1313,6 +1538,7 @@ export function AdminCategories() {
     if (!q.data) return
     setDraft({
       categories: (q.data.categories ?? []).map(c => ({ ...c })),
+      originalCount: q.data.categories?.length ?? 0,
       synonyms: Object.entries(q.data.synonyms ?? {}).map(([word, categoryId]) => ({ key: nextKey.current++, word, categoryId })),
       version: q.data.version,
     })
@@ -1322,7 +1548,8 @@ export function AdminCategories() {
   const synonyms = draft?.synonyms ?? []
   /* Идентификатор правится только у новой категории: у существующей это ключ,
      на который ссылаются анкеты и слоты. */
-  const known = new Set((q.data?.categories ?? []).map(c => c.id))
+  // Строки только дописываются. Дубликат чужого id не делает новую строку исходной.
+  const originalCount = draft?.originalCount ?? 0
 
   /*
    * Ключ словаря на сервере — слово в нижнем регистре. «Тамада» и «тамада» —
@@ -1356,8 +1583,9 @@ export function AdminCategories() {
   const dropSynonym = (i: number) =>
     setDraft(d => d && { ...d, synonyms: d.synonyms.filter((_, j) => j !== i) })
 
-  const badId = categories.some(c => !known.has(c.id) && !CATEGORY_ID.test(c.id))
-  const duplicateId = new Set(categories.map(c => c.id)).size !== categories.length
+  const badId = categories.some((c, index) => index >= originalCount && !CATEGORY_ID.test(c.id))
+  const duplicateIds = new Set(categories.map(c => c.id).filter((id, i, all) => id && all.indexOf(id) !== i))
+  const duplicateId = duplicateIds.size > 0
   const badTitle = categories.some(c => !c.title.trim())
   /* Порядок в мозаике — целое: дробь поле пропускало, а сервер отвечал 422
      без указания поля, и человек не знал, что именно чинить. */
@@ -1388,12 +1616,12 @@ export function AdminCategories() {
         })),
         synonyms: synBody,
       })
-      setConfirm(false)
+      setConfirm(null)
       q.reload()
     } catch (e) {
       /* Сервер называет поле, на котором споткнулся (422 с `fields`), — его
          текст и показываем: «ошибка проверки» без слова не чинится. */
-      setConfirm(false)
+      setConfirm(null)
       setErr(explainError(e))
       if (e instanceof ApiError) {
         const bad: Record<string, string> = {}
@@ -1431,50 +1659,45 @@ export function AdminCategories() {
         {ready(q) && draft && (
           <>
             <div className="card px-4 py-1.5">
-              {categories.map((c, i) => (
-                <div key={known.has(c.id) ? c.id : `new-${i}`} className="flex flex-wrap items-center gap-2 py-2.5 border-b border-[var(--track)] last:border-none">
-                  <input
-                    value={c.icon ?? ''}
-                    onChange={e => editCategory(i, { icon: e.target.value })}
-                    maxLength={16}
-                    aria-label={t('Значок категории')}
-                    className="w-9 h-9 text-center rounded-[12px] bg-[var(--bg)] text-[16px] outline-none shrink-0"
-                  />
-                  <span className="flex-1 min-w-0">
-                    <input
-                      value={c.title}
-                      onChange={e => editCategory(i, { title: e.target.value })}
-                      maxLength={100}
-                      aria-label={t('Название категории')}
-                      placeholder={t('Название категории')}
-                      className="w-full h-9 px-3 rounded-full bg-[var(--bg)] text-[12.5px] outline-none placeholder:text-[var(--soft2)]"
-                    />
-                    {known.has(c.id) ? (
-                      <span className="text-[9.5px] text-[var(--soft2)] block mt-1 px-3">{c.id}</span>
-                    ) : (
-                      <input
-                        value={c.id}
-                        onChange={e => editCategory(i, { id: e.target.value.trim().toLowerCase() })}
-                        maxLength={40}
-                        aria-label={t('Идентификатор категории')}
-                        placeholder={t('Идентификатор латиницей')}
-                        className="w-full h-9 px-3 rounded-full bg-[var(--bg)] text-[11.5px] outline-none mt-1 placeholder:text-[var(--soft2)]"
-                      />
-                    )}
-                  </span>
-                  <input
-                    type="number"
-                    step={1}
-                    value={c.sort ?? ''}
-                    onChange={e => editCategory(i, { sort: e.target.value === '' ? undefined : Number(e.target.value) })}
-                    aria-label={t('Порядок в мозаике')}
-                    className="w-12 h-9 text-center rounded-full bg-[var(--bg)] text-[12px] outline-none shrink-0"
-                  />
-                  {c.sort != null && !Number.isInteger(c.sort) && (
-                    <p className="basis-full text-[11px] text-[var(--rose-ink)] pl-3 -mt-1">{t('порядок — целое число')}</p>
+              {categories.map((c, i) => {
+                const existing = i < originalCount
+                const duplicate = !existing && duplicateIds.has(c.id)
+                const badOrder = c.sort != null && !Number.isInteger(c.sort)
+                return <div key={existing ? `existing-${c.id}` : `new-${i}`}
+                  className="grid grid-cols-2 gap-3 py-4 text-sm border-b border-[var(--line)] last:border-none lg:grid-cols-[7rem_minmax(0,1fr)_minmax(0,1fr)_8rem]">
+                  <label className="min-w-0">{t('Значок категории')}
+                    <input value={c.icon ?? ''} onChange={e => editCategory(i, { icon: e.target.value })}
+                      maxLength={16} aria-label={t('Значок категории')} className={categoryField} />
+                  </label>
+                  <label className="col-span-2 min-w-0 lg:col-span-1">{t('Название категории')}
+                    <input value={c.title} onChange={e => editCategory(i, { title: e.target.value })}
+                      maxLength={100} aria-label={t('Название категории')} placeholder={t('Название категории')}
+                      aria-invalid={!c.title.trim()} className={categoryField} />
+                  </label>
+                  {existing ? (
+                    <div className="col-span-2 min-w-0 lg:col-span-1">{t('Идентификатор категории')}
+                      <span className="block mt-2 text-[var(--soft)] [overflow-wrap:anywhere]">{c.id}</span>
+                    </div>
+                  ) : (
+                    <div className="col-span-2 min-w-0 lg:col-span-1">
+                      <label htmlFor={`category-id-${i}`}>{t('Идентификатор категории')}</label>
+                      <input id={`category-id-${i}`} value={c.id} onChange={e => editCategory(i, { id: e.target.value.trim().toLowerCase() })}
+                        maxLength={40} placeholder={t('Идентификатор латиницей')}
+                        aria-invalid={duplicate || !CATEGORY_ID.test(c.id)}
+                        aria-describedby={duplicate ? `duplicate-category-${i}` : undefined} className={categoryField} />
+                      {duplicate && <span id={`duplicate-category-${i}`} className="block mt-1 text-[var(--rose-ink)]">{t('Такой идентификатор уже есть')}</span>}
+                    </div>
                   )}
+                  <div className="min-w-0 col-start-2 row-start-1 lg:col-start-auto lg:row-start-auto">
+                    <label htmlFor={`category-sort-${i}`}>{t('Порядок в мозаике')}</label>
+                    <input id={`category-sort-${i}`} type="number" step={1} value={c.sort ?? ''}
+                      onChange={e => editCategory(i, { sort: e.target.value === '' ? undefined : Number(e.target.value) })}
+                      aria-invalid={badOrder}
+                      aria-describedby={badOrder ? `category-order-${i}` : undefined} className={categoryField} />
+                    {badOrder && <span id={`category-order-${i}`} className="block mt-1 text-[var(--rose-ink)]">{t('порядок — целое число')}</span>}
+                  </div>
                 </div>
-              ))}
+              })}
             </div>
             {/* Удаления категорий нет и не будет: на них ссылаются анкеты и
                 слоты, и исчезнувшая категория — осиротевшая мозаика. */}
@@ -1487,35 +1710,32 @@ export function AdminCategories() {
               {synonyms.length === 0 && (
                 <p className="text-[12.5px] text-[var(--soft)] py-3">{t('Словарь пуст — поиск ищет только по названиям')}</p>
               )}
-              {synonyms.map((s, i) => (
-                <div key={s.key} className="flex flex-wrap items-center gap-2 py-2.5 border-b border-[var(--track)] last:border-none">
-                  <input
-                    value={s.word}
-                    onChange={e => editSynonym(i, { word: e.target.value })}
-                    maxLength={40}
-                    aria-label={t('Слово поиска')}
-                    placeholder={t('тамада')}
-                    className="flex-1 min-w-0 h-9 px-3 rounded-full bg-[var(--bg)] text-[12.5px] outline-none placeholder:text-[var(--soft2)]"
-                  />
-                  <select
-                    value={s.categoryId}
-                    onChange={e => editSynonym(i, { categoryId: e.target.value })}
-                    aria-label={t('Категория слова')}
-                    className="h-9 px-2 rounded-full bg-[var(--bg)] text-[11.5px] outline-none max-w-[42%]"
-                  >
-                    {categories.map(c => <option key={c.id} value={c.id}>{c.title || c.id}</option>)}
-                  </select>
-                  <button onClick={() => dropSynonym(i)} aria-label={t('Удалить слово')} className="press w-8 h-8 rounded-full bg-[var(--bg)] flex items-center justify-center shrink-0">
-                    <Trash2 size={14} className="text-[var(--soft)]" />
+              {synonyms.map((s, i) => {
+                const word = synKey(s.word)
+                const duplicate = repeats.has(word)
+                const issue = Object.hasOwn(rowErr, word) ? rowErr[word] : undefined
+                return <div key={s.key} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 border-b border-[var(--line)] py-3 text-sm last:border-none md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+                  <div className="min-w-0 col-span-2 md:col-span-1">
+                    <label htmlFor={`search-word-${s.key}`}>{t('Слово поиска')}</label>
+                    <input id={`search-word-${s.key}`} value={s.word} onChange={e => editSynonym(i, { word: e.target.value })}
+                      maxLength={40} placeholder={t('тамада')} className={categoryField}
+                      aria-invalid={!word || duplicate || !!issue} aria-describedby={duplicate || issue ? `word-error-${s.key}` : undefined} />
+                    {(duplicate || issue) && <span id={`word-error-${s.key}`} className="block mt-1 text-[var(--rose-ink)]">
+                      {duplicate && <span>{t('повторяется')}</span>}
+                      {issue && <span className="block" role="alert">{issue}</span>}
+                    </span>}
+                  </div>
+                  <label className="min-w-0">{t('Категория слова')}
+                    <select value={s.categoryId} onChange={e => editSynonym(i, { categoryId: e.target.value })}
+                      aria-label={t('Категория слова')} aria-invalid={!s.categoryId} className={categoryField}>
+                      {categories.map((c, index) => <option key={index} value={c.id}>{c.title || c.id}</option>)}
+                    </select>
+                  </label>
+                  <button onClick={() => dropSynonym(i)} aria-label={t('Удалить слово')} className="press mt-6 size-11 rounded-lg bg-[var(--bg)] flex items-center justify-center">
+                    <Trash2 size={16} className="text-[var(--soft)]" />
                   </button>
-                  {repeats.has(synKey(s.word)) && (
-                    <p className="basis-full text-[11px] text-[var(--rose-ink)] pl-3 -mt-1">{t('повторяется')}</p>
-                  )}
-                  {rowErr[synKey(s.word)] && (
-                    <p role="alert" className="basis-full text-[11px] text-[var(--rose-ink)] pl-3 -mt-1">{rowErr[synKey(s.word)]}</p>
-                  )}
                 </div>
-              ))}
+              })}
             </div>
             <button onClick={addSynonym} className="press w-full card-s h-11 text-[12px] font-semibold flex items-center justify-center gap-1.5">
               <Plus size={14} /> {t('Добавить слово')}
@@ -1530,9 +1750,9 @@ export function AdminCategories() {
               </p>
             )}
             <button
-              disabled={invalid || busy}
-              onClick={() => setConfirm(true)}
-              className="press w-full h-[50px] rounded-full grad text-[var(--on-grad)] text-[13px] font-semibold disabled:opacity-50"
+              disabled={invalid || busy || q.refreshing}
+              onClick={event => setConfirm(event.currentTarget)}
+              className={adminPrimary + ' w-full'}
             >
               {t('Сохранить')}
             </button>
@@ -1552,7 +1772,14 @@ export function AdminCategories() {
       {/* Число в диалоге — размер собранного тела, а не длина черновика:
           обещать надо ровно то, что уйдёт на сервер. */}
       {confirm && (
-        <ConfirmSave words={Object.keys(synBody).length} busy={busy} onCancel={() => setConfirm(false)} onConfirm={save} />
+        <AdminConfirmation trigger={confirm} title={t('Сохранить справочник?')} action={t('Сохранить')}
+          busy={busy} onCancel={() => setConfirm(null)} onConfirm={save}>
+          {t('Словарь синонимов заменится целиком: на сервере останутся только строки с этого экрана.')}
+          <b className="block mt-2 text-[var(--ink)]">{t('Уйдёт строк словаря:')} {Object.keys(synBody).length}</b>
+          {synonyms.length === 0 && <strong className="block mt-2 text-[var(--rose-ink)]">
+            {t('Поиск будет работать только по названиям категорий.')}
+          </strong>}
+        </AdminConfirmation>
       )}
     </div>
   )

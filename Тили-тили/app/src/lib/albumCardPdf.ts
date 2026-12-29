@@ -1,7 +1,15 @@
 import type { Schema, Template } from '@pdfme/common'
+import { t } from './i18n'
 import { getStationeryTheme, type StationeryThemeId } from './stationeryThemes'
 
 export type AlbumCardPdf = { title: string; instructions: string; qrValue: string; theme?: StationeryThemeId }
+
+export function albumCardInstructions(): string {
+  return [
+    t('1. Откройте личное приглашение от пары.'),
+    t('2. Отсканируйте QR в том же браузере.'),
+  ].join('\n')
+}
 
 export async function createAlbumCardPdf(card: AlbumCardPdf, font: Uint8Array): Promise<Uint8Array> {
   const theme = getStationeryTheme(card.theme)

@@ -1737,6 +1737,50 @@ describe.skipIf(!live)('020: family invitations and separate people', () => {
     return response.json().id as string
   }
 
+  it.each([false, true])('keeps the family booking and remaining guests’ placements after primary removal (linked: %s)', async linked => {
+    const f = await family()
+    const headers = auth(f.token)
+    const base = `/weddings/${f.weddingId}`
+    const lodging = base + '/logistics/lodging'
+    const hotelId = await lodgingHotel(f, 'Семейный номер', 1)
+    const booked = await app.inject({ method: 'POST', url: `/join/${encodeURIComponent(f.guestToken)}/hotels`, payload: { hotelId } })
+    expect(booked.statusCode, booked.body).toBe(200)
+    const companion = (await app.db!.query<{ id: string }>(
+      'select id from guests where party_id=$1 and party_position=2', [f.partyId])).rows[0]!.id
+    const roomId = randomUUID()
+    if (linked) {
+      const room = await app.inject({ method: 'PUT', url: lodging + '/rooms/' + roomId, headers,
+        payload: { version: 0, hotelId, label: '212', capacity: 2, legacyPartyId: f.partyId } })
+      expect(room.statusCode, room.body).toBe(200)
+      for (const guestId of [f.primaryId, companion]) {
+        const personal = await app.inject({ method: 'PUT', url: lodging + '/placements/' + randomUUID(), headers,
+          payload: { version: 0, roomId, guestId, checkIn: '2027-06-12', checkOut: '2027-06-15',
+            responsibleId: null, source: 'hotel' } })
+        expect(personal.statusCode, personal.body).toBe(200)
+      }
+    }
+    const remove = async (id: string) => {
+      const deleted = await app.inject({ method: 'DELETE', url: base + '/guests/' + id, headers })
+      expect(deleted.statusCode, deleted.body).toBe(204)
+    }
+    const inventory = async () => (await app.db!.query(
+      `select h.booked, lodging_inventory_used(h.id) as used, b.guest_id, b.party_id
+       from hotel_blocks h left join hotel_bookings b on b.hotel_id=h.id where h.id=$1`, [hotelId])).rows
+    await remove(linked ? f.primaryId : f.primaryId.toUpperCase())
+    expect(await inventory()).toEqual([{ booked: 1, used: 1, guest_id: companion, party_id: f.partyId }])
+    const plan = await app.inject({ method: 'GET', url: lodging, headers })
+    expect(plan.statusCode, plan.body).toBe(200)
+    expect(plan.json()).toMatchObject({
+      placements: linked ? [{ roomId, guestId: companion }] : [], rooms: linked ? [{ id: roomId, legacyPartyId: f.partyId }] : [],
+      requests: linked ? [] : [{ hotelId, partyId: f.partyId }],
+    })
+    const guestView = await app.inject({ method: 'GET', url: `/join/${encodeURIComponent(f.guestToken)}/hotels` })
+    expect(guestView.statusCode, guestView.body).toBe(200)
+    expect(guestView.json()).toContainEqual(expect.objectContaining({ id: hotelId, booked: 1, mine: true }))
+    await remove(companion)
+    expect(await inventory()).toEqual([{ booked: 0, used: linked ? 1 : 0, guest_id: null, party_id: null }])
+  })
+
   it('FR-043 links a legacy family request once and exposes only that family’s lodging', async () => {
     const f = await family()
     const other = await family(f, 'Анна', false)

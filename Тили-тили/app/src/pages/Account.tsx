@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { ChevronLeft, Shield, Smartphone, ChevronRight, Eye, HelpCircle, LogOut, MapPin, MonitorSmartphone, Moon } from 'lucide-react'
 import { TopBar, Tile } from '@/components/chrome'
@@ -8,6 +8,9 @@ import { AttentionSettings } from '@/components/AttentionSettings'
 import { AccountDataExport } from '@/components/AccountDataExport'
 import { AccountRemovalNotice } from '@/components/AccountRemovalNotice'
 import { ConsentDocuments } from '@/components/ConsentDocuments'
+import { PrivateReturnNotice } from '@/components/PrivateReturnNotice'
+import { resolvePrivateReturn } from '@/lib/api/privateReturn'
+import { PRIVATE_RETURN_UNAVAILABLE, privateReturnState, readPrivateReturn } from '@/lib/privateReturn'
 import { ServicePlans } from '@/components/ServicePlans'
 import { useStore } from '@/lib/store'
 import { Check } from 'lucide-react'
@@ -18,6 +21,7 @@ import { explainError, useApi } from '@/lib/api/useApi'
 import { getPolicy } from '@/lib/api/legal'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
+import { useVendorReturn } from './useVendorReturn'
 import { useInlineFormFocus } from '@/lib/useInlineFormFocus'
 import { LEGAL_TEXT_VERSION } from '@/lib/legal'
 import { endSession, getMe, getPushSubscriptions, getSessions, patchMe, signOutEverywhere, signOutHere, forgetLocally, withdrawConsent, JOIN_CODE_KEY, SESSION_EXPIRED_STATE } from '@/lib/api/auth'
@@ -65,11 +69,20 @@ function takeJoinCode(): string | null {
 export function Auth() {
   const nav = useNavigate()
   const loc = useLocation()
+  const destination = readPrivateReturn(loc.state)
+  const returnMounted = useRef(false)
+  useLayoutEffect(() => {
+    returnMounted.current = true
+    return () => { returnMounted.current = false }
+  }, [])
+  const [returnUnavailable, setReturnUnavailable] = useState(false)
   const { adoptWeddings, finishOnboarding } = useStore()
   const recovery = useApi(() => api.get('/auth/recovery/availability', { auth: false }), [])
   const [step, setStep] = useState<0 | 1 | 2>(0)
   const [phone, setPhone] = useState('')
-  const [code, setCode] = useState(['', '', '', ''])
+  const [code, setCode] = useState('')
+  const codeInput = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (step === 1) codeInput.current?.focus() }, [step])
   const [sec, setSec] = useState(0)
   const [busy, setBusy] = useState(false)
   /* Сюда привёл гейт согласия после смерти сессии (F4-F-G6r5-02): причина — словами `ErrorState`, первое действие её сменит. */
@@ -98,6 +111,14 @@ export function Auth() {
    * повторить «Войти» нельзя, а повторить выбор пути — можно («Продолжить»).
    */
   const [signedIn, setSignedIn] = useState(false)
+  const returnAttempt = useRef<ReturnType<typeof beginLocalSessionAction> | null>(null)
+  const restartSignIn = useCallback(() => {
+    returnAttempt.current = null
+    setBusy(false); setSignedIn(false); setStep(0); setPhone(''); setCode(''); setSec(0)
+    setConsent(false); setAdult(false); setReturnUnavailable(false)
+    setErr(t('Сессия изменилась. Войдите снова.'))
+  }, [])
+  useLayoutEffect(() => signedIn ? onSessionChanged(restartSignIn) : undefined, [signedIn, restartSignIn])
   const [joinCodeDraft, setJoinCodeDraft] = useState<string | null>(null)
   /*
    * Действующая редакция — с сервера, и СВЕРЯЕТСЯ с той, что лежит в сборке.
@@ -162,6 +183,7 @@ export function Auth() {
     setBusy(true); setErr(null)
     try {
       const r = await api.post('/auth/otp', { phone: `+7${phone}` })
+      setCode('')
       setSec(r?.resendAfter ?? 60)
       setStep(1)
     } catch (e) {
@@ -187,7 +209,15 @@ export function Auth() {
    * своей свадьбы или к выбору роли.
    */
   const afterSignIn = async () => {
-    setBusy(true); setErr(null)
+    if (returnAttempt.current) return
+    setBusy(true); setErr(null); setReturnUnavailable(false)
+    const owner = beginLocalSessionAction()
+    returnAttempt.current = owner
+    const scope = { assertCurrent: () => {
+      if (!returnMounted.current || returnAttempt.current !== owner || !isAuthorized()) throw new Error('Sign-in view is no longer current')
+      owner.assertCurrent()
+    } }
+    let weddingCheck = false
     try {
       const vendorStaffCode = (loc.state as { vendorStaffCode?: unknown } | null)?.vendorStaffCode
       if (typeof vendorStaffCode === 'string' && (vendorStaffCode === '' || /^[A-Za-z0-9_-]{43}$/.test(vendorStaffCode))) {
@@ -201,7 +231,20 @@ export function Auth() {
       }
       const joinCode = takeJoinCode()
       if (joinCode) { nav(`/join/${encodeURIComponent(joinCode)}`); return }
-      const list = await listMyWeddings()
+      if (destination) {
+        const resume = await resolvePrivateReturn(destination, scope)
+        scope.assertCurrent()
+        if (resume.path) {
+          const state = resume.unavailable ? PRIVATE_RETURN_UNAVAILABLE
+            : destination.supportMessageId ? privateReturnState(resume.path, destination.supportMessageId) : undefined
+          nav(resume.path, { replace: true, state })
+          return
+        }
+        setReturnUnavailable(true)
+      }
+      weddingCheck = true
+      const list = await listMyWeddings(scope)
+      scope.assertCurrent()
       /* Список отдаётся стору: он закрывает сверку и выбирает свадьбу, иначе
          после выхода и повторного входа сверка висела бы в `idle` навсегда. */
       adoptWeddings(list)
@@ -212,27 +255,32 @@ export function Auth() {
         nav(`/vendor/${vendorProfileId}`, { replace: true })
         return
       }
-      if (mine) nav('/home')
+      if (mine) nav('/home', destination ? { state: PRIVATE_RETURN_UNAVAILABLE, replace: true } : undefined)
       else setStep(2)
     } catch (e) {
+      if (!returnMounted.current || returnAttempt.current !== owner) return
+      try { scope.assertCurrent() } catch { restartSignIn(); return }
       /* Список не пришёл — не гадаем, есть ли свадьба: показываем причину и
          «Продолжить». Код из SMS уже погашен, повторить можно только этот шаг.
          Стору — «не пришёл», а не «едет»: иначе экраны ждали бы сверку вечно. */
-      adoptWeddings(null)
+      if (weddingCheck) adoptWeddings(null)
       setErr(explain(e))
     } finally {
-      setBusy(false)
+      owner.close()
+      if (returnAttempt.current === owner) {
+        returnAttempt.current = null
+        if (returnMounted.current) setBusy(false)
+      }
     }
   }
 
   const submitCode = async () => {
-    const value = code.join('')
-    if (!consentIsCurrent() || !consent || !adult || value.length !== 4 || busy) return
+    if (!consentIsCurrent() || !consent || !adult || code.length !== 4 || busy) return
     setBusy(true); setErr(null)
     try {
       const r = await api.post('/auth/otp/verify', {
         phone: `+7${phone}`,
-        code: value,
+        code,
         device: navigator.userAgent.slice(0, 120),
       })
       if (!r?.accessToken || !r.refreshToken) throw new Error('нет токенов в ответе')
@@ -266,9 +314,10 @@ export function Auth() {
        * Ошибка — молча: пояс не стоит того, чтобы ломать вход.
        */
       void patchMe({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => undefined)
+      setCode('')
       setSignedIn(true)
     } catch (e) {
-      setCode(['', '', '', ''])
+      setCode('')
       setErr(explain(e))
       setBusy(false)
       return
@@ -278,8 +327,13 @@ export function Auth() {
 
   /* Назад с шага кода — на шаг номера; согласие при этом снимается (D1-12). */
   const back = () => {
-    if (step === 0) { nav('/'); return }
+    if (step === 0) {
+      if (destination) nav(destination.path, { replace: true })
+      else nav('/')
+      return
+    }
     setConsent(false); setAdult(false)
+    setCode(''); setErr(null)
     setStep((step - 1) as 0 | 1)
   }
   /* Смена уже набранного номера снимает галочку: подпись стояла под другим
@@ -287,7 +341,7 @@ export function Auth() {
      не наказывается — это один и тот же человек и одно действие. */
   const changePhone = (value: string) => {
     const digits = value.replace(/[^\d]/g, '').slice(0, 10)
-    if (consent && phone.length === 10 && digits !== phone) { setConsent(false); setAdult(false) }
+    if (phone.length === 10 && digits !== phone) { setConsent(false); setAdult(false) }
     /* Срок из 429 относится к набранному номеру (лимиты — по номеру и паре
        номер+адрес): другой номер — другой запрос, ждать за него нечего. */
     if (step === 0 && digits !== phone) setSec(0)
@@ -299,36 +353,39 @@ export function Auth() {
   }
   /* Вошли, но не узнали, куда идти (список свадеб не пришёл): кнопка
      повторяет только этот шаг — код из SMS уже погашен. */
-  const primaryLocked = busy || (signedIn ? false : !canConsent || (step === 0 ? !consent || !adult || phone.length !== 10 || sec > 0 : code.join('').length !== 4))
+  const primaryLocked = busy || (!signedIn && (!canConsent || !consent || !adult || (step === 0 ? phone.length !== 10 || sec > 0 : code.length !== 4)))
 
   return (
-    <div className="min-h-dvh flex flex-col">
+    <div className="min-h-dvh flex flex-col mx-auto w-full max-w-md">
       <div className="flex items-center px-5 pt-7">
-        <button onClick={back} className="press w-10 h-10 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
+        <button onClick={back} disabled={busy} className="press w-11 h-11 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
           <ChevronLeft size={18} />
         </button>
       </div>
 
+      {step === 2 && returnUnavailable && <PrivateReturnNotice />}
       {step === 0 && (
         <div className="flex-1 px-7 pt-10 fade-up">
           <div className="w-[72px] h-[72px] rounded-[24px] grad flex items-center justify-center text-[var(--on-grad)] text-[28px] font-serif-d" style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}>{t('Тт')}</div>
-          <h1 className="font-serif-d text-[32px] mt-7">{t('С возвращением')}</h1>
-          <p className="text-[13.5px] text-[var(--soft)] mt-2 font-light">{t('Введите номер телефона — пришлём код из SMS')}</p>
+          <h1 className="font-serif-d text-[32px] mt-7">{t('Войти по телефону')}</h1>
+          <p className="text-[15px] text-[var(--ink2)] mt-2">{t('Введите номер телефона — пришлём код из SMS')}</p>
+          <p className="text-sm text-[var(--ink2)] mt-2">{t('Вы гость? Откройте ссылку от пары. Вход по SMS не нужен.')}</p>
+          {destination && <p className="mt-2 text-sm text-[var(--ink)]">{t('После входа проверим доступ к открытой странице.')}</p>}
           <div className="card-s flex items-center gap-3 px-5 py-4 mt-8">
             <Smartphone size={18} className="text-[var(--rose-deep)]" />
             <span className="text-[15px] font-semibold">+7</span>
-            <input type="tel" autoComplete="tel" value={phone} onChange={e => changePhone(e.target.value)}
-              inputMode="tel" placeholder="917 123-45-67" className="bg-transparent outline-none text-[15px] w-full placeholder:text-[var(--soft2)]" />
+            <input type="tel" aria-label={t('Телефон')} autoComplete="tel" value={phone} onChange={e => changePhone(e.target.value)}
+              inputMode="tel" placeholder="917 123-45-67" className="bg-transparent text-base min-w-0 w-full placeholder:text-[var(--soft2)]" />
           </div>
           <div className="mt-5">
-            <ConsentDocuments checked={consent} disabled={!canConsent}
+            <ConsentDocuments inline checked={consent} disabled={!canConsent}
               policyVersion={versionMismatch ? null : serverVersion}
               onToggle={() => consentIsCurrent() && setConsent(value => !value)} />
           </div>
           <button
             onClick={() => consentIsCurrent() && setAdult(!adult)}
             disabled={!canConsent}
-            className="press w-full flex items-start gap-3 mt-3 text-left disabled:opacity-60"
+            className="press w-full flex items-start gap-3 mt-3 min-h-11 text-left disabled:opacity-60"
             role="checkbox"
             aria-checked={adult}
             aria-label={t('Мне есть 18 лет')}
@@ -336,7 +393,7 @@ export function Auth() {
             <span className={cn('w-[22px] h-[22px] rounded-[7px] shrink-0 flex items-center justify-center mt-0.5 border-[1.5px]', adult ? 'grad border-transparent' : 'border-[var(--line)] bg-[var(--card)]')}>
               {adult && <Check size={13} className="text-[var(--on-grad)]" />}
             </span>
-            <span className="text-[11px] text-[var(--ink2)] leading-relaxed">{t('Мне есть 18 лет')}</span>
+            <span className="text-sm text-[var(--ink2)] leading-relaxed">{t('Мне есть 18 лет')}</span>
           </button>
           {versionMismatch && (
             <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] leading-relaxed mt-2.5">
@@ -357,20 +414,20 @@ export function Auth() {
       {step === 1 && (
         <div className="flex-1 px-7 pt-10 fade-up">
           <h1 className="font-serif-d text-[32px]">{t('Код из SMS')}</h1>
-          <p className="text-[13.5px] text-[var(--soft)] mt-2 font-light">{t('Отправили на +7')}{phone || '··· ···-··-··'}</p>
-          <div className="flex gap-3 mt-8">
-            {code.map((c, k) => (
-              <input key={k} value={c} inputMode="numeric" maxLength={1}
-                id={`otp-${k}`}
-                onChange={e => {
-                  const v = e.target.value.replace(/\D/g, '')
-                  setCode(cc => cc.map((x, i) => (i === k ? v : x)))
-                  if (v && k < 3) document.getElementById(`otp-${k + 1}`)?.focus()
-                }}
-                className="card-s w-full aspect-square text-center text-[22px] font-bold outline-none focus:ring-2 focus:ring-[var(--rose)]" />
-            ))}
+          <p id="otp-phone" className="text-sm text-[var(--ink2)] mt-2">{t('Отправили на +7')}{phone || '··· ···-··-··'}</p>
+          <div className="mt-6">
+            <label htmlFor="otp-code" className="block text-sm font-semibold">{t('Четыре цифры из SMS')}</label>
+            <input ref={codeInput} id="otp-code" type="text" autoComplete="one-time-code" inputMode="numeric"
+              value={code} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 4))}
+              aria-describedby="otp-phone" disabled={busy || signedIn}
+              className="card-s mt-2 w-full min-h-14 px-4 text-2xl font-semibold tracking-widest" />
           </div>
-          <button onClick={() => { if (sec === 0) void requestCode() }} className={cn('text-[12px] font-semibold mt-6 press', sec > 0 ? 'text-[var(--soft2)]' : 'text-[var(--rose-ink)]')}>
+          <button type="button" onClick={back} disabled={busy || signedIn}
+            className="press min-h-11 mt-3 text-sm font-semibold text-[var(--rose-ink)] underline underline-offset-2 disabled:opacity-50">
+            {t('Изменить номер телефона')}
+          </button>
+          <button type="button" onClick={() => void requestCode()} disabled={busy || signedIn || sec > 0 || !canConsent || !consent || !adult}
+            className="press ml-3 min-h-11 mt-3 text-sm font-semibold text-[var(--rose-ink)] disabled:text-[var(--ink2)]">
             {sec > 0 ? `${t('Отправить код повторно · ')}${mmss(sec)}` : t('Отправить код повторно')}
           </button>
         </div>
@@ -436,7 +493,7 @@ export function Auth() {
             className={cn('press w-full h-[54px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px]', primaryLocked && 'opacity-40')}
             style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}
           >
-            {busy ? t('Секунду…') : signedIn ? t('Продолжить') : step === 0 ? (sec > 0 ? `${t('Получить код')} · ${mmss(sec)}` : t('Получить код')) : t('Войти')}
+            {busy ? (signedIn && destination ? t('Проверяем доступ…') : t('Секунду…')) : signedIn ? t('Продолжить') : step === 0 ? (sec > 0 ? `${t('Получить код')} · ${mmss(sec)}` : t('Получить код')) : t('Войти')}
           </button>
         )}
       </div>
@@ -473,15 +530,14 @@ const PUSH_STATUS_LABEL: Record<NotificationPush['state'], string> = {
 }
 
 export function Notifications() {
-  const sessionKey = useLegacySessionKey('notifications')
-  return <SessionNotifications key={sessionKey} />
+  const { pathname } = useLocation()
+  const sessionKey = useLegacySessionKey(pathname)
+  return <SessionNotifications key={sessionKey} inCabinet={pathname === '/vendor-app/notifications'} />
 }
 
-function SessionNotifications() {
-  const nav = useNavigate()
+function SessionNotifications({ inCabinet }: { inCabinet: boolean }) {
   const capture = useLegacyActionScope('notifications')
   const q = useApi(() => getNotifications(capture()), [capture])
-  const online = useProgramOnline(q.reload)
   const items = q.data ?? []
   /*
    * Роль решает ответ сервера, а не отсутствие свадьбы (ERR-0278/R-278):
@@ -502,6 +558,20 @@ function SessionNotifications() {
     throw e
   }), [capture])
   const isVendor = !!vendorProbe.data
+  const { reload: reloadInbox } = q
+  const { reload: reloadRole } = vendorProbe
+  const refreshInbox = useCallback(() => { reloadInbox(); reloadRole() }, [reloadInbox, reloadRole])
+  const online = useProgramOnline(inCabinet ? reloadInbox : refreshInbox, !inCabinet)
+  const roleReady = ready(vendorProbe) && !vendorProbe.refreshing
+  const { region: inboxRegion, row: inboxRow, open: openInbox } = useVendorReturn(inCabinet ? 'inbox' : 'pair-inbox',
+    online && ready(q) && !q.refreshing && (inCabinet || roleReady))
+  // Прямая карточка и меню проверяют права самостоятельно. Обычные ссылки зависят от роли.
+  const allowed = (to: string | null) => !!to && (roleReady || isExplicitDealNotice(to)
+    || !!cateringNoticeWedding(to) || to === unscopedCateringNoticePath)
+  const waitingForRole = !roleReady && items.some(n => {
+    const to = notificationRoute(n.link, { vendor: inCabinet }) ?? notificationRoute(n.link)
+    return to && !allowed(to)
+  })
   /* Отметка уже ушла на сервер, но список перечитывается не мгновенно.
      Держим её здесь, чтобы точка гасла под пальцем, а не через круг. */
   const [readNow, setReadNow] = useState<string[]>([])
@@ -520,8 +590,7 @@ function SessionNotifications() {
         setMarkErr(explainError(e))
       })
     }
-    // Карточка конкретной сделки и меню проверяют доступ на своём экране.
-    if (to && (ready(vendorProbe) || isExplicitDealNotice(to) || cateringNoticeWedding(to) || to === unscopedCateringNoticePath)) nav(to)
+    if (to && allowed(to)) openInbox(id, to)
   }
 
   /* «Прочитать все» — один запрос `POST /notifications/read-all` (план
@@ -569,12 +638,17 @@ function SessionNotifications() {
   ]
   const unread = items.filter(n => !isRead(n)).length
   return (
-    <div className="pb-28">
-      <TopBar back title={t('Уведомления')} right={unread > 0 ? (
-        <button onClick={markAll} disabled={marking || !online} className="press text-[11px] font-bold text-[var(--rose-deep)] disabled:opacity-50">{t('Прочитать все')}</button>
+    <div ref={inboxRegion} tabIndex={-1} className="pb-28">
+      <TopBar back fallback={inCabinet ? '/vendor-app' : undefined} title={t('Уведомления')} right={unread > 0 || marking ? (
+        <button type="button" onClick={markAll} aria-disabled={marking || !online} className="press min-h-11 px-2 text-sm font-bold text-[var(--rose-deep)] aria-disabled:opacity-50">{t('Прочитать все')}</button>
       ) : undefined} />
       <AsyncState q={q} />
       {!online && <p role="status" className="px-6 mt-3 text-[12px]">{t('Нет связи с сервером')}</p>}
+      {waitingForRole && online && <div className="px-5 mt-3 text-sm text-[var(--ink2)]">
+        {vendorProbe.loading || vendorProbe.refreshing ? <p role="status">{t('Проверяем, какие разделы вам доступны…')}</p>
+          : <><p>{t('Для перехода по части уведомлений нужно проверить доступ.')}</p>
+            <AsyncState q={vendorProbe} forbiddenText={vendorProbe.forbiddenText} /></>}
+      </div>}
       {markErr && <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] leading-relaxed px-6 mt-3">{markErr}</p>}
       {ready(q) && !items.length && (
         <p className="text-[12px] text-[var(--soft)] text-center py-10 px-8 leading-relaxed">{t('Пока тихо. Здесь появятся новости по сделкам, задачам и гостям.')}</p>
@@ -582,7 +656,7 @@ function SessionNotifications() {
       {groups.filter(([, list]) => list.length > 0).map(([label, list]) => (
         <div key={label}>
           <div className="px-5 mt-3">
-            <span className="text-[10px] tracking-[.18em] uppercase text-[var(--soft)] font-semibold px-1">{label}</span>
+            <h2 className="px-1 text-sm font-semibold text-[var(--ink2)]">{label}</h2>
           </div>
           <div className="px-5 mt-2 space-y-2.5 stagger">
             {list.map(n => {
@@ -595,18 +669,23 @@ function SessionNotifications() {
                  не маршрутом приложения — переводим. Незнакомое место никуда
                  не ведёт: уведомление просто отмечается прочитанным. */
               const to = notificationRoute(n.link, { vendor: isVendor })
+              const canOpen = allowed(to)
               const pushLabel = n.push?.confirmedDeliveryAt ? 'Доставка push подтверждена'
                 : n.push && PUSH_STATUS_LABEL[n.push.state]
               return (
-                <button key={n.id} onClick={() => openNotice(n.id, to)} className="press w-full card-s p-4 flex gap-3 fade-up relative text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose)]">
-                  {!isRead(n) && <span className="absolute top-4 right-4 w-2 h-2 rounded-full bg-[var(--rose)]" />}
+                <button key={n.id} type="button" ref={button => inboxRow(n.id, button)} onClick={() => openNotice(n.id, to)} className="press w-full card-s p-4 flex gap-3 fade-up relative text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose)]">
+                  {!isRead(n) && <span aria-hidden="true" className="absolute top-4 right-4 w-2 h-2 rounded-full bg-[var(--rose)]" />}
                   <Tile icon={look.icon} tile={look.tile} size={42} />
                   <div className="min-w-0">
                     <b className="text-[13px]">{title}</b>
                     <p className="text-[11.5px] text-[var(--soft)] leading-relaxed mt-0.5 pr-4">{body}</p>
                     <span className="text-[10px] text-[var(--soft2)]">{when(n.createdAt)}</span>
                     {pushLabel && <p className="mt-0.5 text-[10px] text-[var(--soft)]">{t(pushLabel)}</p>}
-                    <span className="sr-only">{isRead(n) ? t('Прочитано') : t('Не прочитано')}</span>
+                    {canOpen && <span className="mt-2 flex items-center gap-1 text-sm font-semibold text-[var(--rose-ink)]">
+                      {to === '/vendor-app/deals' ? t('Открыть сделки') : to?.startsWith('/vendor-app/deals/') ? t('Открыть заказ') : t('Открыть')}
+                      <ChevronRight aria-hidden="true" size={16} />
+                    </span>}
+                    <span className={inCabinet ? 'sr-only' : 'mt-1 block text-xs text-[var(--ink2)]'}>{isRead(n) ? t('Прочитано') : t('Не прочитано')}</span>
                   </div>
                 </button>
               )
@@ -769,14 +848,14 @@ function DevicePushRow({ top = true, inbox, assertOrigin, isOriginCurrent }: { t
     : t('Push на этом устройстве выключен')
   const canToggle = state === 'on' || state === 'unverified' || (state === 'off' && Boolean(key))
   const looksOn = state === 'on' || state === 'unverified'
-  const showInbox = state === 'unsupported' || state === 'denied' || (!channels.loading && !channels.refreshing && !key)
+  const showInbox = inbox === '/notifications' || state === 'unsupported' || state === 'denied' || (!channels.loading && !channels.refreshing && !key)
   return (
     <div className={cn('py-3.5', top && 'border-t border-[var(--track)]')}>
       <div className="flex items-center gap-3">
         <Smartphone size={16} className="text-[var(--ink2)]" />
         <span className="flex-1 text-[13px] font-medium">{t('Push на этом устройстве')}</span>
         {canToggle && (
-          <button disabled={busy} onClick={toggle} className={cn('w-[46px] h-[27px] rounded-full transition-colors relative disabled:opacity-50', looksOn ? 'grad' : 'bg-[var(--track)]')} aria-label={t('Push на этом устройстве')}>
+          <button type="button" disabled={busy} onClick={toggle} className={cn('w-[46px] h-[27px] rounded-full transition-colors relative disabled:opacity-50', looksOn ? 'grad' : 'bg-[var(--track)]')} aria-label={t('Push на этом устройстве')} aria-pressed={state === 'unverified' ? 'mixed' : looksOn}>
             <span className={cn('absolute top-[3px] w-[21px] h-[21px] rounded-full bg-[var(--card)] shadow transition-all', looksOn ? 'left-[22px]' : 'left-[3px]')} />
           </button>
         )}
@@ -851,8 +930,19 @@ export function Settings({ vendor = false }: { vendor?: boolean }) {
 
 function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: boolean } & SettingsOrigin) {
   const nav = useNavigate()
+  const { hash } = useLocation()
   const removalNoticeId = useId()
   const archiveNoticeId = useId()
+  const sessionLabelId = useId()
+  useEffect(() => {
+    if (vendor || !['#profile', '#notifications', '#devices'].includes(hash)) return
+    const frame = requestAnimationFrame(() => {
+      const heading = document.getElementById(hash.slice(1))
+      heading?.focus({ preventScroll: true })
+      heading?.scrollIntoView?.({ block: 'start' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [hash, vendor])
   const options = { assertCurrent: assertOrigin }
   const me = useApi(() => getMe(options), [])
   const sessions = useApi(() => getSessions(options), [])
@@ -864,6 +954,12 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
     () => (vendor ? getVendorProfile(options).catch(() => null) : Promise.resolve(null)),
     [vendor],
   )
+  const vendorReturn = useVendorReturn('vendor-settings', vendor && ready(me) && !me.refreshing && !profile.loading && !profile.refreshing)
+  const rememberVendorLink = (event: MouseEvent<HTMLAnchorElement>, id: string) => {
+    if (vendor && !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
+      vendorReturn.remember(id)
+    }
+  }
   const [leavingHere, setLeavingHere] = useState(false)
   /* Тумблер отзывается сразу, запрос уходит следом: ждать круга до сервера,
      чтобы переключатель сдвинулся, — это не отзывчиво. Отказ возвращает
@@ -1127,32 +1223,35 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
   }
   return (
     <div className="pb-28">
-      <TopBar back title={t('Настройки')} sub={vendor ? t('Кабинет подрядчика') : undefined} fallback={vendor ? '/vendor-app' : undefined} />
-      <div className="px-5 mt-3 space-y-3.5">
-        <Link to="/delegated-tasks" className="press card flex items-center justify-between gap-3 px-4 py-3.5 text-sm font-semibold">
-          {t('Мои поручения')}
+      <TopBar back title={t('Настройки')} sub={vendor ? t('Кабинет подрядчика') : undefined} fallback={vendor ? '/vendor-app' : '/us'} />
+      <div ref={vendor ? vendorReturn.region : undefined} tabIndex={vendor ? -1 : undefined} className="px-5 mt-3 space-y-3.5">
+        <Link to="/delegated-tasks" ref={vendor ? node => vendorReturn.row('delegated-tasks', node) : undefined}
+          onClick={event => rememberVendorLink(event, 'delegated-tasks')} className="press card flex items-center justify-between gap-3 px-4 py-3.5 text-sm font-semibold">
+          {t(vendor ? 'Поручения организатора свадьбы' : 'Мои поручения')}
           <ChevronRight size={16} className="text-[var(--soft)]" />
         </Link>
-        <Link to="/staff-duties" className="press card flex items-center justify-between gap-3 px-4 py-3.5 text-sm font-semibold">
-          {t('Мои рабочие назначения')}
+        <Link to="/staff-duties" ref={vendor ? node => vendorReturn.row('staff-duties', node) : undefined}
+          onClick={event => rememberVendorLink(event, 'staff-duties')} className="press card flex items-center justify-between gap-3 px-4 py-3.5 text-sm font-semibold">
+          {t(vendor ? 'Назначения от компании' : 'Мои рабочие назначения')}
           <ChevronRight size={16} className="text-[var(--soft)]" />
         </Link>
         {/* Своя анкета так, как её откроет пара, — и неопубликованной тоже:
             владельца сервер пускает (контракт v0.30.1). Без анкеты строки нет. */}
-        {vendor && ready(profile) && profile.data?.id && (
-          <button onClick={() => nav(`/vendor/${profile.data?.id ?? ''}`)} className="press w-full card px-4 py-3.5 flex items-center gap-3 text-left">
+        {vendor && ready(profile) && !profile.refreshing && profile.data?.id && (
+          <button ref={node => vendorReturn.row('profile', node)} type="button" onClick={() => vendorReturn.open('profile', `/vendor/${profile.data?.id ?? ''}`)} className="press w-full card px-4 py-3.5 flex items-center gap-3 text-left">
             <Eye size={16} className="text-[var(--rose-deep)]" />
             <span className="flex-1 text-[13px] font-medium">{t('Посмотреть анкету глазами пары')}</span>
             <ChevronRight size={16} className="text-[var(--soft)]" />
           </button>
         )}
         <div className="card px-4 py-1.5">
+          <h2 className="pt-2 text-sm font-semibold">{t('Экран и язык')}</h2>
           <Row label={t('🌙 Тёмная тема')} value={theme === 'dark'} onChange={v => setTheme(v ? 'dark' : 'light')} />
           <div className="flex items-center justify-between py-3.5">
             <span className="text-[13px] font-medium">{t('Язык интерфейса')}</span>
             <div className="flex bg-[var(--track)] rounded-full p-[3px]">
               {(['ru', 'en'] as const).map(l => (
-                <button key={l} onClick={() => { if (l !== lang) { setLang(l); reloadToRoot() } }}
+                <button key={l} type="button" aria-pressed={lang === l} onClick={() => { if (l !== lang) { setLang(l); reloadToRoot() } }}
                   className={cn('press px-3.5 py-1.5 rounded-full text-[11px] font-bold transition-all', lang === l ? 'grad text-[var(--on-grad)] shadow' : 'text-[var(--soft)]')}>
                   {l === 'ru' ? 'Русский' : 'English'}
                 </button>
@@ -1161,6 +1260,7 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
           </div>
         </div>
         <div className="card px-4 py-1.5">
+          <h2 id="profile" tabIndex={-1} className="scroll-mt-4 pt-2 text-sm font-semibold">{t('Профиль')}</h2>
           <AsyncState q={me} />
           {/* Профиль и тумблеры — только по ответу сервера. До него «Имя не
               указано» и включённые push — утверждения о профиле, которого
@@ -1194,19 +1294,6 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
             </div>
           </div>
           {saveErr && <p role="alert" className="text-[11px] text-[var(--rose-ink)] py-2">{saveErr}</p>}
-          {/* Это виды уведомлений в приложении (и push, когда он включён на
-              устройстве ниже). Подпись «Push: …» обещала push, которого
-              клиент до блока 8 аудита не умел вовсе. Подрядчику — «сообщения»
-              и «сделки»: ему приходят те же виды и держат их те же настройки
-              (фича 014, A4); «дедлайны задач» — про чек-лист пары. */}
-          {!vendor && <Row label={t('Push: дедлайны задач')} value={push.tasks} onChange={v => setPush('tasks', v)} />}
-          <Row label={t('Push: сообщения')} value={push.chats} onChange={v => setPush('chats', v)} />
-          <Row label={t('Push: сделки и оплаты')} value={push.deals} onChange={v => setPush('deals', v)} />
-          <p className="text-[10.5px] text-[var(--soft)] py-2">{t('Эти переключатели управляют push. Новости остаются во входящих; отправка на устройство требует включённой подписки.')}</p>
-          {/* Тумблер «Советы ИИ-координатора» убран: таких уведомлений никто не
-              шлёт (ни одной задачи с видом «совет» в бэкенде), а переключатель
-              для того, чего нет, — обещание (R-174). Поле `push.tips` в
-              контракте остаётся — вернётся вместе с советами. */}
           </>}
           {!vendor && (
           <button onClick={() => setCityPick(true)} className="press w-full flex items-center justify-between py-3.5 border-b border-[var(--track)] last:border-none text-left">
@@ -1216,6 +1303,14 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
           )}
         </div>
         <div className="card px-4 py-1.5">
+          <h2 id="notifications" tabIndex={-1} className="scroll-mt-4 pt-2 text-sm font-semibold">{t('Уведомления')}</h2>
+          <DevicePushRow top={false} inbox={vendor ? '/vendor-app/notifications' : '/notifications'} assertOrigin={assertOrigin} isOriginCurrent={isOriginCurrent} />
+          {ready(me) && <>
+            {!vendor && <Row label={t('Push: дедлайны задач')} value={push.tasks} onChange={v => setPush('tasks', v)} />}
+            <Row label={t('Push: сообщения')} value={push.chats} onChange={v => setPush('chats', v)} />
+            <Row label={t('Push: сделки и оплаты')} value={push.deals} onChange={v => setPush('deals', v)} />
+            <p className="py-2 text-xs text-[var(--ink2)]">{t('Эти переключатели управляют push. Новости остаются во входящих; отправка на устройство требует включённой подписки.')}</p>
+          </>}
           {/* Тихие часы — обеим ролям (фича 014, A4): сервер держит их у
               человека, а не у роли, и подрядчика ночью будит то же уведомление. */}
           <div className="flex items-center gap-3 py-3.5 border-b border-[var(--track)]">
@@ -1235,16 +1330,14 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
             {!ready(me)
               ? (me.loading ? t('Загружаем…') : t('Настройки не загрузились'))
               : quiet
-                ? `${prof?.quietHours?.from ?? '22:00'}–${prof?.quietHours?.to ?? '09:00'} — ${t('тихие часы действуют и в день свадьбы.')}`
+                ? [prof?.quietHours?.from && prof.quietHours.to ? `${prof.quietHours.from}–${prof.quietHours.to}` : null,
+                  t('тихие часы действуют и в день свадьбы.')].filter(Boolean).join(' · ')
                 : t('Тихих часов нет: уведомления приходят в любое время суток.')}
           </p>
           {ready(me) && <Row label={t('Срочные проблемы моего события вне тихих часов')}
             value={prof?.urgentIncidents ?? false}
             onChange={v => save({ urgentIncidents: v }, p => ({ ...p, urgentIncidents: v }))} />}
           <p className="text-[10.5px] text-[var(--soft)] py-2">{t('Только подтверждённые проблемы. Отключённые каналы остаются выключенными.')}</p>
-          {/* Push на устройстве — обеим ролям: без ключей сервер ответит 501
-              своими словами и подрядчику, и паре (R-174). */}
-          <DevicePushRow inbox={vendor ? '/vendor-app/notifications' : '/notifications'} assertOrigin={assertOrigin} isOriginCurrent={isOriginCurrent} />
         </div>
         {weddingId && iAmCouple && ready(wedding) && ready(me) && <AttentionSettings weddingId={weddingId}
           coordinators={(wedding.data?.members ?? []).flatMap(member => member.role==='coordinator' && member.user?.id
@@ -1261,21 +1354,22 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
           </Link>
         )}
         <div className="card px-4 py-1.5">
+          <h2 id="devices" tabIndex={-1} className="scroll-mt-4 pt-2 text-sm font-semibold">{t('Доступ и устройства')}</h2>
           <AsyncState q={sessions} />
           {/* Раньше здесь всегда стояли «iPhone · Safari» и «Android · Chrome ·
               2 дня назад», а «Завершить» убирало строку с экрана и ничего не
               делало с сессией. Теперь список настоящий, и кнопка гасит доступ. */}
-          {(sessions.data ?? []).map(d => (
+          {[...(sessions.data ?? [])].sort((a, b) => Number(!!b.current) - Number(!!a.current)).map(d => (
             <div key={d.id} className="flex items-center gap-3 py-3.5 border-b border-[var(--track)] last:border-none">
               <MonitorSmartphone size={16} className="text-[var(--ink2)]" />
               <div className="flex-1 min-w-0">
-                <b className="text-[13px]">{d.device ?? t('Неизвестное устройство')}</b>
+                <b id={d.id ? `${sessionLabelId}-${d.id}` : undefined} className="text-[13px]">{d.device ?? t('Неизвестное устройство')}</b>
                 <p className={cn('text-[10px]', d.current ? 'text-[var(--sage-deep)]' : 'text-[var(--soft)]')}>
                   {d.current ? t('● текущая сессия') : sessionSince(d.createdAt)}
                 </p>
               </div>
-              {!d.current && (
-                <button onClick={() => endOther(d.id ?? '')} className="text-[10.5px] font-bold text-[var(--rose-deep)] press">{t('Завершить')}</button>
+              {!d.current && d.id && (
+                <button type="button" aria-describedby={`${sessionLabelId}-${d.id}`} onClick={() => endOther(d.id!)} className="press min-h-11 px-2 text-xs font-bold text-[var(--rose-deep)]">{t('Завершить')}</button>
               )}
             </div>
           ))}
@@ -1286,14 +1380,16 @@ function SessionSettings({ vendor, assertOrigin, isOriginCurrent }: { vendor: bo
             кабинете это и есть «Выйти» (экрана «Мы» там нет), у пары «Выйти из
             аккаунта» стоит на экране «Мы» и гасит всё — здесь второй, точный вариант. */}
         <button onClick={() => void signOutThisDevice()} disabled={leavingHere} className="press w-full card-s py-4 text-[13px] font-semibold text-[var(--rose-deep)] flex items-center justify-center gap-2 disabled:opacity-50">
-          <LogOut size={15} />{leavingHere ? t('Секунду…') : vendor ? t('Выйти') : t('Выйти только с этого устройства')}
+          <LogOut size={15} />{leavingHere ? t('Секунду…') : vendor ? t('Выйти на этом устройстве') : t('Выйти только с этого устройства')}
         </button>
         <button onClick={() => void signOut()} disabled={leaving} className="press w-full card-s py-4 text-[13px] font-semibold text-[var(--rose-deep)] flex items-center justify-center gap-2 disabled:opacity-50"><LogOut size={15} />{leaving ? t('Секунду…') : t('Выйти со всех устройств')}</button>
         {signOutErr && <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] leading-relaxed px-1">{signOutErr}</p>}
+        <h2 className="text-sm font-semibold">{t('Договоры')}</h2>
         <Link to={vendor ? '/vendor-app/archived-contracts' : '/archived-contracts'}
           className="press flex min-h-11 items-center justify-between card-s px-4 text-[13px] font-semibold">
           {t('Архив договоров')}<ChevronRight size={16} aria-hidden="true" />
         </Link>
+        {!vendor && <h2 className="text-sm font-semibold">{t('Свадьба и аккаунт')}</h2>}
         {/* Отмена свадьбы: только паре и только по ответу сервера о роли. */}
         {cancelDone === 'cancelled' ? (
           <div className="card px-4 py-5 text-center">

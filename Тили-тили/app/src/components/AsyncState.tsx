@@ -4,7 +4,8 @@
    разносить правило. Само правило линта — про скорость hot-reload, не про
    поведение приложения (тот же случай, что `lib/store.tsx`). */
 import type { ReactNode } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
+import { privateReturnState } from '@/lib/privateReturn'
 import { t } from '@/lib/i18n'
 import { SESSION_EXPIRED, SIGN_IN_REQUIRED } from '@/lib/api/client'
 import { NO_WEDDING, SIGN_IN_FIRST, type AsyncData } from '@/lib/api/useApi'
@@ -87,10 +88,12 @@ export function CabinetDenied() {
  */
 export function ErrorState({ error, retry }: { error: string; retry: () => void }) {
   const nav = useNavigate()
+  const { pathname } = useLocation()
+  const state = privateReturnState(pathname)
   if (error === t(SESSION_EXPIRED) || error === t(SIGN_IN_FIRST) || error === t(SIGN_IN_REQUIRED)) return (
     <div className="py-6 text-center">
       <p role="alert" className="text-[12px] text-[var(--rose-ink)] leading-relaxed px-6">{error}</p>
-      <button onClick={() => nav('/auth')} className="press mt-3 min-h-11 max-w-full px-5 py-2 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold break-words">{t('Войти')}</button>
+      <button onClick={() => nav('/auth', { state, replace: !!state })} className="press mt-3 min-h-11 max-w-full px-5 py-2 rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold break-words">{t('Войти')}</button>
     </div>
   )
   /* Свадьбы нет — не поломка и не «пусто»: повторять нечего, заводить — в квизе (ревью 015, FB6). */

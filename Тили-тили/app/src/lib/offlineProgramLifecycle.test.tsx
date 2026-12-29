@@ -26,7 +26,7 @@ function serve() {
     calls.push(path)
     methods.push(init?.method ?? 'GET')
     if (down) throw new TypeError('Failed to fetch')
-    const code = path.endsWith('/ack') ? ackStatus : path.endsWith('/timeline') || path === '/auth/refresh' ? status : 200
+    const code = path.endsWith('/ack') ? ackStatus : path.endsWith('/timeline') || path === '/auth/refresh' || path.startsWith('/vendor/programs') ? status : 200
     if (code !== 200) return new Response(JSON.stringify({ error: { code: 'denied', message: 'Access removed' } }), { status: code, headers: { 'content-type': 'application/json' } })
     const body = path.endsWith('/timeline') ? current : path.endsWith('/ack') ? { sourceVersion: current.sourceVersion, acknowledgedAt: '2026-09-30T09:00:00Z' }
       : path.endsWith('/messages') ? { items: [], nextCursor: null }
@@ -50,7 +50,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 describe('contractor offline program lifecycle', () => {
   it('registered reader opts into a complete wrapped heading instead of ellipsis', async () => {
     serve(); open(); const heading = await screen.findByRole('heading', { name: 'Программа свадьбы' })
-    expect(heading.className).toContain('break-words')
+    expect(heading.className).toContain('[overflow-wrap:anywhere]')
     expect(heading.className).not.toContain('truncate')
   })
   it.each(['registered', 'external'] as const)('%s keeps its permitted version read-only after actual offline event', async kind => {
@@ -154,6 +154,20 @@ describe('contractor offline program lifecycle', () => {
     const calls = control.calls.length
     fireEvent.click(screen.getByRole('link', { name: /Captured couple/ })); await screen.findByText('Permitted saved ceremony')
     expect(control.calls).toHaveLength(calls)
+  })
+  it('does not mask a refused list with an existing offline program after disconnecting', async () => {
+    const control = serve(); open()
+    await screen.findByText('Permitted saved ceremony')
+    await waitFor(() => expect(localStorage.getItem(KEY)).not.toBeNull())
+    cleanup()
+    control.status(403)
+    render(<MemoryRouter initialEntries={['/vendor-app/programs']}><VendorPrograms /></MemoryRouter>)
+    await screen.findByText('Access removed')
+    control.offline()
+    expect(screen.getByText('Access removed')).toBeTruthy()
+    expect(screen.queryByText(/Офлайн-копия/)).toBeNull()
+    expect(screen.queryByRole('link', { name: /Captured couple/ })).toBeNull()
+    expect(control.calls.at(-1)).toBe('/vendor/programs')
   })
   it('a mounted registered session replacement hides and removes the old copy', async () => {
     const control = serve(); open(); await screen.findByText('Permitted saved ceremony'); control.offline()

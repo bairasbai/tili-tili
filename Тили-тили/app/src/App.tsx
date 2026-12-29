@@ -1,5 +1,6 @@
+import { PrivateReturnNotice } from '@/components/PrivateReturnNotice'
 import { Fragment, Suspense, lazy, useEffect, useLayoutEffect, useReducer } from 'react'
-import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router'
+import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { StoreProvider, useStore } from '@/lib/store'
 import { isSharedGuestInvitePath } from '@/lib/guestInviteUrl'
 import GuestInviteShared from '@/pages/GuestInviteShared'
@@ -174,8 +175,9 @@ function consentGateFree(p: string): boolean {
 }
 
 function Shell() {
-  const { onboarded, theme, lang } = useStore()
+  const { onboarded, theme, lang, sessionRevision } = useStore()
   const loc = useLocation()
+  const navigate = useNavigate()
   /*
    * Гейт устаревшего согласия (F4, RL-1): нет своего состояния — только
    * принудительный перерендер. `bump` меняется, `consentOutdated()` читает
@@ -209,7 +211,7 @@ function Shell() {
       ?.setAttribute('content', t('Тили-тили — вся свадьба в одном приложении'))
   }, [lang])
   // новый экран — всегда с верха страницы (иначе на телефоне кажется, что «ничего не нажалось»)
-  useEffect(() => { window.scrollTo(0, 0) }, [loc.pathname])
+  useEffect(() => { window.scrollTo({ top: 0, left: 0, behavior: 'instant' }) }, [loc.pathname])
   const p = loc.pathname
   const enterRecoveredAccount = p === '/auth' && loc.state?.recoveryLogin === true
   /* Гейт держит вошедшего с устаревшей подписью на любом несвободном пути —
@@ -233,13 +235,29 @@ function Shell() {
     /* Панель платформы — не раздел пары: нижняя навигация здесь предлагала бы
        уйти в «Свадьбу» и «Чаты» посреди разбора чужой жалобы. */
     p.startsWith('/admin')
+  const Content = noTab ? 'div' : 'main'
   return (
     <div className={`app-shell${noTab ? ' no-tab' : ''}${p === '/' && !gated ? ' flex flex-col' : ''}`}>
+      {!noTab && <a href="#app-content" className="shell-skip-link" onClick={event => {
+        event.preventDefault()
+        document.getElementById('app-content')?.focus()
+      }}>{t('К содержимому')}</a>}
       <OfflineBanner />
       <Fragment key={lang}>
       <AppUpdate />
-      {gated ? <ConsentGate onDone={bump} /> : (
-      <Suspense fallback={<RouteLoading />}>
+      <Content id={noTab ? undefined : 'app-content'} tabIndex={noTab ? undefined : -1}
+        className={p === '/' && !gated ? 'flex min-h-0 flex-1 flex-col' : 'min-w-0'}>
+      {!gated && loc.state?.privateReturnUnavailable === true && <PrivateReturnNotice />}
+      {!gated && (p === '/' || p === '/home') && loc.state?.unknownAddress === true && (
+        <div className="mx-5 my-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--card)] px-4 py-1 text-sm text-[var(--ink)]">
+          <p role="status">{t('Такой страницы больше нет')}</p>
+          <button type="button" className="press min-h-11 px-2 font-semibold text-[var(--ink2)]" onClick={() => void navigate(p, { replace: true })}>
+            {t('Закрыть')}
+          </button>
+        </div>
+      )}
+      {gated ? <ConsentGate key={sessionRevision} onDone={bump} /> : (
+      <Suspense fallback={<RouteLoading key={loc.key} />}>
         <Routes>
           <Route path="/" element={<Onboarding />} />
           <Route path="/quiz" element={<Quiz />} />
@@ -255,9 +273,15 @@ function Shell() {
               в URL (SB-01, ERR-0272): видит дату, тайминг дня и чат с парой. */}
           <Route path="/guest-vendor/:token" element={<GuestVendor />} />
           <Route path="/auth" element={<Auth />} />
+          <Route path="/join/:code" element={<Join />} />
+          <Route path="/gifts" element={<GiftPick />} />
+          <Route path="/legal/offer" element={<Offer />} />
+          <Route path="/legal/privacy" element={<Privacy />} />
+          <Route path="/search" element={<SearchCategories />} />
+          {/* Данные, формы и подписки открытого экрана принадлежат текущей сессии. */}
+          <Route element={<Outlet key={sessionRevision} />}>
           <Route path="/delegated-tasks" element={<DelegatedTasks />} />
           <Route path="/staff-duties" element={<StaffDuties />} />
-          <Route path="/join/:code" element={<Join />} />
           <Route path="/home" element={onboarded ? <Home /> : <Navigate to="/" replace />} />
           <Route path="/notifications" element={<Notifications />} />
           <Route path="/settings" element={<Settings />} />
@@ -268,9 +292,6 @@ function Shell() {
           <Route path="/support/complaints" element={<OwnComplaints />} />
           <Route path="/support/complaints/:complaintId/appeal" element={<OwnerAppeal />} />
           <Route path="/support/moderation" element={<AffectedDecisions />} />
-          <Route path="/legal/offer" element={<Offer />} />
-          <Route path="/legal/privacy" element={<Privacy />} />
-          <Route path="/search" element={<SearchCategories />} />
           <Route path="/search/:catId" element={<VendorList />} />
           <Route path="/vendor/:id" element={<VendorDetail />} />
           <Route path="/compare" element={<Compare />} />
@@ -305,7 +326,6 @@ function Shell() {
             <Catering targetWeddingId={weddingId} verifiedSession={verifiedSession} />} />} />
           <Route path="/wedding/planb" element={<PlanB />} />
           <Route path="/wedding/album" element={<Album />} />
-          <Route path="/gifts" element={<GiftPick />} />
           <Route path="/wedding/invites" element={<InviteEditor />} />
           <Route path="/wedding/documents" element={<Documents />} />
           <Route path="/wedding/documents/new" element={<ContractWizard />} />
@@ -360,11 +380,13 @@ function Shell() {
           <Route path="/admin/service-plans" element={<AdminServicePlans />} />
           <Route path="/admin/safe-deals" element={<AdminSafeDeals />} />
           <Route path="/admin/wedding" element={<AdminWedding />} />
-          <Route path="*" element={<Navigate to={onboarded ? '/home' : '/'} replace />} />
+          </Route>
+          <Route path="*" element={<Navigate to={onboarded ? '/home' : '/'} state={{ unknownAddress: true }} replace />} />
         </Routes>
       </Suspense>
       )}
-      {!noTab && (vendorTab ? <VendorTabBar /> : <TabBar />)}
+      </Content>
+      {!noTab && (vendorTab ? <VendorTabBar key={sessionRevision} /> : <TabBar />)}
       </Fragment>
     </div>
   )
@@ -413,7 +435,7 @@ export default function App() {
     <ErrorBoundary>
       {recovering ? (
         <div className="app-shell no-tab">
-          <Suspense fallback={<RouteLoading />}><AccountRecovery key={key} /></Suspense>
+          <Suspense fallback={<RouteLoading key={key} />}><AccountRecovery key={key} /></Suspense>
         </div>
       ) : (
         <StoreProvider><Shell /></StoreProvider>

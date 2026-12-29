@@ -1,91 +1,169 @@
-// Сценарий: команда — пара выдаёт ссылку помощнику в /us/team → новый человек открывает /join/<code> без входа →
-// вход по SMS → «Принять приглашение» → «Вы в команде!» → главная чужой свадьбы; бюджет закрыт для роли.
-const fs = require('fs')
-const { chromium } = require(process.env.PW_CORE || 'playwright-core')
+// Пара выдаёт одноразовое приглашение. Помощник принимает его после входа по SMS.
 const { ph, run, D, FE } = require('./flow-lib.cjs')
 const digits = process.argv[2] || ph('094')
 const phone = '+7' + digits
 const expect = (c, what) => { if (!c) throw new Error('ожидалось: ' + what) }
+const open = (page, path) => page.goto(FE + path, { waitUntil: 'domcontentloaded' })
+const reply = (page, method, path) => page.waitForResponse(response =>
+  response.request().method() === method && new URL(response.url()).pathname === '/api' + path)
+const acceptButton = page => page.getByRole('button', { name: 'Принять приглашение', exact: true })
+const budgetDenied = page => page.getByText('Бюджет ведёт пара — у вашей роли к нему доступа нет.', { exact: true }).first()
+const weddingTitle = 'Аня Обход ♥ Тимур'
+const inactiveInvite = 'Ссылка недействительна: истекла, отозвана или уже использована'
 
 run('flow-join', async (step, a) => {
-  let code = null
+  let code, joinPath, expiresAt, otp, helperId
   const { weddingId: expectedWeddingId } = await a.pub()
-  await step('пара: /us/team → «Помощник» → ссылка с кодом на экране', async () => {
-    const b = await chromium.launch({ headless: true })
-    const c = await b.newContext({ viewport: { width: 390, height: 844 }, locale: 'ru-RU', storageState: `${D}/state-couple.json` })
-    const p = await c.newPage()
+  const browser = a.ctx.browser()
+  const viewport = { width: 390, height: 844 }
+  // flow-lib записывает адреса, ошибки и снимок текста своей страницы.
+  // Приглашение и ввод SMS остаются на отдельной странице того же контекста.
+  const joinPage = await a.ctx.newPage()
+  const privateStep = (label, action) => step(label, async () => {
+    try { await action() } catch (error) {
+      let message = String(error.message)
+      for (const value of [code, otp, phone, digits]) {
+        if (value) {
+          message = message.replaceAll(value, '[скрыто]').replaceAll(encodeURIComponent(value), '[скрыто]')
+        }
+      }
+      throw new Error(message)
+    }
+  })
+
+  await privateStep('пара: /us/team → «Помощник» → ссылка в диалоге', async () => {
+    const context = await browser.newContext({ viewport, locale: 'ru-RU', storageState: `${D}/state-couple.json` })
     try {
-      await p.goto(FE + '/us/team', { waitUntil: 'domcontentloaded' })
-      await p.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {})
-      await p.waitForTimeout(500)
-      const helper = p.getByRole('button', { name: /Помощник/ }).first()
-      const bx = await helper.boundingBox()
-      expect(bx, 'кнопка «Помощник» на экране команды')
-      await p.mouse.click(bx.x + bx.width / 2, bx.y + bx.height / 2)
-      await p.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {})
-      await p.waitForTimeout(800)
-      const txt = await p.evaluate(() => document.body.innerText)
-      const m = txt.match(/\/join\/([A-ZА-Я0-9-]+)/i) || txt.match(/\b([А-ЯA-Z]{4}-[A-Z0-9]{4}-[A-Z0-9]{4})\b/)
-      expect(m, 'код приглашения виден на экране: ' + txt.slice(0, 400).replace(/\n/g, ' '))
-      code = m[1]
-      expect(/Скопировать ссылку/.test(txt), 'кнопка «Скопировать ссылку»')
-      await c.storageState({ path: `${D}/state-couple.json` })
-    } finally { await b.close() }
-    return { code }
+      const page = await context.newPage()
+      await open(page, '/us/team')
+      const helper = page.getByRole('button').filter({ has: page.getByText('Помощник', { exact: true }) })
+      const [issued] = await Promise.all([
+        reply(page, 'POST', `/weddings/${expectedWeddingId}/invites`),
+        helper.click(),
+      ])
+      expect(issued.status() === 201, `сервер выдал приглашение, HTTP ${issued.status()}`)
+      const created = await issued.json()
+      expect(created.role === 'helper' && created.used === false && typeof created.code === 'string' && created.code.length > 0,
+        'выдан новый код помощника')
+      code = created.code
+      expiresAt = created.expiresAt
+      expect(Number.isFinite(Date.parse(expiresAt)), 'сервер указал срок действия приглашения')
+      const dialog = page.getByRole('dialog', { name: 'Пригласить в команду' })
+      const field = dialog.getByRole('textbox', { name: 'Ссылка приглашения', exact: true })
+      await field.waitFor({ state: 'visible' })
+      const link = await field.inputValue()
+      expect(await field.evaluate(input => input.readOnly), 'поле ссылки доступно только для чтения')
+      expect(link === created.url, 'поле содержит ссылку, которую выдал сервер')
+      const url = new URL(link)
+      expect(url.protocol === 'https:' && url.pathname === '/join/' + encodeURIComponent(code) && !url.search && !url.hash,
+        'ссылка ведёт к выданному приглашению')
+      joinPath = url.pathname
+      await dialog.getByRole('button', { name: 'Скопировать ссылку', exact: true }).waitFor({ state: 'visible' })
+      await context.storageState({ path: `${D}/state-couple.json` })
+    } finally { await context.close() }
   })
-  await step('новый человек: /join/<code> без входа — предпросмотр, «Принять» → вход по SMS', async () => {
-    await a.goto('/')
-    await a.page.evaluate(() => { localStorage.clear(); sessionStorage.clear() })
-    await a.goto('/join/' + code)
-    const t0 = await a.text()
-    expect(/приглашают вас/.test(t0) && /Аня Обход/.test(t0), 'предпросмотр с названием свадьбы: ' + t0.slice(0, 300).replace(/\n/g, ' '))
-    expect(/помощник|Помощник/.test(t0), 'роль названа')
-    await a.btn(/Принять приглашение/)
-    expect(a.url() === '/auth', 'без входа ведёт на /auth, получили ' + a.url())
-    await a.page.locator('input[type=tel]').fill(digits)
-    const boxes = a.page.getByRole('checkbox')
-    await a.tap(boxes.nth(0).locator('span'))
-    await a.tap(boxes.nth(1).locator('span'))
-    await a.btn(/^Получить код$/)
-    await a.settle(600)
-    const otp = await a.otp(phone)
-    expect(otp && otp.length === 4, 'код в dev-логе')
-    for (let k = 0; k < 4; k++) await a.page.locator(`#otp-${k}`).fill(otp[k])
-    await a.btn(/^Войти/)
-    await a.settle(1000)
-    expect(a.url().startsWith('/join/'), 'после входа — обратно на /join, получили ' + a.url())
-  })
-  await step('«Принять приглашение» → «Вы в команде!» → «Открыть нашу свадьбу» → главная', async () => {
-    const acceptPath = `/api/invites/${encodeURIComponent(code)}/accept`
-    const [accepted] = await Promise.all([
-      a.page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === acceptPath),
-      a.page.getByRole('button', { name: /^Принять приглашение$/ }).click(),
+
+  const inviteApi = '/invites/' + encodeURIComponent(code)
+  await privateStep('новый человек: публичный предпросмотр → требование входа → SMS → то же приглашение', async () => {
+    const [previewResponse] = await Promise.all([
+      reply(joinPage, 'GET', inviteApi),
+      open(joinPage, joinPath),
     ])
-    expect(accepted.ok(), `вступление подтверждено сервером, HTTP ${accepted.status()}`)
-    const { role, weddingId } = await accepted.json()
-    expect(role === 'helper' && weddingId === expectedWeddingId, 'сервер выдал роль помощника для указанной свадьбы')
-    await a.page.getByRole('heading', { name: 'Вы в команде!' }).waitFor({ state: 'visible' })
+    expect(previewResponse.status() === 200 && !previewResponse.request().headers().authorization,
+      `публичный предпросмотр без входа, HTTP ${previewResponse.status()}`)
+    const preview = await previewResponse.json()
+    expect(Object.keys(preview).sort().join(',') === 'code,expiresAt,inviterName,role,weddingTitle',
+      'публичный ответ содержит только поля предпросмотра')
+    expect(preview.code === code && preview.role === 'helper' && preview.weddingTitle === weddingTitle
+      && preview.inviterName === 'Аня Обход' && preview.expiresAt === expiresAt,
+      'предпросмотр относится к выданному приглашению помощника')
+    await joinPage.getByRole('heading', { name: `${weddingTitle} приглашают вас`, exact: true }).waitFor({ state: 'visible' })
+    await joinPage.getByText('как помощник', { exact: true }).waitFor({ state: 'visible' })
+    const [unauthorized] = await Promise.all([
+      reply(joinPage, 'POST', inviteApi + '/accept'),
+      acceptButton(joinPage).click(),
+    ])
+    expect(unauthorized.status() === 401 && !unauthorized.request().headers().authorization,
+      `до входа принять нельзя, HTTP ${unauthorized.status()}`)
+    await joinPage.waitForURL(FE + '/auth')
+    await joinPage.getByRole('textbox', { name: 'Телефон', exact: true }).fill(digits)
+    await joinPage.getByRole('checkbox', { name: 'Я согласен на обработку персональных данных', exact: true }).click()
+    await joinPage.getByRole('checkbox', { name: 'Мне есть 18 лет', exact: true }).click()
+    await joinPage.getByRole('button', { name: 'Получить код', exact: true }).click()
+    const otpField = joinPage.getByLabel('Четыре цифры из SMS', { exact: true })
+    await otpField.waitFor({ state: 'visible' })
+    otp = await a.otp(phone)
+    expect(typeof otp === 'string' && /^\d{4}$/.test(otp), 'стенд получил четырёхзначный SMS-код')
+    await otpField.fill(otp)
     await Promise.all([
-      a.page.waitForURL(a.FE + '/home'),
-      a.page.getByRole('button', { name: /Открыть нашу свадьбу/ }).click(),
+      joinPage.waitForURL(FE + joinPath),
+      joinPage.getByRole('button', { name: 'Войти', exact: true }).click(),
     ])
-    await a.page.getByText(/Аня Обход/).first().waitFor({ state: 'visible' })
-    await a.page.getByText(/Бюджет ведёт пара/).first().waitFor({ state: 'visible' })
   })
-  await step('помощник: /us/team показывает роль, /wedding/budget — «ведёт пара», без «Отменить свадьбу» в настройках', async () => {
-    await a.goto('/us/team')
-    await a.page.getByText('Помощник', { exact: true }).first().waitFor({ state: 'visible' })
-    await a.goto('/wedding/budget')
-    await a.page.getByText(/Бюджет ведёт пара/).first().waitFor({ state: 'visible' })
-    await a.goto('/settings')
+
+  await privateStep('«Принять приглашение» → подтверждение сервера → «Вы в команде!» → главная', async () => {
+    const [accepted] = await Promise.all([
+      reply(joinPage, 'POST', inviteApi + '/accept'),
+      acceptButton(joinPage).click(),
+    ])
+    expect(accepted.status() === 200, `вступление подтверждено сервером, HTTP ${accepted.status()}`)
+    const { role, weddingId, user } = await accepted.json()
+    expect(role === 'helper' && weddingId === expectedWeddingId && typeof user?.id === 'string' && user.id.length > 0,
+      'сервер выдал роль помощника для указанной свадьбы')
+    helperId = user.id
+    await joinPage.getByRole('heading', { name: 'Вы в команде!', exact: true }).waitFor({ state: 'visible' })
+    await Promise.all([
+      joinPage.waitForURL(FE + '/home'),
+      joinPage.getByRole('button', { name: /Открыть нашу свадьбу/ }).click(),
+    ])
+    await joinPage.getByRole('heading', { name: weddingTitle, exact: true }).waitFor({ state: 'visible' })
+    await budgetDenied(joinPage).waitFor({ state: 'visible' })
+    await joinPage.close()
+  })
+
+  await step('помощник: своя роль, закрытый бюджет и отсутствие отмены свадьбы', async () => {
+    await open(a.page, '/us/team')
+    await a.page.getByText('Ваша роль · Помощник', { exact: true }).waitFor({ state: 'visible' })
+    await open(a.page, '/wedding/budget')
+    await budgetDenied(a.page).waitFor({ state: 'visible' })
+    const [settingsWedding, settingsProfile] = await Promise.all([
+      reply(a.page, 'GET', `/weddings/${expectedWeddingId}`),
+      reply(a.page, 'GET', '/users/me'),
+      open(a.page, '/settings'),
+    ])
+    expect(settingsWedding.status() === 200, `настройки получили свадьбу, HTTP ${settingsWedding.status()}`)
+    expect(settingsProfile.ok() && (await settingsProfile.json()).id === helperId, 'настройки загрузили профиль нового помощника')
+    const { members } = await settingsWedding.json()
+    expect(members?.some(member => member.user?.id === helperId && member.role === 'helper'),
+      'сервер сохранил членство нового помощника')
+    await a.page.getByRole('switch', { name: 'Срочные проблемы моего события вне тихих часов' }).waitFor({ state: 'visible' })
     await a.page.getByRole('button', { name: 'Удалить аккаунт', exact: true }).waitFor({ state: 'visible' })
+    await a.settle()
     expect(await a.page.getByRole('button', { name: 'Отменить свадьбу', exact: true }).count() === 0, 'помощнику недоступна отмена свадьбы')
   })
-  await step('повторное использование кода — «Ссылка истекла или отозвана»', async () => {
-    await a.goto('/')
-    await a.page.evaluate(() => { localStorage.clear(); sessionStorage.clear() })
-    await a.goto('/join/' + code)
-    const t = await a.text()
-    expect(/истекла|отозвана/i.test(t), 'одноразовый код погашен: ' + t.slice(0, 300).replace(/\n/g, ' '))
+
+  await privateStep('повтор той же ссылки в чистой сессии → 410 без деталей свадьбы', async () => {
+    const context = await browser.newContext({ viewport, locale: 'ru-RU' })
+    try {
+      const page = await context.newPage()
+      const [replayed] = await Promise.all([
+        reply(page, 'GET', inviteApi),
+        open(page, joinPath),
+      ])
+      expect(replayed.status() === 410 && !replayed.request().headers().authorization,
+        `для анонимного повтора код погашен, HTTP ${replayed.status()}`)
+      const body = await replayed.json()
+      const error = body.error
+      expect(Object.keys(body).join(',') === 'error' && error?.code === 'gone' && error.message === inactiveInvite
+        && Object.keys(error).sort().join(',') === 'code,message',
+        'сервер сообщает только общий отказ')
+      const region = page.getByRole('region', { name: 'Приглашение', exact: true })
+      await region.getByRole('alert').filter({ hasText: inactiveInvite }).waitFor({ state: 'visible' })
+      await region.getByRole('heading', { name: 'Приглашение', exact: true }).waitFor({ state: 'visible' })
+      const view = await region.innerText()
+      expect(!view.includes('Аня Обход') && !view.includes(code) && !/помощник/i.test(view),
+        'на экране нет деталей свадьбы, роли и кода')
+      expect(await acceptButton(page).count() === 0, 'погашенное приглашение нельзя принять')
+    } finally { await context.close() }
   })
-}, { continueOnFail: true, saveState: 'state-helper2.json' })
+}, { saveState: 'state-helper2.json' })

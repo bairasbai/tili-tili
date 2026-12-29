@@ -22,13 +22,14 @@ import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { StoreProvider } from './store'
 import { signOutEverywhere } from '@/lib/api/auth'
-import { api, ApiError } from '@/lib/api/client'
+import { api, ApiError, saveTokens } from '@/lib/api/client'
 import { Settings } from '@/pages/Account'
 import { Team } from '@/pages/Team'
 import { Chats, Us } from '@/pages/Us'
 import { SlotDetail } from '@/pages/Wedding'
 import { Deal, InviteEditor } from '@/pages/Tools'
 import { DayX } from '@/pages/Smart'
+import { VendorDetail } from '@/pages/Search'
 import Invite from '@/pages/Invite'
 
 type Routes = Record<string, unknown>
@@ -74,6 +75,7 @@ function serve(routes: Routes): Call[] {
         init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')))
       })
     }
+    if (reply instanceof Promise) return reply.then(body => json(body))
     if (isDelayed(reply)) return new Promise<Response>(resolve => setTimeout(() => {
       const body = reply.body
       resolve(isStatus(body) ? json(body.body, body.__status, body.headers) : json(body))
@@ -85,6 +87,7 @@ function serve(routes: Routes): Call[] {
 }
 
 const TOKENS = { accessToken: 'a', refreshToken: 'r' }
+const chatTokens = (userId: string) => ({ ...TOKENS, accessToken: `header.${btoa(JSON.stringify({ sub: userId, sid: 'chat-test' }))}.signature` })
 const signedIn = () => {
   localStorage.clear()
   localStorage.setItem('tt_onboarded', '1')
@@ -125,6 +128,31 @@ const base = (over: Routes = {}): Routes => ({
   ...over,
 })
 
+const vendorChatPaths = [
+  { path: '/vendor/:id', location: '/vendor/v1', screen: <VendorDetail />, button: 'Написать' },
+  { path: '/deal/:id', location: '/deal/d1', screen: <Deal />, button: 'Написать' },
+  { path: '/dayx', location: '/dayx', screen: <DayX />, button: 'Елена Фото · Фотограф' },
+  { path: '/wedding/slot/:id', location: '/wedding/slot/s1', screen: <SlotDetail />, button: 'Написать' },
+]
+
+function vendorChatRoutes(role: 'couple' | 'helper' | 'coordinator') {
+  return base({
+    '/weddings': [{ ...WEDDING, role }],
+    '/weddings/w1': { ...WEDDING, members: [{ user: ME, role }] },
+    '/weddings/w1/slots': [catalogSlot],
+    '/weddings/w1/timeline': [],
+    '/weddings/w1/planb': { checklist: [], activatedAt: null },
+    '/deals/d1/events': [],
+    '/catalog/categories': [{ id: 'photo', title: 'Фотограф' }],
+    '/catalog/vendors/v1': { id: 'v1', name: 'Елена Фото', categoryId: 'photo', gallery: [], packages: [] },
+    '/catalog/vendors/v1/availability': { busyDates: [] },
+    '/catalog/vendors/v1/reviews': { items: [] },
+    '/catalog/vendors': { items: [] },
+    '/chats': [{ id: 'day-chat', kind: 'day' }],
+    '/chats/vendor/v1': { id: 'vendor-chat' },
+  })
+}
+
 /** Кнопки перехода поверх экрана: тест ходит по адресам, как человек по «Назад». */
 function NavProbe() {
   const nav = useNavigate()
@@ -149,6 +177,175 @@ function renderAt(initial: string, routes: React.ReactNode, probe = false) {
 }
 
 const text = (r: { container: HTMLElement }) => r.container.textContent ?? ''
+
+describe('Доступ к переписке с подрядчиком', () => {
+  beforeEach(() => {
+    couple()
+    localStorage.setItem('tt_auth', JSON.stringify(chatTokens(ME.id)))
+  })
+  afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals() })
+
+  it.each([
+    ...vendorChatPaths,
+    { path: '/wedding/slot/:id', location: '/wedding/slot/s1', screen: <SlotDetail />, button: /Чат по сделке/ },
+  ])('пара открывает переписку с $location через «$button»', async ({ location, path, screen: page, button }) => {
+    const calls = serve(vendorChatRoutes('couple'))
+    renderAt(location, <>
+      <Route path={path} element={page} />
+      <Route path="/us/chats/vendor-chat" element={<p>Чат исполнителя</p>} />
+    </>)
+    await waitFor(() => expect(screen.getByRole('button', { name: button }).matches(':disabled')).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: button }))
+    await screen.findByText('Чат исполнителя')
+    expect(calls.filter(call => call.method === 'POST' && call.path === '/chats/vendor/v1')).toHaveLength(1)
+  })
+
+  describe.each(['helper', 'coordinator'] as const)('%s', role => {
+    it.each(vendorChatPaths)('видит причину на $location до запроса', async ({ location, path, screen: page, button }) => {
+      const calls = serve(vendorChatRoutes(role))
+      renderAt(location, <Route path={path} element={page} />)
+      const reason = await screen.findByText('Переписку с подрядчиками ведёт пара')
+      if (location === '/dayx') {
+        const chat = screen.getByRole('button', { name: button, description: reason.textContent ?? '' })
+        expect(chat.matches(':disabled')).toBe(true)
+        fireEvent.click(chat)
+      } else {
+        expect(screen.queryByRole('button', { name: button })).toBeNull()
+        if (location === '/wedding/slot/s1') {
+          expect(screen.queryByRole('button', { name: /Чат по сделке/ })).toBeNull()
+        }
+      }
+      expect(calls.filter(call => call.method === 'POST' && call.path === '/chats/vendor/v1')).toHaveLength(0)
+    })
+  })
+
+  it('координатор может открыть чат дня', async () => {
+    const calls = serve(vendorChatRoutes('coordinator'))
+    renderAt('/dayx', <>
+      <Route path="/dayx" element={<DayX />} />
+      <Route path="/us/chats/day-chat" element={<p>Переписка команды дня</p>} />
+    </>)
+    await screen.findByText('Переписку с подрядчиками ведёт пара')
+    fireEvent.click(screen.getByRole('button', { name: 'Чат дня X' }))
+    await screen.findByText('Переписка команды дня')
+    expect(calls.filter(call => call.method === 'POST' && call.path === '/chats/vendor/v1')).toHaveLength(0)
+  })
+
+  it.each([
+    { path: '/deal/:id', location: '/deal/d1', screen: <Deal />, button: 'Написать' },
+    { path: '/dayx', location: '/dayx', screen: <DayX />, button: 'Фото «Кадр» · Фотограф' },
+    { path: '/wedding/slot/:id', location: '/wedding/slot/s1', screen: <SlotDetail />, button: 'Написать' },
+  ])('со своим исполнителем $location сохраняет переход к списку чатов', async ({ location, path, screen: page, button }) => {
+    const calls = serve({ ...vendorChatRoutes('helper'), '/weddings/w1/slots': [externalSlot] })
+    renderAt(location, <>
+      <Route path={path} element={page} />
+      <Route path="/us/chats" element={<p>Список чатов</p>} />
+    </>)
+    await waitFor(() => expect(screen.getByRole('button', { name: button }).matches(':disabled')).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: button }))
+    await screen.findByText('Список чатов')
+    expect(calls.filter(call => call.method === 'POST' && call.path.startsWith('/chats/vendor/'))).toHaveLength(0)
+  })
+
+  it('без входа анкета предлагает войти при попытке написать', async () => {
+    localStorage.clear()
+    const calls = serve(vendorChatRoutes('couple'))
+    renderAt('/vendor/v1', <Route path="/vendor/:id" element={<VendorDetail />} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Написать' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Войдите, чтобы продолжить')
+    expect(calls.filter(call => call.path === '/chats/vendor/v1')).toHaveLength(0)
+  })
+
+  it('на новом устройстве сбой списка свадеб блокирует чат, а повтор восстанавливает доступ пары', async () => {
+    localStorage.removeItem('tt_wedding_id')
+    let available = false
+    const routes = vendorChatRoutes('couple')
+    const calls = serve({ ...routes, '/weddings': () => available ? routes['/weddings'] : withStatus(503, 'unavailable', 'Сервер недоступен') })
+    renderAt('/vendor/v1', <>
+      <Route path="/vendor/:id" element={<VendorDetail />} />
+      <Route path="/us/chats/vendor-chat" element={<p>Чат исполнителя</p>} />
+    </>)
+    await screen.findByText('Сервер недоступен. Попробуйте позже')
+    expect(screen.queryByRole('button', { name: 'Написать' })).toBeNull()
+    expect(calls.filter(call => call.path === '/chats/vendor/v1')).toHaveLength(0)
+
+    available = true
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Написать' }))
+    await screen.findByText('Чат исполнителя')
+    expect(calls.filter(call => call.method === 'POST' && call.path === '/chats/vendor/v1')).toHaveLength(1)
+  })
+
+  it('подтверждённый пустой список свадеб предлагает сначала завести свадьбу', async () => {
+    localStorage.removeItem('tt_wedding_id')
+    const calls = serve({ ...vendorChatRoutes('couple'), '/weddings': [] })
+    renderAt('/vendor/v1', <Route path="/vendor/:id" element={<VendorDetail />} />)
+    await screen.findByText('Сначала заведите свадьбу')
+    expect(screen.queryByRole('button', { name: 'Написать' })).toBeNull()
+    expect(calls.filter(call => call.path === '/chats/vendor/v1')).toHaveLength(0)
+  })
+
+  it('сделка после сбоя перечитывает роль и оставляет чат закрытым для помощника', async () => {
+    let available = false
+    const routes = vendorChatRoutes('helper')
+    const calls = serve({ ...routes, '/weddings': () => available ? routes['/weddings'] : withStatus(503, 'unavailable', 'Сервер недоступен') })
+    renderAt('/deal/d1', <Route path="/deal/:id" element={<Deal />} />)
+    await screen.findByText('Сервер недоступен. Попробуйте позже')
+    expect(screen.queryByRole('button', { name: 'Написать' })).toBeNull()
+
+    available = true
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+    await screen.findByText('Переписку с подрядчиками ведёт пара')
+    expect(screen.queryByRole('button', { name: 'Написать' })).toBeNull()
+    expect(calls.filter(call => call.path === '/chats/vendor/v1')).toHaveLength(0)
+  })
+
+  it.each([
+    { path: '/vendor/:id', location: '/vendor/v1', page: <VendorDetail /> },
+    { path: '/deal/:id', location: '/deal/d1', page: <Deal /> },
+  ])('без подтверждённой роли на $location чат закрыт', async ({ path, location, page }) => {
+    const calls = serve({ ...vendorChatRoutes('couple'), '/weddings': [WEDDING] })
+    renderAt(location, <Route path={path} element={page} />)
+    await screen.findByText('Доступ к этой свадьбе закрыт')
+    expect(screen.queryByRole('button', { name: 'Написать' })).toBeNull()
+    expect(calls.filter(call => call.path === '/chats/vendor/v1')).toHaveLength(0)
+  })
+
+  it('день X закрывает чат с подрядчиком, если участник текущего аккаунта отсутствует', async () => {
+    const calls = serve({
+      ...vendorChatRoutes('couple'),
+      '/weddings/w1': { ...WEDDING, members: [{ user: { id: 'u2' }, role: 'couple' }] },
+    })
+    renderAt('/dayx', <Route path="/dayx" element={<DayX />} />)
+    const chat = await screen.findByRole('button', { name: 'Елена Фото · Фотограф', description: 'Доступ к этой свадьбе закрыт' })
+    expect(chat.matches(':disabled')).toBe(true)
+    fireEvent.click(chat)
+    expect(calls.filter(call => call.path === '/chats/vendor/v1')).toHaveLength(0)
+  })
+
+  it('ответ открытия чата от прежнего аккаунта не уводит новый сеанс в чужой чат', async () => {
+    let finishChat!: (body: unknown) => void
+    const chatResponse = new Promise(resolve => { finishChat = resolve })
+    let role: 'couple' | 'helper' = 'couple'
+    const calls = serve({
+      ...vendorChatRoutes('couple'),
+      '/weddings': () => [{ ...WEDDING, role }],
+      '/chats/vendor/v1': chatResponse,
+    })
+    renderAt('/vendor/v1', <>
+      <Route path="/vendor/:id" element={<VendorDetail />} />
+      <Route path="/us/chats/vendor-chat" element={<p>Чат прежнего аккаунта</p>} />
+    </>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Написать' }))
+    await waitFor(() => expect(calls.filter(call => call.path === '/chats/vendor/v1')).toHaveLength(1))
+    role = 'helper'
+    act(() => saveTokens(chatTokens('u2')))
+    await screen.findByText('Переписку с подрядчиками ведёт пара')
+    await act(async () => { finishChat({ id: 'vendor-chat' }) })
+    expect(screen.queryByText('Чат прежнего аккаунта')).toBeNull()
+    expect(calls.filter(call => call.path === '/chats/vendor/v1')).toHaveLength(1)
+  })
+})
 
 /* ── RF-01: после выхода память стора пуста ─────────────────────────────── */
 
@@ -403,7 +600,9 @@ describe('RF-04: «Написать» и чаты дня X — отказ сер
   })
 
   it('день X: «Написать всей команде», «Чат дня X» и чип подрядчика — отказ словами у своей кнопки', async () => {
+    localStorage.setItem('tt_auth', JSON.stringify(chatTokens(ME.id)))
     serve(base({
+      '/weddings/w1': { ...WEDDING, members: [{ user: ME, role: 'couple' }] },
       '/weddings/w1/slots': [catalogSlot],
       '/weddings/w1/timeline': [],
       '/weddings/w1/planb': { checklist: [], activatedAt: null },

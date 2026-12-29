@@ -15,6 +15,7 @@ type Answer = NonNullable<CoupleDecision['proposal']['myResponse']>
 type Save = (action: (origin: LegacyAction) => Promise<unknown>) => Promise<boolean>
 const fieldClass = 'min-h-11 w-full rounded-xl border border-[var(--line)] bg-transparent px-3 py-2 text-sm'
 const actionClass = 'press min-h-11 rounded-xl bg-[var(--sage-soft)] px-4 py-2 text-sm font-semibold disabled:opacity-50'
+const submitClass = 'press min-h-12 rounded-[8px] bg-[var(--primary-action)] text-[var(--primary-action-ink)] px-4 py-2 text-sm font-semibold disabled:opacity-50'
 const answerLabel = (answer: Answer | null) => answer === 'approved' ? t('Согласие получено')
   : answer === 'rejected' ? t('Предложение отклонено') : t('Ответа пока нет')
 
@@ -29,6 +30,7 @@ export function DecisionCard({ item, weddingId, disabled, save }: {
   const needsReview = editing && editingVersion !== current.version
   const { triggerRef, fieldRef } = useInlineFormFocus<HTMLTextAreaElement>(editing)
   const agreed = item.effective?.version === current.version
+  const waitingForPartner = !agreed && item.partnerAvailable && !disabled && current.partnerResponse === null
   const reply = (response: Answer) => void save(origin =>
     respondCoupleDecision(weddingId, item.id, { version: current.version, response }, origin))
   const propose = async (event: FormEvent) => {
@@ -38,21 +40,23 @@ export function DecisionCard({ item, weddingId, disabled, save }: {
       { expectedVersion: current.version, proposal: draft.trim() }, origin))) setEditingVersion(null)
   }
   return <article className="card min-w-0 space-y-3 p-4">
-    <h2 className="break-words text-base font-bold">{item.title}</h2>
-    <div className="space-y-1">
-      <p className="text-sm font-semibold">{t('Предложение, версия {version}').replace('{version}', String(current.version))}</p>
+    <h2 className="break-words text-lg font-bold">{item.title}</h2>
+    <section className="space-y-2">
+      <h3 className="font-semibold">{agreed ? t('Уже решили') : t('Обсуждаем')}</h3>
+      <p className="text-sm text-[var(--soft)]">{t(agreed ? 'Действующая версия {version}' : 'Предложение, версия {version}').replace('{version}', String(current.version))}</p>
       <p className="whitespace-pre-wrap break-words text-sm">{current.text}</p>
-    </div>
-    <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
-      <div><dt className="font-semibold">{t('Ваш ответ')}</dt><dd>{answerLabel(current.myResponse)}</dd></div>
-      <div><dt className="break-words font-semibold">{item.partnerName || t('Ответ партнёра')}</dt><dd>{answerLabel(current.partnerResponse)}</dd></div>
-    </dl>
-    <div className="rounded-xl bg-[var(--sage-soft)] p-3 text-sm">
-      <p className="font-semibold">{item.effective
-        ? t('Действующая версия {version}').replace('{version}', String(item.effective.version))
-        : t('Пока нет согласованной версии')}</p>
-      {item.effective && !agreed && <p className="whitespace-pre-wrap break-words">{item.effective.text}</p>}
-    </div>
+      <dl className="grid grid-cols-1 gap-2 border-t border-[var(--line)] pt-3 text-sm sm:grid-cols-2">
+        <div><dt className="font-semibold">{t('Ваш ответ')}</dt><dd>{answerLabel(current.myResponse)}</dd></div>
+        <div className="min-w-0"><dt className="break-words font-semibold">{item.partnerName?.trim() || t('Ответ партнёра')}</dt>
+          <dd>{waitingForPartner ? t('Ждём ответа') : answerLabel(current.partnerResponse)}</dd>
+        </div>
+      </dl>
+    </section>
+    {!agreed && (item.effective ? <section className="space-y-1 rounded-xl bg-[var(--sage-soft)] p-3 text-sm">
+      <h3 className="font-semibold">{t('Уже решили')}</h3>
+      <p>{t('Действующая версия {version}').replace('{version}', String(item.effective.version))}</p>
+      <p className="whitespace-pre-wrap break-words">{item.effective.text}</p>
+    </section> : <p className="text-sm text-[var(--soft)]">{t('Пока нет согласованной версии')}</p>)}
     {!item.partnerAvailable ? <p className="text-sm">{t('Партнёр больше не может согласовать это решение')}</p> : <>
       {!agreed && <div className="flex flex-wrap gap-2">
         <button type="button" className={actionClass} disabled={disabled || current.myResponse === 'approved'} onClick={() => reply('approved')}>{t('Согласиться')}</button>
@@ -64,7 +68,7 @@ export function DecisionCard({ item, weddingId, disabled, save }: {
         <textarea ref={fieldRef} id={draftId} className={fieldClass} rows={3} maxLength={2000} value={draft} readOnly={needsReview} onChange={event => setDraft(event.target.value)} required />
         <div className="flex flex-wrap gap-2">
           {needsReview ? <button type="button" className={actionClass} disabled={disabled} onClick={event => { event.preventDefault(); setEditingVersion(current.version) }}>{t('Продолжить редактирование')}</button>
-            : <button type="submit" className={actionClass} disabled={disabled || !draft.trim() || draft.trim() === current.text}>{t('Отправить на согласование')}</button>}
+            : <button type="submit" className={submitClass} disabled={disabled || !draft.trim() || draft.trim() === current.text}>{t('Отправить на согласование')}</button>}
           <button type="button" className="press min-h-11 px-3 text-sm" onClick={() => setEditingVersion(null)}>{t('Отмена')}</button>
         </div>
       </form> : <button ref={triggerRef} type="button" className={actionClass} disabled={disabled} onClick={() => { setDraft(current.text); setEditingVersion(current.version) }}>{t('Предложить новый вариант')}</button>}
@@ -142,7 +146,7 @@ function DecisionBoard({ scope, weddingId }: { scope: string; weddingId: string 
       <AsyncState q={q} />
       {error && <p role="alert" className="card p-3 text-sm">{error}</p>}
       {weddingId && data && <>
-        <button type="button" className={actionClass} disabled={busy || q.refreshing} onClick={reload}>{t('Обновить')}</button>
+        <button type="button" className={actionClass} disabled={busy || q.refreshing} onClick={reload}>{q.refreshing ? t('Обновляем…') : t('Обновить')}</button>
         {data.readOnly ? <p className="card p-4 text-sm">{t('Свадьба отменена')}</p>
           : data.partners.length === 0 ? <p className="card p-4 text-sm">{t('Пригласите второго партнёра, чтобы согласовать решение')}</p>
             : <form className="card space-y-3 p-4" onSubmit={create}>
@@ -161,7 +165,7 @@ function DecisionBoard({ scope, weddingId }: { scope: string; weddingId: string 
                   {data.partners.map((person, index) => <option key={person.userId} value={person.userId}>{person.name || `${t('Партнёр')} ${index + 1}`}</option>)}
                 </select>
               </div>
-              <button className={actionClass} disabled={disabled || !title.trim() || !proposal.trim() || !selectedPartner}>{t('Отправить на согласование')}</button>
+              <button className={submitClass} disabled={disabled || !title.trim() || !proposal.trim() || !selectedPartner}>{t('Отправить на согласование')}</button>
             </form>}
         {data.items.length === 0 && <p className="text-sm text-[var(--soft)]">{t('Согласований пока нет')}</p>}
         {data.items.map(item => <DecisionCard key={item.id} item={item} weddingId={weddingId} disabled={disabled} save={save} />)}

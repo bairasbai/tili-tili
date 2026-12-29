@@ -12,6 +12,7 @@ import type { Queryable } from '../plugins/db.js'
 import { isUuid, UUID_ID } from '../ids.js'
 import { lockOrderPrincipal } from '../orders/context.js'
 import { sendManagedFile } from '../media/routes.js'
+import { isServicePriceOperator } from '../service-plans/pricedCatalog.js'
 import { assertSeatingToken } from '../wedding/access.js'
 import { authorizeSupport, lockSupportWeddingAccess } from './support.js'
 
@@ -1151,7 +1152,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
 
   /* ── метрики платформы ────────────────────────────────────────────── */
   app.get('/admin/metrics', { preHandler: app.requireConsent }, async (request) => {
-    await requireStaff(request)
+    const staffId = await requireStaff(request)
     /* Все показатели — одним снимком (REPEATABLE READ): четыре запроса подряд
      * под живой нагрузкой видели разные состояния, и `vendorsPublished`
      * расходился с `profiles.published` на две анкеты, опубликованные между
@@ -1218,6 +1219,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       // существует только на бумаге: нарушение ничем не видно.
       complaintsOverdue: Number(m.complaints_overdue),
       deals: Number(m.deals),
+      canManageServicePlans: isServicePriceOperator(app.appConfig.servicePriceOperatorIds, staffId),
       gmv: { amount: Number(m.gmv), currency: 'RUB' },
       cities: cities.map((c) => ({ city: c.city, vendors: Number(c.vendors), launchReady: Number(c.vendors) >= 50 })),
       llm: {

@@ -2,7 +2,7 @@ import { useCallback, useId, useLayoutEffect, useRef, useState, type FormEvent }
 import { AsyncState, ready } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
 import { servicePlanName } from '@/lib/servicePlanNames'
-import { api, beginLocalSessionAction, onSessionChanged, onSessionExpired, SESSION_EXPIRED, url } from '@/lib/api/client'
+import { api, ApiError, beginLocalSessionAction, onSessionChanged, onSessionExpired, SESSION_EXPIRED, url } from '@/lib/api/client'
 import type { components } from '@/lib/api/schema'
 import { explainError, useApi } from '@/lib/api/useApi'
 import { getI18nLang, t } from '@/lib/i18n'
@@ -32,25 +32,43 @@ export function AdminServicePlans() {
       <TopBar back fallback="/admin" title={t('Тарифы сервиса')} />
       <div className="px-5 mt-4">
         {retired ? <p role="alert">{t('Доступ и данные требуют нового чтения')}</p> : (
-          online ? <div className="space-y-4">
-            <ManualServiceReview assertOrigin={assertOrigin} />
-            <PriceCatalog assertOrigin={assertOrigin} />
-          </div> : <p role="status">{t('Нет связи с сервером')}</p>
+          online ? <AdminPriceManagement assertOrigin={assertOrigin} /> : <p role="status">{t('Нет связи с сервером')}</p>
         )}
       </div>
     </div>
   )
 }
 
-function PriceCatalog({ assertOrigin }: { assertOrigin: () => void }) {
-  const q = useApi(() => api.get('/admin/service-plans', { assertCurrent: assertOrigin }), [assertOrigin])
+function AdminPriceManagement({ assertOrigin }: { assertOrigin: () => void }) {
+  const [denial, setDenial] = useState<string | null>(null)
+  const [catalogChecked, setCatalogChecked] = useState(false)
+  const onAccessDenied = useCallback((cause: unknown) => {
+    if (!(cause instanceof ApiError) || cause.status !== 403) return false
+    setDenial(cause.message)
+    return true
+  }, [])
+  const q = useApi(() => api.get('/admin/service-plans', { assertCurrent: assertOrigin }).catch(cause => {
+    onAccessDenied(cause)
+    throw cause
+  }), [assertOrigin, onAccessDenied])
+  useProgramOnline(denial === null ? q.reload : undefined, true)
+  // Повтор чтения каталога после сбоя не должен закрыть открытый заказ.
+  if (!catalogChecked && !q.loading) setCatalogChecked(true)
+  if (denial !== null) return <p role="alert">{t(denial)}</p>
+  if (!catalogChecked) return <AsyncState q={q} />
+
   return (
-    <div className="space-y-4">
-      <AsyncState q={q} forbiddenText={q.forbiddenText} />
-      {ready(q) && q.data?.plans.map(plan => (
-        <PriceForm key={plan.code + (plan.latestVersionId ?? '')} plan={plan} assertOrigin={assertOrigin}
-          reload={q.reload} refreshing={q.refreshing} />
-      ))}
+    <div className="space-y-8">
+      <ManualServiceReview assertOrigin={assertOrigin} onAccessDenied={onAccessDenied} />
+      <section className="border-t border-[var(--line)] pt-5 space-y-4" aria-label={t('Цены тарифов')}>
+        <h2 className="font-serif-d text-[24px] leading-tight">{t('Цены тарифов')}</h2>
+        <AsyncState q={q} />
+        {ready(q) && q.data?.plans.length === 0 && <p className="text-sm">{t('Тарифов пока нет')}</p>}
+        {ready(q) && q.data?.plans.map(plan => (
+          <PriceForm key={plan.code + (plan.latestVersionId ?? '')} plan={plan} assertOrigin={assertOrigin}
+            reload={q.reload} refreshing={q.refreshing} onAccessDenied={onAccessDenied} />
+        ))}
+      </section>
     </div>
   )
 }
@@ -59,11 +77,12 @@ function dateTime(value: string): string {
   return new Intl.DateTimeFormat(getI18nLang(), { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
 }
 
-function PriceForm({ plan, assertOrigin, reload, refreshing }: {
+function PriceForm({ plan, assertOrigin, reload, refreshing, onAccessDenied }: {
   plan: AdminPlan
   assertOrigin: () => void
   reload: () => void
   refreshing: boolean
+  onAccessDenied: (cause: unknown) => boolean
 }) {
   const formId = useId()
   const [rubles, setRubles] = useState('')
@@ -95,7 +114,7 @@ function PriceForm({ plan, assertOrigin, reload, refreshing }: {
       assertOrigin()
       reload()
     } catch (cause) {
-      setError(explainError(cause))
+      if (!onAccessDenied(cause)) setError(explainError(cause))
     } finally {
       pending.current = false
       setBusy(false)
@@ -104,14 +123,18 @@ function PriceForm({ plan, assertOrigin, reload, refreshing }: {
 
   return (
     <section className="card p-4 space-y-3" aria-labelledby={formId}>
-      <h2 className="font-semibold" id={formId}>{t(servicePlanName[plan.code])}</h2>
-      <dl className="text-sm space-y-1">
-        <dt>{t('Действующая цена')}</dt>
-        <dd>{active ? fmt(active.amount) : t('Цена ещё не опубликована')}</dd>
-        {scheduled && <>
+      <h3 className="font-semibold" id={formId}>{t(servicePlanName[plan.code])}</h3>
+      <dl className="grid gap-3 text-sm sm:grid-cols-2">
+        <div className="rounded-lg bg-[var(--sage-soft)] p-3">
+          <dt>{t('Действующая цена')}</dt>
+          <dd className="font-semibold text-base">{active ? fmt(active.amount) : plan.activeVersionId ? t('Нет данных') : t('Цена ещё не опубликована')}</dd>
+          {active && <dd>{t('Действует с')} {dateTime(active.effectiveAt)}</dd>}
+        </div>
+        {plan.scheduledVersionId && <div className="rounded-lg border border-[var(--line)] p-3">
           <dt>{t('Запланированная цена')}</dt>
-          <dd>{fmt(scheduled.amount)} · {dateTime(scheduled.effectiveAt)}</dd>
-        </>}
+          <dd className="font-semibold text-base">{scheduled ? fmt(scheduled.amount) : t('Нет данных')}</dd>
+          {scheduled && <dd>{t('Действует с')} {dateTime(scheduled.effectiveAt)}</dd>}
+        </div>}
       </dl>
       <form onSubmit={publish} className="space-y-3">
         <label className="block space-y-1">
@@ -125,11 +148,11 @@ function PriceForm({ plan, assertOrigin, reload, refreshing }: {
             type="datetime-local" value={start} onChange={event => setStart(event.target.value)} />
         </label>
         <p className="text-sm text-[var(--soft)]">{t('Пустая дата означает публикацию сейчас.')}</p>
-        {scheduled && <p className="text-sm">{t('Публикация заменит запланированную цену.')}</p>}
+        {plan.scheduledVersionId && <p className="text-sm font-semibold">{t('Публикация заменит запланированную цену.')}</p>}
         {error && <p role="alert">{error}</p>}
-        <button type="submit" disabled={busy || refreshing || !validAmount}
-          className="press rounded-full grad text-[var(--on-grad)] px-4 py-2 font-bold disabled:opacity-50">
-          {busy ? t('Сохраняем…') : t('Применить цену')}
+        <button type="submit" disabled={busy || refreshing || !validAmount} aria-describedby={formId}
+          className="press min-h-12 rounded-[8px] bg-[var(--primary-action)] text-[var(--primary-action-ink)] px-4 py-2 font-semibold disabled:opacity-50">
+          {busy ? t('Сохраняем…') : start ? t('Запланировать цену') : t('Применить цену сейчас')}
         </button>
         {error && <button type="button" onClick={reload} className="press px-3 py-2">{t('Обновить тарифы')}</button>}
       </form>
@@ -138,11 +161,11 @@ function PriceForm({ plan, assertOrigin, reload, refreshing }: {
           <summary className="cursor-pointer font-semibold">{t('Последние публикации')}</summary>
           <ul className="mt-2 space-y-2">
             {plan.history.map(item => (
-              <li key={item.id}>
-                <p>{fmt(item.amount)} · {dateTime(item.effectiveAt)}</p>
-                <p className="break-all text-[var(--soft)]">
-                  {dateTime(item.publishedAt)} · {item.publishedBy ?? t('Профиль автора недоступен')}
-                </p>
+              <li key={item.id} className="border-t border-[var(--line)] pt-2 [overflow-wrap:anywhere]">
+                <p className="font-semibold">{fmt(item.amount)}</p>
+                <p>{t('Действует с')} {dateTime(item.effectiveAt)}</p>
+                <p>{t('Опубликовано')} · {dateTime(item.publishedAt)}</p>
+                <p className="text-[var(--soft)]">{t('Автор')} · {item.publishedBy ?? t('Профиль автора недоступен')}</p>
               </li>
             ))}
           </ul>

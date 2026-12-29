@@ -88,6 +88,12 @@ const ON_FILL: [text: string, fill: string][] = [
   ['--blue-ink', '--blue'],
   ['--lav-ink', '--lav'],
   ['--track-ink', '--track'],
+  ['--primary-action-ink', '--primary-action'],
+  ['--burgundy-action-ink', '--burgundy-action'],
+  ['--burgundy-action-paper-ink', '--burgundy-action'],
+  ['--burgundy-action-paper-ink', '--burgundy-action-hover'],
+  ['--velvet-title', '--velvet-bg'],
+  ['--velvet-copy', '--velvet-bg'],
 ]
 
 describe('контраст текста на цветной заливке', () => {

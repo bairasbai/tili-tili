@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { acceptTillyAction } from '@/lib/api/tillyActions'
 const TillyActionCards = lazy(() => import('@/components/TillyActionCards').then(module => ({ default: module.TillyActionCards })))
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { ChevronLeft, Send, Settings, Globe, Bell, Shield, ShieldCheck, LogOut, FileText, LifeBuoy, Store, PartyPopper, GitCompareArrows, Flag, Mic } from 'lucide-react'
 import { Tile, TopBar } from '@/components/chrome'
 import { AsyncState, ready } from '@/components/AsyncState'
@@ -16,11 +16,17 @@ import { explainError, useApi } from '@/lib/api/useApi'
 import { api, ApiError, beginLocalSessionAction, isAuthorized, onSessionChanged, onSessionExpired, url } from '@/lib/api/client'
 import { editMessage, getChats, getMessages, getMessageRevisions, openChatSocket, sendMessage, sendTyping } from '@/lib/api/chats'
 import { getWedding } from '@/lib/api/weddingData'
+import { listMyWeddings } from '@/lib/api/wedding'
+import { getVendorProfile } from '@/lib/api/vendor'
 import { applyReferralCode, getMe, getReferral, signOutEverywhere } from '@/lib/api/auth'
 import { DatePicker } from '@/components/DatePicker'
-import { WeddingDateChange } from '@/components/WeddingDateChange'
+import { WeddingDateChange, type TimelineRepairTarget } from '@/components/WeddingDateChange'
 import { OrganizerSeasonBoard } from '@/components/OrganizerSeasonBoard'
 import { formatWeddingDate } from '@/lib/weddingDate'
+import { useVendorReturn, useVendorReturnContext } from './useVendorReturn'
+import { useLegacySessionKey } from '@/lib/useLegacyActionScope'
+
+const profileRoles: Record<string, string> = { couple: 'Пара', helper: 'Помощник', coordinator: 'Координатор', vendor: 'Подрядчик' }
 
 /* «Мы» — профиль пары */
 export function Us() {
@@ -48,7 +54,10 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
   /* Своя свадьба, а не «Алина Козлова & Тимур Волков» из моков: имя, город и
      площадка хранятся у неё. Экран профиля показывал чужую пару каждому. */
   const wq = useApi(() => weddingId ? getWedding(weddingId, options) : Promise.resolve(null), [weddingId])
-  const wedding = wq.data
+  const wedding = ready(wq) && !wq.refreshing ? wq.data : null
+  const memberships = useApi(() => weddingId ? listMyWeddings(options) : Promise.resolve([]), [weddingId])
+  const profileReturn = useVendorReturn('profile', ready(memberships) && !memberships.refreshing)
+  const role = ready(memberships) ? memberships.data?.find(item => item.id === weddingId)?.role : undefined
   const [dateErr, setDateErr] = useState<string | null>(null)
   const nav = useNavigate()
   const [datePicker, setDatePicker] = useState(false)
@@ -104,10 +113,14 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
      сюда не годится: код `forbidden` не отличает «не сотрудник» от «нет
      согласия», и меню ходило бы в админку при каждом открытии экрана. */
   const me = useApi(() => getMe(options), [])
+  const vendor = useApi(() => getVendorProfile(options).catch(error => {
+    if (error instanceof ApiError && error.status === 404) return null
+    throw error
+  }), [])
   // Время в теле компонента запрещено (R-04) — снимаем один раз.
   const [today] = useState(() => new Date())
   return (
-    <div className="pb-28">
+    <div ref={profileReturn.region} tabIndex={-1} className="pb-28">
       <TopBar title={t('Мы')} sub={t('Профиль пары и настройки')} />
       <div className="px-5 mt-3">
         <div className="card p-5 text-center fade-up">
@@ -121,14 +134,15 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
             ))}
           </div>
           <b className="font-serif-d text-[20px] block mt-3">{wedding?.title ?? t('Ваша свадьба')}</b>
+          {role && <p className="mt-1 text-sm text-[var(--ink2)]">{t('Ваша роль')} · {t(profileRoles[role] ?? role)}</p>}
           {/* Отказ на своей свадьбе раньше не показывался: карточка молча
               стояла с «Ваша свадьба» вместо названия. */}
           {wq.error && <p role="alert" className="text-[11px] text-[var(--rose-ink)] mt-1 leading-relaxed">{wq.error}</p>}
           <button ref={dateButtonRef} onClick={() => setDatePicker(true)} className="press text-[11.5px] text-[var(--soft)] mt-1 underline decoration-dotted underline-offset-4">
             {[weddingDate ? formatWeddingDate(weddingDate) : t('Выбрать дату свадьбы'), wedding?.city?.name].filter(Boolean).join(' · ')}
           </button>
-          <button onClick={() => nav('/us/team')} className="press mt-4 px-5 h-[42px] rounded-full bg-[var(--bg)] text-[12px] font-semibold text-[var(--rose-deep)]">
-            {t('+ Пригласить в команду (партнёр, помощники, подрядчики)')}
+          <button onClick={() => nav('/us/team')} className="press mt-4 px-5 min-h-11 rounded-full bg-[var(--bg)] text-sm font-semibold text-[var(--rose-deep)]">
+            {t('Люди и доступ')}
           </button>
         </div>
 
@@ -173,16 +187,17 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
 
         <div className="card px-4 py-1.5 mt-4">
           {[
-            { icon: Settings, label: t('Настройки'), tile: 'bg-[var(--peach)]', to: '/settings' },
+            { id: 'profile', icon: Settings, label: t('Настройки'), tile: 'bg-[var(--peach)]', to: '/settings#profile' },
             /* Подпись «22:00–09:00» отсюда убрана: она никогда не
                рисовалась (поле `badge` не читается), а тихие часы теперь
                настраиваются и могут быть выключены. */
-            { icon: Bell, label: t('Уведомления и тихие часы'), tile: 'bg-[var(--honey)]', to: '/settings' },
-            { icon: LifeBuoy, label: t('Поддержка и FAQ'), tile: 'bg-[var(--rose-soft)]', to: '/support' },
-            { icon: FileText, label: t('Оферта и конфиденциальность'), tile: 'bg-[var(--blue)]', to: '/legal/offer' },
-            { icon: Shield, label: t('Сессии и устройства'), tile: 'bg-[var(--sage-soft)]', to: '/settings' },
+            { id: 'notifications', icon: Bell, label: t('Уведомления и тихие часы'), tile: 'bg-[var(--honey)]', to: '/settings#notifications' },
+            { id: 'support', icon: LifeBuoy, label: t('Поддержка и FAQ'), tile: 'bg-[var(--rose-soft)]', to: '/support' },
+            { id: 'offer', icon: FileText, label: t('Оферта'), tile: 'bg-[var(--blue)]', to: '/legal/offer' },
+            { id: 'privacy', icon: FileText, label: t('Персональные данные'), tile: 'bg-[var(--blue)]', to: '/legal/privacy' },
+            { id: 'devices', icon: Shield, label: t('Сессии и устройства'), tile: 'bg-[var(--sage-soft)]', to: '/settings#devices' },
           ].map(it => (
-            <button key={it.label} onClick={() => nav(it.to)} className="press w-full flex items-center gap-3 py-3.5 text-left border-b border-[var(--track)] last:border-none">
+            <button key={it.id} ref={button => profileReturn.row(it.id, button)} onClick={() => profileReturn.open(it.id, it.to)} className="press w-full flex items-center gap-3 py-3.5 text-left border-b border-[var(--track)] last:border-none">
               <Tile icon={<it.icon aria-hidden="true" size={16} className="text-[var(--ink2)]" />} tile={it.tile} size={38} />
               <span className="flex-1 text-[13px] font-medium ml-1">{it.label}</span>
             </button>
@@ -205,11 +220,8 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
             { icon: FileText, label: t('Заметки и идеи'), tile: 'bg-[var(--peach)]', to: '/notes' },
             { icon: Mic, label: t('Клятвы и тосты'), tile: 'bg-[var(--lav)]', to: '/tools/speech' },
             { icon: PartyPopper, label: t('После свадьбы'), tile: 'bg-[var(--honey)]', to: '/after' },
-            /* Плашка «демо» снята: кабинет настоящий, и всё, что там нажимается,
-               меняет данные. Пара, у которой анкеты нет, увидит там честное
-               «Анкеты ещё нет» и предложение её завести — это вторая роль, а
-               не витрина. */
-            { icon: Store, label: t('Кабинет подрядчика'), tile: 'bg-[var(--sage-soft)]', to: '/vendor-app' },
+            ...(ready(vendor) && !vendor.refreshing && (vendor.data === null || vendor.data?.id) ? [{ icon: Store,
+              label: t(vendor.data ? 'Кабинет специалиста' : 'Стать специалистом'), tile: 'bg-[var(--sage-soft)]', to: '/vendor-app' }] : []),
             /* Панель платформы — только сотруднику и только по ответу сервера.
                Пока ответа нет, пункта нет вовсе: показывать его всем и ловить
                403 на входе значит обещать раздел, которого у человека не будет. */
@@ -227,6 +239,7 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
         <button onClick={() => void signOut()} disabled={leaving} className="press w-full card-s mt-4 py-4 text-[13px] font-semibold text-[var(--rose-deep)] flex items-center justify-center gap-2 disabled:opacity-50">
           <LogOut size={15} /> {leaving ? t('Секунду…') : t('Выйти из аккаунта')}
         </button>
+        <p className="mt-2 px-1 text-xs text-[var(--ink2)]">{t('Выйти со всех устройств')}</p>
         {leaveErr && <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] leading-relaxed mt-2 px-1">{leaveErr}</p>}
         <p className="text-center text-[10px] text-[var(--soft2)] mt-4">{t('Тили-тили v0.1 · MVP · сделано с любовью в Уфе')}</p>
       </div>
@@ -234,6 +247,11 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
       {datePicker && weddingId && <WeddingDateChange key={weddingId} weddingId={weddingId} currentDate={weddingDate} now={today}
         returnFocusRef={dateButtonRef}
         onApply={async (date, confirmation) => { await setWeddingDate(date, confirmation); wq.reload() }}
+        onRepairBlock={role === 'couple' && !memberships.refreshing ? blockId => {
+          if (!isOriginCurrent()) return
+          const timelineRepair: TimelineRepairTarget = { weddingId, blockId, currentDate: weddingDate }
+          nav('/wedding/timeline', { state: { timelineRepair } })
+        } : undefined}
         onClose={() => setDatePicker(false)} />}
       {datePicker && !weddingId && (
         <DatePicker
@@ -272,10 +290,21 @@ function SessionUs({ assertOrigin, isOriginCurrent }: { assertOrigin: () => void
  * разрезается: `Chats`/`Chat` живут здесь (`react-refresh/only-export-components`).
  */
 export function Chats({ home }: { home?: '/vendor-app' }) {
+  const session = useLegacySessionKey('vendor-chats')
+  return <ChatsView key={home ? session : 'pair-chats'} home={home} />
+}
+
+function ChatsView({ home }: { home?: '/vendor-app' }) {
   const nav = useNavigate()
   const cabinet = home === '/vendor-app'
   const chatsBase = cabinet ? '/vendor-app/chats' : '/us/chats'
-  const [q, setQ] = useState('')
+  const { weddingId, sessionRevision } = useStore()
+  const location = useLocation()
+  const origin = location.state as { assistantUnavailable?: boolean; weddingId?: string | null; sessionRevision?: number } | null
+  const assistantUnavailable = !cabinet && origin?.assistantUnavailable === true
+    && origin.weddingId === weddingId && origin.sessionRevision === sessionRevision
+  const returnedSearch = useVendorReturnContext<string>('vendor-chats')
+  const [q, setQ] = useState(cabinet ? returnedSearch ?? '' : '')
   /* «Сейчас» для сравнения со сроком открытия чата дня X — не в отрисовке
      (D4-22), а вместе с опросом: снятое один раз при монтировании оно
      держало «Откроется 14 июня 09:00» и после девяти, пока экран не
@@ -285,6 +314,8 @@ export function Chats({ home }: { home?: '/vendor-app' }) {
      конкретный чат, — но человек, оставивший экран открытым, иначе не увидит
      ни новой реплики, ни значка непрочитанного, пока не уйдёт и не вернётся. */
   const list = useApi(() => getChats(), [])
+  const { region, row, open } = useVendorReturn<string>('vendor-chats', cabinet && ready(list) && !list.refreshing)
+  const searchField = useRef<HTMLInputElement>(null)
   /* Опрос — через `reload()`, а не через счётчик в зависимостях: смена
      зависимостей для `useApi` — «другой запрос», список пустел с «Загружаем…»
      каждые полминуты (тот же класс, что RF-02 на дне X). */
@@ -304,10 +335,27 @@ export function Chats({ home }: { home?: '/vendor-app' }) {
       <TopBar back fallback={home}
         title={cabinet ? t('Чаты с парами') : t('Чаты')}
         sub={cabinet ? t('Пары · команды забронированных свадеб') : t('Подрядчики · команда · день X')} />
+      {assistantUnavailable && <div className="mx-5 mt-3 flex flex-wrap items-center justify-between gap-2 card px-4 py-2">
+        <p role="status" className="text-sm">{t('Не нашли чат с Тилем для выбранной свадьбы.')}</p>
+        <button type="button" onClick={() => nav(location.pathname + location.search + location.hash, { replace: true })}
+          className="press min-h-11 text-sm font-semibold text-[var(--rose-ink)]">{t('Закрыть')}</button>
+      </div>}
       <AsyncState q={list} />
-      <div className="px-5 mt-3">
-        <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder={t('Поиск по чатам…')} className="w-full card-s px-4 py-3 text-[13px] outline-none placeholder:text-[var(--soft2)]" />
+      <div ref={cabinet ? region : undefined} tabIndex={cabinet ? -1 : undefined} className="px-5 mt-3">
+        {cabinet && <p className="mb-2 text-xs text-[var(--soft)]">{t('Поиск по названию и последнему сообщению')}</p>}
+        <input ref={cabinet ? searchField : undefined} type="search" value={q} onChange={e => setQ(e.target.value)} aria-label={t('Поиск по чатам…')}
+          placeholder={t('Поиск по чатам…')} className="w-full min-h-11 card-s px-4 py-3 text-sm placeholder:text-[var(--soft)]" />
+        {cabinet && q !== '' && <button type="button" className="press min-h-11 text-sm font-semibold text-[var(--rose-ink)]"
+          onClick={() => { setQ(''); searchField.current?.focus() }}>{t('Очистить поиск')}</button>}
       </div>
+      {ready(list) && chats.length > 0 && !shown.length && (
+        <div className="px-5 mt-3">
+          <p role="status" className="text-sm text-[var(--ink2)]">{t(cabinet ? 'Совпадений в названиях и последних сообщениях нет.' : 'По этому запросу чаты не найдены.')}</p>
+          {!cabinet && <button type="button" className="press min-h-11 text-sm font-semibold text-[var(--rose-ink)]" onClick={() => setQ('')}>
+            {t('Очистить поиск')}
+          </button>}
+        </div>
+      )}
       {!chats.length && ready(list) && (
         <p className="px-5 mt-4 text-[12.5px] text-[var(--soft)] leading-relaxed">
           {cabinet
@@ -317,11 +365,13 @@ export function Chats({ home }: { home?: '/vendor-app' }) {
       )}
       <div className="px-5 mt-3 space-y-2.5 stagger">
         {shown.map(c => (
-          <button key={c.id} onClick={() => nav(`${chatsBase}/${c.id}`)} className="press w-full card-s p-3.5 flex items-center gap-3 text-left fade-up">
+          <button key={c.id} ref={cabinet ? node => row(c.id, node) : undefined} type="button"
+            onClick={() => cabinet ? open(c.id, `${chatsBase}/${c.id}`, undefined, q) : nav(`${chatsBase}/${c.id}`)}
+            className="press w-full card-s p-3.5 flex items-center gap-3 text-left fade-up">
             <Tile icon={CHAT_ICON[c.kind ?? ''] ?? '💬'} tile={CHAT_TILE[c.kind ?? ''] ?? 'bg-[var(--track)]'} size={48} />
             <div className="flex-1 min-w-0">
               <div className="flex justify-between items-baseline gap-2">
-                <b className="text-[13.5px] truncate">{c.title}</b>
+                <b className={cn('text-[13.5px]', cabinet ? 'min-w-0 break-words [overflow-wrap:anywhere]' : 'truncate')}>{c.title}</b>
                 {/* Чат убранного своего подрядчика: читать можно, писать некому
                     (`Chat.closed`, фича 005) — строка говорит это до открытия. */}
                 {c.closed && <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-[var(--track)] text-[var(--track-ink)] shrink-0">{t('закрыт')}</span>}
@@ -329,6 +379,7 @@ export function Chats({ home }: { home?: '/vendor-app' }) {
                   <span className="text-[10px] font-bold text-[var(--rose-ink)]">{t('Заявка отклонена')}</span>
                 )}
               </div>
+              {cabinet && c.kind && CABINET_CHAT_TYPE[c.kind] && <p className="mt-0.5 text-xs font-semibold text-[var(--soft)]">{t(CABINET_CHAT_TYPE[c.kind]!)}</p>}
               {/* Чат дня X до срока закрыт — вместо реплики говорим, когда он
                   откроется. Пустая строка читалась бы как «сообщений нет». */}
               <p className="text-[11.5px] text-[var(--soft)] truncate mt-0.5">
@@ -337,12 +388,19 @@ export function Chats({ home }: { home?: '/vendor-app' }) {
                   : c.lastMessage || t('Сообщений пока нет')}
               </p>
             </div>
-            {!!c.unread && <span className="w-5 h-5 rounded-full grad text-[var(--on-grad)] text-[10px] font-bold flex items-center justify-center shrink-0">{c.unread}</span>}
+            {!!c.unread && <span className={cn('h-5 rounded-full grad text-[var(--on-grad)] text-[10px] font-bold flex items-center justify-center shrink-0', cabinet ? 'min-w-5 px-1' : 'w-5')}>
+              {cabinet && <span className="sr-only">{t('Непрочитанных сообщений:')} </span>}{c.unread}
+            </span>}
           </button>
         ))}
       </div>
     </div>
   )
+}
+
+const CABINET_CHAT_TYPE: Partial<Record<string, string>> = {
+  vendor: 'Чат с парой', team: 'Команда свадьбы', day: 'Чат дня свадьбы', crew: 'Чат команды подрядчика',
+  external: 'Внешний чат', tilly: 'Чат с Тилем',
 }
 
 const CHAT_ICON: Record<string, string> = {
@@ -544,13 +602,10 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
     accessClosed.current = true
     setRefusal(knownFailure)
   }, [knownFailure])
-  /* Жалоба на собеседника (§18.2) — по его последней реплике: модератор откроет
-     этот чат по идентификатору сообщения. На свои, системные и реплики Тиля
-     жаловаться не на кого. */
-  const [complaint, setComplaint] = useState(false)
+  const [complaint, setComplaint] = useState<{ id: string; author: string; excerpt: string; revision: number } | null>(null)
   useLayoutEffect(() => {
     if (!refused) return
-    setHistory(NO_HISTORY); setText(''); setPeerTyping(false); setLive(false); setComplaint(false)
+    setHistory(NO_HISTORY); setText(''); setPeerTyping(false); setLive(false); setComplaint(null)
   }, [refused])
   /* Для обработчика канала: он создаётся один раз на чат, а свой идентификатор
      приходит позже. */
@@ -617,10 +672,11 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
      старых сообщений добавляет их сверху, и прыжок вниз отбросил бы человека
      от того места, куда он поднялся. */
   const lastId = messages[messages.length - 1]?.id
-  useEffect(() => {
+  const scrollToLatest = useEffectEvent(() => {
     const el = scrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [lastId, peerTyping])
+    if (el && !complaint) el.scrollTop = el.scrollHeight
+  })
+  useEffect(() => { scrollToLatest() }, [lastId, peerTyping])
 
   /* «Печатает…» уходит не на каждую букву: событие живёт секунды, а запросов
      на каждый символ было бы столько же, сколько нажатий. */
@@ -673,11 +729,21 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
     </div>
   )
 
-  /* Последняя реплика собеседника — цель жалобы; в чате Тиля жаловаться не на кого. */
-  const reportable = chat && chat.kind !== 'tilly'
-    ? [...messages].reverse().find(m => !m.system && m.mine !== true &&
-      (m.senderId ? m.senderId !== myId : !!m.guestName || chat.kind === 'external'))?.id ?? null
-    : null
+  const isReportable = (message: Message): message is Message & { id: string } =>
+    !!chat && chat.kind !== 'tilly' && !!message.id && !message.system && message.mine !== true &&
+    (message.senderId ? (myId ? message.senderId !== myId : message.mine === false)
+      : !!message.guestName || chat.kind === 'external')
+  const lastReportable = home && !refused && !locked ? [...messages].reverse().find(isReportable) : undefined
+  const openComplaint = (message: Message, button: HTMLButtonElement) => {
+    if (!isReaderCurrent() || !isReportable(message)) return
+    const author = message.guestName?.trim() || (chat?.kind === 'vendor' || chat?.kind === 'external' ? chat.title : null) || t('Участник')
+    const characters = Array.from(message.text?.trim().replace(/\s+/g, ' ') ?? '')
+    const excerpt = characters.length
+      ? characters.slice(0, 140).join('') + (characters.length > 140 ? '…' : '')
+      : t('Сообщение без текста')
+    button.focus({ preventScroll: true })
+    setComplaint({ id: message.id, author, excerpt, revision: message.revision ?? 0 })
+  }
   return (
     <div className="h-dvh flex flex-col">
       <div className="glass-tab border-t-0 border-b px-4 pt-6 pb-3 flex items-center gap-3 z-10">
@@ -702,9 +768,11 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
             </span>
           )}
         </div>
-        {reportable && (
-          <button onClick={() => setComplaint(true)} className="press w-9 h-9 rounded-full bg-[var(--card)] flex items-center justify-center shrink-0" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Пожаловаться на собеседника')}>
-            <Flag size={15} />
+        {lastReportable && (
+          <button type="button" onClick={event => openComplaint(lastReportable, event.currentTarget)}
+            className="press size-11 rounded-full bg-[var(--card)] flex items-center justify-center shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--rose-ink)]"
+            style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Пожаловаться на последнее сообщение')} title={t('Пожаловаться на последнее сообщение')}>
+            <Flag size={16} />
           </button>
         )}
       </div>
@@ -716,8 +784,27 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
           </Link>
         </div>
       )}
-      {complaint && reportable && (
-        <ComplaintSheet target="message" targetId={reportable} title={chat?.title ?? t('Чат')} onClose={() => setComplaint(false)} />
+      {complaint && !refused && (
+        <ComplaintSheet target="message" targetId={complaint.id} title={chat?.title ?? t('Чат')} onClose={() => setComplaint(null)}
+          message={{
+            author: complaint.author,
+            excerpt: complaint.excerpt,
+            assertCurrent: assertReader,
+            onAccessDenied: refuse,
+            showOwnComplaints: !home,
+            check: async assertCurrent => {
+              try {
+                const { items } = await getMessageRevisions(chatId, [complaint.id], { assertCurrent })
+                if (!Array.isArray(items)) throw new Error('Invalid message lookup response')
+                const current = items.find(item => item.id === complaint.id)
+                if (!current || !isReportable(current)) return 'removed'
+                return (current.revision ?? 0) === complaint.revision ? 'available' : 'changed'
+              } catch (error) {
+                if (isReaderCurrent()) refuse(error)
+                throw error
+              }
+            },
+          }} />
       )}
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-2.5">
@@ -778,7 +865,7 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
               )
               return (
                 <div key={m.id} className={cn('flex fade-up', mine ? 'justify-end' : 'justify-start')}>
-                  <div className={cn('max-w-[78%] px-4 py-3 text-[13px] leading-relaxed',
+                  <div className={cn('max-w-[78%] min-w-0 px-4 py-3 text-[13px] leading-relaxed [overflow-wrap:anywhere]',
                     mine ? 'grad text-[var(--on-grad)] rounded-br-[6px]' : 'card rounded-bl-[6px] text-[var(--ink)]')}
                     style={{ borderRadius: 18 }}>
                     {anonymous && <span className="block text-[9.5px] text-[var(--soft)] mb-1">{t('Участник вышел')}</span>}
@@ -810,6 +897,13 @@ function SessionChat({ home, assertOrigin, isOriginCurrent }: { home?: '/vendor-
                       {m.editedAt && <> · <ChatMessageEditedMark editedAt={m.editedAt} /></>}
                     </span>
                   </div>
+                  {!home && isReportable(m) && (
+                    <button type="button" onClick={event => openComplaint(m, event.currentTarget)}
+                      className="press ml-1 size-11 self-end shrink-0 rounded-full flex items-center justify-center text-[var(--ink2)] hover:bg-[var(--card)] focus-visible:outline-2 focus-visible:outline-[var(--rose-ink)]"
+                      aria-label={t('Пожаловаться на сообщение')} title={t('Пожаловаться на сообщение')}>
+                      <Flag size={15} />
+                    </button>
+                  )}
                 </div>
               )
             })}

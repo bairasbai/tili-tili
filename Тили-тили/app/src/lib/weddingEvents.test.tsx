@@ -98,6 +98,22 @@ describe('event management through the versioned API', () => {
     }
   })
 
+  it('reconfirms existing directions without changing their text only after explicit selection', async () => {
+    const arrival = { entrance: 'Старый вход', parking: 'Прежняя парковка', accessibleRoute: null }
+    const state = fixture({ events: [main, { ...extra, arrival, arrivalNeedsReview: true, location: 'Новая площадка' }] })
+    open(); await loaded()
+    expect(screen.getByText('Проверьте инструкции по приезду')).toBeTruthy()
+    expect(screen.queryByText('Старый вход')).toBeNull()
+    editExtra()
+    const dialog = screen.getByRole('dialog')
+    expect((within(dialog).getByLabelText('Вход на площадку') as HTMLInputElement).value).toBe('Старый вход')
+    expect(button('Сохранить').disabled).toBe(true)
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Инструкции подходят для указанного места' }))
+    fireEvent.click(button('Сохранить'))
+    await waitFor(() => expect(writes(state)).toHaveLength(1))
+    expect(writes(state)[0]).toMatchObject({ method: 'PATCH', path: '/weddings/w1/events/extra', body: { arrival } })
+  })
+
   it('returns focus to the event editor opener after closing', async () => {
     fixture(); open(); await loaded()
     const edit = button('Изменить мероприятие: Second')

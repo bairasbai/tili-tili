@@ -309,8 +309,9 @@ export const remindMenuPoll = (weddingId: string, assertCurrent: () => void) =>
  * По незабронированной сделке — 409 `not_booked`, команде свадьбы — 403.
  * Документ ложится в `GET /weddings/{id}/documents` черновиком новой версии.
  */
-export const createContract = (dealId: string, templateCode: string, fields: Record<string, string>) =>
-  api.post(url('/deals/{dealId}/contract', { dealId }), { templateCode, fields }, { idempotencyKey: newIdempotencyKey() })
+export const createContract = (dealId: string, templateCode: string, fields: Readonly<Record<string, string>>,
+  { idempotencyKey = newIdempotencyKey(), assertCurrent }: Pick<EventWriteOptions, 'idempotencyKey' | 'assertCurrent'> = {}) =>
+  api.post(url('/deals/{dealId}/contract', { dealId }), { templateCode, fields }, { idempotencyKey, assertCurrent })
 
 /** Одноразовая ссылка-приглашение конкретному гостю. */
 export const guestInviteLink = (weddingId: string, guestId: string, options?: { assertCurrent?: () => void }) =>

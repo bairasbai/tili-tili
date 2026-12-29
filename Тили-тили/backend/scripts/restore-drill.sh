@@ -20,7 +20,7 @@ set -eu
 : "${DATABASE_URL:?нужен DATABASE_URL}"
 DRILL_DB="${DRILL_DB:-tili_drill}"
 ADMIN_URL="${ADMIN_URL:-$DATABASE_URL}"
-WORK="${WORK:-/tmp/tili-drill}"
+WORK="${WORK:-${TMPDIR:-/tmp}}"
 DUMP="${DUMP:-}"
 
 # DATABASE_URL выбирает источник, ADMIN_URL — кластер и роль для новой базы.
@@ -86,8 +86,12 @@ if [ -n "$DUMP" ]; then
 else
   # Без DUMP — плановая репетиция на свежем дампе. В аварии указывай файл из
   # $BACKUP_DIR: свежий дамп упавшей базы — не то, что нужно восстанавливать.
-  mkdir -p "$WORK"
-  DUMP="$WORK/drill.dump"
+  umask 077
+  mkdir -p -- "$WORK"
+  drill_dir="$(mktemp -d "${WORK%/}/tili-drill.XXXXXXXX")"
+  DUMP="$drill_dir/drill.dump"
+  trap 'exit 1' HUP INT TERM
+  trap 'rm -f -- "$DUMP"; rmdir -- "$drill_dir"' 0
   echo "1/4 снимаю свежую копию (DUMP не задан)"
   pg_dump --format=custom --no-owner --no-privileges --file="$DUMP" "$DATABASE_URL"
 fi

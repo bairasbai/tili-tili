@@ -53,7 +53,7 @@ function serve() {
   }))
   return {
     calls, status: (value: number) => { code = value }, mainStatus: (value: string) => { mainStatus = value },
-    closed: () => { closed = true }, replace: (name: string, version: string) => { current = day(name, selector, version) },
+    closed: () => { closed = true }, replace: (name: string, version: string, changes: Partial<ReturnType<typeof day>> = {}) => { current = { ...day(name, selector, version), ...changes } },
     hold: (value: Promise<Response> | null) => { hold = value },
     offline: () => { down = true; vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false); fireEvent(window, new Event('offline')) },
     online: () => { down = false; vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true); fireEvent(window, new Event('online')) },
@@ -85,6 +85,45 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); selectGuestEvent(null); setI18nLang('ru') })
 
 describe('selected invited person programme through real Invite and API client', () => {
+  it('показывает адрес выбранного события из свежего ответа и убирает его при отзыве разрешения', async () => {
+    const control = serve()
+    await warm()
+    expect(screen.getByText('Место мероприятия').parentElement?.textContent).toContain('PRIVATE EVENT LOCATION')
+    expect(screen.getByText('Место блока').parentElement?.textContent).toContain('Permitted block hall')
+    control.offline()
+    await screen.findByText('Офлайн-копия')
+    expect(screen.queryByText('PRIVATE EVENT LOCATION')).toBeNull()
+    control.replace(NAME, '9007199254740994', { venue: 'Updated event location' })
+    control.online()
+    await screen.findByText('Updated event location')
+    expect(screen.queryByText('PRIVATE EVENT LOCATION')).toBeNull()
+    control.status(404)
+    control.offline()
+    control.online()
+    await screen.findByRole('alert')
+    expect(screen.queryByText('Updated event location')).toBeNull()
+    expect(screen.queryByText('Permitted block hall')).toBeNull()
+  })
+  it('does not show directions needing review and keeps the live notice out of the offline copy', async () => {
+    const control = serve()
+    const oldDirections = { venue: 'PRIVATE EVENT LOCATION', arrival: { entrance: 'Old entrance', parking: 'Old parking', accessibleRoute: null } }
+    control.replace(NAME, SOURCE, oldDirections)
+    await warm()
+    await screen.findByText('Old entrance')
+    control.offline()
+
+    const moved = { ...oldDirections, venue: 'Updated event location', arrivalNeedsReview: true }
+    control.replace(NAME, '9007199254740994', moved)
+    control.online()
+    await screen.findByText('Уточните детали приезда у организаторов')
+    expect(screen.getByText('Updated event location')).toBeTruthy()
+    expect(screen.queryByText('Old entrance')).toBeNull()
+    expect(screen.queryByText('Old parking')).toBeNull()
+    control.offline()
+    await screen.findByText('Офлайн-копия')
+    expect(screen.queryByText('Уточните детали приезда у организаторов')).toBeNull()
+  })
+
   it('a valid uppercase UUID deep-link reads and reloads the same canonical selected programme', async () => {
     const upper = { eventId: selector.eventId.toUpperCase(), guestId: selector.guestId.toUpperCase() }
     const control = serve(); open(route(upper)); await screen.findByText(NAME)

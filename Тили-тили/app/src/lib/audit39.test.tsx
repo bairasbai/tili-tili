@@ -69,5 +69,13 @@ describe('фича 012: заполненность анкет на дашбор�
     expect(text(r)).toContain('Заполненность анкет')
     expect(text(r)).toContain('полных анкет')
     expect(digits(text(r)), 'цифры появились до ответа сервера').toBe('')
+    expect(r.queryByRole('button', { name: /Тарифы сервиса/ })).toBeNull()
+  })
+
+  it.each([true, false, undefined])('показывает тарифы только с подтверждённым правом (%s)', async canManageServicePlans => {
+    serve({ '/admin/metrics': { ...METRICS, canManageServicePlans } })
+    const r = await openAdmin('Уфа')
+    expect(Boolean(r.queryByRole('button', { name: /Тарифы сервиса/ }))).toBe(canManageServicePlans === true)
+    expect(r.getByRole('button', { name: /Категории и синонимы/ })).toBeTruthy()
   })
 })

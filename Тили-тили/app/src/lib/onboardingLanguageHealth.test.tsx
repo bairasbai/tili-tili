@@ -45,7 +45,7 @@ afterEach(async () => {
   setI18nLang('ru')
 })
 
-it('language change resets the keyed scene without restarting pending shell health', async () => {
+it('language change preserves the selected scene without restarting pending shell health', async () => {
   const calls: string[] = []
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
     const path = new URL(String(input), location.origin).pathname
@@ -54,19 +54,20 @@ it('language change resets the keyed scene without restarting pending shell heal
     return new Promise<Response>(resolve => { healthReplies.push(resolve) })
   }))
   render(<MemoryRouter initialEntries={['/']}><App /></MemoryRouter>)
-  expect(screen.getByRole('heading', { name: 'Все специалисты' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Спланируйте свадьбу вместе' })).toBeTruthy()
   expect(calls).toEqual(['/api/health'])
 
-  fireEvent.click(screen.getByRole('button', { name: /Далее/ }))
-  expect(screen.getByRole('heading', { name: 'Один день' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Как это работает' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Далее' }))
+  expect(screen.getByRole('heading', { name: 'Составьте план дня' })).toBeTruthy()
   expect(setStoreLanguage).toBeTypeOf('function')
   act(() => { setStoreLanguage!('en') })
 
   expect(reloadToRoot).not.toHaveBeenCalled()
   expect(localStorage.getItem('tt_lang')).toBe('en')
   expect(document.documentElement.lang).toBe('en')
-  expect(screen.getByRole('button', { name: 'RU' })).toBeTruthy()
-  expect(screen.getByRole('heading', { name: 'All vendors' })).toBeTruthy()
-  expect(screen.queryByRole('heading', { name: 'One day' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'RU – Переключить на русский' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Plan your wedding day' })).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: 'Build your team' })).toBeNull()
   expect(calls, 'one pending health request survives the language state update').toEqual(['/api/health'])
 })

@@ -7,17 +7,20 @@
  * Проверяется то, что ушло на сервер и что осталось на устройстве, а не то,
  * что нарисовал обработчик (приём из `audit25.test.tsx`).
  */
-import { render, cleanup, waitFor, fireEvent, screen, act } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useParams } from 'react-router'
+import { render, cleanup, waitFor, fireEvent, screen, act, within } from '@testing-library/react'
+import type { Root } from 'react-dom/client'
+import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { projectFile } from '@/test/projectFiles'
-import { api, ApiError, SESSION_EXPIRED } from '@/lib/api/client'
+import { api, ApiError, saveTokens, SESSION_EXPIRED } from '@/lib/api/client'
 import { useServerHealth } from '@/lib/api/health'
 import { StoreProvider, useStore } from './store'
 import { LEGAL_TEXT_VERSION } from './legal'
+import { privateReturnState, readPrivateReturn } from './privateReturn'
 import { Auth, Settings } from '@/pages/Account'
 import { Join, Team } from '@/pages/Team'
 import { Chat, Us } from '@/pages/Us'
+import * as clipboard from '@/lib/utils'
 import type { ChatEvent } from '@/lib/api/chats'
 
 /*
@@ -307,6 +310,9 @@ describe('D6-06: шим deep-link', () => {
 })
 
 describe('D6-06: восстановление адреса в main.tsx', () => {
+  const roots: Root[] = []
+  const mountEntry = () => act(async () => { await import('@/main') })
+
   beforeEach(() => {
     localStorage.clear()
     sessionStorage.clear()
@@ -316,22 +322,39 @@ describe('D6-06: восстановление адреса в main.tsx', () => {
        импортированы статически выше — они остаются в одном экземпляре со
        `StoreProvider`, иначе контекст стора не совпал бы. */
     vi.resetModules()
+    vi.doMock('react-dom/client', async (importOriginal) => {
+      const client = await importOriginal<typeof import('react-dom/client')>()
+      return {
+        ...client,
+        createRoot: (...args: Parameters<typeof client.createRoot>) => {
+          const root = client.createRoot(...args)
+          roots.push(root)
+          return root
+        },
+      }
+    })
     serve({})
   })
-  afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = '' })
+  afterEach(async () => {
+    // The entry point mounts React directly, outside Testing Library cleanup.
+    await act(async () => { roots.splice(0).forEach(root => root.unmount()) })
+    vi.doUnmock('react-dom/client')
+    vi.unstubAllGlobals()
+    document.body.innerHTML = ''
+  })
 
   it('адрес с двойным слешем не восстанавливается', async () => {
     sessionStorage.setItem('tt_redirect', '//evil.com/auth')
     /* На старом коде `history.replaceState(null, '', '//evil.com/auth')` бросал
        SecurityError (чужой origin), и приложение не монтировалось вовсе. */
-    await import('@/main')
+    await mountEntry()
     expect(location.pathname).toBe('/')
     expect(location.hostname).not.toContain('evil')
   })
 
   it('свой путь восстанавливается, запись сгорает', async () => {
     sessionStorage.setItem('tt_redirect', '/wedding/guests?x=1')
-    await import('@/main')
+    await mountEntry()
     expect(location.pathname).toBe('/wedding/guests')
     expect(sessionStorage.getItem('tt_redirect')).toBeNull()
   })
@@ -345,7 +368,7 @@ describe('D6-06: восстановление адреса в main.tsx', () => {
     })
 
     try {
-      await act(async () => { await import('@/main') })
+      await mountEntry()
       expect(replace).toHaveBeenCalledWith(null, '', '/auth/recovery')
       expect(document.getElementById('root')?.firstElementChild).not.toBeNull()
       expect(location.pathname + location.hash).toBe('/#recovery')
@@ -363,7 +386,7 @@ describe('D6-06: восстановление адреса в main.tsx', () => {
     })
 
     try {
-      await act(async () => { await import('@/main') })
+      await mountEntry()
       expect(document.getElementById('root')?.firstElementChild).not.toBeNull()
       expect(location.pathname + location.search + location.hash).toBe(current)
       expect(sessionStorage.getItem('tt_redirect')).toBeNull()
@@ -379,7 +402,7 @@ describe('D6-06: восстановление адреса в main.tsx', () => {
       if (source === 'адресной строки') history.replaceState(null, '', path + hash)
       else sessionStorage.setItem('tt_redirect', path + hash)
 
-      await import('@/main')
+      await mountEntry()
       expect(location.pathname).toBe(path)
       expect(location.hash).toBe(hash)
       expect(sessionStorage.getItem('tt_redirect')).toBeNull()
@@ -390,7 +413,7 @@ describe('D6-06: восстановление адреса в main.tsx', () => {
     const proof = '1'.repeat(64)
     history.replaceState(null, '', `/#recovery=11111111-1111-4111-8111-111111111111&proof=${proof}`)
     sessionStorage.setItem('tt_redirect', '/wedding/guests')
-    await import('@/main')
+    await mountEntry()
     expect(location.pathname).toBe('/auth/recovery')
     expect(location.hash).toBe('')
     expect(sessionStorage.getItem('tt_redirect')).toBeNull()
@@ -414,11 +437,21 @@ async function openAuth(routes: Routes, initial: { pathname: string; state?: unk
           <Route path="/quiz" element={<p>КВИЗ</p>} />
           <Route path="/join/:code" element={<JoinProbe />} />
           <Route path="/vendor/:id" element={<VendorProfileProbe />} />
+          <Route path="*" element={<PrivateReturnProbe />} />
         </Routes>
       </StoreProvider>
     </MemoryRouter>,
   )
   return { ...r, calls }
+}
+
+function PrivateReturnProbe() {
+  const location = useLocation()
+  return <div>
+    <output aria-label="Куда вернулись">{location.pathname}</output>
+    {location.state?.supportMessageId && <output aria-label="Позиция ответа">{location.state.supportMessageId}</output>}
+    {location.state?.privateReturnUnavailable === true && <p>Запись недоступна</p>}
+  </div>
 }
 
 function JoinProbe() {
@@ -455,8 +488,8 @@ async function signInThrough() {
   fireEvent.change(phoneInput(), { target: { value: '9171234567' } })
   fireEvent.click(checkbox()); fireEvent.click(adultBox())
   fireEvent.click(screen.getByText('Получить код').closest('button')!)
-  await waitFor(() => expect(document.getElementById('otp-0')).toBeTruthy())
-  for (let k = 0; k < 4; k++) fireEvent.change(document.getElementById(`otp-${k}`)!, { target: { value: String(k + 1) } })
+  await waitFor(() => expect(document.getElementById('otp-code')).toBeTruthy())
+  fireEvent.change(document.getElementById('otp-code')!, { target: { value: '1234' } })
   fireEvent.click(screen.getByText('Войти').closest('button')!)
 }
 
@@ -488,7 +521,7 @@ describe('D1-12: согласие — состояние экрана, не хр
     fireEvent.change(phoneInput(), { target: { value: '9171234567' } })
     fireEvent.click(checkbox()); fireEvent.click(adultBox())
     fireEvent.click(screen.getByText('Получить код').closest('button')!)
-    await waitFor(() => expect(document.getElementById('otp-0')).toBeTruthy())
+    await waitFor(() => expect(document.getElementById('otp-code')).toBeTruthy())
     fireEvent.click(screen.getByLabelText('Назад'))
     await waitFor(() => expect(checkbox()).toBeTruthy())
     expect(checkbox().getAttribute('aria-checked'), 'галочка пережила возврат на шаг 0').toBe('false')
@@ -546,6 +579,105 @@ describe('D1-03 / D4-04: после входа — своя свадьба, а �
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Сервер недоступен'), { timeout: 4000 })
     expect(container.textContent).not.toContain('Кто вы?')
     expect(screen.getByText('Продолжить')).toBeTruthy()
+  })
+})
+
+describe('возврат к защищённому экрану после входа', () => {
+  beforeEach(() => { localStorage.clear(); sessionStorage.clear() })
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  const destination = (pathname: string) => ({ pathname: '/auth', state: { privateReturnPath: pathname } })
+
+  it.each([
+    ['/vendor-app/programs/w7', '/vendor/weddings/w7/timeline', { weddingId: 'w7' }],
+    ['/support/cases/c7', '/support/cases/c7', { id: 'c7' }],
+    ['/support/complaints/r7/appeal', '/complaints/r7/appeal', { original: { complaintId: 'r7' } }],
+    ['/admin/support/c7', '/admin/support/cases/c7', { id: 'c7' }],
+    ['/admin/appeals/a7', '/admin/complaint-appeals/a7', { appeal: { id: 'a7' } }],
+  ])('проверяет %s после согласия и открывает тот же экран', async (path, endpoint, reply) => {
+    const { calls } = await openAuth({ ...authRoutes([]), [endpoint]: reply }, destination(path))
+    await signInThrough()
+    await waitFor(() => expect(screen.getByLabelText('Куда вернулись').textContent).toBe(path))
+    const consentWrite = calls.findIndex(call => call.path === '/users/me/consent' && call.method === 'POST')
+    const access = calls.findIndex(call => call.path === endpoint && call.method === 'GET')
+    expect(consentWrite).toBeGreaterThanOrEqual(0)
+    expect(access).toBeGreaterThan(consentWrite)
+    expect(calls[access]?.headers.authorization).toBe('Bearer a')
+  })
+
+  it('передаёт позицию ответа только после проверки точного обращения новым сеансом', async () => {
+    const { calls } = await openAuth({ ...authRoutes([]), '/support/cases/c7': { id: 'c7' } },
+      { pathname: '/auth', state: privateReturnState('/support/cases/c7', 'message-7') })
+    await signInThrough()
+    expect((await screen.findByLabelText('Позиция ответа')).textContent).toBe('message-7')
+    expect(screen.getByLabelText('Куда вернулись').textContent).toBe('/support/cases/c7')
+    expect(calls.find(call => call.path === '/support/cases/c7')?.headers.authorization).toBe('Bearer a')
+  })
+
+  it('после отказа по обращению открывает отдельно проверенный список с пояснением', async () => {
+    const { calls } = await openAuth({
+      ...authRoutes([]),
+      '/support/cases/c7': withStatus(404, 'not_found', 'Нет обращения'),
+      '/support/cases': { items: [], nextCursor: null },
+    }, { pathname: '/auth', state: privateReturnState('/support/cases/c7', 'message-7') })
+    await signInThrough()
+    await waitFor(() => expect(screen.getByLabelText('Куда вернулись').textContent).toBe('/support'))
+    expect(screen.getByText('Запись недоступна')).toBeTruthy()
+    expect(screen.queryByLabelText('Позиция ответа')).toBeNull()
+    expect(calls.filter(call => call.method === 'GET' && call.path.startsWith('/support/cases')).map(call => call.path))
+      .toEqual(['/support/cases/c7', '/support/cases'])
+  })
+
+  it('при отказе и по записи, и по разделу возвращает в обычный выбор роли', async () => {
+    await openAuth({
+      ...authRoutes([]),
+      '/admin/support/cases/c7': withStatus(403, 'forbidden', 'Закрыто'),
+      '/admin/support/cases': withStatus(403, 'forbidden', 'Закрыто'),
+    }, destination('/admin/support/c7'))
+    await signInThrough()
+    expect(await screen.findByRole('heading', { name: 'Кто вы?' })).toBeTruthy()
+    expect(screen.getByText('Исходная страница недоступна в этом аккаунте.')).toBeTruthy()
+    expect(screen.queryByLabelText('Куда вернулись')).toBeNull()
+  })
+
+  it('после временного сбоя повторяет только чтение, без нового SMS и согласия', async () => {
+    let attempt = 0
+    const { calls } = await openAuth({
+      ...authRoutes([]),
+      '/support/cases/c7': () => ++attempt === 1 ? DOWN : { id: 'c7' },
+    }, destination('/support/cases/c7'))
+    await signInThrough()
+    fireEvent.click(await screen.findByRole('button', { name: 'Продолжить' }))
+    await waitFor(() => expect(screen.getByLabelText('Куда вернулись').textContent).toBe('/support/cases/c7'))
+    expect(attempt).toBe(2)
+    for (const path of ['/auth/otp', '/auth/otp/verify', '/users/me/consent']) {
+      expect(calls.filter(call => call.path === path && call.method === 'POST')).toHaveLength(1)
+    }
+  })
+
+  it('поздний ответ после смены аккаунта не открывает запись и не запускает проверку списка', async () => {
+    let reply!: (value: unknown) => void
+    const pending = new Promise(resolve => { reply = resolve })
+    const { calls } = await openAuth({
+      ...authRoutes([]),
+      '/support/cases/c7': () => pending,
+    }, destination('/support/cases/c7'))
+    await signInThrough()
+    await waitFor(() => expect(calls.some(call => call.path === '/support/cases/c7')).toBe(true))
+    await act(async () => { saveTokens({ accessToken: 'other-account', refreshToken: 'other-refresh' }); reply({ id: 'c7' }) })
+    expect(await screen.findByText('Сессия изменилась. Войдите снова.')).toBeTruthy()
+    expect(phoneInput()).toHaveProperty('value', '')
+    expect(screen.queryByLabelText('Куда вернулись')).toBeNull()
+    expect(calls.some(call => call.path === '/support/cases')).toBe(false)
+  })
+
+  it('не включает произвольное назначение и поля других экранов', () => {
+    for (const value of ['https://example.invalid/support', '//example.invalid', '/support/cases/c7?secret=fixture', '/invite#fixture', '/admin/safe-deals', '/support/cases/%2F']) {
+      expect(readPrivateReturn({ privateReturnPath: value })).toBeNull()
+    }
+    expect(privateReturnState('/support/cases/c7/')).toEqual({ privateReturnPath: '/support/cases/c7' })
+    expect(privateReturnState('/support/cases/c7', 'bad"\n')).toEqual({ privateReturnPath: '/support/cases/c7' })
+    expect(readPrivateReturn({ privateReturnPath: '/admin/support/c7', supportMessageId: 'message-7' })?.supportMessageId).toBeUndefined()
   })
 })
 
@@ -641,7 +773,10 @@ async function openTeam(routes: Routes) {
   const r = render(
     <MemoryRouter initialEntries={['/us/team']}>
       <StoreProvider>
-        <Routes><Route path="/us/team" element={<Team />} /></Routes>
+        <Routes>
+          <Route path="/us/team" element={<Team />} />
+          <Route path="/us/chats" element={<p>ЭКРАН ЧАТОВ</p>} />
+        </Routes>
       </StoreProvider>
     </MemoryRouter>,
   )
@@ -652,6 +787,21 @@ async function openTeam(routes: Routes) {
 describe('D1-14: пара может сменить роль участника и убрать его', () => {
   beforeEach(() => { signedIn(); localStorage.setItem('tt_wedding_id', JSON.stringify('w1')) })
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  it('COUPLE-01: у владельца свадьбы нет действий смены роли и удаления', async () => {
+    const { calls } = await openTeam(teamRoutes('couple', {
+      '/weddings/w1/members': [
+        teamMember('u1', 'Аня', 'couple'),
+        teamMember('u2', 'Мама', 'helper'),
+        { ...teamMember('u3', 'Боря', 'couple'), isOwner: true },
+      ],
+    }))
+    const owner = screen.getByText('Боря').closest('[data-member]')
+    expect(owner?.textContent).toContain('Владелец свадьбы')
+    expect(owner?.querySelectorAll('button')).toHaveLength(0)
+    await waitFor(() => expect(screen.getByText('Мама').closest('[data-member]')?.querySelectorAll('button')).toHaveLength(2))
+    expect(calls.some(c => c.method === 'PATCH' || c.method === 'DELETE')).toBe(false)
+  })
 
   it('«Сменить роль» → PATCH /weddings/w1/members/u2 с новой ролью', async () => {
     const { calls } = await openTeam(teamRoutes('couple', { '/weddings/w1/members/u2': { ok: true } }))
@@ -677,6 +827,28 @@ describe('D1-14: пара может сменить роль участника 
     fireEvent.click(screen.getByText('Да, убрать'))
     expect(await screen.findByText('Нельзя убрать последнего участника с ролью «пара» — свадьба останется ничьей')).toBeTruthy()
   })
+
+  it('после 403 убирает прежний состав и подтверждение, а повтор читает новый состав', async () => {
+    let access: 'couple' | 'denied' | 'helper' = 'couple'
+    const denied = withStatus(403, 'forbidden', 'Доступ к составу закрыт')
+    const { calls } = await openTeam(teamRoutes('couple', {
+      '/weddings': () => [{ id: 'w1', title: 'Аня ♥ Боря', role: access === 'couple' ? 'couple' : 'helper' }],
+      '/weddings/w1/members': () => access === 'denied' ? denied : [teamMember('u2', access === 'couple' ? 'Мама' : 'Новый помощник', 'helper')],
+      '/weddings/w1/members/u2': () => { access = 'denied'; return denied },
+    }))
+    fireEvent.click(memberAction('Мама', 'Убрать из команды'))
+    fireEvent.click(screen.getByRole('button', { name: 'Да, убрать' }))
+    const retry = await screen.findByRole('button', { name: 'Повторить' })
+    expect(screen.getByRole('alert').textContent).toBe('Доступ к составу закрыт')
+    expect(screen.queryByText('Мама')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Да, убрать' })).toBeNull()
+    access = 'helper'
+    fireEvent.click(retry)
+    expect(await screen.findByText('Новый помощник')).toBeTruthy()
+    expect(await screen.findByText('Ваша роль · Помощник')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Пригласить' })).toBeNull()
+    expect(calls.filter(call => call.method === 'DELETE')).toHaveLength(1)
+  })
 })
 
 describe('D1-25: помощнику и координатору не показывают то, что им запрещено', () => {
@@ -700,6 +872,46 @@ describe('D1-25: помощнику и координатору не показ�
     expect(await screen.findByText('Пригласить')).toBeTruthy()
     expect(screen.getByText('Копия')).toBeTruthy()
   })
+
+  it('отзыв ссылки перечитывает состав и убирает только ссылку', async () => {
+    let revoked = false
+    const initial = teamRoutes('couple')
+    const { calls } = await openTeam({
+      ...initial,
+      '/weddings/w1/invites': () => revoked ? [] : initial['/weddings/w1/invites'],
+      '/invites/ДРУГ-7F3K': () => { revoked = true; return withStatus(204, '', '') },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Отозвать ссылку' }))
+    expect(await screen.findByText('Активных ссылок нет.')).toBeTruthy()
+    expect(screen.getByText('Мама')).toBeTruthy()
+    expect(calls.filter(call => call.method === 'DELETE').map(call => call.path)).toEqual(['/invites/ДРУГ-7F3K'])
+  })
+})
+
+it('оставляет серверную ссылку приглашения в шторке при отказе копирования и открывает чаты после успешного повтора', async () => {
+  signedIn()
+  localStorage.setItem('tt_wedding_id', JSON.stringify('w1'))
+  const link = 'https://tili-tili.ru/join/ДРУГ-9M7A'
+  const copy = vi.spyOn(clipboard, 'copyText').mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  try {
+    const { calls } = await openTeam(teamRoutes('couple', {
+      '/weddings/w1/invites': ({ method }: Call) => method === 'POST' ? { code: 'ДРУГ-9M7A', url: link } : [],
+    }))
+    fireEvent.click(await screen.findByRole('button', { name: /Помощник/ }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.click(dialog.getByRole('button', { name: 'Скопировать и открыть чаты' }))
+    expect(await dialog.findByText('Копирование недоступно. Выделите текст и скопируйте вручную.')).toBeTruthy()
+    expect((dialog.getByRole('textbox') as HTMLInputElement).value).toBe(link)
+    expect(screen.queryByText('ЭКРАН ЧАТОВ')).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: 'Скопировать и открыть чаты' }))
+    expect(await screen.findByText('ЭКРАН ЧАТОВ')).toBeTruthy()
+    expect(copy.mock.calls.map(([value]) => value)).toEqual([link, link])
+    expect(calls.filter(call => call.method === 'POST' && call.path === '/weddings/w1/invites')).toHaveLength(1)
+  } finally {
+    copy.mockRestore()
+    cleanup()
+    vi.unstubAllGlobals()
+  }
 })
 
 describe('D1-17: срок ссылки считается один раз при открытии, а не в каждой отрисовке', () => {
@@ -966,18 +1178,131 @@ const chatRoutes = (kind: string, over: Routes = {}): Routes => ({
   ...over,
 })
 
-async function openChat(routes: Routes) {
+async function openChat(routes: Routes, home?: '/vendor-app') {
   const calls = serve(routes)
+  const base = (home ?? '/us') + '/chats'
   const r = render(
-    <MemoryRouter initialEntries={['/us/chats/ch1']}>
+    <MemoryRouter initialEntries={[base + '/ch1']}>
       <StoreProvider>
-        <Routes><Route path="/us/chats/:id" element={<Chat />} /></Routes>
+        <Routes><Route path={base + '/:id'} element={<Chat home={home} />} /></Routes>
       </StoreProvider>
     </MemoryRouter>,
   )
   await waitFor(() => expect(screen.getByText('Команда свадьбы')).toBeTruthy(), { timeout: 4000 })
   return { ...r, calls }
 }
+
+describe('жалоба относится к выбранной реплике', () => {
+  beforeEach(() => { signedIn(); localStorage.setItem('tt_wedding_id', JSON.stringify('w1')); socketEvents.length = 0 })
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  const chosen = { ...msg(2, 'u2', 'Первая реплика собеседника'), revision: 0 }
+  const received = { ...msg(3, 'u2', 'Новая реплика собеседника'), revision: 0 }
+  const composerDraft = 'Набранный ответ сохранён'
+  const reasonDraft = 'Описание именно первой реплики'
+  const startComplaint = async (home?: '/vendor-app') => {
+    const name = home ? 'Пожаловаться на последнее сообщение' : 'Пожаловаться на сообщение'
+    const trigger = await screen.findByRole('button', { name })
+    fireEvent.click(trigger)
+    const form = within(await screen.findByRole('dialog', { name: 'Жалоба на сообщение' }))
+    fireEvent.click(form.getByRole('radio', { name: /Спам/ }))
+    fireEvent.change(form.getByRole('textbox'), { target: { value: reasonDraft } })
+    return { trigger, form }
+  }
+
+  it.each([undefined, '/vendor-app'] as const)('после новой реплики сохраняет ID, автора и фрагмент в роли %s', async home => {
+    let items = [chosen]
+    const { calls, container } = await openChat(chatRoutes(home ? 'vendor' : 'team', {
+      '/chats/ch1/messages': (call: Call) => ({ items: call.url.includes('?ids=') ? [chosen] : items, nextCursor: null }),
+      '/chats/ch1/typing': { ok: true },
+      '/complaints': { status: 'new' },
+    }), home)
+    const composer = container.querySelector<HTMLInputElement>('input[placeholder="Сообщение…"]')
+    expect(composer).toBeTruthy()
+    fireEvent.change(composer!, { target: { value: composerDraft } })
+    const { trigger, form } = await startComplaint(home)
+    const excerpt = form.getByText(chosen.text, { exact: true })
+    expect(within(excerpt.parentElement!).getByText(home ? 'Команда свадьбы' : 'Участник', { exact: true })).toBeTruthy()
+    items = [received, chosen]
+    await act(async () => socketEvents.at(-1)!({ type: 'message', chatId: 'ch1' }))
+    await waitFor(() => expect(container.textContent).toContain(received.text))
+    expect(form.queryByText(received.text, { exact: true })).toBeNull()
+    expect(form.getByRole('textbox')).toHaveProperty('value', reasonDraft)
+    fireEvent.click(form.getByRole('button', { name: 'Отправить жалобу' }))
+    expect(await form.findByText('Жалоба принята')).toBeTruthy()
+    const reads = calls.filter(call => call.url.includes('?ids=')).map(call => call.url)
+    expect(reads).toEqual(['/chats/ch1/messages?ids=m2'])
+    expect(calls.filter(call => call.path === '/complaints')).toEqual([expect.objectContaining({
+      method: 'POST', body: { targetKind: 'message', targetId: chosen.id, category: 'spam', text: reasonDraft },
+    })])
+    fireEvent.click(form.getByRole('button', { name: 'Готово' }))
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    expect(composer).toHaveProperty('value', composerDraft)
+  })
+
+  it.each([
+    { source: [], notice: 'Сообщение больше недоступно. Жалоба не отправлена.' },
+    { source: [{ ...chosen, text: 'Отредактированная реплика', revision: 1 }], notice: 'Текст сообщения изменился. Закройте форму и проверьте реплику.' },
+  ])('блокирует отправку при недоступной или изменённой цели — $notice', async ({ source, notice }) => {
+    const { calls } = await openChat(chatRoutes('team', {
+      '/chats/ch1/messages': (call: Call) => ({ items: call.url.includes('?ids=') ? source : [chosen], nextCursor: null }),
+    }))
+    const { trigger, form } = await startComplaint()
+    const submit = form.getByRole<HTMLButtonElement>('button', { name: 'Отправить жалобу' })
+    fireEvent.click(submit)
+    expect(await form.findByRole('alert')).toHaveProperty('textContent', notice)
+    expect(submit.disabled).toBe(true)
+    expect(form.getByRole('textbox')).toHaveProperty('value', reasonDraft)
+    expect(calls.some(call => call.path === '/complaints')).toBe(false)
+    fireEvent.keyDown(form.getByRole('textbox'), { key: 'Escape' })
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
+
+  it('при потере доступа скрывает жалобу и переписку, жалоба не уходит', async () => {
+    const { calls, container } = await openChat(chatRoutes('vendor', {
+      '/chats/ch1/messages': (call: Call) => call.url.includes('?ids=')
+        ? withStatus(403, 'forbidden', 'Доступ отозван') : { items: [chosen], nextCursor: null },
+    }), '/vendor-app')
+    const { form } = await startComplaint('/vendor-app')
+    fireEvent.click(form.getByRole('button', { name: 'Отправить жалобу' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(container.textContent).not.toContain(chosen.text)
+    expect(calls.some(call => call.path === '/complaints')).toBe(false)
+  })
+
+  it('после временного сбоя сохраняет объяснение и повторяет целевую проверку', async () => {
+    let lookups = 0
+    const { calls } = await openChat(chatRoutes('team', {
+      '/chats/ch1/messages': (call: Call) => call.url.includes('?ids=') && ++lookups === 1
+        ? DOWN : { items: [chosen], nextCursor: null },
+      '/complaints': { status: 'new' },
+    }))
+    const { form } = await startComplaint()
+    fireEvent.click(form.getByRole('button', { name: 'Отправить жалобу' }))
+    expect(await form.findByText('Сервер недоступен. Попробуйте позже')).toBeTruthy()
+    expect(form.getByRole('textbox')).toHaveProperty('value', reasonDraft)
+    expect(calls.some(call => call.path === '/complaints')).toBe(false)
+    fireEvent.click(form.getByRole('button', { name: 'Отправить жалобу' }))
+    expect(await form.findByText('Жалоба принята')).toBeTruthy()
+    expect(lookups).toBe(2)
+    expect(calls.filter(call => call.path === '/complaints')).toHaveLength(1)
+  })
+
+  it('после закрытия формы ожидающее чтение не может отправить жалобу', async () => {
+    let answer: (value: unknown) => void = () => undefined
+    const reading = new Promise(resolve => { answer = resolve })
+    const { calls } = await openChat(chatRoutes('team', {
+      '/chats/ch1/messages': (call: Call) => call.url.includes('?ids=') ? reading : { items: [chosen], nextCursor: null },
+    }))
+    const { trigger, form } = await startComplaint()
+    fireEvent.click(form.getByRole('button', { name: 'Отправить жалобу' }))
+    await waitFor(() => expect(calls.some(call => call.url.includes('?ids='))).toBe(true))
+    fireEvent.click(form.getByRole('button', { name: 'Закрыть' }))
+    await act(async () => answer({ items: [chosen], nextCursor: null }))
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    expect(calls.some(call => call.path === '/complaints')).toBe(false)
+  })
+})
 
 describe('D4-08: «печатает» — только про собеседника', () => {
   beforeEach(() => { signedIn(); localStorage.setItem('tt_wedding_id', JSON.stringify('w1')); socketEvents.length = 0 })

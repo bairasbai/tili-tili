@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
-import { ChevronLeft, CloudRain, Zap, Heart, RefreshCw } from 'lucide-react'
+import { ChevronLeft, CloudRain, Zap, Heart, RefreshCw, Sparkles } from 'lucide-react'
 
 import { useStore } from '@/lib/store'
 import { TopBar, AiTip, Bar } from '@/components/chrome'
@@ -17,6 +17,7 @@ import { getGuests, getPlanB, getSlots, getTimelineSnapshot, getWedding, getWedd
 import { instant, programTime, programZone, timelineNow } from '@/lib/timelineClock'
 import { getAlbum } from '@/lib/api/gifts'
 import { getGuestReviews, sendCoupleReview } from '@/lib/api/reviews'
+import { CoupleReviewFields } from '@/components/CoupleReviewFields'
 import { activatePlanB, previewPlanB, setPlanBGuestAddress, setTaskDone, type DayXBroadcast, type PlanBPreview, type PlanBScenario } from '@/lib/api/weddingWrite'
 import { TimelineShiftControl } from '@/components/TimelineShift'
 import { PlanBScenarioEditor } from '@/components/PlanBScenarioEditor'
@@ -37,8 +38,10 @@ import type { components } from '@/lib/api/schema'
 import { accessTokenForWs, api, ApiError, isAuthorized, newIdempotencyKey, url, type ProgramEventPrecondition } from '@/lib/api/client'
 import { cn, goBack, plural } from '@/lib/utils'
 import { chatRouteForVendor, dayChatRoute, teamChatRoute, tillyChatRoute } from '@/lib/api/chats'
+import { vendorChatAccessMessage } from '@/lib/vendorChatAccess'
 import { getI18nLang, t, key } from '@/lib/i18n'
 import { fmt } from '@/lib/money'
+import { formatVendorComparisonRate } from '@/lib/vendorComparisonRate'
 import { OfferAcceptance } from '@/components/OfferAcceptance'
 import { useLegacyActionScope, useLegacySessionKey } from '@/lib/useLegacyActionScope'
 import { listMyWeddings } from '@/lib/api/wedding'
@@ -53,6 +56,8 @@ import { DayXMasterPdfCard } from '@/components/DayXMasterPdfCard'
 import { canPrepareDayXBrief, readDayXBriefParts, type BriefMaterial, type BriefParts } from '@/lib/dayXBrief'
 import { dayXContacts, isDayXContactRole, isDayXTeamSlot } from '@/lib/dayXContacts'
 import { useProgramOnline } from '@/lib/offlineProgramHooks'
+import { usePrivateRead } from '@/lib/usePrivateRead'
+import { uncertainLegacyCommand } from '@/lib/legacyCommandAttempt'
 
 const PLAN_B_SCENARIOS = new Map([
   ['rain', 'Дождь'],
@@ -70,6 +75,19 @@ interface PlanBActivationProps {
   active?: boolean
   onAccepted: (receipt: DayXBroadcast) => void
   onAccessError: (message: string | null) => void
+  onGuestAddressChanged: () => void
+}
+
+function PublishedPlanBLocation({ address }: { address?: string | null }) {
+  if (address === undefined) return null
+  const location = address?.trim()
+  if (!location) return <p className="mt-3 text-xs text-[var(--soft)]">{t('Адрес для гостей пока не опубликован')}</p>
+  return <div role="region" aria-label={t('Опубликованная точка сбора')}
+    className="mt-3 rounded-[12px] border border-[var(--line)] bg-[var(--bg)] px-4 py-3">
+    <p className="text-xs font-semibold text-[var(--soft)]">{t('Опубликованная точка сбора')}</p>
+    <p className="mt-1 text-sm font-semibold [overflow-wrap:anywhere]">{location}</p>
+    <p className="mt-1 text-xs text-[var(--soft)]">{t('Время сбора не указано')}</p>
+  </div>
 }
 
 function PlanBActivation(props: PlanBActivationProps) {
@@ -79,12 +97,14 @@ function PlanBActivation(props: PlanBActivationProps) {
 
 const planBFocus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose)]'
 
-function PlanBActivationAction({ weddingId, scenario, disabled, active, onAccepted, onAccessError }: PlanBActivationProps) {
+function PlanBActivationAction({ weddingId, scenario, disabled, active, onAccepted, onAccessError, onGuestAddressChanged }: PlanBActivationProps) {
   const captureOrigin = useLegacyActionScope(scenario, weddingId)
   const inFlight = useRef(false)
   const selectionToReview = useRef<string[] | null>(null)
   const actionButton = useRef<HTMLButtonElement>(null)
+  const publicationButton = useRef<HTMLButtonElement>(null)
   const restoreFocus = useRef(false)
+  const restorePublicationFocus = useRef(false)
   const [draft, setDraft] = useState<{
     preview: PlanBPreview; key: string; selectedIds: string[] | null; attempted: boolean; urgent: boolean
   } | null>(null)
@@ -97,6 +117,11 @@ function PlanBActivationAction({ weddingId, scenario, disabled, active, onAccept
     restoreFocus.current = false
     actionButton.current?.focus()
   }, [draft])
+  useLayoutEffect(() => {
+    if (disabled || busy || !restorePublicationFocus.current) return
+    restorePublicationFocus.current = false
+    if (document.activeElement === document.body) (publicationButton.current ?? actionButton.current)?.focus()
+  }, [busy, disabled])
 
   const reportFailure = (failure: unknown) => {
     const message = explainError(failure)
@@ -161,6 +186,7 @@ function PlanBActivationAction({ weddingId, scenario, disabled, active, onAccept
   const changeGuestAddress = async (visible: boolean) => {
     if (!publication || inFlight.current || disabled || !navigator.onLine) return
     const origin = captureOrigin()
+    restorePublicationFocus.current = document.activeElement === publicationButton.current
     inFlight.current = true
     setBusy(true)
     setError(null)
@@ -172,9 +198,13 @@ function PlanBActivationAction({ weddingId, scenario, disabled, active, onAccept
         ...current, preview: { ...current.preview, guestPublication: { ...publication, published: result.published,
           publishedAddress: result.published ? current.preview.reserveAddress : null } },
       }))
+      onGuestAddressChanged()
     } catch (failure) {
       if (origin.isCurrent()) {
-        if (failure instanceof ApiError && failure.status === 409) setDraft(null)
+        if (uncertainLegacyCommand(failure) || (failure instanceof ApiError && failure.status === 409)) {
+          setDraft(null)
+          onGuestAddressChanged()
+        }
         reportFailure(failure)
       }
     } finally {
@@ -208,7 +238,7 @@ function PlanBActivationAction({ weddingId, scenario, disabled, active, onAccept
             <div className="space-y-1 border-t border-[var(--line)] pt-2">
               <p role="status">{t(publication.published ? 'Адрес открыт подтвердившим гостям основного дня.'
                 : 'Адрес пока скрыт в приглашениях.')}</p>
-              <button type="button" disabled={disabled || busy} className={actionClass}
+              <button ref={publicationButton} type="button" disabled={disabled || busy} className={actionClass}
                 onClick={() => void changeGuestAddress(!publication.published)}>
                 {t(publication.published ? 'Скрыть адрес в приглашениях' : 'Показать адрес подтвердившим гостям')}
               </button>
@@ -296,27 +326,38 @@ function PlanBDelivery({ summary }: { summary: components['schemas']['PlanBDeliv
  */
 export function Assistant() {
   const nav = useNavigate()
-  const [err, setErr] = useState<string | null>(null)
+  const { weddingId, weddingsState, sessionRevision } = useStore()
+  const leaving = useRef(false)
+  const waitingForWedding = weddingsState === 'loading'
+  const q = useApi(() => waitingForWedding ? Promise.resolve(null) : tillyChatRoute(weddingId),
+    [waitingForWedding, weddingId, sessionRevision])
+  const route = ready(q) && !q.refreshing ? q.data : null
 
   useEffect(() => {
-    let alive = true
-    void tillyChatRoute()
-      .then(route => { if (alive) nav(route, { replace: true }) })
-      .catch(e => { if (alive) setErr(explainError(e)) })
-    return () => { alive = false }
-  }, [nav])
+    if (!route || leaving.current) return
+    nav(route, {
+      replace: true,
+      state: route === '/us/chats' ? { assistantUnavailable: true, weddingId, sessionRevision } : null,
+    })
+  }, [nav, route, sessionRevision, weddingId])
+
+  const back = () => {
+    leaving.current = true
+    goBack(n => nav(n), (to, options) => nav(to, options), '/home')
+  }
 
   return (
-    <div className="h-dvh flex flex-col">
-      <div className="glass-tab border-t-0 border-b px-4 pt-6 pb-3 flex items-center gap-3 z-10">
-        <button onClick={() => goBack(x => nav(x), (to, o) => nav(to, o))} className="press w-9 h-9 rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}><ChevronLeft size={17} /></button>
-        <div className="w-[38px] h-[38px] rounded-full grad flex items-center justify-center text-[var(--on-grad)] text-[15px]">✦</div>
-        <div className="flex-1"><b className="text-[14px]">{t('Тиль')}</b></div>
-      </div>
-      <div className="flex-1 flex items-center justify-center px-8 text-center">
-        {err
-          ? <p role="alert" className="text-[12px] text-[var(--rose-ink)] leading-relaxed">{err}</p>
-          : <p className="text-[12px] text-[var(--soft)]">{t('Открываем переписку…')}</p>}
+    <div className="pb-28">
+      <TopBar back={back} title={t('Тиль — помощник')} right={<Sparkles size={24} className="text-[var(--rose-ink)]" aria-hidden="true" />} />
+      <div className="px-5 pt-4">
+        {q.error || q.forbidden
+          ? <div className="card p-4">
+              <p role="alert" className="text-sm text-[var(--rose-ink)]">{q.error ?? q.forbiddenText ?? t('Не удалось открыть переписку')}</p>
+              <button type="button" onClick={q.reload} className="press mt-3 min-h-11 px-4 rounded-[8px] bg-[var(--primary-action)] text-[var(--primary-action-ink)] text-sm font-semibold">
+                {t('Повторить')}
+              </button>
+            </div>
+          : <p role="status" className="text-sm text-[var(--soft)]">{t('Открываем переписку…')}</p>}
       </div>
     </div>
   )
@@ -347,7 +388,10 @@ function CompareTable({ items, icons, weddingDate, weddingTz, acceptance, slotId
   const quote = (item: CompareItem) => item.request && 'id' in item.request && item.request.offer?.kind === 'offer' ? item.request.offer : undefined
   const showsQuotedConditions = items.some(item => quote(item)?.comparisonTerms !== undefined)
   const rows: [string, (item: CompareItem) => ReactNode][] = [
-    [t('Цена «от»'), ({ vendor }) => vendor?.priceFrom?.amount != null ? fmt(vendor.priceFrom.amount) : '—'],
+    [t('Цена «от»'), ({ vendor }) => vendor?.priceFrom?.amount != null ? <>
+      {fmt(vendor.priceFrom.amount)}
+      <span className="block text-[var(--soft)]">{t('Единица цены не указана')}</span>
+    </> : '—'],
     [t('Рейтинг'), ({ vendor }) => vendor?.rating != null ? `★ ${vendor.rating}` : '—'],
     [t('Отзывы'), ({ vendor }) => vendor?.reviewsCount != null
       ? `${vendor.reviewsCount} ${plural(vendor.reviewsCount, t('отзыв'), t('отзыва'), t('отзывов'))}` : '—'],
@@ -359,7 +403,8 @@ function CompareTable({ items, icons, weddingDate, weddingTz, acceptance, slotId
       <div className="space-y-2 text-left">
         {vendor.packages.map((p, index) => <div key={p.id ?? `${index}-${p.name}`} className="rounded-lg bg-[var(--bg)] p-2">
           <b className="block">{p.name}</b>
-          <span className="block tabular">{p.price?.amount != null ? fmt(p.price.amount) : t('цена не названа')}</span>
+          <span className="block tabular">{p.price?.amount != null ? `${fmt(p.price.amount)} ${t('за пакет')}` : t('цена не названа')}</span>
+          {p.comparisonRate && <span className="block tabular">{formatVendorComparisonRate(p.comparisonRate)}</span>}
           {p.includes.length ? <ul className="mt-1 list-disc pl-4 font-normal">{p.includes.map((part, index) => <li key={`${index}-${part}`}>{part}</li>)}</ul> : <span className="block font-normal">—</span>}
         </div>)}
       </div>
@@ -390,25 +435,26 @@ function CompareTable({ items, icons, weddingDate, weddingTz, acceptance, slotId
   ]
 
   return <div role="region" aria-label={t('Сравнение подрядчиков')} tabIndex={0}
-    className="min-w-0 max-w-full px-5 mt-3 overflow-x-auto no-scrollbar focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
-    <table className="w-full min-w-[520px]">
+    className="comparison-scroll min-w-0 max-w-full px-5 mt-3 overflow-x-auto no-scrollbar focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
+    <table className="comparison-table w-full min-w-[520px]" style={{ '--comparison-vendor-count': items.length } as CSSProperties}>
+      <colgroup><col />{items.map(item => <col key={item.id} />)}</colgroup>
       <thead><tr>
-        <th scope="col" className="w-[110px]" />
+        <th scope="col" aria-label={t('Условие')} className="sticky left-0 z-10 min-w-28 bg-[var(--bg)]" />
         {items.map(item => <th scope="col" key={item.id} className="p-1.5 align-top font-normal">
           <div className="card-s p-3 text-center">
             <span className="text-[24px]" aria-hidden="true">{icons[item.vendor?.categoryId ?? ''] ?? '📋'}</span>
-            <b className="font-serif-d text-[13px] block mt-1.5 leading-tight">{item.vendor?.name ?? t('Анкета недоступна')}</b>
+            <b className="font-serif-d text-[13px] block mt-1.5 break-words leading-tight">{item.vendor?.name ?? t('Анкета недоступна')}</b>
             {item.available === false && <span className="block mt-1 text-[11.5px] text-[var(--soft)]">{t('Анкета недоступна или сменила категорию')}</span>}
           </div>
         </th>)}
       </tr></thead>
       <tbody>
         {rows.map(([label, render]) => <tr key={label}>
-          <th scope="row" className="p-1.5 text-[11px] text-[var(--soft)] font-medium text-left">{label}</th>
+          <th scope="row" className="sticky left-0 z-10 bg-[var(--bg)] p-1.5 text-left text-xs font-medium text-[var(--soft)]">{label}</th>
           {items.map(item => <td key={item.id} className="p-1.5 align-top"><div className="bg-[var(--card)] rounded-xl px-2.5 py-2.5 text-[11.5px] text-center font-medium" style={{ boxShadow: 'var(--shadow)' }}>{render(item)}</div></td>)}
         </tr>)}
-        <tr><th scope="row" />{items.map(item => <td key={item.id} className="p-1.5">
-          {item.vendor && item.available === true && <button onClick={() => nav(`/vendor/${item.vendor!.id}${slotId ? `?${new URLSearchParams({ slotId })}` : ''}`)} className="press w-full h-[40px] rounded-full text-[11px] font-bold grad text-[var(--on-grad)]">{t('Открыть анкету')}</button>}
+        <tr><th scope="row" aria-label={t('Анкета')} className="sticky left-0 z-10 bg-[var(--bg)]" />{items.map(item => <td key={item.id} className="p-1.5">
+          {item.vendor && item.available === true && <button onClick={() => nav(`/vendor/${item.vendor!.id}${slotId ? `?${new URLSearchParams({ slotId })}` : ''}`)} className="press card-s min-h-11 w-full rounded-lg px-2 py-1.5 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-[var(--rose-ink)]">{t('Открыть анкету')}</button>}
         </td>)}</tr>
       </tbody>
     </table>
@@ -460,11 +506,15 @@ function CompareView() {
   const eventContext = slotEventContext(slot, weddingDate, currentWedding?.tz)
   const cats = useApi(() => getCategories(), [])
   const favs = useApi(
-    () => hasSlot ? Promise.resolve([]) : getFavorites(),
-    [hasSlot],
+    () => hasSlot ? Promise.resolve([]) : getFavorites(capture()),
+    [hasSlot, capture],
   )
-  const visibleFavorites = (favs.data ?? []).filter(v => !!v.id && (!catId || v.categoryId === catId))
-  const selectedIds = visibleFavorites.filter(v => chosen.includes(v.id ?? '')).map(v => v.id!).slice(0, 3)
+  const { data: favoriteData, online: favoritesOnline, checking: favoritesChecking, region: favoritesRegion } = usePrivateRead(favs)
+  const visibleFavorites = (favoriteData ?? []).flatMap(v =>
+    v.id && (!catId || v.categoryId === catId) ? [{ ...v, id: v.id }] : [],
+  )
+  const catalogPath = catId ? `/search/${encodeURIComponent(catId)}` : '/search'
+  const selectedIds = visibleFavorites.filter(v => chosen.includes(v.id)).map(v => v.id).slice(0, 3)
   const selectionKey = selectedIds.join(',')
   const details = useApi(
     () => !hasSlot && selectedIds.length >= 2
@@ -473,7 +523,8 @@ function CompareView() {
     [hasSlot, selectionKey],
   )
   const icons = Object.fromEntries((cats.data ?? []).map(c => [c.id, c.icon ?? '📋']))
-  const categoryTitle = (cats.data ?? []).find(c => c.id === (slot?.categoryId ?? catId))?.title
+  const category = cats.data?.find(c => c.id === (slot?.categoryId ?? catId))
+  const categoryTitle = category?.title ? t(category.title) : undefined
   const slotEntries = (shortlist.data ?? [])
     .filter(entry => requested.includes(entry.id) && entry.slotId === slotId)
     .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id))
@@ -510,33 +561,44 @@ function CompareView() {
                   onChanged: () => { mainEvents.reload(); shortlist.reload(); refreshSlots() },
                 } : undefined} />}
             </>
-    ) : <>
-      <AsyncState q={favs} />
-      {ready(favs) && <div className="px-5 mt-4">
-        <p className="text-[12px] text-[var(--soft)]">{t('Выберите двух или трёх подрядчиков из избранного')}</p>
-        {visibleFavorites.length ? <div className="mt-3 space-y-2">
-          {visibleFavorites.map(v => {
-            const checked = chosen.includes(v.id ?? '')
-            return <label key={v.id} className="card-s flex items-center gap-3 p-3 text-[12px] cursor-pointer">
-              <input type="checkbox" checked={checked} disabled={!checked && selectedIds.length >= 3} onChange={() => setChoice(old => {
-                const ids = old.category === catId ? old.ids : []
-                return { category: catId, ids: checked ? ids.filter(id => id !== v.id) : [...ids, v.id!] }
-              })} className="h-4 w-4 accent-[var(--rose)]" />
-              <span>{v.name ?? '—'}</span>
-            </label>
-          })}
-        </div> : <div className="mt-5 text-center">
-          <p className="text-[12px] text-[var(--soft)]">{catId ? t('В этой категории пока некого сравнивать') : t('Добавьте подрядчиков в избранное — здесь они встанут рядом')}</p>
-          <button onClick={() => nav(catId ? `/search/${encodeURIComponent(catId)}` : '/search')} className="press mt-4 px-5 h-[42px] rounded-full grad text-[var(--on-grad)] text-[12.5px] font-semibold">{t('Открыть каталог')}</button>
+    ) : <div ref={favoritesRegion} role="region" aria-label={t('Сравнение')} tabIndex={-1}
+      className="focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
+      {!favoritesOnline ? <p role="status" className="px-5 py-6 text-center text-sm text-[var(--soft)]">{t('Нет сети — новые данные недоступны')}</p>
+        : favoritesChecking ? <p role="status" className="px-5 py-6 text-center text-sm text-[var(--soft)]">{t('Загружаем…')}</p>
+          : <AsyncState q={favs} forbiddenText={favs.forbiddenText} />}
+      {favoriteData && <div className="px-5 mt-4">
+        {visibleFavorites.length >= 2 ? <>
+          <p className="text-sm text-[var(--soft)]">{t('Выберите двух или трёх подрядчиков из избранного')}</p>
+          <div className="mt-3 space-y-2">
+            {visibleFavorites.map(v => {
+              const checked = chosen.includes(v.id)
+              return <label key={v.id} className="card-s flex min-h-11 items-center gap-3 p-3 text-sm cursor-pointer">
+                <input type="checkbox" className="size-4 shrink-0 accent-[var(--primary-action)]" checked={checked} disabled={!checked && selectedIds.length >= 3} onChange={() => setChoice(old => {
+                  const ids = old.category === catId ? old.ids : []
+                  return { category: catId, ids: checked ? ids.filter(id => id !== v.id) : [...ids, v.id] }
+                })} />
+                <span className="min-w-0 break-words">{v.name ?? '—'}</span>
+              </label>
+            })}
+          </div>
+        </> : <div className="mt-5 text-center">
+          {visibleFavorites[0] && <p className="mb-3 break-words font-semibold">{visibleFavorites[0].name ?? '—'}</p>}
+          <p className="text-sm text-[var(--soft)]">{visibleFavorites.length === 1
+            ? t('Сохраните ещё одну анкету, чтобы сравнить условия.')
+            : catId ? t('В этой категории пока некого сравнивать') : t('Добавьте подрядчиков в избранное — здесь они встанут рядом')}</p>
+          <Link to={catalogPath} className="press mt-4 inline-flex min-h-11 max-w-full items-center justify-center rounded-[8px] px-5 py-2 text-center text-sm font-semibold bg-[var(--primary-action)] text-[var(--primary-action-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rose-ink)]">
+            {visibleFavorites.length === 1 ? t('Найти ещё специалиста') : t('Открыть каталог')}
+          </Link>
         </div>}
       </div>}
-      {ready(favs) && selectedIds.length >= 2 && <>
+      {favoriteData && selectedIds.length >= 2 && <>
         <AsyncState q={details} />
-        {details.refreshing && <p role="status" className="px-5 py-6 text-center text-[12px] text-[var(--soft)]">{t('Загружаем…')}</p>}
+        {details.refreshing && <p role="status" className="px-5 py-6 text-center text-sm text-[var(--soft)]">{t('Загружаем…')}</p>}
         {detailsCurrent && favoriteItems.length === selectedIds.length && <CompareTable items={favoriteItems} icons={icons} />}
-        {detailsCurrent && favoriteItems.length !== selectedIds.length && <p role="alert" className="px-5 mt-5 text-[12px] text-[var(--soft)]">{t('Анкета недоступна')}</p>}
+        {detailsCurrent && favoriteItems.length !== selectedIds.length && <p role="alert" className="px-5 mt-5 text-sm text-[var(--soft)]">{t('Анкета недоступна')}</p>}
       </>}
-    </>}
+    </div>}
+
   </div>
 }
 
@@ -843,16 +905,32 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
    * обе кнопки закрыты.
    */
   const stale = q.refreshing || pb.refreshing
+  const crewChatRole = ready(w) && !w.refreshing ? role : undefined
+  const crewChatAccess = vendorChatAccessMessage({ role: crewChatRole, pending: w.loading || w.refreshing, failed: !!w.error || w.forbidden })
+  const captureCrewChat = useLegacyActionScope(JSON.stringify([scope, crewChatRole, crewChatAccess]), weddingId)
 
   /* Адрес чата знает только сервер, и он может отказать: 429 ограничителя,
      истёкшая сессия, обрыв сети. Раньше промис висел без `catch` — кнопка
      молча не делала ничего, а ошибка уходила в `unhandledrejection` (RF-04,
      R-148); в день свадьбы «Написать всей команде» просто не отвечала. */
   const openChat = (at: 'day' | 'crew' | 'team', key: string, route: () => Promise<string>) => void (async () => {
+    const action = at === 'crew' ? captureCrewChat() : null
+    if (action && !action.isCurrent()) return
     setChatBusy(key)
     setChatErr(null)
-    try { nav(await route()) } catch (e) { setChatErr({ at, text: explainError(e) }) } finally { setChatBusy(null) }
+    try {
+      const path = await route()
+      if (!action || action.isCurrent()) nav(path)
+    } catch (e) {
+      if (!action || action.isCurrent()) setChatErr({ at, text: explainError(e) })
+    } finally {
+      setChatBusy(null)
+    }
   })()
+  const openCrewChat = (s: (typeof team)[number]) => {
+    if (s.vendorId && crewChatAccess) return
+    openChat('crew', `chat:${s.id}`, () => chatRouteForVendor(s.vendorId))
+  }
   const chatErrAt = (at: 'day' | 'crew' | 'team') =>
     chatErr?.at === at ? <p role="alert" className="text-[11.5px] mt-2 text-[var(--rose-ink)]">{chatErr.text}</p> : null
 
@@ -875,6 +953,41 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
     if (instant(block.endsAt) !== null && instant(block.endsAt)! <= instant(block.startsAt)!) return <span>{start} · {t('Недопустимый интервал')} · {zone}</span>
     return <span>{start} · {end ?? t('Окончание неизвестно')} · {zone}</span>
   }
+  const programDetails = (block: (typeof events)[number], showResponsible = false) => {
+    if (!liveWedding || w.refreshing || q.refreshing) return null
+    const eventVersionReady = sameContextVersion && ready(contexts) && !contexts.refreshing
+    const event = eventVersionReady
+      ? contexts.data?.data.find(candidate => block.eventId ? candidate.id === block.eventId : candidate.isMain)
+      : undefined
+    const isMain = !block.eventId || event?.isMain === true
+    const eventLocation = event?.location?.trim()
+    const blockLocation = block.location?.trim()
+    const assigned = 'responsible' in block ? block.responsible : undefined
+    const memberName = assigned?.kind === 'member'
+      ? liveWedding.members?.find(member => member.user?.id === assigned.id)?.user?.name?.trim()
+      : undefined
+    const responsible = memberName || (assigned ? t('Смотрите назначение в программе') : 'who' in block ? block.who?.trim() : undefined)
+    const locationKnown = event !== undefined || (eventVersionReady && !block.eventId)
+    if (!eventLocation && !blockLocation && !locationKnown && !(showResponsible && responsible)) return null
+    return <dl className="mt-2 space-y-1.5 text-xs leading-relaxed text-[var(--dark-ink)]">
+      {eventLocation && <div>
+        <dt className="text-[var(--soft)]">{isMain && planBOn ? t('Место по основной программе') : t('Место мероприятия')}</dt>
+        <dd className="font-semibold [overflow-wrap:anywhere]">{eventLocation}</dd>
+      </div>}
+      {blockLocation && blockLocation !== eventLocation && <div>
+        <dt className="text-[var(--soft)]">{t('Место блока')}</dt>
+        <dd className="font-semibold [overflow-wrap:anywhere]">{blockLocation}</dd>
+      </div>}
+      {locationKnown && !eventLocation && !blockLocation && <div>
+        <dt className="text-[var(--soft)]">{t('Место мероприятия')}</dt>
+        <dd>{t('Место пока не указано')}</dd>
+      </div>}
+      {showResponsible && responsible && <div>
+        <dt className="text-[var(--soft)]">{t('Ответственный')}</dt>
+        <dd className="font-semibold [overflow-wrap:anywhere]">{responsible}</dd>
+      </div>}
+    </dl>
+  }
 
   return (
     <div data-theme="dark" className="min-h-dvh pb-10 bg-[var(--dark-bg)] text-[var(--dark-ink)]">
@@ -896,17 +1009,23 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
       {offlineMode && !offline && !checkingAccess && <p role="status" className="mx-5 mt-3 text-[11.5px]">{cacheDenied ? t('Сохранённой программы нет') : `${t('Нет связи с сервером')} · ${t('Сохранённой программы нет')}`}</p>}
       <div className="px-5 mt-5">
         <div className="rounded-[26px] p-5 bg-[var(--card)]">
+          {planBOn && !offlineMode && !checkingAccess && !accessDenied && ready(pb) && !pb.refreshing &&
+            <PublishedPlanBLocation address={pb.data?.publishedGuestAddress} />}
           {current.length > 0 ? (
             <div className="space-y-3">
               {current.map(block => <div key={block.id} className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <span className="text-[11.5px] tracking-[.2em] font-bold text-[var(--dark-gold)]">{t('СЕЙЧАС')}</span>
                   <b className="font-serif-d text-[21px] block mt-1 break-words">{block.name}</b>
-                  <p className="text-[11px] opacity-60 mt-0.5 break-words">{programClock(block)}</p>
+                  <p className="text-xs text-[var(--dark-gold)] mt-0.5 break-words">{programClock(block)}</p>
+                  {programDetails(block, true)}
                 </div>
-                <span className="text-[11.5px] font-bold px-3 py-1.5 rounded-full shrink-0 bg-[var(--rose-deep)] text-[var(--card)]">● LIVE</span>
+                {!q.refreshing && <span className="text-[11.5px] font-bold px-3 py-1.5 rounded-full shrink-0 bg-[var(--rose-deep)] text-[var(--card)]">● LIVE</span>}
               </div>)}
-              {next && <p className="text-[11px] opacity-60 break-words">{t('дальше')} · {next.name} · {programClock(next)}</p>}
+              {next && <div className="border-t border-[var(--line)] pt-2">
+                <p className="text-xs text-[var(--soft)] break-words">{t('дальше')} · {next.name} · {programClock(next)}</p>
+                {programDetails(next)}
+              </div>}
             </div>
           ) : (
             <div>
@@ -919,6 +1038,11 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
               <p className="text-[11px] opacity-60 mt-0.5">
                 {!checkingAccess && (next ? programClock(next) : ready(q) && !events.length && !accessDenied ? t('Соберите тайминг заранее — в день свадьбы он ведёт всю команду') : (q.error ?? q.forbiddenText ?? ''))}
               </p>
+              {next && programDetails(next)}
+              {liveWedding && !q.refreshing && !events.length && <Link to="/wedding/timeline"
+                className="press mt-3 inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-semibold bg-[var(--primary-action)] text-[var(--primary-action-ink)]">
+                {t('Открыть программу дня')}
+              </Link>}
             </div>
           )}
 
@@ -974,6 +1098,8 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
           {/* Состав команды известен только вместе с мозаикой. */}
           {!offline && <AsyncState q={crewRead} forbiddenText={crewRead.forbiddenText} />}
           {!team.length && (offline || (!offlineMode && !checkingAccess && !accessDenied && ready(crewRead))) && <p className="text-[11px] opacity-60 mt-1.5">{t('Забронированных подрядчиков пока нет')}</p>}
+          {!offline && crewChatAccess && team.some(s => s.vendorId)
+            && <p role="status" className="mt-1.5 text-[11.5px]" id="dayx-crew-chat-access">{t(crewChatAccess)}</p>}
           <div className={cn('flex gap-2 mt-2.5', offline ? 'flex-col' : 'overflow-x-auto no-scrollbar')}>
             {team.map(s => (
               /* Без сети чат не открыть — из копии остаётся телефон (виден
@@ -984,8 +1110,10 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
                   <span className="min-w-0 break-words">{`${s.vendor} · ${t(s.label)}`}<span className="block mt-0.5">{s.phone ?? t('телефона нет')}</span></span>
                 </a>
               ) : (
-              <button key={s.id} disabled={offlineMode || accessDenied || chatBusy === `chat:${s.id}`} onClick={() => openChat('crew', `chat:${s.id}`, () => chatRouteForVendor(s.vendorId))} className="press flex items-center gap-2 px-4 h-[42px] rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 bg-[var(--card)] disabled:opacity-50">
-                <span className="w-6 h-6 rounded-full grad flex items-center justify-center text-[var(--on-grad)] text-[11.5px]">{(s.vendor ?? '?')[0]}</span>
+              <button key={s.id} disabled={offlineMode || accessDenied || chatBusy === `chat:${s.id}` || !!(s.vendorId && crewChatAccess)}
+                aria-describedby={s.vendorId && crewChatAccess ? 'dayx-crew-chat-access' : undefined}
+                onClick={() => openCrewChat(s)} className="press flex items-center gap-2 px-4 h-[42px] rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 bg-[var(--card)] disabled:opacity-50">
+                <span aria-hidden="true" className="w-6 h-6 rounded-full grad flex items-center justify-center text-[var(--on-grad)] text-[11.5px]">{(s.vendor ?? '?')[0]}</span>
                 {chatBusy === `chat:${s.id}` ? t('Открываем чат…') : `${s.vendor} · ${t(s.label)}`}
               </button>
               )
@@ -1035,14 +1163,14 @@ function DayXContent({ scope }: { scope: OfflineScope | null }) {
           {!planBOn && weddingId && pb.data?.canActivate !== false && (
             <PlanBActivation key={offlineMode || checkingAccess || cacheDenied ? 'unavailable' : 'live'} weddingId={weddingId} scenario="rain"
               disabled={offlineMode || checkingAccess || cacheDenied || stale || !ready(pb) || pb.data?.canActivate !== true}
-              onAccepted={planBAccepted} onAccessError={reportPlanBAccessError} />
+              onAccepted={planBAccepted} onAccessError={reportPlanBAccessError} onGuestAddressChanged={reloadPlanB} />
           )}
           {planBAccessError && <p role="alert" className="mt-2 text-[12px] text-[var(--rose-ink)]">{planBAccessError}</p>}
           {planBOn && !offlineMode && !accessDenied && ready(pb) && !pb.refreshing && pb.data?.delivery !== undefined && <PlanBDelivery summary={pb.data.delivery} />}
           {planBOn && !offlineMode && !cacheDenied && !accessDenied && weddingId && ready(pb) &&
             pb.data?.canActivate === true && isPlanBScenario(pb.data.scenario) && (
               <PlanBActivation weddingId={weddingId} scenario={pb.data.scenario} active disabled={stale}
-                onAccepted={planBAccepted} onAccessError={reportPlanBAccessError} />
+                onAccepted={planBAccepted} onAccessError={reportPlanBAccessError} onGuestAddressChanged={reloadPlanB} />
           )}
         </div>
 
@@ -1348,12 +1476,9 @@ function CoupleReviewRow({ vendorId, name, done, doneAt }: { vendorId: string; n
       )}
       {done && !closed && !sent && (
         <>
-          <div className="flex flex-wrap items-center gap-1.5 mt-2">
-            {[1, 2, 3, 4, 5].map(n => (
-              <button key={n} type="button" aria-pressed={n === stars} onClick={() => setStars(n)} className="press inline-flex items-center justify-center min-h-11 min-w-11 text-[17px]" aria-label={`${n} ${t('из 5')}`} style={{ color: n <= stars ? 'var(--gold-soft)' : 'var(--track)' }}>★</button>
-            ))}
+          <div className="mt-3">
+            <CoupleReviewFields stars={stars} text={text} busy={busy} setStars={setStars} setText={setText} />
           </div>
-          <textarea value={text} onChange={e => setText(e.target.value)} rows={2} aria-label={t('Что получилось, а что нет')} placeholder={t('Что получилось, а что нет')} className="w-full mt-2 px-4 py-3 rounded-xl bg-[var(--bg)] text-[12.5px] resize-none placeholder:text-[var(--soft2)]" />
           {deadlineText && <p className="text-[10.5px] text-[var(--soft2)] mt-1.5">{t('Отзыв принимается до')} {deadlineText}</p>}
           {err && <p role="alert" className="text-[11.5px] text-[var(--rose-ink)] mt-1.5">{err}</p>}
           <button disabled={busy || !stars || !text.trim()} onClick={send} className="press w-full h-[42px] rounded-full grad text-[var(--on-grad)] text-[12px] font-semibold mt-2 disabled:opacity-40">
@@ -1433,21 +1558,21 @@ export function PlanB() {
   return <PlanBContent key={scope} weddingId={weddingId} />
 }
 
-function PlanBScenarioControls(props: PlanBActivationProps & { authorized: boolean }) {
+function PlanBScenarioControls(props: PlanBActivationProps & { authorized: boolean; checkingExistingAccess: boolean }) {
   const [editing, setEditing] = useState(false)
   const settings = useRef<HTMLButtonElement>(null)
-  if (!props.authorized && !editing) return null
+  if (!props.authorized && !props.checkingExistingAccess && !editing) return null
   return (
     <>
-      <button ref={settings} type="button" aria-expanded={editing} disabled={props.disabled}
+      {(props.authorized || editing) && <button ref={settings} type="button" aria-expanded={editing} disabled={props.disabled}
         onClick={() => setEditing(true)}
         className="press mt-2 min-h-10 rounded-full border border-[var(--line)] px-4 text-[12px] font-semibold disabled:opacity-50">
         {t('Настроить сценарий')}
-      </button>
+      </button>}
       {editing
         ? <PlanBScenarioEditor weddingId={props.weddingId} scenario={props.scenario} suspended={props.disabled}
           title={t(PLAN_B_SCENARIOS.get(props.scenario) ?? 'План Б')} close={() => { setEditing(false); settings.current?.focus() }} />
-        : <PlanBActivation key={props.active ? 'active' : 'inactive'} {...props} />}
+        : <div hidden={!props.authorized}><PlanBActivation key={props.active ? 'active' : 'inactive'} {...props} /></div>}
     </>
   )
 }
@@ -1477,6 +1602,7 @@ function PlanBContent({ weddingId }: { weddingId: ReturnType<typeof useStore>['w
   usePlanBDeliveryRefresh(reload, online)
   const current = online && ready(q) && !q.refreshing ? q.data : null
   const canActivate = current?.canActivate === true
+  const checkingExistingAccess = q.refreshing && q.data?.canActivate === true
   const checkingPlanBAccess = q.loading || q.refreshing || q.failure?.isDown === true
   const checklist = current?.checklist ?? []
   const writing = useRef(false)
@@ -1518,11 +1644,25 @@ function PlanBContent({ weddingId }: { weddingId: ReturnType<typeof useStore>['w
 
   return (
     <div className="pb-28">
-      <TopBar back title={t('План Б')} sub={t('Готовы ко всему, что может пойти не так')} />
+      <TopBar back title={t('План Б')} />
       {online ? <AsyncState q={q} forbiddenText={q.forbiddenText} />
         : <p role="status" className="px-5 text-[12px]">{t('Нет связи с сервером')}</p>}
       {online && q.refreshing && <p role="status" className="px-5 text-[12px]">{t('Проверяем доступ…')}</p>}
       <div className="px-5 mt-3 space-y-3">
+        {activated && (
+          <div className="card p-4" style={{ border: '1.5px solid var(--sage-deep)' }}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 ref={resultHeading} tabIndex={-1} className={`text-[13px] font-bold ${planBFocus}`}>{t('План Б активирован')}</h2>
+              {current?.delivery !== undefined && (
+                <button type="button" onClick={q.reload} disabled={q.refreshing}
+                  className="press text-[11px] font-semibold text-[var(--rose-deep)] disabled:opacity-50">{t('Обновить статусы')}</button>
+              )}
+            </div>
+            {activeScenario && <p className="mt-1 text-[11.5px] text-[var(--soft)]">{t(activeScenario)}</p>}
+            <PublishedPlanBLocation address={current?.publishedGuestAddress} />
+            {current?.delivery !== undefined && <PlanBDelivery summary={current.delivery} />}
+          </div>
+        )}
         <div className="card p-4">
           {/* «0%» без ответа сервера — не готовность, а её отсутствие. */}
           <div className="flex justify-between text-[12px] mb-2"><span className="font-semibold">{t('Чек-лист накануне')}</span><b className="tabular">{current ? `${pct}%` : '—'}</b></div>
@@ -1546,19 +1686,6 @@ function PlanBContent({ weddingId }: { weddingId: ReturnType<typeof useStore>['w
         {current && activationRepeated && <p role="status" className="text-[12px] px-1">{t('Эта версия уже включена. Новая рассылка не создана.')}</p>}
         {planBAccessError && <p role="alert" className="text-[12px] text-[var(--rose-ink)] px-1">{planBAccessError}</p>}
 
-        {activated && (
-          <div className="card p-4 fade-up" style={{ border: '1.5px solid var(--sage-deep)' }}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 ref={resultHeading} tabIndex={-1} className={`text-[13px] font-bold ${planBFocus}`}>{t('План Б активирован')}</h2>
-              {current?.delivery !== undefined && (
-                <button type="button" onClick={q.reload} disabled={q.refreshing}
-                  className="press text-[11px] font-semibold text-[var(--rose-deep)] disabled:opacity-50">{t('Обновить статусы')}</button>
-              )}
-            </div>
-            {activeScenario && <p className="mt-1 text-[11.5px] text-[var(--soft)]">{t(activeScenario)}</p>}
-            {current?.delivery !== undefined && <PlanBDelivery summary={current.delivery} />}
-          </div>
-        )}
 
         <div className="space-y-2.5 stagger">
           {planBRisks.map((r, i) => (
@@ -1575,10 +1702,10 @@ function PlanBContent({ weddingId }: { weddingId: ReturnType<typeof useStore>['w
                     <UrgentReplacementSearch initialCity={city} initialDate={weddingDate} />
                   )}
                   {r.scenario && weddingId && online && (canActivate || checkingPlanBAccess) && (
-                    <PlanBScenarioControls authorized={canActivate} weddingId={weddingId}
-                      scenario={r.scenario} active={r.scenario === current?.scenario} disabled={!canActivate}
+                    <PlanBScenarioControls authorized={canActivate} checkingExistingAccess={checkingExistingAccess} weddingId={weddingId}
+                      scenario={r.scenario} active={r.scenario === (checkingExistingAccess ? q.data?.scenario : current?.scenario)} disabled={!canActivate}
                       onAccepted={receipt => { focusResult.current = true; setActivationRepeated(receipt.alreadyActive === true); reload() }}
-                      onAccessError={reportPlanBAccessError} />
+                      onAccessError={reportPlanBAccessError} onGuestAddressChanged={reload} />
                   )}
                 </div>
               )}

@@ -18,6 +18,17 @@ import type { components } from '../contract/api.generated.js'
 /** Окно на отзыв после завершения сделки (План §18.2). */
 const REVIEW_WINDOW_DAYS = 14
 
+// The read and both write paths use the same choice among unreviewed orders.
+const coupleReviewCandidate = `select d.id, d.wedding_id,
+                (coalesce(d.done_at, d.created_at) < now() - make_interval(days => $3)) as too_late
+           from deals d
+           join wedding_members m on m.wedding_id = d.wedding_id
+          where d.vendor_id = $1 and m.user_id = $2 and m.role = 'couple' and d.state = 'done'
+            and not exists (select 1 from reviews r where r.deal_id = d.id)
+          order by coalesce(d.done_at, d.created_at) desc, d.id desc limit 1`
+type CoupleReviewCandidate = { id: string; wedding_id: string; too_late: boolean }
+const reviewEligibilityChanged = () => conflict('review_eligibility_changed', 'Доступность отзыва изменилась. Проверьте заказ ещё раз.')
+
 type ComplaintReasonDetail = components['schemas']['ComplaintReasonDetail']
 const complaintReasonRules: Record<ComplaintReasonDetail, { category: string; targets: readonly string[] }> = {
   fake_profile: { category: 'content', targets: ['vendor'] },
@@ -103,6 +114,32 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     },
   )
 
+  app.get('/deals/:dealId/review-eligibility', { preHandler: app.requireConsent }, async (request) => {
+    const { dealId } = request.params as { dealId: string }
+    if (!isUuid(dealId)) throw notFound('Сделка не найдена')
+    const userId = request.caller!.userId
+    const { rows: [order] } = await db().query<{
+      id: string; vendor_id: string | null; state: string; reviewed: boolean; too_late: boolean; deadline: Date
+    }>(
+      `select d.id, d.vendor_id, d.state,
+              exists (select 1 from reviews r where r.deal_id = d.id) as reviewed,
+              (coalesce(d.done_at, d.created_at) < now() - make_interval(days => $3)) as too_late,
+              coalesce(d.done_at, d.created_at) + make_interval(days => $3) as deadline
+           from deals d
+           join wedding_members m on m.wedding_id = d.wedding_id and m.user_id = $2 and m.role = 'couple'
+          where d.id = $1`,
+      [dealId, userId, REVIEW_WINDOW_DAYS],
+    )
+    if (!order) throw notFound('Сделка не найдена')
+    if (order.reviewed) return { status: 'already_reviewed', deadline: null }
+    if (order.state !== 'done' || !order.vendor_id) return { status: 'unavailable', deadline: null }
+    if (order.too_late) return { status: 'expired', deadline: order.deadline.toISOString() }
+    const { rows: [selected] } = await db().query<CoupleReviewCandidate>(coupleReviewCandidate,
+      [order.vendor_id, userId, REVIEW_WINDOW_DAYS])
+    if (selected?.id !== order.id || selected.too_late) return { status: 'unavailable', deadline: null }
+    return { status: 'available', deadline: order.deadline.toISOString() }
+  })
+
   /* ── отзыв пары ───────────────────────────────────────────────────── */
   app.post(
     '/catalog/vendors/:vendorId/reviews',
@@ -116,6 +153,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
           properties: {
             rating: { type: 'integer', minimum: 1, maximum: 5 },
             text: { type: 'string', minLength: 1, maxLength: 4000 },
+            dealId: UUID_ID,
           },
         },
       },
@@ -123,7 +161,8 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const { vendorId } = request.params as { vendorId: string }
       if (!isUuid(vendorId)) throw notFound('Подрядчик не найден')
-      const body = request.body as { rating: number; text: string }
+      const body = request.body as { rating: number; text: string; dealId?: string }
+      const expectedDealId = body.dealId?.toLowerCase()
       const userId = request.caller!.userId
 
       /* Подрядчика нет вовсе — 404; есть, но права на отзыв нет — 403 ниже.
@@ -140,16 +179,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
        * Берётся свежайшая завершённая сделка БЕЗ отзыва: у фотографа с двумя
        * слотами (фото + видео) вторая `done`-сделка иначе упиралась в 409
        * «отзыв уже оставлен» по первой, хотя по ней отзыва нет (ревью 015). */
-      const { rows } = await db().query<{ id: string; wedding_id: string; too_late: boolean }>(
-        `select d.id, d.wedding_id,
-                (coalesce(d.done_at, d.created_at) < now() - make_interval(days => $3)) as too_late
-           from deals d
-           join wedding_members m on m.wedding_id = d.wedding_id
-          where d.vendor_id = $1 and m.user_id = $2 and m.role = 'couple' and d.state = 'done'
-            and not exists (select 1 from reviews r where r.deal_id = d.id)
-          order by coalesce(d.done_at, d.created_at) desc limit 1`,
-        [vendorId, userId, REVIEW_WINDOW_DAYS],
-      )
+      const { rows } = await db().query<CoupleReviewCandidate>(coupleReviewCandidate, [vendorId, userId, REVIEW_WINDOW_DAYS])
       const deal = rows[0]
       /* 403, а не 404: подрядчик существует, права на отзыв нет. Сделка есть,
        * но отзыв по ней уже оставлен — 409, как и при гонке двух отправок. */
@@ -164,16 +194,29 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
         if (reviewed.length > 0) throw conflict('review_exists', 'По этой сделке отзыв уже оставлен')
         throw forbidden('Отзыв можно оставить только по завершённой сделке')
       }
+      if (expectedDealId && deal.id !== expectedDealId) throw reviewEligibilityChanged()
       if (deal.too_late) {
         throw forbidden(`Отзыв принимается ${REVIEW_WINDOW_DAYS} дней после завершения сделки`)
       }
 
       try {
-        await db().query(
-          `insert into reviews (id, vendor_id, wedding_id, deal_id, source, stars, text, author_user_id)
-           values ($1,$2,$3,$4,'couple',$5,$6,$7)`,
-          [uuidv7(), vendorId, deal.wedding_id, deal.id, body.rating, body.text, userId],
-        )
+        if (expectedDealId) {
+          // Recheck selection and permission in the same statement as the exact-order write.
+          const result = await db().query(
+            `insert into reviews (id, vendor_id, wedding_id, deal_id, source, stars, text, author_user_id)
+             select $4::uuid, $1, candidate.wedding_id, candidate.id, 'couple', $5::integer, $6::text, $2
+             from (${coupleReviewCandidate}) candidate
+             where candidate.id = $7::uuid and not candidate.too_late`,
+            [vendorId, userId, REVIEW_WINDOW_DAYS, uuidv7(), body.rating, body.text, expectedDealId],
+          )
+          if (result.rowCount !== 1) throw reviewEligibilityChanged()
+        } else {
+          await db().query(
+            `insert into reviews (id, vendor_id, wedding_id, deal_id, source, stars, text, author_user_id)
+             values ($1,$2,$3,$4,'couple',$5,$6,$7)`,
+            [uuidv7(), vendorId, deal.wedding_id, deal.id, body.rating, body.text, userId],
+          )
+        }
       } catch (error) {
         // Один отзыв на сделку держит уникальный индекс, а не проверка:
         // две одновременные отправки прошли бы обе.

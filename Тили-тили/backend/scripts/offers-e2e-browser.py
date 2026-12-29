@@ -138,10 +138,10 @@ with sync_playwright() as pw:
 
     def verify_decline_and_conflict(case):
         lang, day = case['lang'], case['day']
-        decline, reason, send, declined, accept, refresh, conflict, comparison = {
-            'ru': ('Отказ', 'Причина отказа', 'Отправить отказ', 'Подрядчик отказался',
+        respond, decline, reason, send, declined, accept, refresh, conflict, comparison = {
+            'ru': ('Ответить', 'Отказ', 'Причина отказа', 'Отправить отказ', 'Подрядчик отказался',
                    'Принять предложение', 'Обновить предложения', 'Эта дата у подрядчика уже занята', 'Сравнение'),
-            'en': ('Decline', 'Reason for declining', 'Send decline', 'Vendor declined',
+            'en': ('Respond', 'Decline', 'Reason for declining', 'Send decline', 'Vendor declined',
                    'Accept offer', 'Refresh offers', 'The vendor is already booked on this date', 'Comparison'),
         }[lang]
         buyer, competitor = case['buyer'], case['competitor']
@@ -167,6 +167,8 @@ with sync_playwright() as pw:
             vendor_page.bring_to_front()
             vendor_page.goto('http://127.0.0.1:3000/vendor-app/offer-requests')
             card = vendor_page.get_by_role('article').filter(has_text=f'Keyboard SC-004 {lang}')
+            tab_to(vendor_page, card.get_by_role('button', name=respond, exact=True))
+            vendor_page.keyboard.press('Space')
             decline_mode = card.get_by_role('button', name=decline, exact=True)
             tab_to(vendor_page, decline_mode)
             vendor_page.keyboard.press('Space')
@@ -275,7 +277,8 @@ with sync_playwright() as pw:
 
         page.goto(f'http://127.0.0.1:3000/wedding/slot/{sid}')
         page.get_by_role('button', name='Запросить предложение (2)', exact=True).click()
-        page.get_by_placeholder('Пожелания к предложению (необязательно)', exact=True).fill('Съёмка регистрации и банкета')
+        wishes = 'Съёмка регистрации и банкета'
+        page.get_by_placeholder('Пожелания к предложению (необязательно)', exact=True).fill(wishes)
         page.get_by_role('button', name='Отправить запрос', exact=True).click()
         expect(page.get_by_text('Ждём ответ', exact=True)).to_have_count(2)
         passed.append('One browser batch sends two real offer requests')
@@ -285,23 +288,27 @@ with sync_playwright() as pw:
             p = c.new_page()
             p.on('pageerror', lambda e: errors.append(str(e)))
             p.goto('http://127.0.0.1:3000/vendor-app/offer-requests')
-            package_mode = p.get_by_role('button', name='Пакет', exact=True)
+            card = p.get_by_role('article').filter(has=p.get_by_text(wishes, exact=True))
+            card.get_by_role('button', name='Ответить', exact=True).click()
+            package_mode = card.get_by_role('button', name='Пакет', exact=True)
+            selected_package = card.get_by_role('combobox', name='Пакет', exact=True).locator('option:checked')
             expect(package_mode).to_have_attribute('aria-pressed', 'true')
+            expect(selected_package).to_have_text(vendor['packageName'])
             if index == 0:
-                custom = p.get_by_role('button', name='Своё предложение')
+                custom = card.get_by_role('button', name='Своё предложение', exact=True)
                 custom.focus()
                 p.keyboard.press('Space')
                 expect(custom).to_have_attribute('aria-pressed', 'true')
-                decline = p.get_by_role('button', name='Отказ', exact=True)
+                decline = card.get_by_role('button', name='Отказ', exact=True)
                 p.keyboard.press('Tab')
                 expect(decline).to_be_focused()
                 p.keyboard.press('Tab')
-                title = p.get_by_role('textbox', name='Название предложения')
+                title = card.get_by_role('textbox', name='Название предложения')
                 expect(title).to_be_focused()
                 assert title.evaluate("""el => el.matches(':focus-visible')
                     && getComputedStyle(el).outlineStyle !== 'none'
                     && parseFloat(getComputedStyle(el).outlineWidth) > 0""")
-                expect(p.get_by_role('textbox', name='Что входит — по пункту в строке')).to_be_visible()
+                expect(card.get_by_role('textbox', name='Что входит — по пункту в строке')).to_be_visible()
                 for width in (320, 390, 480):
                     p.set_viewport_size({'width': width, 'height': 844})
                     assert title.evaluate("""el => el.getBoundingClientRect().right <= innerWidth
@@ -309,11 +316,12 @@ with sync_playwright() as pw:
                 p.set_viewport_size({'width': 390, 'height': 844})
                 package_mode.click()
                 expect(package_mode).to_have_attribute('aria-pressed', 'true')
-            p.get_by_label('Цена предложения, ₽', exact=True).fill(str(75000 + index * 10000))
+                expect(selected_package).to_have_text(vendor['packageName'])
+            card.get_by_label('Цена предложения, ₽', exact=True).fill(str(75000 + index * 10000))
             for field, value in (CHOSEN_TERMS if index == 0 else OTHER_TERMS).items():
-                p.get_by_label(TERM_LABELS[field], exact=True).fill(value)
-            p.get_by_role('button', name='Отправить предложение', exact=True).click()
-            expect(p.get_by_role('button', name='Изменить ответ', exact=True)).to_be_visible()
+                card.get_by_label(TERM_LABELS[field], exact=True).fill(value)
+            card.get_by_role('button', name='Отправить предложение', exact=True).click()
+            expect(card.get_by_role('button', name='Изменить ответ', exact=True)).to_be_visible()
             if index == 0:
                 verify_saved_package_edit(p, vendor)
             c.close()

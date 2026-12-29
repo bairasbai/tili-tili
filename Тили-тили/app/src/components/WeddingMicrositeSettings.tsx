@@ -176,7 +176,10 @@ function MicrositeEditor({ weddingId, snapshot, scope, refresh }: {
       {normalized.date && <p><time dateTime={normalized.date}>{normalized.date.split('-').reverse().join('.')}</time></p>}
       {normalized.city && <p className="break-words">{normalized.city}</p>}
       {normalized.story && <p className="whitespace-pre-wrap break-words">{normalized.story}</p>}
-      <p className="mt-2 text-[var(--soft)]">{t('Если нужно подтвердить участие, откройте личное приглашение от пары.')}</p>
+      <p className="mt-3 border-t border-[var(--line)] pt-3 leading-relaxed">
+        {t('Если нужно подтвердить участие, откройте личное приглашение от пары.')}<br />
+        {t('Если личного приглашения пока нет, попросите пару прислать его вам.')}
+      </p>
     </section>}
     <div className="flex flex-wrap gap-2">
       <button ref={publishButton} type="button" className={actionClass} disabled={controlsLocked || !!confirmation || !normalized.title}
@@ -199,6 +202,7 @@ function MicrositeEditor({ weddingId, snapshot, scope, refresh }: {
       </div>
     </div>}
     {publication && !needsRefresh && <div className="flex flex-wrap items-center gap-2">
+      <p className="w-full text-sm leading-relaxed">{t('Общий QR-код сайта свадьбы. Для ответа нужно личное приглашение.')}</p>
       <button type="button" className={actionClass} aria-disabled={controlsLocked} onClick={() => void run('copy')}>{t('Скопировать ссылку')}</button>
       <button ref={qrButton} type="button" className={actionClass} aria-disabled={controlsLocked} onClick={() => {
         if (running.current) return

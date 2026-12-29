@@ -126,7 +126,7 @@ describe('audit49d · ERR-0274/R-274 · EN-квиз: быстрый выбор �
     const calls = serve(routes())
     await toCityStep()
     fireEvent.click(screen.getByRole('button', { name: t('Уфа') }))
-    fireEvent.click(screen.getByRole('button', { name: t('Далее') }))
+    fireEvent.click(screen.getByRole('button', { name: t('Уточнить детали') }))
     await skipToNameStep()
     /* Шаг имён — два поля (фича 018): своё и партнёра. */
     fireEvent.change(screen.getByPlaceholderText(t('Ваше имя')), { target: { value: 'Аня' } })

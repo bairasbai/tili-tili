@@ -204,7 +204,9 @@ def verify_program(browser):
     with contractor.expect_response(is_read) as refused:
         contractor.evaluate("window.dispatchEvent(new Event('focus'))")
     checked_response(refused.value, 410)
-    expect(contractor.get_by_role('alert')).to_have_text('Ссылка истекла или отозвана')
+    revoked = contractor.get_by_role('alert')
+    expect(revoked.get_by_role('heading', name='Ссылка истекла или отозвана', exact=True)).to_be_visible()
+    expect(revoked.get_by_text('Попросите пару прислать новую ссылку.', exact=True)).to_be_visible()
     expect(contractor.get_by_text(SECOND, exact=True)).to_have_count(0)
     expect(contractor.get_by_placeholder('Сообщение…')).to_have_count(0)
     contractor.wait_for_function("localStorage.getItem('tt_program_offline') === null")

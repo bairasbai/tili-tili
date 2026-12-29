@@ -57,7 +57,10 @@ function serve() {
     }
     if (stale) return json({ error: { code: 'stale_payment_plan', message: 'График изменился' } }, 409)
     if (failSave) return json({ error: { code: 'validation_failed', message: 'Сумма отклонена' } }, 422)
-    if(path.endsWith('/payments/p1')&&init.method==='PATCH')state.payments[0]={...state.payments[0]!,version:Number(body.version)+1}
+    if (path.endsWith('/payments/p1') && init.method === 'PATCH') {
+      state.payments[0] = { ...state.payments[0]!, version: Number(body.version) + 1 }
+      return json(state.payments[0])
+    }
     if (path.endsWith('/payment-schedule') && init.method === 'POST') state.items.push({ ...stage, id: 'new', title: String(body.title) })
     return json(stage, path.endsWith('/payment-schedule') ? 201 : 200)
   }))
@@ -215,14 +218,89 @@ describe('018-A: график платежей в интерфейсе', () => {
     expect(reads.filter(p => p.includes('/history'))).toEqual(['/weddings/w1/payments/p1/history'])
     expect(screen.getByText('Было')).toBeTruthy(); expect(screen.getByText('Стало')).toBeTruthy()
   })
+  it('после потерянного ответа по отметке сначала перечитывает график, потом повторяет именно ту же запись', async () => {
+    const originalFetch = fetch
+    let lost = false
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const reply = await originalFetch(input, init)
+      if (!lost && init?.method === 'POST' && String(input).endsWith('/pay')) {
+        lost = true
+        throw new TypeError('Учебная потеря ответа')
+      }
+      return reply
+    }))
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Отметить оплату: Аванс' }))
+    const form = screen.getByRole('form', { name: 'Редактор платежа' })
+    fireEvent.submit(form)
+    await screen.findByText('Запись изменения не подтверждена')
+    expect(screen.getByText('Фотограф · Аванс')).toBeTruthy()
+    expect((within(form).getByLabelText('Сумма, ₽') as HTMLInputElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Повторить ту же запись' })).toBeNull()
+    const first = writes[0]
+    const readsBefore = reads.length
+    fireEvent.click(screen.getByRole('button', { name: 'Обновить данные' }))
+    const retry = await screen.findByRole('button', { name: 'Повторить ту же запись' })
+    expect(reads.length).toBeGreaterThan(readsBefore)
+    expect(writes).toHaveLength(1)
+    fireEvent.click(retry)
+    await screen.findByText('Изменение сохранено')
+    expect(writes).toEqual([first, first])
+  })
+
+  it('повтор неизвестной суммы остаётся закрыт после сбоя чтения и сохраняется при закрытии редактора', async () => {
+    const normalFetch = fetch
+    let lost = false
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const reply = await normalFetch(input, init)
+      if (!lost && init?.method === 'POST' && String(input).endsWith('/pay')) {
+        lost = true
+        return json({})
+      }
+      return reply
+    }))
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Отметить оплату: Аванс' }))
+    let form = screen.getByRole('form', { name: 'Редактор платежа' })
+    fireEvent.click(within(form).getByRole('radio', { name: 'Сумма не сохранена' }))
+    fireEvent.submit(form)
+    await screen.findByText('Запись изменения не подтверждена')
+    const first = writes[0]!
+    expect(first.key).toBeTruthy()
+    expect(first.body).toMatchObject({ amountKnown: false, version: 3 })
+    expect(first.body).not.toHaveProperty('amount')
+    fireEvent.click(within(form).getByRole('button', { name: 'Закрыть' }))
+    expect(screen.queryByRole('form', { name: 'Редактор платежа' })).toBeNull()
+    expect((screen.getByRole('button', { name: 'Отметить оплату: Аванс' }) as HTMLButtonElement).disabled).toBe(true)
+    status = 503
+    fireEvent.click(screen.getByRole('button', { name: 'Обновить данные' }))
+    await screen.findByRole('button', { name: 'Повторить' })
+    expect(screen.queryByRole('button', { name: 'Повторить ту же запись' })).toBeNull()
+    expect(writes).toEqual([first])
+
+    status = 200
+    state.items[0] = { ...state.items[0]!, version: 4, remaining: money(60000), title: 'Новый заголовок' }
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Продолжить проверку записи' }))
+    form = screen.getByRole('form', { name: 'Редактор платежа' })
+    expect((within(form).getByRole('radio', { name: 'Сумма не сохранена' }) as HTMLInputElement).checked).toBe(true)
+    fireEvent.click(within(form).getByRole('button', { name: 'Повторить ту же запись' }))
+    await screen.findByText('Изменение сохранено')
+    expect(writes).toEqual([first, first])
+  })
+
   it.each(['network','body'] as const)('FR011: потерянный %s ответ сохраняет точное намерение и ключ даже после закрытия и перечитывания',async(failure)=>{
     state.payments[0]={...state.payments[0]!,canCorrect:true};correctionResponse=failure
     open();fireEvent.click(await screen.findByText(/^История оплат/));fireEvent.click(await screen.findByRole('button',{name:'Исправить отметку'}))
     let form=screen.getByRole('form',{name:'Исправление отметки'})
     fireEvent.change(within(form).getByLabelText('Причина исправления'),{target:{value:'Частная неизменная причина'}});fireEvent.submit(form)
-    await screen.findByText('Ответ не получен. Повторите ту же попытку, чтобы узнать результат.')
+    await screen.findByText('Ответ не получен. Обновите график перед повтором.')
     expect((within(form).getByLabelText('Причина исправления') as HTMLTextAreaElement).disabled).toBe(true)
-    const first=writes[0];fireEvent.click(within(form).getByRole('button',{name:'Закрыть'}))
+    expect((within(form).getByRole('button',{name:'Повторить ту же попытку'}) as HTMLButtonElement).disabled).toBe(true)
+    const first=writes[0]
+    fireEvent.submit(form)
+    expect(writes).toEqual([first])
+    fireEvent.click(within(form).getByRole('button',{name:'Закрыть'}))
     state.payments[0]={...state.payments[0]!,version:3,amount:money(150000),canCorrect:false}
     fireEvent.click(screen.getByRole('button',{name:'Обновить данные'}));await waitFor(()=>expect(reads.length).toBeGreaterThan(1))
     fireEvent.click(await screen.findByRole('button',{name:'Вернуться к попытке исправления'}));form=screen.getByRole('form',{name:'Исправление отметки'})
@@ -254,7 +332,7 @@ describe('018-A: график платежей в интерфейсе', () => {
     state.payments[0]={...state.payments[0]!,canCorrect:true};correctionResponse='network'
     const view=open();fireEvent.click(await screen.findByText(/^История оплат/));fireEvent.click(await screen.findByRole('button',{name:'Исправить отметку'}))
     const form=screen.getByRole('form',{name:'Исправление отметки'});fireEvent.change(within(form).getByLabelText('Причина исправления'),{target:{value:'Частный черновик другой свадьбы'}});fireEvent.submit(form)
-    await screen.findByText('Ответ не получен. Повторите ту же попытку, чтобы узнать результат.')
+    await screen.findByText('Ответ не получен. Обновите график перед повтором.')
     scope.weddingId='w2';view.rerender(<MemoryRouter><PaymentSchedule/></MemoryRouter>);await waitFor(()=>expect(reads.some(path=>path.startsWith('/weddings/w2/'))).toBe(true))
     expect(screen.queryByRole('form',{name:'Исправление отметки'})).toBeNull();expect(screen.queryByRole('button',{name:'Вернуться к попытке исправления'})).toBeNull()
   })
@@ -276,7 +354,7 @@ describe('018-A: график платежей в интерфейсе', () => {
   })
   it('FR011: смена периода и ошибка перечитывания не теряют неизвестную попытку',async()=>{
     state.payments[0]={...state.payments[0]!,canCorrect:true};correctionResponse='network';open();fireEvent.click(await screen.findByText(/^История оплат/));fireEvent.click(await screen.findByRole('button',{name:'Исправить отметку'}))
-    const form=screen.getByRole('form',{name:'Исправление отметки'});fireEvent.change(within(form).getByLabelText('Причина исправления'),{target:{value:'Точная попытка после периода'}});fireEvent.submit(form);await screen.findByText('Ответ не получен. Повторите ту же попытку, чтобы узнать результат.');const original=writes[0]
+    const form=screen.getByRole('form',{name:'Исправление отметки'});fireEvent.change(within(form).getByLabelText('Причина исправления'),{target:{value:'Точная попытка после периода'}});fireEvent.submit(form);await screen.findByText('Ответ не получен. Обновите график перед повтором.');const original=writes[0]
     status=500;fireEvent.change(screen.getByLabelText('С даты'),{target:{value:'2027-01-02'}});fireEvent.submit(screen.getByRole('form',{name:'Период платежей'}))
     await waitFor(()=>expect(screen.queryByText(/^История оплат/)).toBeNull());status=200;fireEvent.click(screen.getByRole('button',{name:'Сбросить период'}))
     fireEvent.click(await screen.findByText(/^История оплат/));fireEvent.click(await screen.findByRole('button',{name:'Вернуться к попытке исправления'}));fireEvent.submit(screen.getByRole('form',{name:'Исправление отметки'}));await waitFor(()=>expect(writes).toHaveLength(2));expect(writes[1]).toEqual(original)

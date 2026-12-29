@@ -24,6 +24,9 @@ const methodText = { cash: 'Наличные', bank_transfer: 'Банковск�
 const visibilityText = { private: 'Только мы', finance_members: 'Участники с доступом к финансам', vendor: 'Подрядчик этой сделки' } as const
 type EditorAction = { mode: 'new' } | { mode: 'edit' | 'pay' | 'cancel'; item: PaymentInstallment } | { mode: 'link'; payment: PaymentRecord }
 type Editor = EditorAction & { opener: HTMLButtonElement }
+type PaymentMarkBody = Parameters<typeof payInstallment>[2]
+type PaymentMark = { editor: Editor; draft: Draft; body: PaymentMarkBody }
+type PaymentMarkAttempt = PaymentMark & { key: string; readAfter: number }
 type Draft = {
   title: string; amount: string; due: string; dealId: string; installmentId: string; reason: string
   amountKnown: boolean; paymentMethod: 'cash'|'bank_transfer'|'card'|'other'
@@ -62,19 +65,28 @@ function ScheduleSession({ weddingId, day }: { weddingId: string | null; day: st
   const focusedInstallment = useRef<string | null>(null)
   const [filter, setFilter] = useState<ScheduleFilter>(() => day ? { from: day, to: day, includeOverdue: false, includeCancelled: false } : {})
   const fingerprint = JSON.stringify(filter)
-  const q = useApi(() => weddingId ? getPaymentSchedule(weddingId, filter) : noWedding(), [weddingId, fingerprint])
+  const scheduleRead = useRef(0)
+  const q = useApi(async () => {
+    if (!weddingId) return noWedding()
+    const read = ++scheduleRead.current
+    return { schedule: await getPaymentSchedule(weddingId, filter), read }
+  }, [weddingId, fingerprint])
   const [editor, setEditor] = useState<Editor | null>(null)
   const [draft, setDraft] = useState<Draft>(empty)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [denied, setDenied] = useState(false)
+  const accessRevoked = useRef(false)
+  const [markAttempt, setMarkAttempt] = useState<PaymentMarkAttempt | null>(null)
   const [correctionAttempts,setCorrectionAttempts]=useState<Record<string,PaymentCorrectionAttempt>>({})
   const [correctionDrafts,setCorrectionDrafts]=useState<Record<string,PaymentCorrectionDraft>>({})
   const rememberCorrection=(id:string,attempt:PaymentCorrectionAttempt|null)=>setCorrectionAttempts(old=>{
+    if (accessRevoked.current) return old
     const next={...old};if(attempt)next[id]=attempt;else delete next[id];return next
   })
   const rememberDraft=(id:string,draft:PaymentCorrectionDraft|null)=>setCorrectionDrafts(old=>{
+    if (accessRevoked.current) return old
     const next={...old};if(draft)next[id]=draft;else delete next[id];return next
   })
   const writing = useRef(false)
@@ -84,9 +96,12 @@ function ScheduleSession({ weddingId, day }: { weddingId: string | null; day: st
      (ревью 018, F-05). Пара видит обновлённую карточку до повторного «Сохранить». */
   const staleSeen = useRef(new Set<string>())
   const formRef = useRef<HTMLFormElement>(null)
+  const markStatusRef = useRef<HTMLDivElement>(null)
+  const markRetryRef = useRef<HTMLButtonElement>(null)
   const returnFocusRef = useRef<HTMLButtonElement | null>(null)
   const listHeadingRef = useRef<HTMLHeadingElement>(null)
-  const data = !denied && ready(q) ? q.data : null
+  const snapshot = !denied && ready(q) ? q.data : null
+  const data = snapshot?.schedule ?? null
   useEffect(() => {
     if (!linkedInstallment || focusedInstallment.current === linkedInstallment || q.refreshing
       || !data?.items.some(item => item.id === linkedInstallment)) return
@@ -96,14 +111,25 @@ function ScheduleSession({ weddingId, day }: { weddingId: string | null; day: st
     row.scrollIntoView?.({ block: 'center' })
     row.focus({ preventScroll: true })
   }, [data, linkedInstallment, q.refreshing])
-  const revoke = () => { returnFocusRef.current = null; setDenied(true); setEditor(null); setDraft(empty); setCorrectionAttempts({}); setCorrectionDrafts({}); retries.current.clear(); q.reload() }
+  const revoke = () => {
+    accessRevoked.current = true
+    returnFocusRef.current = null
+    setDenied(true); setEditor(null); setDraft(empty); setMarkAttempt(null)
+    setCorrectionAttempts({}); setCorrectionDrafts({}); retries.current.clear(); q.reload()
+  }
   useEffect(()=>{
-    if(q.failure&&[401,403,404].includes(q.failure.status)){
+    if(q.failure&&[401,403,404,410].includes(q.failure.status)){
+      accessRevoked.current = true
       returnFocusRef.current = null
-      setDenied(true);setEditor(null);setDraft(empty);setCorrectionAttempts({});setCorrectionDrafts({});retries.current.clear()
+      setDenied(true); setEditor(null); setDraft(empty); setMarkAttempt(null)
+      setCorrectionAttempts({}); setCorrectionDrafts({}); retries.current.clear()
     }
   },[q.failure])
   const disabled = busy || q.refreshing || !data || data.readOnly
+  const recoveringMark = editor?.mode === 'pay' && markAttempt !== null
+  const markReadConfirmed = markAttempt !== null && (snapshot?.read ?? 0) > markAttempt.readAfter
+  const canRetryMark = !disabled && markReadConfirmed
+  const formLocked = busy || recoveringMark
   /* Форма рисуется над списком: без прокрутки «Отметить оплату» у нижней карточки
      выглядело нерабочим (ревью 018, F-10). */
   useEffect(() => {
@@ -112,6 +138,13 @@ function ScheduleSession({ weddingId, day }: { weddingId: string | null; day: st
     form?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
     form?.querySelector<HTMLElement>(':is(input, select, textarea):enabled')?.focus({ preventScroll: true })
   }, [editor])
+  useEffect(() => {
+    const active = document.activeElement
+    if (recoveringMark && (active === document.body || formRef.current?.contains(active))) {
+      const target = markReadConfirmed ? markRetryRef.current : markStatusRef.current
+      target?.focus()
+    }
+  }, [markAttempt, recoveringMark, markReadConfirmed])
   useEffect(() => {
     if (editor || busy || q.refreshing) return
     const opener = returnFocusRef.current
@@ -125,6 +158,7 @@ function ScheduleSession({ weddingId, day }: { weddingId: string | null; day: st
     setEditor(null)
   }
   function open(next: EditorAction, opener: HTMLButtonElement) {
+    if (next.mode === 'pay' && markAttempt) return
     returnFocusRef.current = null
     setError(null); setNotice(null); setEditor({ ...next, opener })
     if (next.mode === 'new') setDraft({ ...empty, dealId: data?.deals.find(d => d.canPlan)?.id ?? '', due: data?.range.from ?? '' })
@@ -140,14 +174,16 @@ function ScheduleSession({ weddingId, day }: { weddingId: string | null; day: st
     (editor.mode === 'edit' && draft.title.trim() === editor.item.title && draft.due === editor.item.due
       && parsePaymentRubles(draft.amount) === editor.item.amount.amount)
     || (editor.mode === 'link' && (draft.installmentId || null) === editor.payment.installmentId))
-  async function write(tag: string, body: unknown, action: (key: string) => Promise<unknown>) {
+  async function write(tag: string, body: unknown, action: (key: string) => Promise<unknown>, mark?: PaymentMark) {
     if (writing.current || disabled || !weddingId) return
     writing.current = true; setBusy(true); setError(null); setNotice(null)
     const attempt = weddingId + ':' + tag + ':' + JSON.stringify(body)
-    let key = retries.current.get(attempt)
+    let key = (mark ? markAttempt?.key : undefined) ?? retries.current.get(attempt)
     if (!key) { key = newIdempotencyKey(); retries.current.set(attempt, key) }
     try {
       await action(key)
+      if (accessRevoked.current) return
+      if (mark) setMarkAttempt(null)
       retries.current.delete(attempt)
       staleSeen.current.delete(tag)
       /* Фильтр сужается, только если этап иначе пропадёт из вида: просроченный этап
@@ -158,7 +194,13 @@ function ScheduleSession({ weddingId, day }: { weddingId: string | null; day: st
       }
       closeEditor(); setNotice(t('Изменение сохранено')); q.reload()
     } catch (e) {
-      if(e instanceof ApiError&&[401,403,404].includes(e.status)){revoke();return}
+      if (accessRevoked.current) return
+      if (e instanceof ApiError && [401,403,404,410].includes(e.status)) { revoke(); return }
+      if (mark && (!(e instanceof ApiError) || e.isDown || e.code === 'idempotency_in_progress')) {
+        setMarkAttempt({ ...mark, key, readAfter: scheduleRead.current })
+        return
+      }
+      if (mark) setMarkAttempt(null)
       if (e instanceof ApiError && e.code === 'stale_payment_plan') {
         staleSeen.current.add(tag)
         q.reload()
@@ -173,6 +215,16 @@ function ScheduleSession({ weddingId, day }: { weddingId: string | null; day: st
       staleSeen.current.has(tag) ? (data?.items.find(i => i.id === item.id)?.version ?? item.version) : item.version
     if (editor.mode === 'new' || editor.mode === 'edit' || editor.mode === 'pay') {
       if (editor.mode === 'pay') {
+        const itemId = editor.item.id
+        const send = (body: PaymentMarkBody) =>
+          void write('pay:' + itemId, body, async key => {
+            const saved = await payInstallment(weddingId, itemId, body, key)
+            if (saved?.id !== itemId) throw new Error('Missing payment installment confirmation')
+          }, { editor, draft, body })
+        if (markAttempt) {
+          if (canRetryMark) send(markAttempt.body)
+          return
+        }
         let amount: number | null = null
         if (draft.amountKnown) {
           amount = parsePaymentRubles(draft.amount)
@@ -187,7 +239,7 @@ function ScheduleSession({ weddingId, day }: { weddingId: string | null; day: st
           paidOn,
           ...(draft.amountKnown ? { amount: { amount: amount!, currency: 'RUB' as const } } : {}),
         }
-        void write('pay:' + editor.item.id, body, key => payInstallment(weddingId, editor.item.id, body, key))
+        send(body)
       } else {
         const amount = parsePaymentRubles(draft.amount)
         if (amount === null) { setError(t('Введите сумму больше нуля, не более двух знаков после запятой')); return }
@@ -221,6 +273,13 @@ function ScheduleSession({ weddingId, day }: { weddingId: string | null; day: st
       saveFile(new Blob([file.csv], { type: 'text/csv;charset=utf-8' }), file.filename)
     } catch (e) { setError(explainError(e)) } finally { writing.current = false; setBusy(false) }
   }
+  const editorActions = <div className="flex flex-wrap gap-2">
+    {recoveringMark && !markReadConfirmed && <button type="button" className={button + ' grad text-[var(--on-grad)]'} disabled={disabled} onClick={q.reload}>{t(q.refreshing ? 'Загружаем…' : 'Перечитать график')}</button>}
+    {(!recoveringMark || markReadConfirmed) && <button ref={markRetryRef} type="submit" disabled={disabled || unchanged} className={button + ' grad text-[var(--on-grad)]'}>
+      {t(busy ? 'Сохраняем…' : recoveringMark ? 'Повторить ту же запись' : 'Сохранить')}
+    </button>}
+    <button type="button" disabled={busy} className={button} onClick={() => { closeEditor(); setError(null) }}>{t('Закрыть')}</button>
+  </div>
   return <div className="pb-28">
     <TopBar back fallback="/wedding/budget" title={t('График платежей')} sub={t('Сроки платежей по сделкам')} />
     <div className="px-5 space-y-4 mt-3">
@@ -243,8 +302,19 @@ function ScheduleSession({ weddingId, day }: { weddingId: string | null; day: st
         {!data.deals.some(d => d.canPlan) && !data.readOnly && <p className="card p-4 text-sm">{t('Для графика нужна забронированная сделка с согласованной ценой.')} <Link to="/wedding" className="underline">{t('Команда подрядчиков')}</Link></p>}
         {data.summary.unallocated.amount !== 0 && <p role="status" className="card p-4 text-sm leading-relaxed">{t('Есть оплаты без активного этапа:')} <strong>{fmt(data.summary.unallocated.amount)}</strong>. {t('Привяжите их в истории, вместо того чтобы отмечать оплату повторно.')}</p>}
         {data.deals.filter(d => d.needsReview).map(d => <p role="status" key={d.id} className="card p-4 text-sm">{d.name}: {t('Цена сделки изменилась — проверьте суммы этапов. Автоматически они не уменьшены.')}</p>)}
+        {markAttempt && !recoveringMark && <section className="card p-4 space-y-2">
+          <h2 className="font-semibold">{t('Запись изменения не подтверждена')}</h2>
+          <button type="button" className={button + ' bg-[var(--bg)]'} disabled={disabled}
+            onClick={() => { setEditor(markAttempt.editor); setDraft(markAttempt.draft); setError(null) }}>{t('Продолжить проверку записи')}</button>
+        </section>}
         {editor && <form ref={formRef} onSubmit={submit} className="card p-4 space-y-3" aria-label={t('Редактор платежа')}>
           <h2 className="font-bold text-base">{t(editor.mode === 'new' ? 'Новый этап' : editor.mode === 'pay' ? 'Отметить оплату' : editor.mode === 'link' ? 'Привязать оплату' : editor.mode === 'cancel' ? 'Отменить этап' : 'Изменить этап')}</h2>
+          {recoveringMark && editor.mode === 'pay' && <div ref={markStatusRef} tabIndex={-1} role="status" className="rounded-xl bg-[var(--bg)] p-3 space-y-1 text-sm break-words">
+            <p className="font-semibold">{t('Запись изменения не подтверждена')}</p>
+            <p>{[data.deals.find(deal => deal.id === editor.item.dealId)?.name, editor.item.title].filter(Boolean).join(' · ')}</p>
+            <p>{t(markReadConfirmed ? 'График обновлён. Повтор использует те же данные.' : 'Ответ не получен. Обновите график перед повтором.')}</p>
+          </div>}
+          {recoveringMark && editorActions}
           {(editor.mode === 'new' || editor.mode === 'edit') && <>
             <label className="block text-xs">{t('Сделка')}<select className={field} aria-label={t('Сделка')} value={draft.dealId} disabled={busy || editor.mode === 'edit'} onChange={e => change('dealId', e.target.value)} required>
               <option value="">{t('Выберите сделку')}</option>{data.deals.filter(d => d.canPlan).map(d => <option value={d.id} key={d.id}>{d.name} · {d.price ? fmt(d.price.amount) : t('Цена не задана')}</option>)}
@@ -253,22 +323,22 @@ function ScheduleSession({ weddingId, day }: { weddingId: string | null; day: st
             <label className="block text-xs">{t('Дата платежа')}<input type="date" className={field} value={draft.due} disabled={busy} onChange={e => change('due', e.target.value)} required /></label>
             <p className="text-xs text-[var(--soft)]">{t('Согласованная дата платежа не меняется при переносе свадьбы.')}</p>
           </>}
-          {(editor.mode === 'new' || editor.mode === 'edit' || (editor.mode === 'pay' && draft.amountKnown)) && <label className="block text-xs">{t('Сумма, ₽')}<input className={field} inputMode="decimal" value={draft.amount} maxLength={24} disabled={busy} onChange={e => change('amount', e.target.value)} required /></label>}
+          {(editor.mode === 'new' || editor.mode === 'edit' || (editor.mode === 'pay' && draft.amountKnown)) && <label className="block text-xs">{t('Сумма, ₽')}<input className={field} inputMode="decimal" value={draft.amount} maxLength={24} disabled={formLocked} onChange={e => change('amount', e.target.value)} required /></label>}
           {editor.mode === 'pay' && <>
             <fieldset className="space-y-2">
               <legend className="text-xs font-semibold">{t('Сохранять сумму?')}</legend>
-              <label className="flex items-center gap-2 text-sm"><input type="radio" name="amount-known" checked={draft.amountKnown} disabled={busy} onChange={() => setDraft(v => ({...v,amountKnown:true}))} />{t('Сумма известна')}</label>
-              <label className="flex items-center gap-2 text-sm"><input type="radio" name="amount-known" checked={!draft.amountKnown} disabled={busy} onChange={() => setDraft(v => ({...v,amountKnown:false,amount:''}))} />{t('Сумма не сохранена')}</label>
+              <label className="flex items-center gap-2 text-sm"><input type="radio" name="amount-known" checked={draft.amountKnown} disabled={formLocked} onChange={() => setDraft(v => ({...v,amountKnown:true}))} />{t('Сумма известна')}</label>
+              <label className="flex items-center gap-2 text-sm"><input type="radio" name="amount-known" checked={!draft.amountKnown} disabled={formLocked} onChange={() => setDraft(v => ({...v,amountKnown:false,amount:''}))} />{t('Сумма не сохранена')}</label>
             </fieldset>
             {!draft.amountKnown && <p role="status" className="rounded-xl bg-[var(--honey)] p-3 text-xs leading-relaxed">{t('Сумма не сохранена. Фактические расходы и остаток бюджета могут быть неполными.')}</p>}
-            <label className="block text-xs">{t('Способ оплаты')}<select className={field} value={draft.paymentMethod} disabled={busy} onChange={e => setDraft(v => ({...v,paymentMethod:e.target.value as Draft['paymentMethod']}))}>
+            <label className="block text-xs">{t('Способ оплаты')}<select className={field} value={draft.paymentMethod} disabled={formLocked} onChange={e => setDraft(v => ({...v,paymentMethod:e.target.value as Draft['paymentMethod']}))}>
               <option value="cash">{t('Наличные')}</option><option value="bank_transfer">{t('Банковский перевод')}</option><option value="card">{t('Карта')}</option><option value="other">{t('Другое')}</option>
             </select></label>
-            <label className="block text-xs">{t('Дата фактической оплаты')}<input type="date" className={field} value={draft.paidOn} disabled={busy} onChange={e => change('paidOn',e.target.value)} required /></label>
+            <label className="block text-xs">{t('Дата фактической оплаты')}<input type="date" className={field} value={draft.paidOn} disabled={formLocked} onChange={e => change('paidOn',e.target.value)} required /></label>
             <fieldset className="space-y-2">
               <legend className="text-xs font-semibold">{t('Кто видит детали оплаты?')}</legend>
               {([['private','Только мы'],['finance_members','Участники с доступом к финансам'],['vendor','Подрядчик этой сделки']] as const).map(([value,label]) =>
-                <label key={value} className="flex items-center gap-2 text-sm"><input type="radio" name="payment-visibility" checked={draft.visibility===value} disabled={busy} onChange={() => setDraft(v => ({...v,visibility:value}))} />{t(label)}</label>)}
+                <label key={value} className="flex items-center gap-2 text-sm"><input type="radio" name="payment-visibility" checked={draft.visibility===value} disabled={formLocked} onChange={() => setDraft(v => ({...v,visibility:value}))} />{t(label)}</label>)}
             </fieldset>
             <p className="text-xs leading-relaxed text-[var(--soft)]">{t('Оплата отмечается вручную. Tili-tili сохраняет вашу запись и не переводит деньги подрядчику.')}</p>
             <p className="text-xs leading-relaxed">{t('Отметьте только новый платёж. Прежние оплаты привязываются через историю. Можно внести часть суммы.')}</p>
@@ -277,7 +347,7 @@ function ScheduleSession({ weddingId, day }: { weddingId: string | null; day: st
           {editor.mode === 'link' && <><p className="text-xs">{t('Одна отметка привязывается целиком к одному этапу своей сделки. Новая оплата не создаётся.')}</p><label className="block text-xs">{t('Этап платежа')}<select className={field} value={draft.installmentId} disabled={busy} onChange={e => change('installmentId', e.target.value)}>
             <option value="">{t('Без привязки')}</option>{data.allInstallments.filter(i => i.dealId === editor.payment.dealId && (i.status !== 'cancelled' || i.id === editor.payment.installmentId)).map(i => <option key={i.id} value={i.id} disabled={i.status === 'cancelled'}>{i.title}{i.status === 'cancelled' ? ` · ${t('Отменён')}` : ` · ${t('остаток')} ${fmt(i.remaining.amount)}`}</option>)}
           </select></label></>}
-          <div className="flex gap-2"><button type="submit" disabled={disabled || unchanged} className={button + ' grad text-[var(--on-grad)]'}>{busy ? t('Сохраняем…') : t('Сохранить')}</button><button type="button" disabled={busy} className={button} onClick={() => { closeEditor(); setError(null) }}>{t('Закрыть')}</button></div>
+          {!recoveringMark && editorActions}
         </form>}
       </>}
       {error && <p role="alert" className="card p-4 text-sm text-[var(--rose-deep)]">{error}</p>}
@@ -298,7 +368,7 @@ function ScheduleSession({ weddingId, day }: { weddingId: string | null; day: st
           {/* Системная причина («Сделка отменена» из триггера) — ключ словаря; своя — текст пары: t() вернёт его как есть. */}
           {item.cancelReason && <p className="text-xs break-words">{t(item.cancelReason)}</p>}
           {item.status !== 'cancelled' && <div className="flex flex-wrap gap-1 pt-1">
-            <button className={button + ' bg-[var(--sage-soft)]'} aria-label={`${t('Отметить оплату')}: ${item.title}`} disabled={disabled || item.remaining.amount <= 0} onClick={event => open({ mode: 'pay', item }, event.currentTarget)}>{t('Отметить оплату')}</button>
+            <button className={button + ' bg-[var(--sage-soft)]'} aria-label={`${t('Отметить оплату')}: ${item.title}`} disabled={disabled || !!markAttempt || item.remaining.amount <= 0} onClick={event => open({ mode: 'pay', item }, event.currentTarget)}>{t('Отметить оплату')}</button>
             <button className={button} aria-label={`${t('Изменить')}: ${item.title}`} disabled={disabled} onClick={event => open({ mode: 'edit', item }, event.currentTarget)}>{t('Изменить')}</button>
             <button className={button} aria-label={`${t('Отменить этап')}: ${item.title}`} disabled={disabled} onClick={event => open({ mode: 'cancel', item }, event.currentTarget)}>{t('Отменить этап')}</button>
           </div>}
@@ -314,6 +384,7 @@ function ScheduleSession({ weddingId, day }: { weddingId: string | null; day: st
             <p className="text-xs">{data.allInstallments.find(i => i.id === p.installmentId)?.title ?? t('Без привязки')}</p>
             {p.status !== 'cancelled' && <button className={button} disabled={disabled} onClick={event => open({ mode: 'link', payment: p }, event.currentTarget)}>{t('Привязать оплату')}</button>}
             <PaymentCorrectionEditor weddingId={weddingId!} payment={p} disabled={disabled} reload={q.reload} denied={revoke}
+              confirmedRead={snapshot?.read ?? 0} startedRead={() => scheduleRead.current}
               attempt={correctionAttempts[p.id]??null} onAttempt={attempt=>rememberCorrection(p.id,attempt)}
               savedDraft={correctionDrafts[p.id]??null} onDraft={draft=>rememberDraft(p.id,draft)} />
             <PaymentAmendmentHistory weddingId={weddingId!} id={p.id} type="payment" revision={p.version} denied={revoke} />

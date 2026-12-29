@@ -152,10 +152,10 @@ def verify_coordinator(browser, lang, errors):
         coordinator.goto(UI + '/wedding/task-delegations')
         heading = coordinator.get_by_role('heading', name='Поручения' if lang == 'ru' else 'Delegated tasks', exact=True)
         expect(heading).to_be_visible()
-        animation = "(heading) => getComputedStyle(heading.closest('.fade-in')).animationName"
-        assert heading.evaluate(animation) == 'none'
+        issue = coordinator.get_by_role('button', name=labels['issue'], exact=True)
+        expect(issue).to_have_css('transition-property', 'none')
         coordinator.emulate_media(reduced_motion='no-preference')
-        assert heading.evaluate(animation) == 'fadeIn'
+        expect(issue).to_have_css('transition-property', 'transform, box-shadow')
         picker = coordinator.get_by_role('combobox', name=labels['wedding'])
         task_select = coordinator.get_by_role('combobox', name=selector)
 

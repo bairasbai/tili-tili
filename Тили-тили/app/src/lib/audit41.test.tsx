@@ -16,11 +16,12 @@
  * Харнесс `serve` — из audit36: проверяется то, что ушло на сервер и что видно.
  */
 import { render, cleanup, waitFor, fireEvent, screen, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import App from '@/App'
 import Invite from '@/pages/Invite'
 import GuestDayChat from '@/pages/GuestDayChat'
+import * as contractFiles from '@/lib/api/contractAttachments'
 
 vi.mock('@/lib/api/chats', async (orig) => ({
   ...await orig<object>(),
@@ -114,7 +115,7 @@ describe('фича 014: заметки на сервере (B1)', () => {
     expect(text(r)).not.toContain('хранятся только на этом устройстве')
 
     fireEvent.change(screen.getByPlaceholderText('Новая заметка…'), { target: { value: '  Флорист: пионы  ' } })
-    fireEvent.click(screen.getByLabelText('Добавить'))
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить', description: 'Заметки видит вся команда свадьбы' }))
     await waitFor(() => expect(posts(calls, NOTES)).toHaveLength(1), { timeout: 4000 })
     expect(posts(calls, NOTES)[0]!.body).toEqual({ text: 'Флорист: пионы' })
     await waitFor(() => expect(text(r)).toContain('Флорист: пионы'), { timeout: 4000 })
@@ -171,6 +172,83 @@ describe('фича 014: настройки (A4, A5)', () => {
     expect(text(r)).toContain('Push: сообщения')
     expect(text(r)).toContain('Push: сделки и оплаты')
     expect(text(r)).not.toContain('дедлайны задач')
+  })
+
+  it.each([
+    ['Уведомления и тихие часы', 'Уведомления', true],
+    ['Сессии и устройства', 'Доступ и устройства', true],
+    ['Оферта', 'Оферта', false],
+    ['Персональные данные', 'Персональные данные', false],
+  ] as const)('из профиля открывает «%s» и при POP возвращает фокус', async (label, title, anchored) => {
+    function Back() {
+      const navigate = useNavigate()
+      return <button type="button" onClick={() => void navigate(-1)}>Тестовый возврат</button>
+    }
+    const calls = serve(base())
+    render(<MemoryRouter initialEntries={['/us']}><App /><Back /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: label }))
+    const heading = await screen.findByRole('heading', { name: title })
+    if (anchored) await waitFor(() => expect(document.activeElement).toBe(heading))
+    fireEvent.click(screen.getByRole('button', { name: 'Тестовый возврат' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: label })))
+    expect(calls.every(call => call.method === 'GET')).toBe(true)
+  })
+
+  it.each([['couple', 'download'], ['vendor', 'download'], ['couple', 'view'], ['vendor', 'view']] as const)(
+    'возвращает фокус к редакции на второй странице архива: %s / %s', async (side, mode) => {
+    const endpoint = '/users/me/archived-contracts'
+    const cursor = '00000000-0000-4000-8000-000000000041'
+    const at = '2026-11-13T02:00:00.000Z'
+    const archive = { dealId: 'archive-two', weddingTitle: 'Запись второй страницы', archivedAt: at, cleanupEligible: true }
+    const version = (id: string, number: number) => ({
+      id, version: number, attachment: { uploadId: `file-${number}`, attachedAt: at, authorSide: 'couple', canRemove: false },
+    })
+    const calls = serve(base({
+      [endpoint]: ({ url }: Call) => url.includes('before=')
+        ? { items: [archive], nextCursor: null }
+        : { items: [{ ...archive, dealId: 'archive-one', weddingTitle: 'Первая страница', cleanupEligible: false }], nextCursor: cursor },
+      '/deals/archive-two/documents': { archived: true, uploadEnabled: false, versions: [version('doc-2', 2), version('doc-1', 1)] },
+    }))
+    const download = vi.spyOn(contractFiles, 'downloadContractAttachment').mockResolvedValue(new Blob(['synthetic PDF'], { type: 'application/pdf' }))
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const popup = { opener: window, document: document.implementation.createHTMLDocument(), location: { replace: vi.fn() }, close: vi.fn(), closed: false }
+    const openViewer = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = () => 'blob:archive-fixture'
+      static revokeObjectURL = () => {}
+    })
+    try {
+      await open(side === 'vendor' ? '/vendor-app/archived-contracts' : '/archived-contracts', 'Первая страница')
+      fireEvent.click(screen.getByRole('link', { name: 'Следующая страница' }))
+      expect(await screen.findByText('Запись второй страницы')).toBeTruthy()
+      expect(screen.queryByText(/Срок хранения архива —/)).toBeNull()
+      expect(screen.getByText(/Срок хранения истёк/)).toBeTruthy()
+      fireEvent.click(screen.getByText('Редакции и согласование'))
+      const buttonForSecond = () => within(screen.getByText('Редакция 2').closest('div')!).getByRole('button', { name: mode === 'view' ? 'Просмотреть PDF' : 'Скачать PDF' })
+      await screen.findByText('Редакция 2')
+      buttonForSecond().focus()
+      fireEvent.click(buttonForSecond())
+      if (mode === 'view') {
+        await waitFor(() => expect(popup.location.replace).toHaveBeenCalledWith('blob:archive-fixture'))
+        expect(openViewer).toHaveBeenCalledExactlyOnceWith('about:blank', '_blank')
+        expect(popup.opener).toBeNull()
+        expect(click).not.toHaveBeenCalled()
+      } else {
+        await waitFor(() => expect(click).toHaveBeenCalledTimes(1))
+        expect(openViewer).not.toHaveBeenCalled()
+      }
+      expect(download).toHaveBeenCalledExactlyOnceWith({ dealId: archive.dealId, documentId: 'doc-2', uploadId: 'file-2' }, expect.anything())
+      fireEvent.focus(window)
+      expect(screen.queryByText('Запись второй страницы')).toBeNull()
+      await waitFor(() => expect(document.activeElement).toBe(buttonForSecond()))
+      expect(gets(calls, endpoint).at(-1)?.url).toContain(`before=${cursor}`)
+      expect(gets(calls, endpoint).at(-1)?.url).toContain('side=' + side)
+      expect(gets(calls, '/deals/archive-two/documents').length).toBeGreaterThan(1)
+    } finally {
+      openViewer.mockRestore()
+      click.mockRestore()
+      download.mockRestore()
+    }
   })
 })
 

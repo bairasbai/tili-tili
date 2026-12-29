@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { ApiError } from '@/lib/api/client'
 import type { VendorProgram, VendorProgramAck } from '@/lib/api/vendor'
@@ -32,13 +32,14 @@ export function OfflineProgramView({ namespace, weddingId, reload, reloadDisable
   </>
 }
 
-export function ProgramReader({ namespace, weddingId, read, acknowledge, onRefused, onLiveChange }: {
+export function ProgramReader({ namespace, weddingId, read, acknowledge, onRefused, onLiveChange, signIn }: {
   namespace: string | null
   weddingId?: string
   read: () => Promise<{ data: VendorProgram; etag: string | null }>
   acknowledge: (proof: string, etag: string) => Promise<VendorProgramAck>
   onRefused?: (error: ApiError) => void
   onLiveChange?: (offline: boolean) => void
+  signIn?: ReactNode
 }) {
   const generation = useSyncExternalStore(subscribeOfflineChanges, offlineGeneration)
   const q = useApi(async () => {
@@ -72,6 +73,7 @@ export function ProgramReader({ namespace, weddingId, read, acknowledge, onRefus
     if (online && settled && !mismatch && !refusalError && snapshot) rememberProgram(namespace, snapshot, generation)
   }, [online, settled, mismatch, refusalError, snapshot, namespace, generation])
   const reopen = () => { setRefusal(null); q.reload() }
+  if (refusalError?.status === 401 && signIn) return <><p role="alert" className="text-sm">{explainError(refusalError)}</p>{signIn}</>
   if (refusalError) return <><p role="alert" className="text-sm">{explainError(refusalError)}</p><button onClick={reopen} className="press flex items-center gap-2 min-h-11 text-sm"><RefreshCw size={16} />{t('Открыть заново')}</button></>
   if (unavailable && fallbackAllowed) {
     const copy = recalled(namespace, weddingId)

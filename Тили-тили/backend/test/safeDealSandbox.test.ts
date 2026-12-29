@@ -10,7 +10,7 @@ const date = createdAt.toISOString()
 const expiresAt = new Date(+createdAt + 90 * 86_400_000).toISOString()
 const config = { shopId: '11111', secretKey: 'test_secret', returnOrigin: 'https://example.invalid' }
 const base = { reference: 'wedding-1', createdAt }
-const key = { idempotencyKey: 'stable-key' }
+const key = { idempotencyKey: 'stable-key', firstAttemptAt: createdAt }
 const metadata = { reference: base.reference }
 const input = { ...base, dealId, amountMinor: 12501 }
 const amount = { currency: 'RUB', value: '125.01' }
@@ -104,6 +104,60 @@ describe('sandbox safe deal protocol', () => {
     expect(calls[2]?.key).toBe(key.idempotencyKey)
     expect(await provider.readRefund({ ...refundInput, amountMinor, refundId })).toMatchObject({ id: refundId })
     expect(calls.map(c => c.path)).toEqual(['/v3/payments/' + uuid, '/v3/me', '/v3/refunds', '/v3/payments/' + uuid, '/v3/refunds/' + refundId])
+  })
+  it.each(['payout', 'refund'] as const)('does not send a %s when shop verification crosses the retry boundary', async kind => {
+    const { send, calls } = transport(kind === 'payout' ? deal : payment, shop, kind === 'payout' ? payout : refund)
+    const boundary = +createdAt + 23 * 3600000
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(boundary - 1)
+      const provider = createYooKassaSafeDealSandboxProvider(config, async (url, options) => {
+        if (String(url).endsWith('/me')) vi.setSystemTime(boundary)
+        return send(url, options)
+      })
+      const action = kind === 'payout' ? provider.createPayout({ ...input, ...key, payoutToken: 'opaque_token' })
+        : provider.createRefund({ ...refundInput, ...key })
+      await expect(action).rejects.toMatchObject({ code: 'safe_deal_needs_reconciliation' })
+      expect(calls.map(c => c.method)).toEqual(['GET', 'GET'])
+    } finally { vi.useRealTimers() }
+  })
+  it.each(['payout', 'refund'] as const)('recovers a lost %s using only verified provider reads', async kind => {
+    const dto = kind === 'payout' ? payout : refund
+    const { provider, calls } = fixture(payment, { type: 'list', items: [dto] }, { ...dto, status: 'succeeded' })
+    const lookup = { ...refundInput, kind, firstAttemptAt: createdAt, expiresAt: new Date(expiresAt) }
+    expect(await provider.findTransfer(lookup)).toEqual({ id: dto.id, status: 'succeeded' })
+    const path = kind === 'payout' ? '/v3/payouts/search?metadata%5Breference%5D=wedding-1' : '/v3/refunds?payment_id=' + uuid
+    expect(calls.map(c => c.path)).toEqual(['/v3/payments/' + uuid, path, '/v3/' + kind + 's/' + dto.id])
+    expect(calls.every(c => c.method === 'GET' && c.key === null && !c.body)).toBe(true)
+  })
+  it.each(['payout', 'refund'] as const)('leaves absent, ambiguous or incomplete %s listings unresolved', async kind => {
+    const dto = kind === 'payout' ? payout : refund
+    for (const list of [{ items: [] }, { items: [dto, dto] }, { items: [dto], next_cursor: 'more' }]) {
+      const { provider, calls } = fixture(payment, { type: 'list', ...list })
+      expect(await provider.findTransfer({ ...refundInput, kind, firstAttemptAt: createdAt, expiresAt: new Date(expiresAt) })).toBeNull()
+      expect(calls).toHaveLength(2)
+    }
+  })
+  it.each(['payout', 'refund'] as const)('checks the %s listing and detail against the exact original attempt', async kind => {
+    const dto = kind === 'payout' ? payout : refund
+    const lookup = { ...refundInput, kind, createdAt: new Date(+createdAt - 3600000), firstAttemptAt: createdAt, expiresAt: new Date(expiresAt) }
+    const list = { type: 'list', items: [dto] }
+    const wrong = kind === 'payout' ? { metadata: { reference: 'other' } } : { payment_id: refundId }
+    const beforeAttempt = new Date(+createdAt - 120000).toISOString()
+    for (const overrides of [wrong, { test: false }, { deal: { id: 'dl-' + refundId } },
+      { amount: { ...amount, value: '125.02' } }, { created_at: beforeAttempt }]) {
+      const other = { ...dto, ...overrides }
+      await expect(fixture(payment, { ...list, items: [other] }, dto).provider.findTransfer(lookup)).rejects.toThrow()
+      await expect(fixture(payment, list, other).provider.findTransfer(lookup)).rejects.toThrow()
+    }
+    await expect(fixture({ ...payment, recipient: { account_id: '99999' } }, list, dto).provider.findTransfer(lookup)).rejects.toThrow()
+    const afterWindow = new Date(+createdAt + 24 * 3600000)
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(afterWindow)
+      const late = { ...dto, created_at: afterWindow.toISOString() }
+      await expect(fixture(payment, { ...list, items: [late] }, late).provider.findTransfer(lookup)).rejects.toThrow()
+    } finally { vi.useRealTimers() }
   })
   it('reconciles an expired deal only from a separately confirmed matching refund', async () => {
     const previousId = '3a618906-0015-5000-a000-1555d6d94c48'
@@ -215,8 +269,8 @@ describe('read-only connection and live object isolation', () => {
       const provider = createYooKassaSafeDealProvider({ ...config, mode: 'live' }, send)
       await provider.createDeal({ ...base, idempotencyKey: 'deal-key' })
       await provider.createPayment({ ...input, returnUrl, idempotencyKey: 'payment-key' })
-      await provider.createPayout({ ...input, payoutToken: 'synthetic_token', idempotencyKey: 'payout-key' })
-      await provider.createRefund({ ...refundInput, idempotencyKey: 'refund-key' })
+      await provider.createPayout({ ...input, ...key, payoutToken: 'synthetic_token', idempotencyKey: 'payout-key' })
+      await provider.createRefund({ ...refundInput, ...key, idempotencyKey: 'refund-key' })
       expect(calls.filter(c => c.method === 'POST').map(c => [c.path, c.key])).toEqual([
         ['/v3/deals', 'deal-key'], ['/v3/payments', 'payment-key'], ['/v3/payouts', 'payout-key'], ['/v3/refunds', 'refund-key'],
       ])

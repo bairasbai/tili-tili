@@ -184,12 +184,15 @@ describe('справочник категорий: сохранение идёт
     confirmSave()
     await waitFor(() => expect(screen.queryByText(REREAD)).not.toBeNull())
     expect(gets(calls).length).toBe(1)
+    expect(titles()).toEqual(['Мой фотограф', 'Ведущий'])
+    expect(puts(calls)).toHaveLength(1)
 
     fireEvent.click(screen.getByText(REREAD))
     await waitFor(() => expect(gets(calls).length, 'кнопка ничего не спросила у сервера').toBe(2))
     await waitFor(() => expect(titles()).toEqual(['Фотостудия', 'Ведущий']))
     /* Свежий словарь тоже пришёл на экран, а не только категории. */
     expect(screen.getByDisplayValue('ведущий')).toBeTruthy()
+    expect(puts(calls)).toHaveLength(1)
     /* Отказ снят: он относился к прошлому справочнику. */
     expect(screen.queryByText(REREAD)).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()

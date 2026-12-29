@@ -184,6 +184,34 @@ describe('очередь модерации: карточка очереди г�
     expect(screen.getAllByText(warning)).toHaveLength(1)
   })
 
+  it.each(['back', 'approve'] as const)('возвращает к строке на заново прочитанной странице после %s', async method => {
+    let starts = 0
+    let decided = false
+    const second = { ...QUEUE.items[0]!, id: 'v2', name: 'Учебная анкета второй страницы' }
+    const neighbor = { ...QUEUE.items[0]!, id: 'v3', name: 'Соседняя анкета' }
+    const calls = serve({
+      '/admin/moderation/vendors': (call: Call) => {
+        if (call.url.includes('cursor=')) return { items: decided ? [neighbor] : [second, neighbor], nextCursor: null }
+        starts++
+        return { ...QUEUE, nextCursor: starts === 1 ? 'original-page' : 'fresh-page' }
+      },
+      '/catalog/vendors/v2': { ...VENDOR, id: 'v2', name: 'Учебная анкета второй страницы' },
+      '/admin/moderation/vendors/v2': () => { decided = true; return { vendorId: 'v2', action: 'approve' } },
+      '/catalog/categories': CATEGORIES,
+      '/users/me': ME_STAFF,
+    })
+    await open('/admin/moderation', 'Фотостудия Свет')
+    fireEvent.click(screen.getByRole('button', { name: 'Показать ещё' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Учебная анкета второй страницы/ }))
+    await screen.findByRole('heading', { name: 'Учебная анкета второй страницы' })
+    fireEvent.click(screen.getByRole('button', { name: method === 'approve' ? 'Одобрить' : 'Назад' }))
+
+    const row = await screen.findByRole('button', { name: method === 'approve' ? /^Соседняя анкета/ : /^Учебная анкета второй страницы/ })
+    await waitFor(() => expect(document.activeElement).toBe(row))
+    expect(calls.some(call => call.url.includes('cursor=fresh-page'))).toBe(true)
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(method === 'approve' ? 1 : 0)
+  })
+
   it('скрывает загруженную очередь после 403 при подгрузке', async () => {
     const page = { items: [{ ...QUEUE.items[0]!, possibleDuplicate: true }], nextCursor: 'c2' }
     serve({
@@ -326,15 +354,14 @@ describe('пункт «Админка» в меню «Мы» — только п
     expect(container.textContent ?? '').toContain('Админка')
   })
 
-  it('не сотруднику пункта нет', async () => {
+  it('подтверждённый профиль специалиста не даёт доступ к админке', async () => {
     serve({
       '/users/me': { id: 'u1', name: 'Аня', isStaff: false },
       '/users/me/referral': { code: 'ТИЛИ-КОД-1', invited: 0 },
+      '/vendor/profile': { id: 'v1' },
     })
-    /* Ждём код рефералки: его запрос уходит перед профилем, значит признак
-       сотрудника к этому моменту уже разобран. */
-    const { container } = await open('/us', 'ТИЛИ-КОД-1')
-    expect(container.textContent ?? '').toContain('Кабинет подрядчика')
+    const { container } = await open('/us', 'Кабинет специалиста')
+    expect(screen.queryByText('Стать специалистом')).toBeNull()
     expect(container.textContent ?? '').not.toContain('Админка')
   })
 })
@@ -375,6 +402,21 @@ describe('жалобы: экран предлагает только то, чт�
     expect(screen.getAllByText('Скрыть отзыв')).toHaveLength(1)
     /* Сообщение — только две, и экран объясняет почему. */
     expect(text).toContain('Иных санкций к сообщениям и сделкам сервер не применяет')
+  })
+
+  it('из анкеты возвращает к той же жалобе после нового чтения', async () => {
+    const calls = serve({
+      '/admin/complaints': { items: [complaint({ text: 'Учебная жалоба на анкету' })], nextCursor: null },
+      '/catalog/vendors/v1': VENDOR,
+      '/users/me': ME_STAFF,
+    })
+    await open('/admin/complaints', 'Учебная жалоба на анкету')
+    fireEvent.click(screen.getByText('Открыть анкету →'))
+    await screen.findByRole('heading', { name: 'Фотостудия Свет' })
+    fireEvent.click(screen.getByRole('button', { name: 'Назад' }))
+    const complaintText = await screen.findByText('Учебная жалоба на анкету')
+    await waitFor(() => expect(document.activeElement?.contains(complaintText)).toBe(true))
+    expect(calls.filter(call => call.path === '/admin/complaints' && call.method === 'GET')).toHaveLength(2)
   })
 
   it('решение требует пояснение для автора и отправляет заметку отдельно', async () => {
@@ -492,7 +534,7 @@ describe('дашборд платформы: числа только с отве
     expect(text).toContain('2Анкет в очереди')
     /* Ноль ПОСЛЕ ответа — это ноль, а не прочерк (R-178). */
     expect(text).toContain('0Жалоб открыто')
-    expect(text).toContain('0Просрочено')
+    expect(text).toContain('Из них просрочено: 0')
     expect(text).toContain(fmt(125_000_000))
     /* Города: готовность к запуску считает сервер, экран её только называет. */
     expect(text).toContain('51 анкета')
@@ -534,14 +576,52 @@ describe('справочник категорий: словарь заменяе
     expect(dialog.getAttribute('aria-modal')).toBe('true')
     /* Число строк словаря названо: `PUT` заменит его целиком. */
     expect(dialog.textContent ?? '').toContain('1')
-    /* Фокус на подтверждении: диалог, до которого не добраться с клавиатуры,
-       на десктопе становится ловушкой (R-13). */
-    expect(document.activeElement).toBe(within(dialog).getByText('Сохранить'))
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Отмена' }))
     expect(calls.some(c => c.method === 'PUT'), 'запрос ушёл до подтверждения').toBe(false)
 
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Сохранить' })))
     expect(calls.some(c => c.method === 'PUT')).toBe(false)
+  })
+
+  it('отмена замены пустым словарём сохраняет черновик без записи и возвращает к сохранению', async () => {
+    const calls = serve({ '/admin/categories': ADMIN_CATEGORIES })
+    await open('/admin/categories', 'Словарь синонимов')
+    fireEvent.change(screen.getByDisplayValue('Фотограф'), { target: { value: 'Новый фотограф' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить слово' }))
+    const submit = screen.getByRole('button', { name: 'Сохранить' })
+    fireEvent.click(submit)
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.textContent).toContain('Уйдёт строк словаря: 0')
+    expect(dialog.textContent).toContain('Поиск будет работать только по названиям категорий.')
+    const cancel = within(dialog).getByRole('button', { name: 'Отмена' })
+    expect(document.activeElement).toBe(cancel)
+    fireEvent.click(cancel)
+    await waitFor(() => expect(document.activeElement).toBe(submit))
+    expect(screen.getByDisplayValue('Новый фотограф')).toBeTruthy()
+    expect(screen.queryByDisplayValue('тамада')).toBeNull()
+    expect(calls.filter(c => c.method === 'PUT')).toEqual([])
+  })
+
+  it('новая категория с существующим id остаётся редактируемой до исправления повтора', async () => {
+    const calls = serve({ '/admin/categories': ADMIN_CATEGORIES })
+    await open('/admin/categories', 'Словарь синонимов')
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить категорию' }))
+    const input = screen.getByRole('textbox', { name: 'Идентификатор категории' })
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить' })
+    fireEvent.change(screen.getAllByLabelText('Название категории').at(-1)!, { target: { value: 'Режиссёр' } })
+    input.focus()
+    fireEvent.change(input, { target: { value: ' PHOTO ' } })
+    expect(screen.getByDisplayValue('photo')).toBe(input)
+    expect(document.activeElement).toBe(input)
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByText('Такой идентификатор уже есть')).toBeTruthy()
+    expect(save.disabled).toBe(true)
+    fireEvent.change(input, { target: { value: 'photo-extra' } })
+    expect(screen.queryByText('Такой идентификатор уже есть')).toBeNull()
+    expect(save.disabled).toBe(false)
+    expect(calls.filter(c => c.method === 'PUT')).toHaveLength(0)
   })
 
   it('подтверждение шлёт полное тело: все категории и весь словарь', async () => {

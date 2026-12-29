@@ -85,6 +85,7 @@ describe('R-257: английский интерфейс без русских �
 
   it('Onboarding: текущий слайд отмечен при переходах', () => {
     openEn(<Onboarding />, '/', '/')
+    fireEvent.click(screen.getByRole('button', { name: 'How it works' }))
     const first = screen.getByRole('button', { name: 'Slide 1' })
     const third = screen.getByRole('button', { name: 'Slide 3' })
     expect(screen.getAllByRole('button', { current: 'step' })).toEqual([first])
@@ -94,11 +95,8 @@ describe('R-257: английский интерфейс без русских �
 
   it('Onboarding: сцены переведены', () => {
     const r = openEn(<Onboarding />, '/', '/')
-    expectTranslated(
-      r.container.textContent ?? '',
-      ['Все специалисты', 'Фотографы, декораторы'],
-      ['All vendors'],
-    )
+    fireEvent.click(screen.getByRole('button', { name: 'How it works' }))
+    expectTranslated(r.container.textContent ?? '', ['Соберите команду'], ['Build your team'])
   })
 
   it('Team: роли и права переведены', async () => {

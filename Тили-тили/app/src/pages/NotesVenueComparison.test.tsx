@@ -9,7 +9,7 @@ const store = vi.hoisted(() => ({ weddingId: 'one' as string | null }))
 vi.mock('@/lib/store', () => ({ useStore: () => store }))
 
 beforeEach(() => { store.weddingId = 'one'; saveTokens({ accessToken: 'a', refreshToken: 'r' }) })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); saveTokens(null) })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); saveTokens(null); localStorage.removeItem('tt_notes') })
 
 function api() {
   const writes: { path: string; text: string }[] = []
@@ -50,12 +50,19 @@ it('distinguishes unknown criteria and requires an explicit note save', async ()
   expect(text).toContain('Шатёр\nПарковка для гостей — Недоступно')
   expect(text).toContain('Отопление или кондиционер — Нужно уточнить')
   expect(document.activeElement).toBe(draft())
+  expect(draft().selectionStart).toBe(text.length)
+  expect(screen.getByText('Черновик')).toBeTruthy()
   expect(writes).toEqual([])
+  const updated = text + '\n\nНаписать команде'
+  fireEvent.change(draft(), { target: { value: updated } })
   fireEvent.click(insert())
-  expect(draft().value).toBe(text)
-  fireEvent.click(screen.getByRole('button', { name: 'Добавить' }))
-  await waitFor(() => expect(writes).toEqual([{ path: '/api/weddings/one/notes', text }]))
+  expect(draft().value).toBe(updated)
+  const publish = screen.getByRole('button', { name: 'Добавить' })
+  expect(document.getElementById(publish.getAttribute('aria-describedby')!)?.textContent).toBe('Заметки видит вся команда свадьбы')
+  fireEvent.click(publish)
+  await waitFor(() => expect(writes).toEqual([{ path: '/api/weddings/one/notes', text: updated }]))
   await waitFor(() => expect(draft().value).toBe(''))
+  expect(screen.queryByText('Черновик')).toBeNull()
 })
 
 it('ranks named venues by confirmed checks without rearranging the form', async () => {
@@ -136,6 +143,29 @@ it('keeps text entered while a previous note is being saved', async () => {
   fireEvent.change(draft(), { target: { value: 'Следующая идея' } })
   await act(async () => { complete(Response.json({ id: 'saved' }, { status: 201 })) })
   expect(draft().value).toBe('Следующая идея')
+})
+
+it('stops transferring after a wedding change and shows the notes still on the device', async () => {
+  const sent: Array<{ path: string; text: string }> = []
+  let confirm!: (response: Response) => void
+  localStorage.setItem('tt_notes', JSON.stringify([{ text: 'Newer' }, { text: 'Middle' }, { text: 'Older' }]))
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json([])
+    sent.push({ path, text: JSON.parse(String(init.body)).text })
+    return sent.length === 1
+      ? new Promise<Response>(resolve => { confirm = resolve })
+      : Response.json({ id: 'unexpected' }, { status: 201 })
+  }))
+  const view = render(currentScreen())
+  fireEvent.click(screen.getByRole('button', { name: 'Перенести на сервер' }))
+  await waitFor(() => expect(confirm).toBeTypeOf('function'))
+  store.weddingId = 'two'
+  view.rerender(currentScreen())
+  await act(async () => { confirm(Response.json({ id: 'first' }, { status: 201 })) })
+  expect(await screen.findByText('На этом устройстве остались заметки прежней версии: 2')).toBeTruthy()
+  expect(localStorage.getItem('tt_notes')).toBe(JSON.stringify([{ text: 'Newer' }, { text: 'Middle' }]))
+  expect(sent).toEqual([{ path: '/api/weddings/one/notes', text: 'Older' }])
+  expect(screen.queryByText('Older')).toBeNull()
 })
 
 it('records confirmed legacy progress even when the notes screen is closed', async () => {

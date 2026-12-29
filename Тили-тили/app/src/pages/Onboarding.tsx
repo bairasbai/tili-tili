@@ -1,73 +1,107 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { useEffect, useRef } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router'
+import { ArrowLeft, ArrowRight, Mail } from 'lucide-react'
 import { t, reloadToRootWithLanguage, key } from '@/lib/i18n'
 import { useStore } from '@/lib/store'
+import rings from '@/assets/welcome-rings.webp'
+import cake from '@/assets/welcome-cake.webp'
+import bouquet from '@/assets/welcome-bouquet.webp'
+import hall from '@/assets/welcome-hall.webp'
+import './welcome.css'
 
-/* Сцены онбординга: кольца → торт → букет → зал */
 const scenes = [
-  { icon: '💍', title: key('Все специалисты'), text: key('Фотографы, декораторы, кондитеры — 35 категорий рядом с вами, в одном приложении.'), tile: 'bg-[var(--rose-soft)]' },
-  /* Обещания — только про то, что есть в коде (R-174): сдвиг тайминга уходит
-     уведомлением команде (гостям — когда подключат SMS), а «ИИ-координатора»
-     нет — помощник пока собирает вопросы и честно об этом говорит. */
-  { icon: '🎂', title: key('Один день'), text: key('Тайминг, план Б на дождь и live-режим: «+15 минут задержка» — и вся команда узнаёт сразу.'), tile: 'bg-[var(--honey)]' },
-  { icon: '💐', title: key('Гости без хаоса'), text: key('Именные приглашения, RSVP, рассадка и чат дня X. Мама справится за три тапа.'), tile: 'bg-[var(--sage-soft)]' },
-  { icon: '🏛️', title: key('Одно приложение'), text: key('Договоры из шаблонов, бюджет с лимитами и чек-лист, который помнит сроки за вас.'), tile: 'bg-[var(--lav)]' },
+  { image: rings, title: key('Соберите команду'), description: key('Посмотрите работы фотографов, ведущих и других специалистов.') },
+  { image: cake, title: key('Составьте план дня'), description: key('Соберите события по времени и укажите, кто за что отвечает.') },
+  { image: bouquet, title: key('Узнайте, кто придёт'), description: key('Гости ответят по своей ссылке. Вы увидите ответы в списке.') },
+  { image: hall, title: key('Держите дела в одном месте'), description: key('Сверяйте расходы, договоры и ближайшие задачи.') },
 ]
 
 export default function Onboarding() {
-  const nav = useNavigate()
-  const [i, setI] = useState(0)
+  const navigate = useNavigate()
+  const location = useLocation()
   const { lang } = useStore()
-  const s = scenes[i]
-  const last = i === scenes.length - 1
+  const params = new URLSearchParams(location.search)
+  const step = Number(params.get('welcome'))
+  const scene = scenes[step - 1]
+  const heading = useRef<HTMLHeadingElement>(null)
+  const shouldMoveFocus = useRef(false)
+  const nextLanguage = lang === 'ru' ? 'en' : 'ru'
+
+  const showStep = (next: number) => {
+    const search = new URLSearchParams(location.search)
+    if (next === 0) search.delete('welcome')
+    else search.set('welcome', String(next))
+    shouldMoveFocus.current = true
+    navigate({ pathname: location.pathname, search: search.toString(), hash: location.hash }, { replace: true })
+  }
+
+  useEffect(() => {
+    if (!shouldMoveFocus.current) return
+    shouldMoveFocus.current = false
+    heading.current?.focus()
+  }, [step])
+
   return (
-    <div className="flex-1 flex flex-col relative overflow-hidden">
-      <div aria-hidden className="absolute -top-24 -right-24 w-72 h-72 rounded-full opacity-40 blur-3xl pointer-events-none" style={{ background: 'var(--rose-soft)' }} />
-      <div aria-hidden className="absolute -bottom-20 -left-20 w-72 h-72 rounded-full opacity-40 blur-3xl pointer-events-none" style={{ background: 'var(--sage-soft)' }} />
-
-      <div className="flex justify-between items-center px-6 pt-8">
-        <span className="font-serif-d text-[20px]">{t('Тили-')}<em className="grad-text not-italic font-semibold">{t('тили')}</em></span>
-        <div className="flex items-center gap-3">
-          <button onClick={() => reloadToRootWithLanguage(lang === 'ru' ? 'en' : 'ru')}
-            className="text-[11px] font-bold text-[var(--rose-ink)] press px-2.5 py-1.5 rounded-full bg-[var(--rose-soft)]">{lang === 'ru' ? 'EN' : 'RU'}</button>
-          <button onClick={() => nav('/auth')} className="text-[12px] text-[var(--soft)] font-medium press onboarding-press py-3 px-2 -mx-2">{t('Пропустить')}</button>
-        </div>
-      </div>
-
-      <div key={i} className="flex-1 flex flex-col items-center justify-center px-8 text-center fade-up">
-        <div className={cn('w-[150px] h-[150px] rounded-[44px] flex items-center justify-center text-[64px] pop', s.tile)} style={{ boxShadow: 'var(--shadow)' }}>
-          {s.icon}
-        </div>
-        <h1 className="font-serif-d text-[34px] mt-9 leading-tight">{t(s.title)}</h1>
-        <p className="text-[14px] text-[var(--soft)] leading-relaxed mt-4 max-w-[300px] font-light">{t(s.text)}</p>
-      </div>
-
-      <div className="px-6 pb-[max(32px,env(safe-area-inset-bottom))]">
-        <div className="flex justify-center mb-3">
-          {scenes.map((_, k) => (
-            <button key={k} onClick={() => setI(k)} aria-label={`${t('Слайд')} ${k + 1}`}
-              aria-current={k === i ? 'step' : undefined} className="size-11 grid place-items-center press">
-              <span className={cn('h-1.5 rounded-full transition-all duration-500', k === i ? 'w-6 bg-[var(--rose)]' : 'w-1.5 bg-[var(--line)]')} />
-            </button>
-          ))}
-        </div>
-        <div className="flex gap-3">
-          {i > 0 && (
-            <button onClick={() => setI(i - 1)} className="press w-[54px] h-[54px] rounded-full bg-[var(--card)] flex items-center justify-center" style={{ boxShadow: 'var(--shadow)' }} aria-label={t('Назад')}>
-              <ChevronLeft size={20} />
-            </button>
-          )}
-          <button
-            onClick={() => (last ? nav('/auth') : setI(i + 1))}
-            className={cn('press flex-1 h-[54px] rounded-full grad text-[var(--on-grad)] font-semibold text-[14px] tracking-wide flex items-center justify-center gap-2', last && 'onboarding-press')}
-            style={{ boxShadow: '0 16px 36px -12px rgba(201,138,138,.65)' }}
-          >
-            {last ? t('Начать') : t('Далее')} <ChevronRight size={18} />
+    <main className="welcome">
+      <header className="welcome-header">
+        <span className="welcome-brand font-serif-d">{t('Тили-')}<em>{t('тили')}</em></span>
+        <div className="welcome-tools">
+          {scene && <button type="button" className="welcome-text" onClick={() => showStep(0)}>{t('Закрыть')}</button>}
+          <button type="button" className="welcome-language" lang={nextLanguage}
+            aria-label={nextLanguage === 'en' ? 'EN – Switch to English' : 'RU – Переключить на русский'}
+            onClick={() => reloadToRootWithLanguage(nextLanguage)}>
+            {nextLanguage.toUpperCase()}
           </button>
         </div>
+      </header>
+
+      <div className="welcome-body">
+        <div className="welcome-art" data-step={scene ? step : 0}>
+          <img src={scene?.image ?? rings} alt="" width={832} height={1040} fetchPriority={scene ? 'auto' : 'high'} />
+        </div>
+        <div className="welcome-content">
+          <h1 ref={heading} tabIndex={-1} className="font-serif-d">{scene ? t(scene.title) : t('Спланируйте свадьбу вместе')}</h1>
+          <p>{scene ? t(scene.description) : t('Выберите специалистов, пригласите гостей и соберите план свадьбы в одном месте.')}</p>
+
+          {scene ? (
+            <>
+              <div className="welcome-steps" role="group" aria-label={t('Как это работает')}>
+                {scenes.map(({ title }, i) => (
+                  <button key={title} type="button" onClick={() => showStep(i + 1)}
+                    aria-label={`${t('Слайд')} ${i + 1}`} aria-current={i + 1 === step ? 'step' : undefined}>
+                    {i + 1}
+                  </button>
+                ))}
+              </div>
+              <div className="welcome-actions">
+                <button type="button" className="welcome-back" onClick={() => showStep(step - 1)}>
+                  <ArrowLeft size={16} aria-hidden="true" /> {t('Назад')}
+                </button>
+                {step === scenes.length ? <LoginLink /> : (
+                  <button type="button" className="welcome-primary" onClick={() => showStep(step + 1)}>
+                    {t('Далее')} <ArrowRight size={18} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="welcome-entry">
+                <LoginLink />
+                <button type="button" className="welcome-text" onClick={() => showStep(1)}>{t('Как это работает')}</button>
+              </div>
+              <p className="welcome-note">
+                <Mail aria-hidden="true" size={18} />
+                <span>{t('Вы гость? Откройте ссылку от пары. Вход по SMS не нужен.')}</span>
+              </p>
+            </>
+          )}
+        </div>
       </div>
-    </div>
+    </main>
   )
+}
+
+function LoginLink() {
+  return <Link className="welcome-primary" to="/auth">{t('Войти по телефону')} <ArrowRight size={18} aria-hidden="true" /></Link>
 }

@@ -22,7 +22,9 @@ const availability = {
 } as const
 const dateLabel = (date: string | null) => shortWeddingDate(date) || t('Дата не указана')
 
-function Impact({ preview }: { preview: WeddingReschedulePreview }) {
+export type TimelineRepairTarget = { weddingId: string; blockId: string; currentDate: string | null }
+
+function Impact({ preview, onRepairBlock }: { preview: WeddingReschedulePreview; onRepairBlock?: (blockId: string) => void }) {
   const time = (value: string | null) => programTime(value, preview.timeZone, getI18nLang()) || t('Время не указано')
   return <div className="space-y-4">
     <p className="text-sm">
@@ -51,6 +53,13 @@ function Impact({ preview }: { preview: WeddingReschedulePreview }) {
         <div className="break-words">{block.name}</div>
         {block.beforeStart !== block.afterStart && <div>{t('Начало')} · {time(block.beforeStart)} → {time(block.afterStart)}</div>}
         {block.beforeEnd !== block.afterEnd && <div>{t('Окончание')} · {time(block.beforeEnd)} → {time(block.afterEnd)}</div>}
+        {block.blockingReason === 'invalid_interval' && <>
+          <p className="text-[var(--rose-ink)]">{t('Исправьте время начала или окончания, чтобы перенести блок.')}</p>
+          {onRepairBlock && <button type="button" className={`mt-2 ${button}`}
+            aria-label={`${t('Изменить блок')}: ${block.name}`} onClick={() => onRepairBlock(block.id)}>
+            {t('Изменить блок')}
+          </button>}
+        </>}
       </li>)}</ul>
     </section>}
     {preview.bookings.length > 0 && <section aria-label={t('Действующие брони')}>
@@ -67,13 +76,14 @@ function Impact({ preview }: { preview: WeddingReschedulePreview }) {
   </div>
 }
 
-export function WeddingDateChange({ weddingId, currentDate, now, onApply, onClose, returnFocusRef }: {
+export function WeddingDateChange({ weddingId, currentDate, now, onApply, onClose, returnFocusRef, onRepairBlock }: {
   weddingId: string
   currentDate: string | null
   now: Date
   onApply: (date: string, confirmation: WeddingDateConfirmation) => Promise<void>
   onClose: () => void
   returnFocusRef: RefObject<HTMLButtonElement | null>
+  onRepairBlock?: (blockId: string) => void
 }) {
   const capture = useLegacyActionScope(weddingId, weddingId)
   const [attempt, setAttempt] = useState<{ preview: WeddingReschedulePreview; idempotencyKey: string } | null>(null)
@@ -88,6 +98,12 @@ export function WeddingDateChange({ weddingId, currentDate, now, onApply, onClos
   function close() {
     restoreFocusOnClose.current = true
     onClose()
+  }
+
+  function repairBlock(blockId: string) {
+    if (pending.current || attempt?.preview.currentDate !== currentDate || !capture().isCurrent() || !onRepairBlock) return
+    onClose()
+    onRepairBlock(blockId)
   }
 
   async function load(date: string) {
@@ -144,7 +160,8 @@ export function WeddingDateChange({ weddingId, currentDate, now, onApply, onClos
     <div className="space-y-4 px-5 py-6">
       <h2 className="font-serif-d text-xl">{t('Предпросмотр переноса')}</h2>
       {error && <p role="alert" className="text-sm text-[var(--rose-ink)]">{error}</p>}
-      <Impact preview={attempt.preview} />
+      <Impact preview={attempt.preview}
+        onRepairBlock={onRepairBlock && !busy && attempt.preview.currentDate === currentDate ? repairBlock : undefined} />
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} onClick={() => { setAttempt(null); setError(null) }} disabled={Boolean(busy)}>
           {t('Выбрать другую дату')}

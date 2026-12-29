@@ -1,4 +1,4 @@
-// Сквозной сценарий: пара пишет DJ → DJ отвечает → бронь → аванс → договор → кабинет DJ видит сделку → гость по ссылке: RSVP и подарок → пара видит ответ.
+// Сквозной сценарий: переписка с DJ → бронь → отметка оплаты → черновик договора → кабинет DJ → RSVP и подарок гостя.
 // Требует flow-vendor.ids.json (DJ), state-couple.json, state-dj.json.
 const fs = require('fs')
 const { chromium } = require(process.env.PW_CORE || 'playwright-core')
@@ -26,111 +26,179 @@ async function asRole(role, fn, viewport = { width: 390, height: 844 }) {
   try { return await fn(h) } finally { await c.storageState({ path: `${D}/state-${role}.json` }).catch(() => {}); await b.close() }
 }
 const expect = (c, what) => { if (!c) throw new Error('ожидалось: ' + what) }
+const visible = locator => locator.waitFor({ state: 'visible', timeout: 12000 })
+const reply = (page, method, pathname) => page.waitForResponse(response =>
+  response.request().method() === method && new URL(response.url()).pathname === `/api${pathname}`,
+{ timeout: 12000 })
+
+async function verifyMessage(page, response, text) {
+  expect(response.ok(), `сервер вернул историю чата, HTTP ${response.status()}`)
+  const { items } = await response.json()
+  expect(items?.some(message => message.text === text), 'ожидаемая реплика есть в истории чата')
+  const message = page.getByText(text).first()
+  try { await visible(message) } catch (error) {
+    const body = (await page.locator('body').innerText()).replace(/\s+/g, ' ').slice(0, 420)
+    throw new Error(`Реплика из истории не показана: ${body}`, { cause: error })
+  }
+}
 
 run('flow-deal', async (step, a) => {
   const pub = await a.pub()
-  let dealId = null, guestCode = null
+  let chatId, dealId, slotId, contract, guestCode
   const guestName = 'Лена Обход'
   const msg1 = 'Здравствуйте! Свободны 4 сентября 2027? (обход)'
   const msg2 = 'Да, дата свободна. Пришлю программу (обход)'
+  const packageName = 'Вечер до 6 часов'
+  const packagePrice = 4500000
 
   await step('пара: анкета DJ → «Написать» → чат → сообщение отправлено', async () => {
     await asRole('couple', async (h) => {
       await h.goto(`/vendor/${ids.vendorId}`)
       await h.btn(/^Написать$/)
       expect(/^\/us\/chats\//.test(h.url()), 'открылся чат, url ' + h.url())
+      chatId = h.url().split('/').pop()
       await h.page.getByPlaceholder(/Сообщение/).fill(msg1)
-      await h.btn(/Отправить/)
-      await h.settle(800)
-      expect((await h.text()).includes(msg1), 'сообщение в ленте')
+      const [sent] = await Promise.all([
+        reply(h.page, 'POST', `/chats/${chatId}/messages`),
+        h.page.getByRole('button', { name: 'Отправить', exact: true }).click(),
+      ])
+      expect(sent.ok() && (await sent.json()).text === msg1, 'сервер сохранил сообщение пары')
+      await visible(h.page.getByText(msg1).first())
       expect(!h.bad.filter((x) => !x.includes('GET /vendor/profile 404') && !/ 401 $/.test(x)).length, 'без ≥400: ' + h.bad.join('; '))
     })
   })
   await step('DJ: кабинет → заявка/чат с парой → ответ отправлен', async () => {
     await asRole('dj', async (h) => {
       await h.goto('/vendor-app/chats')
-      const txt = await h.text()
-      expect(/Аня Обход/.test(txt), 'чат с парой в списке: ' + txt.slice(0, 200).replace(/\n/g, ' '))
-      await h.tap(h.page.getByRole('button', { name: /Аня Обход/ }))
-      expect(/^\/vendor-app\/chats\//.test(h.url()), 'открыт чат кабинета, url ' + h.url())
-      expect((await h.text()).includes(msg1), 'сообщение пары видно подрядчику')
+      const [history] = await Promise.all([
+        reply(h.page, 'GET', `/chats/${chatId}/messages`),
+        h.page.getByRole('button', { name: /Аня Обход/ }).click(),
+      ])
+      expect(h.url() === `/vendor-app/chats/${chatId}`, 'открыт тот же чат в кабинете подрядчика')
+      await verifyMessage(h.page, history, msg1)
       await h.page.getByPlaceholder(/Сообщение/).fill(msg2)
-      await h.btn(/Отправить/)
-      await h.settle(800)
-      expect((await h.text()).includes(msg2), 'ответ в ленте')
+      const [sent] = await Promise.all([
+        reply(h.page, 'POST', `/chats/${chatId}/messages`),
+        h.page.getByRole('button', { name: 'Отправить', exact: true }).click(),
+      ])
+      expect(sent.ok() && (await sent.json()).text === msg2, 'сервер сохранил ответ подрядчика')
+      await visible(h.page.getByText(msg2).first())
       await h.goto('/vendor-app')
       const cab = await h.text()
       expect(/Заявк|Лид|Новая/i.test(cab), 'кабинет показывает заявку: ' + cab.slice(0, 300).replace(/\n/g, ' '))
       expect(!h.bad.filter((x) => !x.includes('GET /vendor/profile 404') && !/ 401 $/.test(x)).length, 'без ≥400: ' + h.bad.join('; '))
     })
   })
-  await step('пара: ответ DJ виден в чате; «Добавить в свадьбу» → бронь → мозаика', async () => {
+  await step('пара: ответ DJ в чате → «Забронировать» → подтверждение → мозаика', async () => {
     await asRole('couple', async (h) => {
       await h.goto('/us/chats')
-      await h.tap(h.page.getByRole('button', { name: new RegExp(ids.name.split(' ')[0]) }))
-      expect((await h.text()).includes(msg2), 'ответ подрядчика виден паре')
+      const [history] = await Promise.all([
+        reply(h.page, 'GET', `/chats/${chatId}/messages`),
+        h.page.getByRole('button').filter({ has: h.page.getByText(ids.name, { exact: true }) }).click(),
+      ])
+      expect(h.url() === `/us/chats/${chatId}`, 'пара открыла тот же чат')
+      await verifyMessage(h.page, history, msg2)
       await h.goto(`/vendor/${ids.vendorId}`)
-      if (!/открыть сделку/i.test(await h.text())) {
-        const [booked] = await Promise.all([
-          h.page.waitForResponse((response) => {
-            const path = new URL(response.url()).pathname
-            return response.request().method() === 'POST' && path.startsWith(`/api/weddings/${pub.weddingId}/slots/`) && path.endsWith('/book')
-          }),
-          h.page.getByRole('button', { name: /^Добавить в свадьбу$/ }).click(),
-        ])
-        expect(booked.ok(), `сервер подтвердил бронь DJ, HTTP ${booked.status()}`)
-        await h.page.getByRole('button', { name: /В моей свадьбе/ }).waitFor({ state: 'visible' })
-      }
+      await h.page.getByRole('button', { name: 'Забронировать', exact: true }).click()
+      const dialog = h.page.getByRole('alertdialog', { name: 'Забронировать', exact: true })
+      await visible(dialog.getByText(packageName, { exact: true }))
+      await visible(dialog.getByText(/45\s*000\s*₽/))
+      const [booked] = await Promise.all([
+        h.page.waitForResponse(response => {
+          const path = new URL(response.url()).pathname
+          return response.request().method() === 'POST' && path.startsWith(`/api/weddings/${pub.weddingId}/slots/`) && path.endsWith('/book')
+        }, { timeout: 12000 }),
+        dialog.getByRole('button', { name: 'Подтвердить', exact: true }).click(),
+      ])
+      expect(booked.ok(), `сервер подтвердил бронь DJ, HTTP ${booked.status()}`)
+      const slot = await booked.json()
+      expect(slot.id && slot.deal?.id && slot.deal.vendor?.id === ids.vendorId && slot.deal.state === 'booked',
+        'нужный подрядчик забронирован в этой сделке')
+      expect(slot.deal.packageName === packageName && slot.deal.price?.amount === packagePrice && slot.deal.price.currency === 'RUB',
+        'в бронь записаны выбранный пакет и цена')
+      slotId = slot.id
+      dealId = slot.deal.id
+      await visible(h.page.getByRole('button', { name: /В моей свадьбе/ }))
       await h.goto('/wedding')
-      const t2 = await h.text()
-      expect(/DJ/.test(t2) && /ЗАБРОНИРОВАН|Заброниров/i.test(t2), 'DJ забронирован в мозаике: ' + t2.slice(0, 400).replace(/\n/g, ' '))
-      // повторный заход на анкету: CTA ведёт к сделке, а не в 409
+      await visible(h.page.getByRole('button', { name: /DJ.*забронирован/i }))
+      // После возврата подтверждаем переход к той же сделке.
       await h.goto(`/vendor/${ids.vendorId}`)
-      expect(/открыть сделку/i.test(await h.text()), 'CTA «открыть сделку» у забронированного подрядчика')
-      await h.btn(/открыть сделку/i)
-      expect(/^\/deal\//.test(h.url()), 'переход на сделку: ' + h.url())
-      dealId = h.url().split('/').pop()
+      await Promise.all([
+        h.page.waitForURL(`${FE}/deal/${dealId}`),
+        h.page.getByRole('button', { name: /открыть сделку/i }).click(),
+      ])
       expect(!h.bad.filter((x) => !x.includes('GET /vendor/profile 404') && !/ 401 $/.test(x)).length, 'без ≥400: ' + h.bad.join('; '))
     })
     return { dealId }
   })
-  await step('пара: сделка → «Внести аванс» → paid_deposit; «Выполнено» появляется', async () => {
+  await step('пара: ручная отметка учебной оплаты → paid_deposit → доступен следующий шаг', async () => {
     await asRole('couple', async (h) => {
       await h.goto(`/deal/${dealId}`)
-      const t0 = await h.text()
-      if (/Отметить оплату/.test(t0)) { await h.btn(/Отметить оплату/); await h.settle(1000) }
-      const t1 = await h.text()
-      expect(/Выполнено/.test(t1) && !/Отметить оплату/.test(t1), 'после аванса — шаг «Выполнено»: ' + t1.slice(0, 300).replace(/\n/g, ' '))
-      expect(/Аванс|внесено|Оплачено/i.test(t1), 'сумма аванса показана')
+      const mark = h.page.getByRole('button', { name: /Отметить оплату/ })
+      const [paid] = await Promise.all([
+        reply(h.page, 'POST', `/weddings/${pub.weddingId}/slots/${slotId}/pay`),
+        mark.click(),
+      ])
+      expect(paid.ok(), `сервер подтвердил отметку, HTTP ${paid.status()}`)
+      const { deal } = await paid.json()
+      expect(deal?.id === dealId && deal.state === 'paid_deposit' && deal.paid?.amount === packagePrice,
+        'записана сумма оплаты нужной сделки')
+      const paymentSummary = h.page.getByText('Оплачено', { exact: true }).locator('..')
+      await visible(paymentSummary.getByText(/^45\s*000\s*₽\s*из\s*45\s*000\s*₽$/))
+      await visible(h.page.getByRole('button', { name: 'Выполнено', exact: true }))
+      expect(await mark.count() === 0, 'после записи прежнее действие скрыто')
       expect(!h.bad.filter((x) => !x.includes('GET /vendor/profile 404') && !/ 401 $/.test(x)).length, 'без ≥400: ' + h.bad.join('; '))
     })
   })
-  await step('пара: договор по сделке → «Договор готов» → в списке документов', async () => {
+  await step('пара: договор по сделке → «Черновик сохранён» → точная редакция в документах', async () => {
     await asRole('couple', async (h) => {
       await h.goto(`/wedding/documents/new?deal=${dealId}`)
-      await h.tap(h.page.getByRole('button', { name: /Универсальный договор/ }))
-      await h.btn(/^Далее$/)
+      await visible(h.page.getByRole('heading', { name: 'Новый договор', exact: true }))
+      await visible(h.page.getByRole('region', { name: 'Выбранная сделка' }).getByText(ids.name, { exact: true }))
+      await h.page.getByRole('button', { name: /Универсальный договор услуг/ }).click()
+      await h.page.getByRole('button', { name: 'Далее', exact: true }).click()
+      await visible(h.page.getByRole('heading', { name: 'Реквизиты договора', exact: true }))
       await h.page.getByPlaceholder(/ФИО заказчика/).fill('Обход Анна Ивановна')
       await h.page.getByPlaceholder(/ФИО или название исполнителя/).fill(ids.name)
-      await h.btn(/Сгенерировать договор/)
-      await h.settle(1200)
-      expect(/Договор готов/.test(await h.text()), 'экран «Договор готов»: ' + (await h.text()).slice(0, 200).replace(/\n/g, ' '))
-      await h.goto('/wedding/documents')
-      expect(/Универсальный|договор/i.test(await h.text()), 'документ в списке')
+      const [created] = await Promise.all([
+        reply(h.page, 'POST', `/deals/${dealId}/contract`),
+        h.page.getByRole('button', { name: 'Создать черновик договора', exact: true }).click(),
+      ])
+      expect(created.status() === 201, `сервер сохранил черновик, HTTP ${created.status()}`)
+      contract = await created.json()
+      expect(contract.id && contract.dealId === dealId && contract.status === 'draft' && contract.templateCode === 'universal'
+        && contract.fields?.customerFullName === 'Обход Анна Ивановна' && contract.fields?.performerFullName === ids.name,
+      'черновик сохранён для нужной сделки с введёнными реквизитами')
+      await visible(h.page.getByRole('heading', { name: 'Черновик сохранён', exact: true }))
+      await Promise.all([
+        h.page.waitForURL(`${FE}/wedding/documents?document=${contract.id}`),
+        h.page.getByRole('link', { name: 'Открыть редакцию', exact: true }).click(),
+      ])
+      await visible(h.page.getByRole('group', { name: new RegExp(`Универсальный договор услуг.*Редакция договора ${contract.version}`) }))
       expect(!h.bad.filter((x) => !x.includes('GET /vendor/profile 404') && !/ 401 $/.test(x)).length, 'без ≥400: ' + h.bad.join('; '))
     })
   })
-  await step('DJ: сделки кабинета → карточка: аванс, договор, «Написать паре»', async () => {
+  await step('DJ: та же сделка, состояние оплаты без частной суммы, версия договора, «Написать паре»', async () => {
     await asRole('dj', async (h) => {
       await h.goto('/vendor-app/deals')
       const t0 = await h.text()
       expect(/Аня Обход/.test(t0), 'сделка с парой в списке: ' + t0.slice(0, 200).replace(/\n/g, ' '))
       await h.tap(h.page.getByRole('button', { name: /Аня Обход/ }))
-      expect(/^\/vendor-app\/deals\//.test(h.url()), 'карточка сделки, url ' + h.url())
-      const t1 = await h.text()
-      expect(/Оплачено|внесено|Аванс/i.test(t1), 'оплата видна подрядчику: ' + t1.slice(0, 400).replace(/\n/g, ' '))
-      expect(/договор/i.test(t1), 'договор виден подрядчику')
-      expect(/Написать паре/.test(t1), 'кнопка «Написать паре»')
+      expect(h.url() === `/vendor-app/deals/${dealId}`, 'исполнитель открыл ту же сделку')
+      await visible(h.page.getByText('Аванс получен', { exact: true }))
+      const edition = h.page.getByText('Договор', { exact: true }).locator('..').locator('p')
+      await visible(edition)
+      expect((await edition.innerText()).split('\n')[0] === `Редакция ${contract.version}`, 'в кабинете видна точная редакция договора')
+      await visible(h.page.getByRole('button', { name: 'Написать паре', exact: true }))
+      const response = await h.page.request.get(`${FE}/api/vendor/deals`, {
+        headers: { authorization: 'Bearer ' + (await h.token()).accessToken },
+      })
+      expect(response.ok(), `кабинет перечитал сделки, HTTP ${response.status()}`)
+      const { items } = await response.json()
+      const view = items.find(item => item.id === dealId)
+      expect(view?.state === 'paid_deposit' && view.paid?.amount === 0, 'частная оплата не вошла в сумму исполнителя')
+      expect(view.contract?.id === contract.id && view.contract.version === contract.version && !('fields' in view.contract),
+        'исполнитель видит точную редакцию без реквизитов пары')
       expect(!h.bad.filter((x) => !x.includes('GET /vendor/profile 404') && !/ 401 $/.test(x)).length, 'без ≥400: ' + h.bad.join('; '))
     })
   })
@@ -203,4 +271,4 @@ run('flow-deal', async (step, a) => {
       expect(!h.bad.filter((x) => !x.includes('GET /vendor/profile 404') && !/ 401 $/.test(x)).length, 'без ≥400: ' + h.bad.join('; '))
     })
   })
-}, { continueOnFail: true })
+})

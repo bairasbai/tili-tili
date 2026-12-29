@@ -74,7 +74,7 @@ async function open(route: string) {
 
 const cabinetNav = (r: { container: HTMLElement }) =>
   r.container.querySelector('nav[aria-label="Навигация кабинета"]')
-const anyNav = (r: { container: HTMLElement }) => r.container.querySelector('nav.glass-tab')
+const anyNav = (r: { container: HTMLElement }) => r.container.querySelector('nav[aria-label="Навигация приложения"]')
 
 describe('F-RL-8-10: уведомления подрядчика — с навигацией кабинета, а не пары', () => {
   afterEach(() => {

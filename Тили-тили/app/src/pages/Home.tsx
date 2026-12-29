@@ -1,10 +1,10 @@
 import { useCallback, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { compareAsc } from 'date-fns'
-import { Bell, Sparkles, CalendarDays, Mail, BarChart3, Map, Lightbulb } from 'lucide-react'
+import { ArrowRight, Bell, Sparkles, CalendarDays, Mail, BarChart3, Map, Lightbulb } from 'lucide-react'
 import { useApi } from '@/lib/api/useApi'
 import { ApiError, isAuthorized } from '@/lib/api/client'
-import { getBudget, getGuests, getTasks, getTips, getWedding, setHomeTipDecision, type HomeTipDecision } from '@/lib/api/weddingData'
+import { getBudget, getGuests, getTasks, getTips, getWedding, getWeddingEvents, setHomeTipDecision, type HomeTipDecision } from '@/lib/api/weddingData'
 import { getNotifications } from '@/lib/api/notifications'
 import { AiTip, Bar, SectionHead, Tile } from '@/components/chrome'
 import { PrebookedSlotCard } from '@/components/PrebookedSlot'
@@ -23,6 +23,7 @@ import { taskPeriodLabel } from '@/lib/checklistPlan'
 import { countdownInWeddingZone, hasWeddingCountdownZone, HOME_COUNTDOWN_TIME, weddingCountdownTarget } from '@/lib/homeWeddingCountdown'
 import { useWeddingStageClock } from '@/lib/useWeddingStageClock'
 import { recommendWeddingStage, weddingCalendarDaysUntil } from '@/lib/weddingStage'
+import homeCoupleArt from '@/assets/home-couple-h01.webp'
 
 const TIP_PRIORITIES = {
   blocks_timeline: { order: 0, explanation: key('Сначала закройте этот слот, чтобы блок тайминга состоялся.') },
@@ -46,7 +47,7 @@ function NotificationBell() {
   const q = useApi(() => getNotifications(capture()), [capture])
   const unread = q.data?.some(n => !n.read)
   return (
-    <button onClick={() => nav('/notifications')} className="press w-10 h-10 rounded-full bg-[var(--card)] flex items-center justify-center relative" style={{ boxShadow: 'var(--shadow)' }} aria-label={tr('Уведомления')}>
+    <button onClick={() => nav('/notifications')} className="press w-10 h-10 rounded-full bg-[var(--card)] flex items-center justify-center relative max-[359px]:size-[44px]" style={{ boxShadow: 'var(--shadow)' }} aria-label={tr('Уведомления')}>
       <Bell size={17} />
       {unread && <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#C98A8A]" />}
     </button>
@@ -124,6 +125,16 @@ export default function Home() {
   const daysToShow = stageWedding
     ? stageDays === null ? '—' : Math.max(0, stageDays)
     : weddingDate ? daysUntil(weddingDate, now) : '—'
+  const reviewWeddingId = stageWedding && (stageDays === null || stageDays >= 0) ? stageWedding.id : null
+  const events = useApi(() => reviewWeddingId
+    ? getWeddingEvents(reviewWeddingId, captureTips()) : Promise.resolve([]), [reviewWeddingId, captureTips])
+  const checkingArrival = isCouple === true && (wq.loading || wq.refreshing
+    || (!!reviewWeddingId && (events.loading || events.refreshing)))
+  const arrivalReview = reviewWeddingId && ready(events) && !events.refreshing
+    ? events.data?.filter(event => event.arrivalNeedsReview
+      && (weddingCalendarDaysUntil(event.date, event.timeZone, weddingNow) ?? 0) >= 0)
+      .sort((a, b) => compareKnownDates(a.date, b.date))[0]
+    : undefined
   /* Правила §3.14 считает сервер, главная выбирает наиболее важную подсказку. Суммы доступны только паре:
      сначала узнаём роль, а для остальных оставляем общую подсказку. */
   /* Подсказки считают отметку «уже забронировано» бронью (FR-017): снята — перечитать, а не ждать перезахода. */
@@ -169,7 +180,7 @@ export default function Home() {
 
   const tasksReady = hasMembership && ready(tq) && !tq.refreshing
   const serverTasks = tasksReady ? tq.data ?? [] : []
-  const upcomingTasks = serverTasks.filter(task => !task.done).sort((a, b) => compareKnownDates(a.due, b.due))
+  const nextTask = serverTasks.filter(task => !task.done).sort((a, b) => compareKnownDates(a.due, b.due))[0]
   const doneCount = serverTasks.filter(x => x.done).length
   const totalTasks = serverTasks.length
   const donePct = totalTasks ? Math.round((doneCount / totalTasks) * 100) : 0
@@ -217,26 +228,120 @@ export default function Home() {
 
   return (
     <div className="pb-28">
-      <div className="flex items-center justify-between px-5 pt-7 pb-1">
+      <div className="flex items-center justify-between px-5 pt-7 pb-1 max-[359px]:px-[16px] max-[359px]:pt-[8px] max-[359px]:pb-[4px]">
         <span className="font-serif-d text-[20px]">{tr('Тили-')}<em className="grad-text not-italic font-semibold">{tr('тили')}</em></span>
         <NotificationBell key={tipScope} />
       </div>
 
-      {/* Hero-карточка пары */}
-      <div className="px-5 mt-3 fade-up">
-        <div className="grad-anim sheen rounded-[32px] p-6 text-[var(--on-grad)] relative overflow-hidden" style={{ boxShadow: '0 24px 60px -20px rgba(201,138,138,.55)' }}>
-          <div className="absolute w-56 h-56 rounded-full bg-[var(--card)]/15 -top-24 -right-16" />
-          <div className="absolute w-40 h-40 rounded-full bg-[var(--card)]/10 -bottom-16 -left-10" />
-          <div className="absolute inset-0 rounded-[32px]" style={{ border: '1px solid rgba(255,255,255,.35)' }} />
-          <h1 className="font-serif-d text-[28px] relative">{title}</h1>
-          {/* Площадка и час брались из мока — «Усадьба «Липовый сад» · 16:00» стояли
-              у всех. Площадка появится, когда её забронируют; час дня — в тайминге. */}
-          <p className="text-[12px] opacity-90 mt-1.5 relative">💍 {[confirmedWedding ? weddingDate ? formatWeddingDate(weddingDate) : tr('Дата не выбрана') : '—', cityName].filter(Boolean).join(' · ')}</p>
-          {/* Прочерк вместо нуля, пока ответа нет.
-              «0% готово · 0 гостей · 0/0 команда» при лежащем сервере пара
-              читает не как «мы не знаем», а как «всё пропало»: чек-лист пуст,
-              никто не ответил, подрядчиков нет. */}
-          <div className="grid grid-cols-2 min-[375px]:grid-cols-4 gap-2 mt-5 relative">
+      <header className="mx-5 mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center overflow-hidden rounded-[20px] bg-[var(--velvet-bg)] shadow-[var(--shadow)] max-[359px]:mx-[16px] max-[359px]:mt-[4px]">
+        <div className="min-w-0 px-4 py-3 max-[359px]:px-[12px] max-[359px]:py-[8px]">
+          <h1 className="font-serif-d text-[clamp(1.5rem,5vw,1.875rem)] leading-tight text-[var(--velvet-title)] [overflow-wrap:anywhere] max-[359px]:leading-[1.1]">{title}</h1>
+          <p className="mt-1 text-xs leading-5 text-[var(--velvet-copy)] [overflow-wrap:anywhere] max-[359px]:mt-[4px] max-[359px]:leading-[1.2]">
+            {[confirmedWedding ? weddingDate ? formatWeddingDate(weddingDate) : tr('Дата не выбрана') : '—', cityName].filter(Boolean).join(' · ')}
+          </p>
+        </div>
+        {isCouple === true && confirmedWedding && <div aria-hidden="true" data-testid="home-couple-art"
+          className="hidden min-h-24 w-[min(34vw,152px)] self-stretch bg-cover bg-right [@media(min-width:390px)_and_(min-height:700px)]:block"
+          style={{ backgroundImage: `linear-gradient(90deg, #210303, transparent 46%), url(${homeCoupleArt})` }} />}
+      </header>
+
+      {/* Без свадьбы: причина словами и одно действие, которое её меняет. Нули
+          в бюджете, RSVP и команде тут не факты, поэтому этих блоков нет. */}
+      {!weddingId && (
+        <div className="px-5 fade-up" style={{ animationDelay: '.15s' }}>
+          <div className="card px-4 py-5 mt-4 text-center">
+            {signedOut && (
+              <>
+                <b className="text-[13px]">{tr('Войдите, чтобы увидеть свою свадьбу')}</b>
+                <p className="text-[11.5px] text-[var(--soft)] mt-1.5 leading-relaxed">{tr('Свадьба хранится на сервере — на этом устройстве её нет.')}</p>
+                <button onClick={() => nav('/auth')} className="press mt-4 w-full h-[46px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13px]">{tr('Войти')}</button>
+              </>
+            )}
+            {noWedding && (
+              <>
+                <b className="text-[13px]">{tr('Свадьбы пока нет')}</b>
+                <p className="text-[11.5px] text-[var(--soft)] mt-1.5 leading-relaxed">{tr('Ответьте на несколько вопросов, чтобы создать план свадьбы.')}</p>
+                <button onClick={() => nav('/quiz')} className="press mt-4 w-full h-[46px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13px]">{tr('Начать свадьбу')}</button>
+              </>
+            )}
+            {listDown && (
+              <>
+                <b role="alert" className="text-[13px] text-[var(--rose-ink)] block">{tr('Сервер недоступен — свадьба не загрузилась')}</b>
+                <p className="text-[11.5px] text-[var(--soft)] mt-1.5 leading-relaxed">{tr('Проверьте связь и откройте приложение снова.')}</p>
+              </>
+            )}
+            {listPending && <p className="text-[12px] text-[var(--soft)]">{tr('Загружаем…')}</p>}
+          </div>
+        </div>
+      )}
+
+      {arrivalReview && <section aria-labelledby="home-arrival-review" className="px-5 mt-4 max-[359px]:px-[16px] max-[359px]:mt-[12px]">
+        <h2 id="home-arrival-review" className="font-serif-d text-xl [overflow-wrap:anywhere] max-[359px]:leading-[1.1]">{tr('Проверьте инструкции по приезду')}</h2>
+        <Link to="/wedding/events" className="press card mt-2 flex flex-col gap-1.5 p-4 max-[359px]:mt-[6px] max-[359px]:gap-[4px] max-[359px]:p-[12px]">
+          <span className="font-medium text-base [overflow-wrap:anywhere] max-[359px]:leading-[1.2]">{arrivalReview.name}</span>
+          {arrivalReview.date && <span className="text-sm text-[var(--ink2)] max-[359px]:leading-[1.2]">{shortWeddingDate(arrivalReview.date)}</span>}
+          <span className="flex min-h-[44px] items-center gap-2 text-sm font-semibold text-[var(--rose-ink)] max-[359px]:leading-[1.2]">
+            {tr('Открыть мероприятия')} <ArrowRight size={16} className="shrink-0" aria-hidden="true" />
+          </span>
+        </Link>
+      </section>}
+
+      {hasMembership && weddingId && <section aria-labelledby="home-next-task" className="px-5 mt-4 max-[359px]:px-[16px] max-[359px]:mt-[8px]">
+        <h2 id="home-next-task" className="font-serif-d text-xl max-[359px]:text-base max-[359px]:leading-[1.1]">{tr('Следующее дело')}</h2>
+        <div className="card p-4 mt-2 max-[359px]:mt-[4px] max-[359px]:p-[8px]">
+          <AsyncState q={tq} forbiddenText={tr('Чек-лист ведёт пара — у вашей роли к нему доступа нет.')} />
+          {tasksReady && checkingArrival && <p className="text-sm text-[var(--ink2)]">{tr('Загружаем…')}</p>}
+          {tasksReady && !checkingArrival && (nextTask ? (
+            <Link to={nextTask.id ? '/wedding/checklist?' + new URLSearchParams({ task: nextTask.id, wedding: weddingId }) : '/wedding/checklist'} className="press flex flex-col gap-1.5 rounded-lg max-[359px]:gap-[4px]">
+              <span className="font-medium text-base [overflow-wrap:anywhere] max-[359px]:leading-[1.2]">{nextTask.title}</span>
+              {nextTask.due || nextTask.period ? <span className="text-sm text-[var(--ink2)] [overflow-wrap:anywhere] max-[359px]:leading-[1.2]">
+                {nextTask.due ? shortWeddingDate(nextTask.due) : nextTask.period ? taskPeriodLabel(nextTask.period) : ''}
+              </span> : null}
+              <span className="mt-1 min-h-11 flex items-center gap-2 text-sm font-semibold text-[var(--rose-ink)] max-[359px]:mt-0 max-[359px]:min-h-[44px] max-[359px]:leading-[1.2]">
+                {nextTask.id ? tr('Открыть дело') : tr('Открыть чек-лист')} <ArrowRight size={16} className="shrink-0" aria-hidden="true" />
+              </span>
+            </Link>
+          ) : (
+            <div>
+              <p className="text-sm text-[var(--ink2)]">{totalTasks ? tr('Все задачи закрыты ✓') : tr('Чек-лист пуст — добавьте первую задачу')}</p>
+              <Link to="/wedding/checklist" className="press inline-flex min-h-11 items-center text-sm font-semibold text-[var(--rose-ink)]">{tr('Открыть чек-лист')}</Link>
+            </div>
+          ))}
+        </div>
+        <Link to="/wedding/week" className="press card-s mt-2 flex min-h-11 items-center gap-2.5 px-4 text-[13px] font-semibold">
+          <CalendarDays size={16} aria-hidden="true" /> {tr('На этой неделе')}
+        </Link>
+      </section>}
+
+      {/* Бюджет */}
+      {weddingId && <div className="px-5 fade-up" style={{ animationDelay: '.15s' }}>
+        <button className="press w-full text-left card p-5 mt-4" disabled={isCouple !== true} onClick={() => nav('/wedding/budget')}>
+          <div className="flex justify-between items-baseline">
+            <span className="text-[10px] tracking-[.2em] uppercase text-[var(--soft)] font-semibold">{tr('Бюджет')}</span>
+            <span className="text-[12px] font-bold text-[var(--rose-deep)]">{isCouple === true && !bq.refreshing ? num(bq, budgetTotal ? `${budgetPct}%` : '—') : '—'}</span>
+          </div>
+          {/* Суммы — только когда бюджет пришёл. «0 ₽ из 0 ₽» при отказе
+              сервера пара читает как «мы ничего не потратили и ничего не
+              запланировали». */}
+          {isCouple === true && ready(bq) && !bq.refreshing ? (
+            <>
+              <div className="flex justify-between items-baseline mt-1.5">
+                <b className="font-serif-d text-[22px] tabular">{fmt(spent)}</b>
+                {/* «из 0 ₽» — не бюджет, а его отсутствие: сумма ещё не задана. */}
+                <span className="text-[11px] text-[var(--soft)]">{budgetTotal ? `${tr('из')} ${fmt(budgetTotal)}` : tr('итог не задан')}</span>
+              </div>
+              {budgetTotal ? <div className="mt-3"><Bar pct={budgetPct} /></div> : null}
+            </>
+          ) : (
+            /* Помощнику и координатору бюджет закрыт матрицей доступа (403) —
+                это не сбой загрузки, а правило: говорим, чьё это поле. */
+            <p className="text-[11px] text-[var(--soft)] mt-1.5">{budgetStatus}</p>
+          )}
+        </button>
+      </div>}
+
+      {weddingId && <div className="px-5">
+          <div className="grid grid-cols-2 min-[375px]:grid-cols-4 gap-2 mt-4">
             {/* Без свадьбы запросы не уходят и отвечают «пусто» сами себе —
                 прочерк здесь ставится по факту отсутствия свадьбы, а не по
                 ответу, которого не было. */}
@@ -246,14 +351,13 @@ export default function Home() {
               [weddingId && guestsReady ? persons('yes') : '—', tr('гостей')],
               [confirmedWedding && slotsReady ? `${booked.length + prebooked.length}/${slots.length}` : '—', tr('команда')],
             ].map(([v, l]) => (
-              <div key={String(l)} className="min-w-0 bg-[var(--card)]/25 rounded-2xl px-1 py-3 text-center backdrop-blur-sm [overflow-wrap:anywhere]">
+              <div key={String(l)} className="min-w-0 bg-[var(--card)] rounded-2xl px-1 py-3 text-center [overflow-wrap:anywhere]">
                 <b className="text-[19px] block tabular">{v}</b>
                 <span className="block text-[11px] leading-tight opacity-90">{l}</span>
               </div>
             ))}
           </div>
-        </div>
-      </div>
+      </div>}
 
       {/* Обратный отсчёт */}
       <div className="px-5 fade-up" style={{ animationDelay: '.1s' }}>
@@ -289,63 +393,6 @@ export default function Home() {
           )}
         </div>
       </div>
-
-      {/* Без свадьбы: причина словами и одно действие, которое её меняет. Нули
-          в бюджете, RSVP и команде тут не факты, поэтому этих блоков нет. */}
-      {!weddingId && (
-        <div className="px-5 fade-up" style={{ animationDelay: '.15s' }}>
-          <div className="card px-4 py-5 mt-4 text-center">
-            {signedOut && (
-              <>
-                <b className="text-[13px]">{tr('Войдите, чтобы увидеть свою свадьбу')}</b>
-                <p className="text-[11.5px] text-[var(--soft)] mt-1.5 leading-relaxed">{tr('Свадьба хранится на сервере — на этом устройстве её нет.')}</p>
-                <button onClick={() => nav('/auth')} className="press mt-4 w-full h-[46px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13px]">{tr('Войти')}</button>
-              </>
-            )}
-            {noWedding && (
-              <>
-                <b className="text-[13px]">{tr('Свадьбы пока нет')}</b>
-                <p className="text-[11.5px] text-[var(--soft)] mt-1.5 leading-relaxed">{tr('Начните с квиза — пять вопросов, и появится план.')}</p>
-                <button onClick={() => nav('/quiz')} className="press mt-4 w-full h-[46px] rounded-full grad text-[var(--on-grad)] font-semibold text-[13px]">{tr('Начать свадьбу')}</button>
-              </>
-            )}
-            {listDown && (
-              <>
-                <b role="alert" className="text-[13px] text-[var(--rose-ink)] block">{tr('Сервер недоступен — свадьба не загрузилась')}</b>
-                <p className="text-[11.5px] text-[var(--soft)] mt-1.5 leading-relaxed">{tr('Проверьте связь и откройте приложение снова.')}</p>
-              </>
-            )}
-            {listPending && <p className="text-[12px] text-[var(--soft)]">{tr('Загружаем…')}</p>}
-          </div>
-        </div>
-      )}
-
-      {/* Бюджет */}
-      {weddingId && <div className="px-5 fade-up" style={{ animationDelay: '.15s' }}>
-        <button className="press w-full text-left card p-5 mt-4" disabled={isCouple !== true} onClick={() => nav('/wedding/budget')}>
-          <div className="flex justify-between items-baseline">
-            <span className="text-[10px] tracking-[.2em] uppercase text-[var(--soft)] font-semibold">{tr('Бюджет')}</span>
-            <span className="text-[12px] font-bold text-[var(--rose-deep)]">{isCouple === true && !bq.refreshing ? num(bq, budgetTotal ? `${budgetPct}%` : '—') : '—'}</span>
-          </div>
-          {/* Суммы — только когда бюджет пришёл. «0 ₽ из 0 ₽» при отказе
-              сервера пара читает как «мы ничего не потратили и ничего не
-              запланировали». */}
-          {isCouple === true && ready(bq) && !bq.refreshing ? (
-            <>
-              <div className="flex justify-between items-baseline mt-1.5">
-                <b className="font-serif-d text-[22px] tabular">{fmt(spent)}</b>
-                {/* «из 0 ₽» — не бюджет, а его отсутствие: сумма ещё не задана. */}
-                <span className="text-[11px] text-[var(--soft)]">{budgetTotal ? `${tr('из')} ${fmt(budgetTotal)}` : tr('итог не задан')}</span>
-              </div>
-              {budgetTotal ? <div className="mt-3"><Bar pct={budgetPct} /></div> : null}
-            </>
-          ) : (
-            /* Помощнику и координатору бюджет закрыт матрицей доступа (403) —
-                это не сбой загрузки, а правило: говорим, чьё это поле. */
-            <p className="text-[11px] text-[var(--soft)] mt-1.5">{budgetStatus}</p>
-          )}
-        </button>
-      </div>}
 
       {/* Совет ИИ */}
       {weddingId && <div className="px-5 fade-up" style={{ animationDelay: '.2s' }}>
@@ -385,7 +432,7 @@ export default function Home() {
 
       {/* Быстрые действия */}
       <section ref={quickActions} tabIndex={-1} aria-label={tr('Быстрые действия')}
-        className="px-5 mt-4 grid grid-cols-3 md:grid-cols-6 gap-2.5 fade-up" style={{ animationDelay: '.18s' }}>
+        className="px-5 mt-4 grid grid-cols-3 min-[900px]:grid-cols-6 gap-2.5 fade-up" style={{ animationDelay: '.18s' }}>
         {([
           { Ico: Sparkles, tile: 'bg-[var(--rose-soft)]', l: tr('Спросить'), to: '/assistant' },
           { Ico: CalendarDays, tile: 'bg-[var(--honey)]', l: tr('Тайминг'), to: '/wedding/timeline' },
@@ -396,7 +443,7 @@ export default function Home() {
         ]).map(({ Ico, tile, l, to }) => (
           <button key={l} onClick={() => nav(to)} className="press card-s py-3 flex flex-col items-center gap-1.5">
             <span className={`w-9 h-9 rounded-[12px] ${tile} flex items-center justify-center`}><Ico size={16} className="text-[var(--ink2)]" /></span>
-            <span className="text-[9.5px] font-semibold text-[var(--ink2)]">{l}</span>
+            <span className="text-xs font-semibold text-[var(--ink2)] max-w-full [overflow-wrap:anywhere]">{l}</span>
           </button>
         ))}
       </section>
@@ -404,46 +451,23 @@ export default function Home() {
       {stageWedding && <WeddingStageNavigator key={tipScope} stage={recommendWeddingStage(stageDays)}
         missingZone={!!stageWedding.date && !countdownZone} />}
 
-      {/* Ближайшие дедлайны */}
-      {hasMembership && <div className="px-5 fade-up" style={{ animationDelay: '.22s' }}>
-        <SectionHead title={tr('Ближайшие дедлайны')} link={tr('Чек-лист →')} onLink={() => nav('/wedding/checklist')} />
-        <div className="card px-4 py-1.5 mt-2">
-          {/* Пустая карточка молчала и при отказе сервера, и при пустом
-              чек-листе — человек не отличал «всё сделано» от «не загрузилось». */}
-          <AsyncState q={tq} forbiddenText={tr('Чек-лист ведёт пара — у вашей роли к нему доступа нет.')} />
-          {tasksReady && upcomingTasks.length === 0 && (
-            <p className="py-4 text-[12px] text-[var(--soft)] text-center">{totalTasks ? tr('Все задачи закрыты ✓') : tr('Чек-лист пуст — добавьте первую задачу')}</p>
-          )}
-          {upcomingTasks.slice(0, 3).map((t, i, arr) => (
-            <button key={t.id} onClick={() => nav('/wedding/checklist')} className={`press w-full flex items-center gap-3 py-3 text-left ${i !== arr.length - 1 ? 'border-b border-[var(--track)]' : ''}`}>
-              {/* Признака срочности в контракте нет — цветной точки, которая
-                  что-то означает, тоже. Срок сервер считает от даты свадьбы:
-                  показываем его, пока даты нет — период («за 9 месяцев»). */}
-              <span className="flex-1 text-[12.5px] font-medium truncate">{t.title}</span>
-              <span className="text-[10px] font-bold shrink-0 text-[var(--soft)]">{t.due ? shortWeddingDate(t.due) : t.period ? taskPeriodLabel(t.period) : ''}</span>
-            </button>
-          ))}
-        </div>
-        <Link to="/wedding/week" className="press card-s mt-2 flex min-h-11 items-center gap-2.5 px-4 text-[13px] font-semibold">
-          <CalendarDays size={16} aria-hidden="true" /> {tr('На этой неделе')}
-        </Link>
-      </div>}
-
       {/* RSVP сводка */}
-      {hasMembership && <div className="px-5 fade-up" style={{ animationDelay: '.26s' }}>
-        <button onClick={() => nav('/wedding/guests')} className="press w-full card p-4 mt-3.5 flex items-center gap-3 text-left">
+      {hasMembership && <div className="px-5 fade-up max-[359px]:px-[16px]" style={{ animationDelay: '.26s' }}>
+        <button onClick={() => nav('/wedding/guests')} className="press w-full card p-4 mt-3.5 flex items-center gap-3 text-left max-[359px]:gap-[8px] max-[359px]:p-[12px]">
           <Tile icon="💌" tile="bg-[var(--lav)]" size={44} />
-          <div className="flex-1">
-            <b className="text-[13px]">{tr('Приглашения')}</b>
-            {/* «0 подтвердили · 0 ждут ответа» без ответа сервера — не факт о
-                гостях, а его отсутствие. Числа только вместе со списком. */}
-            <p className="text-[11px] text-[var(--soft)] mt-0.5">
-              {guestsReady
-                ? `${persons('yes')}${tr(' подтвердили')} · ${persons('pending')} ${tr('ждут ответа')}`
-                : gq.loading || gq.refreshing ? tr('Загружаем…') : gq.forbidden ? tr('Гостей ведёт пара — у вашей роли к ним доступа нет.') : tr('Ответы гостей не загрузились')}
-            </p>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
+            <div className="min-w-0 flex-1 basis-[7rem] [overflow-wrap:anywhere]">
+              <b className="text-[13px]">{tr('Приглашения')}</b>
+              {/* «0 подтвердили · 0 ждут ответа» без ответа сервера — не факт о
+                  гостях, а его отсутствие. Числа только вместе со списком. */}
+              <p className="text-[11px] text-[var(--soft)] mt-0.5">
+                {guestsReady
+                  ? `${persons('yes')}${tr(' подтвердили')} · ${persons('pending')} ${tr('ждут ответа')}`
+                  : gq.loading || gq.refreshing ? tr('Загружаем…') : gq.forbidden ? tr('Гостей ведёт пара — у вашей роли к ним доступа нет.') : tr('Ответы гостей не загрузились')}
+              </p>
+            </div>
+            <span className="text-[9px] font-bold px-2.5 py-1.5 rounded-full bg-[var(--rose-soft)] text-[var(--rose-ink)] shrink-0">RSVP →</span>
           </div>
-          <span className="text-[9px] font-bold px-2.5 py-1.5 rounded-full bg-[var(--rose-soft)] text-[var(--rose-ink)] shrink-0">RSVP →</span>
         </button>
       </div>}
 

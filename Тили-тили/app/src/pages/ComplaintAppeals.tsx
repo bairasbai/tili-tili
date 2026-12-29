@@ -1,4 +1,5 @@
 import { useRef, useState, type ReactNode, type RefObject } from 'react'
+import { PrivateReturnLink } from '@/components/PrivateReturnLink'
 import { Link, useNavigate, useParams } from 'react-router'
 import { AsyncState } from '@/components/AsyncState'
 import { TopBar } from '@/components/chrome'
@@ -35,7 +36,7 @@ function Page({ title, fallback, children, page, region }: {
 }
 
 function SignIn({ focusRef }: { focusRef: (link: HTMLAnchorElement | null) => void }) {
-  return <Link ref={focusRef} to="/auth" className={secondary + ' inline-flex items-center'}>{t('Войти')}</Link>
+  return <PrivateReturnLink ref={focusRef} className={secondary + ' inline-flex items-center'}>{t('Войти')}</PrivateReturnLink>
 }
 
 function Offline() {

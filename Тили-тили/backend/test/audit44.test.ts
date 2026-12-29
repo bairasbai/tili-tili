@@ -557,6 +557,54 @@ describe.skipIf(!live)('ревью 015: бэкенд', () => {
     expect((await app.inject({ method: 'POST', url: `/catalog/vendors/${randomUUID()}/reviews`, headers: auth(w.token), payload: { rating: 5, text: 'x' } })).statusCode).toBe(404)
   })
 
+
+  it('отзыв из завершённого заказа проверяет право и срок и не переходит на соседний заказ при гонке', async () => {
+    const w = await newWedding()
+    const outsider = await newWedding()
+    const vendor = await publishedVendor('photo')
+    const slots = await slotsOf(w)
+    for (const category of ['photo', 'video']) {
+      const selected = slots.find(slot => slot.categoryId === category)!
+      const response = await book(w, selected.id, vendor.id)
+      expect([200, 201], response.body.slice(0, 200)).toContain(response.statusCode)
+    }
+    const result = await app.db!.query<{ id: string }>('select id from deals where wedding_id = $1 order by id', [w.weddingId])
+    expect(result.rows).toHaveLength(2)
+    const [older, newer] = result.rows
+    for (const [order, age] of [[older!, 2], [newer!, 1]] as const) {
+      await withTerminalDayFixture(app, order.id, 'done', client =>
+        client.query("update deals set state = 'done', done_at = now() - make_interval(days => $2) where id = $1", [order.id, age]))
+    }
+    const read = (dealId: string, token = w.token) => app.inject({
+      method: 'GET', url: '/deals/' + dealId + '/review-eligibility', headers: auth(token),
+    })
+    const publish = (dealId: string) => app.inject({
+      method: 'POST', url: '/catalog/vendors/' + vendor.id + '/reviews',
+      headers: auth(w.token), payload: { rating: 5, text: 'Учебный отзыв по завершённому заказу', dealId },
+    })
+    const eligible = await read(newer!.id)
+    expect(eligible.statusCode, eligible.body).toBe(200)
+    expect(eligible.json()).toMatchObject({ status: 'available', deadline: expect.any(String) })
+    expect(eligible.headers['cache-control']).toBe('no-store')
+    expect((await read(newer!.id, outsider.token)).statusCode).toBe(404)
+    expect((await read(older!.id)).json()).toEqual({ status: 'unavailable', deadline: null })
+    const incorrectOrder = await publish(older!.id)
+    expect(incorrectOrder.statusCode).toBe(409)
+    expect(incorrectOrder.json().error.code).toBe('review_eligibility_changed')
+
+    const writes = await Promise.all([publish(newer!.id), publish(newer!.id)])
+    expect(writes.map(write => write.statusCode).sort()).toEqual([201, 409])
+    const reviews = await app.db!.query<{ deal_id: string }>('select deal_id from reviews where wedding_id = $1', [w.weddingId])
+    expect(reviews.rows).toEqual([{ deal_id: newer!.id }])
+    expect((await read(newer!.id)).json()).toEqual({ status: 'already_reviewed', deadline: null })
+    expect((await read(older!.id)).json()).toMatchObject({ status: 'available' })
+
+    await withTerminalDayFixture(app, older!.id, 'done', client =>
+      client.query("update deals set done_at = now() - interval '15 days' where id = $1", [older!.id]))
+    expect((await read(older!.id)).json()).toMatchObject({ status: 'expired', deadline: expect.any(String) })
+    expect((await publish(older!.id)).statusCode).toBe(403)
+  })
+
   /* ── V5 / V6 ──────────────────────────────────────────────────────── */
   it('V6: консьерж с неизвестным городом — 422; V5: очередь в панели с телефоном, решение, 409 на закрытую, постороннему 403', async () => {
     const w = await newWedding('Алина')

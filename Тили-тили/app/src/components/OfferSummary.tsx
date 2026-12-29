@@ -30,6 +30,7 @@ export function OfferSummary({
   timeZoneKnown = true,
   compact = false,
   showComparisonTerms = true,
+  showRequestContext = true,
 }: {
   request?: OfferRequest | OfferPublic
   /** `undefined` — экран не знает нынешнюю дату; `null` — дата снята. */
@@ -39,6 +40,7 @@ export function OfferSummary({
   timeZoneKnown?: boolean
   compact?: boolean
   showComparisonTerms?: boolean
+  showRequestContext?: boolean
 }) {
   const snapshot = request && isFullOfferRequest(request) ? request.programEvent : undefined
   const today = useOfferDay(snapshot ? snapshot.timeZone : weddingTz)
@@ -55,10 +57,10 @@ export function OfferSummary({
   const offer = request.offer
   return (
     <div className={cn('min-w-0 text-left', compact ? 'space-y-1' : 'space-y-1.5')}>
-      {snapshot && <p className="font-normal break-words [overflow-wrap:anywhere] text-[var(--soft)]">{t('Условия мероприятия')}: {[snapshot.name,
+      {showRequestContext && snapshot && <p className="font-normal break-words [overflow-wrap:anywhere] text-[var(--soft)]">{t('Условия мероприятия')}: {[snapshot.name,
         snapshot.date ? formatWeddingDate(snapshot.date) : t('дата не назначена'), snapshot.timeZone, snapshot.location].filter(Boolean).join(' · ')}</p>}
       {oldDate && <p className="font-semibold text-[var(--rose-ink)]">{t('На прежнюю дату — запросите заново')}</p>}
-      {request.status === 'closed' && !oldDate && (
+      {showRequestContext && request.status === 'closed' && !oldDate && (
         <p className="font-semibold text-[var(--soft)]">{closeReason(request.closeReason)}</p>
       )}
       {!offer ? (

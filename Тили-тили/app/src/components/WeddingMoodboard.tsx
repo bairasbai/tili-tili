@@ -156,7 +156,7 @@ function ReferenceCard({ item, canUse, remove }: { item: WeddingReference; canUs
   const domain = new URL(item.url).hostname
   const title = item.note || domain
   return <li className="min-w-0 space-y-2 rounded-lg border border-[var(--line)] p-2.5 text-xs">
-    {item.note && <p className="break-words whitespace-pre-wrap">{item.note}</p>}
+    {item.note && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.note}</p>}
     <div id={image}>
       {preview === 'shown' && canUse() && <img src={item.url} alt={item.note || t(categoryLabels[item.category])} referrerPolicy="no-referrer"
         loading="lazy" onError={() => setPreview('error')} className="max-h-56 w-full rounded-md bg-[var(--bg)] object-contain" />}

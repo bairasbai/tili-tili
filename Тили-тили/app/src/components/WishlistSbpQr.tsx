@@ -108,6 +108,7 @@ function WishlistSbpQr({ weddingId, canUse }: { weddingId: string; canUse: () =>
 
   return <section className="card p-4 space-y-3">
     <h2 className="font-semibold">{t('QR СБП для денежного подарка')}</h2>
+    <p className="text-sm leading-relaxed">{t('Покажите QR дарителю на этом устройстве. В приглашении он не появится.')}</p>
     <p className="text-sm text-[var(--soft)]">{t('Ссылка хранится на этом устройстве. Перевод подтверждается в банке.')}</p>
     <form onSubmit={store} className="space-y-2">
       <label className="block text-sm">

@@ -249,7 +249,7 @@ describe('T10: «Разослать точки сбора» и «Напомни�
     expect(text(r)).not.toContain('Команде ушло')
   })
 
-  it('меню: «Напомнить» — те же два числа из 202', async () => {
+  it('меню: «Напомнить команде» — те же два числа из 202', async () => {
     serve(base({
       '/weddings/w1/menu-poll': { question: 'Что на горячее?', options: [{ id: 'o1', name: 'Мясо', votes: 0, confirmedVotes: 0 }], expectedPortions: 1, unselectedGuests: 1 },
       '/weddings/w1/guests': [{ id: 'g1', name: 'Ольга', status: 'yes', plusOne: false }],
@@ -257,7 +257,7 @@ describe('T10: «Разослать точки сбора» и «Напомни�
     }))
     const r = renderAt('/wedding/catering', <Route path="/wedding/catering" element={<Catering />} />)
     await waitFor(() => expect(text(r)).toContain('Мясо'), { timeout: 4000 })
-    fireEvent.click(screen.getByText('Напомнить'))
+    fireEvent.click(screen.getByRole('button', { name: 'Напомнить команде' }))
     await waitFor(() => expect(text(r)).toContain('Команде ушло: 1'), { timeout: 4000 })
     expect(text(r)).toContain('касается гостей: 4')
   })
@@ -996,8 +996,9 @@ describe('T4: мастер договора без ?deal= предлагает �
     expect(screen.queryByPlaceholderText('ФИО или название исполнителя')).toBeNull()
     fireEvent.click(screen.getByText('Фото «Кадр»'))
     await waitFor(() => expect(screen.queryByText('Видео «Свет»')).toBeNull())
-    await waitFor(() => expect(next.disabled).toBe(false))
-    fireEvent.click(next)
+    const selectedNext = screen.getByRole<HTMLButtonElement>('button', { name: 'Далее' })
+    await waitFor(() => expect(selectedNext.disabled).toBe(false))
+    fireEvent.click(selectedNext)
     await waitFor(() => expect((screen.getByPlaceholderText('ФИО или название исполнителя') as HTMLInputElement).value).toBe('Фото «Кадр»'))
     expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
   })
@@ -1204,6 +1205,8 @@ describe('T7: кабинет подрядчика — blocked без кнопк�
     fireEvent.change(screen.getByPlaceholderText('Название пакета'), { target: { value: pack.name } })
     fireEvent.change(screen.getByPlaceholderText('Цена, ₽'), { target: { value: '15000' } })
     fireEvent.click(screen.getByRole('button', { name: 'Добавить' }))
+    expect(screen.getByRole('status').textContent).toContain('Изменения пакетов пока в форме')
+    expect(writes()).toHaveLength(2)
     next()
     expect((await screen.findByRole('alert')).textContent).toContain('Сервер недоступен')
     fireEvent.click(screen.getByRole('button', { name: /Изменить пакет/ }))
@@ -1215,6 +1218,7 @@ describe('T7: кабинет подрядчика — blocked без кнопк�
     expect(writes()[2]?.body).toMatchObject({ expectedRevision: confirmed.profileRevision, packages: [{ name: pack.name }] })
     next()
     expect(await screen.findByText('Шаг 4 из 5 · Портфолио')).toBeTruthy()
+    expect(screen.queryByText(/Изменения пакетов пока в форме/)).toBeNull()
     expect(writes()[4]?.body).toMatchObject({ expectedRevision: saved.profileRevision, packages: [{ id: pack.id, name: 'Полный день и вечер' }] })
   })
 
@@ -1410,24 +1414,19 @@ describe('T8: настройки — список push-подписок из GET
 
 /* ── T9: квиз — 409 wedding_exists открывает свою свадьбу ───────────────── */
 
-/** Квиз от первого шага до «Создать мою свадьбу»: дата «ещё не решили», Уфа, первый вариант везде, оба имени (фича 018). */
+/** Короткий маршрут квиза через дату, город, имена и сводку. */
 function walkQuiz() {
   fireEvent.click(screen.getByText('Ещё не решили'))
-  fireEvent.click(screen.getByText('Далее'))
+  fireEvent.click(screen.getByRole('button', { name: 'Далее' }))
   fireEvent.click(screen.getByText('Уфа'))
-  fireEvent.click(screen.getByText('Далее'))
-  for (let step = 0; step < 7; step++) {
-    const partner = screen.queryByPlaceholderText('Имя партнёра')
-    if (partner) {
-      fireEvent.change(screen.getByPlaceholderText('Ваше имя'), { target: { value: 'Аня' } })
-      fireEvent.change(partner, { target: { value: 'Тимур' } })
-    }
-    else fireEvent.click(screen.getAllByRole('button').filter(b => b.className.includes('card-s'))[0]!)
-    fireEvent.click(screen.queryByText('Далее') ?? screen.getByText('Создать мою свадьбу ✨'))
-  }
+  fireEvent.click(screen.getByRole('button', { name: 'Продолжить к именам' }))
+  fireEvent.change(screen.getByPlaceholderText('Ваше имя'), { target: { value: 'Аня' } })
+  fireEvent.change(screen.getByPlaceholderText('Имя партнёра'), { target: { value: 'Тимур' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Проверьте ответы' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Создать мою свадьбу ✨' }))
 }
 
-describe('T9: квиз — 409 wedding_exists: текст и переход к своей свадьбе по details.weddingId', () => {
+describe('T9: квиз — 409 wedding_exists: переход по details.weddingId или проверка списка', () => {
   beforeEach(signedIn)
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
@@ -1456,15 +1455,21 @@ describe('T9: квиз — 409 wedding_exists: текст и переход к �
     expect(gets(calls, '/weddings').length, 'список свадеб после 409 не перечитан').toBeGreaterThanOrEqual(2)
   })
 
-  it('409 без details — текст сервера, квиз остаётся (контроль)', async () => {
-    serve({
+  it('409 без details — квиз проверяет список перед новым созданием', async () => {
+    const calls = serve({
       '/weddings': (c: Call) => (c.method === 'POST' ? withStatus(409, 'wedding_exists', 'Живая свадьба уже есть') : []),
       '/me/favorites': [], '/users/me': ME,
     })
     const r = renderAt('/quiz', quizRoutes)
     await waitFor(() => expect(text(r)).toContain('Когда ваша свадьба?'), { timeout: 4000 })
     walkQuiz()
-    await waitFor(() => expect(text(r)).toContain('Живая свадьба уже есть'), { timeout: 4000 })
+    const check = await screen.findByRole('button', { name: 'Проверить, создана ли свадьба' })
+    const writesBefore = calls.filter(c => c.method === 'POST' && c.path === '/weddings').length
+    expect(writesBefore).toBe(1)
+    fireEvent.click(check)
+    await screen.findByText('Свадьба ещё не найдена. Теперь можно повторить создание.')
+    expect(calls.filter(c => c.method === 'POST' && c.path === '/weddings')).toHaveLength(1)
+    expect(gets(calls, '/weddings').length).toBeGreaterThanOrEqual(2)
     expect(text(r)).not.toContain('ГЛАВНАЯ')
     /* Стор пишет снятое значение строкой «null», а не удаляет ключ (инвариант 3). */
     expect(JSON.parse(localStorage.getItem('tt_wedding_id') ?? 'null')).toBeNull()

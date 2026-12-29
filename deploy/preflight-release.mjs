@@ -38,15 +38,19 @@ function readHtml(response, type) {
 function isCurrentLegalShell(html, policyVersion) {
   const markup = html?.replace(/<!--[\s\S]*?-->/g, '') ?? ''
   // The Vite build inserts the module and preload tags from its compiled shell script.
-  if (!/<div\s+id=["']root["']\s*>/.test(markup) ||
-      !markup.includes('/* SHELL_ENTRY_ASSETS: parser-inserted v1 */')) return false
+  let hasEntry = false
+  let hasRoot = false
+  let inBody = false
 
   const versions = []
   let inHead = false
   let templateDepth = 0
   // Match complete tags so text inside a quoted attribute cannot open a head or a meta element.
-  const tags = /<(script|style|title|noscript)\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/\1\s*>|<(\/?)([a-z][\w:-]*)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi
-  for (const [, , closing, tagName, attributes] of markup.matchAll(tags)) {
+  const tags = /<(script|style|title|noscript|textarea|xmp|iframe|noembed|noframes)\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/\1\s*>|<(\/?)([a-z][\w:-]*)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi
+  for (const [full, rawTag, closing, tagName, attributes] of markup.matchAll(tags)) {
+    // The build requires a classic inline script without attributes.
+    if (!templateDepth && rawTag?.toLowerCase() === 'script' && /^<script\s*>/i.test(full) &&
+        full.includes('/* SHELL_ENTRY_ASSETS: parser-inserted v1 */')) hasEntry = true
     if (!tagName) continue
     const tag = tagName.toLowerCase()
     if (tag === 'template') {
@@ -54,8 +58,13 @@ function isCurrentLegalShell(html, policyVersion) {
       continue
     }
     if (templateDepth) continue
-    if (tag === 'body' || (tag === 'head' && closing)) break
-    if (tag === 'head') inHead = true
+    if (tag === 'body') {
+      if (closing) break
+      inBody = true
+      inHead = false
+    }
+    if (inBody && !closing && tag === 'div' && /^\s+id=(["'])root\1\s*$/.test(attributes)) hasRoot = true
+    if (tag === 'head' && !inBody) inHead = !closing
     if (!inHead || closing || tag !== 'meta') continue
     const pairs = Array.from(
       attributes.matchAll(/\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/g),
@@ -67,7 +76,7 @@ function isCurrentLegalShell(html, policyVersion) {
     if (names.length !== 1 || content.length !== 1) return false
     versions.push(content[0][1])
   }
-  return versions.length === 1 && versions[0] === policyVersion
+  return hasEntry && hasRoot && versions.length === 1 && versions[0] === policyVersion
 }
 
 export function parsePreflightTarget(baseUrl, expectedPolicy) {

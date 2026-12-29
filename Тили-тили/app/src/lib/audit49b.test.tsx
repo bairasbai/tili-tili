@@ -85,10 +85,8 @@ describe('FL-02 · /guest-vendor/:token — кабинет гостя-подря
       '/guest-vendor/tok1/timeline': PROGRAM,
     })
     const r = await open('/guest-vendor/tok1', 'Церемония')
-    /* Реальные строки онбординга (Onboarding.tsx:10,35) — не заголовок вкладки
-       (тот `document.title`, никогда не текст DOM, ERR-0251 класс). */
-    expect(text(r)).not.toContain('Пропустить')
-    expect(text(r)).not.toContain('Все специалисты')
+    expect(text(r)).not.toContain('Спланируйте свадьбу вместе')
+    expect(text(r)).not.toContain('Как это работает')
     /* Сообщение — из отдельного запроса чата (`GuestVendorChat`), он может
        прийти чуть позже основного «Церемония» — ждём отдельно. */
     await waitFor(() => expect(text(r)).toContain('Здравствуйте, ждём вас'), { timeout: 4000 })
@@ -387,6 +385,7 @@ describe('FL-02 · /guest-vendor/:token — кабинет гостя-подря
   it('T3 ссылка истекла: полноэкранное сообщение и ничего больше', async () => {
     serve({ '/guest-vendor/tok2': withStatus(410, 'gone', 'Ссылка истекла или отозвана') })
     const r = await open('/guest-vendor/tok2', 'Ссылка истекла')
+    expect(text(r)).toContain('Попросите пару прислать новую ссылку.')
     expect(text(r)).not.toContain('Церемония')
     expect(r.container.querySelector('input')).toBeNull()
     expect(r.container.querySelector('button[aria-label="Отправить"]')).toBeNull()

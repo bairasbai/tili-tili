@@ -14,7 +14,7 @@ import { reconcileOfflineDay } from './offlineDay'
 import { forgetLocally } from './api/auth'
 import { confirmWeddingReschedule, listMyWeddings, pickMyWedding, setWeddingDateOnServer, type MyWedding, type WeddingDateConfirmation } from './api/wedding'
 import { getSlots, getWedding } from './api/weddingData'
-import { advanceDeal, bookSlot, cancelSlot, paySlotAmount, addExternal, inviteExternalVendor, removeExternal, unmarkPrebookedSlot, type ServerSlot } from './api/slots'
+import { advanceDeal, bookSlot, cancelSlot, paySlotAmount, addExternal, inviteExternalVendor, removeExternal, unmarkPrebookedSlot, type ServerSlot, type SlotPaymentOptions } from './api/slots'
 import { slotEventPrecondition } from './slotEventContext'
 import type { EventWriteOptions } from './api/client'
 import { CATEGORY_TILE, DEFAULT_TILE } from './categoryTiles'
@@ -39,8 +39,15 @@ export const EMPTY_QUIZ: QuizAnswers = {
   date: null, guests: null, budget: null, format: null, style: null, planner: null, booked: [],
 }
 
+export type SlotPaymentReview = {
+  status: 'sending' | 'unconfirmed' | 'refreshed' | 'denied'
+  observedPaid?: number
+}
+
 interface Store {
   onboarded: boolean
+  /** Меняется при замене или сбросе сессии. Обновление её токенов сохраняет ревизию. */
+  sessionRevision: number
   /** Сохраняет ответы как черновик, не утверждая, что свадьба уже создана. */
   saveQuizDraft: (answers: QuizAnswers) => void
   finishOnboarding: (answers?: QuizAnswers) => void
@@ -112,13 +119,15 @@ interface Store {
   /** «Нет, ещё ищем»: снять отметку «уже забронировано вне приложения» (фича 018). */
   unmarkPrebooked: (slotId: string, options?: { assertCurrent?: () => void }) => Promise<void>
   /** Зафиксировать оплату. Без суммы уходит вся цена сделки, как её понимает сервер. */
-  paySlot: (slotId: string, amount?: number, expectedSelectedDealId?: string) => Promise<void>
+  paySlot: (slotId: string, amount?: number, expectedSelectedDealId?: string, options?: SlotPaymentOptions) => Promise<void>
+  slotPaymentReviews: Readonly<Record<string, SlotPaymentReview>>
+  rememberSlotPaymentReview: (scope: string, revision: number, review: SlotPaymentReview | null) => void
   /** Перечитать мозаику: состояние плиток считает сервер. */
   refreshSlots: () => void
   slotsReadScope: SlotsScope | null
   confirmSlotsRole: (weddingId: string, role: SlotRole, view: string) => void
   favorites: string[]
-  toggleFav: (id: string) => void
+  toggleFav: (id: string, expectedSaved?: boolean) => Promise<{ ok: true } | { ok: false; error?: unknown }>
   lang: 'ru' | 'en'
   setLang: (l: 'ru' | 'en') => void
   city: string
@@ -188,6 +197,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; mountGeneration.current += 1 } }, [])
   const sessionEpoch = useRef(0)
   const [sessionRevision, setSessionRevision] = useState(0)
+  const [slotPaymentReviews, setSlotPaymentReviews] = useState<Readonly<Record<string, SlotPaymentReview>>>({})
+  const rememberSlotPaymentReview = useCallback((scope: string, revision: number, review: SlotPaymentReview | null) => {
+    if (!mounted.current || sessionEpoch.current !== revision) return
+    setSlotPaymentReviews(current => {
+      if (sessionEpoch.current !== revision) return current
+      if (review) return { ...current, [scope]: review }
+      if (!current[scope]) return current
+      const next = { ...current }
+      delete next[scope]
+      return next
+    })
+  }, [])
   /*
    * Сверка свадьбы с сервером при запуске — один запрос на оба вопроса.
    *
@@ -481,14 +502,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!isAuthorized() || weddingsState !== 'ready' || !online) return
     const read = beginStoreRead(() => mounted.current && sessionEpoch.current === sessionRevision)
+    const sequenceAtRead = favoriteSequence.current
     void getFavorites({ assertCurrent: read.assertCurrent })
       .then(list => {
         /* После выхода поздний ответ не должен положить чужое избранное на
            очищенное устройство (RF-01). */
         if (!read.isCurrent() || !list) return
-        const ids = list.map(v => v.id).filter((x): x is string => !!x)
         setFavorites(prev => {
           if (!read.isCurrent()) return prev
+          let ids = list.map(v => v.id).filter((x): x is string => !!x)
+          for (const [id, sequence] of latestFavorite.current) {
+            if (sequence > sequenceAtRead) ids = favoriteSelection(ids, id, currentFavorites.current.includes(id))
+          }
           currentFavorites.current = ids
           safeSet('tt_fav', JSON.stringify(ids))
           return ids
@@ -513,6 +538,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const forgetSession = useCallback(() => {
     sessionEpoch.current += 1
     setSessionRevision(sessionEpoch.current)
+    setSlotPaymentReviews({})
     hadWedding.current = false
     selectedWedding.current = null
     clearWeddingId()
@@ -614,6 +640,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Store>(() => ({
     onboarded,
+    sessionRevision,
     weddingId,
     setWeddingId: id => { selectedWedding.current = id; setWeddingIdState(id) },
     weddingsState,
@@ -716,9 +743,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       refreshSlots()
       return res?.url ?? null
     },
-    paySlot: async (slotId, amount, expectedSelectedDealId) => {
+    slotPaymentReviews,
+    rememberSlotPaymentReview,
+    paySlot: async (slotId, amount, expectedSelectedDealId, options) => {
       const expected = expectedSelectedDealId ?? slots.find(slot => slot.id === slotId)?.dealId
-      await paySlotAmount(needWedding(), slotId, amount, expected)
+      options?.assertCurrent?.()
+      const receipt = await paySlotAmount(needWedding(), slotId, amount, expected, options)
+      options?.assertCurrent?.()
+      const paid = receipt?.deal?.paid
+      const price = receipt?.deal?.price
+      if (options && (receipt?.id !== slotId || receipt.deal?.id !== expected ||
+        receipt.deal?.state !== 'paid_deposit' || paid?.currency !== 'RUB' || price?.currency !== 'RUB' ||
+        paid.amount == null || !Number.isSafeInteger(paid.amount) || paid.amount <= 0 ||
+        (amount == null && price.amount !== paid.amount))) {
+        throw new Error('Missing or mismatched slot payment receipt')
+      }
       refreshSlots()
     },
     advanceDealTo: async (dealId, state, options) => {
@@ -741,10 +780,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
      * Локальная копия остаётся: она нужна, пока список не загрузился, и
      * гостю без входа, у которого сервер избранное не хранит.
      */
-    toggleFav: id => {
+    toggleFav: async (id, expectedSaved) => {
       /* A retained render callback must be rejected before it can capture the
          next account's credentials or publish an optimistic local change. */
-      if (!mounted.current || sessionEpoch.current !== sessionRevision) return
+      if (!mounted.current || sessionEpoch.current !== sessionRevision) return { ok: false }
       const session = beginLocalSessionAction()
       const generation = mountGeneration.current
       const sequence = ++favoriteSequence.current
@@ -756,8 +795,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
       }
       const current = () => { try { assertCurrent(); return true } catch { return false } }
-      if (!current()) { session.close(); return }
-      const wasFav = currentFavorites.current.includes(id)
+      if (!current()) { session.close(); return { ok: false } }
+      const wasFav = expectedSaved ?? currentFavorites.current.includes(id)
       /* This accumulator advances synchronously, including multiple callbacks
          in one batch; each queued updater still checks its own authority. */
       currentFavorites.current = favoriteSelection(currentFavorites.current, id, !wasFav)
@@ -767,20 +806,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         safeSet('tt_fav', JSON.stringify(next))
         return next
       })
-      if (!isAuthorized()) { session.close(); return }
-      /* Откат — только этого сердечка, а не всего списка на момент нажатия:
-         два быстрых тапа по разным анкетам иначе откатывали и второе, если
-         первый запрос не прошёл (ревью 015). */
-      void (wasFav ? removeFavorite(id, { assertCurrent }) : addFavorite(id, { assertCurrent })).catch(() => {
-        if (!current()) return
+      try {
+        if (isAuthorized()) {
+          await (wasFav ? removeFavorite(id, { assertCurrent }) : addFavorite(id, { assertCurrent }))
+        }
+        return current() ? { ok: true } : { ok: false }
+      } catch (error) {
+        if (!current()) return { ok: false }
+        /* Откатываем только затронутую отметку (ревью 015). */
+        currentFavorites.current = favoriteSelection(currentFavorites.current, id, wasFav)
         setFavorites(cur => {
           if (!current()) return cur
           const rolled = favoriteSelection(cur, id, wasFav)
-          currentFavorites.current = favoriteSelection(currentFavorites.current, id, wasFav)
           safeSet('tt_fav', JSON.stringify(rolled))
           return rolled
         })
-      }).finally(session.close)
+        return { ok: false, error }
+      } finally {
+        session.close()
+      }
     },
     lang,
     setLang: (l: Lang) => { safeSet('tt_lang', l); setI18nLang(l); setLangState(l) },
@@ -797,7 +841,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
      * и два гостя спокойно занимали одну вещь, каждый в своей копии списка.
      * Экраны подарков ходят на сервер напрямую (`lib/api/gifts.ts`).
      */
-  }), [sessionRevision, onboarded, weddingId, setWeddingIdState, weddingsState, adoptWeddings, forgetSession, weddingDate, setWeddingDateState, quiz, setQuiz, slots, slotsPhase, slotsRefreshing, refreshSlots, slotsReadScope, confirmSlotsRole, needWedding, beginSlotWrite, favorites, lang, city, cityRegion, theme])
+  }), [sessionRevision, slotPaymentReviews, rememberSlotPaymentReview, onboarded, weddingId, setWeddingIdState, weddingsState, adoptWeddings, forgetSession, weddingDate, setWeddingDateState, quiz, setQuiz, slots, slotsPhase, slotsRefreshing, refreshSlots, slotsReadScope, confirmSlotsRole, needWedding, beginSlotWrite, favorites, lang, city, cityRegion, theme])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

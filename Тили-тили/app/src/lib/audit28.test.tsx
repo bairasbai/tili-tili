@@ -18,11 +18,13 @@ import { act, render, cleanup, waitFor, fireEvent, screen, within } from '@testi
 import { MemoryRouter } from 'react-router'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { getI18nLang, setI18nLang } from '@/lib/i18n'
+import { StoreProvider } from '@/lib/store'
+import { Guests } from '@/pages/Wedding'
 import { projectFile } from '@/test/projectFiles'
 import App from '@/App'
 
 type Routes = Record<string, unknown>
-type Call = { method: string; path: string; url: string; body: unknown }
+type Call = { method: string; path: string; url: string; body: unknown; key: string | null }
 
 /* Сеть падает на этом адресе: `TypeError` — то, что бросает настоящий fetch. */
 const DOWN = Symbol('down')
@@ -48,13 +50,15 @@ function serve(routes: Routes): Call[] {
     const path = full.split('?')[0] ?? ''
     let body: unknown = null
     try { body = init?.body ? JSON.parse(String(init.body)) : null } catch { body = init?.body }
-    calls.push({ method: init?.method ?? 'GET', path, url: full, body })
+    calls.push({ method: init?.method ?? 'GET', path, url: full, body, key: new Headers(init?.headers).get('Idempotency-Key') })
     if (!(path in routes)) return Promise.resolve(json({ error: { code: 'not_found', message: `нет ответа для ${path}` } }, 404))
     const stored = routes[path]
     const reply = typeof stored === 'function' ? (stored as (c: Call) => unknown)(calls[calls.length - 1]!) : stored
-    if (reply === DOWN) return Promise.reject(new TypeError('Failed to fetch'))
-    if (isStatus(reply)) return Promise.resolve(json(reply.body, reply.__status))
-    return Promise.resolve(json(reply))
+    return Promise.resolve(reply).then(value => {
+      if (value === DOWN) throw new TypeError('Failed to fetch')
+      if (isStatus(value)) return json(value.body, value.__status)
+      return json(value)
+    })
   }))
   return calls
 }
@@ -209,6 +213,8 @@ describe('Открытие приглашения из мессенджера', 
     const calls = serve({ [exchange]: { guestToken: 'from-share' }, '/rsvp/from-share': DOWN })
     await open('/i/shared#' + code, 'Открыть приглашение')
 
+    expect(screen.getByRole('main').textContent).toContain('Откройте приглашение на устройстве, которым будете пользоваться.')
+    expect(screen.getByRole('main').textContent).not.toContain(code)
     expect(calls).toEqual([])
     expect(localStorage.getItem('tt_guest_token')).toBe('stored-invite')
 
@@ -222,6 +228,8 @@ describe('Открытие приглашения из мессенджера', 
     const calls = serve({})
     await open('/i/shared' + fragment, 'Попросите пару прислать новую ссылку.')
 
+    fireEvent(window, new Event('online'))
+    expect(screen.getByRole('alert').textContent).toBe('Попросите пару прислать новую ссылку.')
     expect(screen.queryByRole('button', { name: 'Открыть приглашение' })).toBeNull()
     expect(calls).toEqual([])
     expect(localStorage.getItem('tt_guest_token')).toBe('stored-invite')
@@ -232,12 +240,14 @@ describe('Открытие приглашения из мессенджера', 
     try {
       const calls = serve({})
       await open('/i/shared#' + code, 'Нет связи с сервером')
+      expect(screen.getByRole('status').textContent).toContain('Когда связь появится, нажмите кнопку ниже.')
       const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Открыть приглашение' })
       expect(button.disabled).toBe(true)
       fireEvent.click(button)
       online.mockReturnValue(true)
       fireEvent(window, new Event('online'))
       expect(button.disabled).toBe(false)
+      expect(screen.queryByText(/Когда связь появится/)).toBeNull()
       expect(calls).toEqual([])
       expect(localStorage.getItem('tt_guest_token')).toBe('stored-invite')
     } finally {
@@ -274,29 +284,108 @@ describe('D2-03 мастер договора', () => {
   beforeEach(couple)
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+  it('открывает второй шаблон из документов выбранным в мастере', async () => {
+    const calls = serve(base({ '/weddings/w1/documents': [] }))
+    await open('/wedding/documents', 'Документы')
+    const entry = await screen.findByText('Аренда площадки', { exact: true })
+    fireEvent.click(entry.closest('button, a')!)
+    await screen.findByRole('heading', { name: 'Новый договор' }, { timeout: 5000 })
+    const template = screen.getByRole('button', { name: /Аренда площадки/ })
+    expect(template.getAttribute('aria-pressed')).toBe('true')
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(0)
+  })
+
+  it('сохраняет сделку и реквизиты при возврате и смене шаблона, отменяет выход без записи', async () => {
+    const calls = serve(base({ '/weddings/w1/slots': [bookedSlot()], '/weddings/w1/documents': [] }))
+    await open('/wedding/documents/new?template=c2', 'Новый договор')
+    const template = () => screen.getByRole('button', { name: /Аренда площадки/ })
+    expect(template().getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click((await screen.findByText('Елена Фото')).closest('button')!)
+    const next = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Далее' })
+    await waitFor(() => expect(next().disabled).toBe(false))
+    expect(template().getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(next())
+    fireEvent.change(await screen.findByPlaceholderText('ФИО заказчика — как в паспорте'), { target: { value: 'Учебный заказчик' } })
+    fireEvent.change(screen.getByPlaceholderText('Заполните перед подписанием'), { target: { value: 'Реквизит теста' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Назад к шаблону' }))
+    expect(template().getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: /Договор с ведущим/ }))
+    expect(screen.getByText(/Сделка и реквизиты сохранены/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Назад' }))
+    const exit = within(await screen.findByRole('alertdialog'))
+    fireEvent.click(exit.getByRole('button', { name: 'Продолжить редактирование' }))
+    fireEvent.click(next())
+    expect((await screen.findByPlaceholderText('ФИО заказчика — как в паспорте') as HTMLInputElement).value).toBe('Учебный заказчик')
+    expect((screen.getByPlaceholderText('ФИО или название исполнителя') as HTMLInputElement).value).toBe('Елена Фото')
+    expect((screen.getByPlaceholderText('Заполните перед подписанием') as HTMLInputElement).value).toBe('Реквизит теста')
+    expect(screen.getByText('Договор с ведущим')).toBeTruthy()
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(0)
+  })
+
+  it('после потерянного и неполного ответа сверяет ту же попытку без повторной редакции', async () => {
+    let release: (data: unknown) => void = () => undefined
+    const first = new Promise(resolve => { release = resolve })
+    let number = 0
+    const endpoint = '/deals/d1/contract'
+    const calls = serve(base({
+      '/weddings/w1/slots': [bookedSlot()],
+      [endpoint]: () => {
+        number++
+        if (number === 1) return first
+        if (number === 2) return { version: 3 }
+        return { id: 'saved-edition', version: 3, templateCode: 'venue', dealId: 'd1', status: 'draft' }
+      },
+    }))
+    await open('/wedding/documents/new?deal=d1&template=c2', 'Новый договор')
+    const next = screen.getByRole<HTMLButtonElement>('button', { name: 'Далее' })
+    await waitFor(() => expect(next.disabled).toBe(false))
+    fireEvent.click(next)
+    fireEvent.change(await screen.findByPlaceholderText('ФИО заказчика — как в паспорте'), { target: { value: 'Учебный заказчик' } })
+    const create = screen.getByRole('button', { name: 'Создать черновик договора' })
+    fireEvent.click(create)
+    fireEvent.click(create)
+    await waitFor(() => expect(calls.filter(call => call.path === endpoint)).toHaveLength(1))
+    await act(async () => release(DOWN))
+    fireEvent.click(await screen.findByRole('button', { name: 'Проверить сохранение' }))
+    expect(screen.queryByText('Черновик сохранён')).toBeNull()
+    await waitFor(() => expect(calls.filter(call => call.path === endpoint)).toHaveLength(2))
+    fireEvent.click(await screen.findByRole('button', { name: 'Проверить сохранение' }))
+    expect(await screen.findByRole('heading', { name: 'Черновик сохранён' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Открыть редакцию' }).getAttribute('href')).toBe('/wedding/documents?document=saved-edition')
+    const posts = calls.filter(call => call.path === endpoint)
+    expect(posts).toHaveLength(3)
+    expect(posts[0]?.key).toBeTruthy()
+    for (const request of posts) {
+      expect(request.key).toBe(posts[0]?.key)
+      expect(request.body).toEqual({ templateCode: 'venue', fields: { customerFullName: 'Учебный заказчик', performerFullName: 'Елена Фото' } })
+    }
+  })
+
   it('без ?deal= кнопка недоступна и объяснено, почему', async () => {
     const calls = serve(base())
     const r = await open('/wedding/documents/new', 'Новый договор')
     const btn = screen.getByRole<HTMLButtonElement>('button', { name: 'Далее' })
     expect(btn.disabled).toBe(true)
     expect(text(r)).toContain('Договор оформляется по сделке')
-    expect(screen.queryByRole('button', { name: 'Сгенерировать договор ✨' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Создать черновик договора' })).toBeNull()
     fireEvent.click(btn)
-    expect(screen.queryByRole('button', { name: 'Сгенерировать договор ✨' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Создать черновик договора' })).toBeNull()
     expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0)
   })
 
-  it('409 not_booked — словами сервера, экран «Договор готов» не показывается', async () => {
+  it('409 not_booked — словами сервера, экран «Черновик сохранён» не показывается', async () => {
     serve(base({
       '/weddings/w1/slots': [bookedSlot()],
       '/deals/d1/contract': withStatus(409, 'not_booked', 'Договор оформляется по забронированной сделке'),
     }))
     await open('/wedding/documents/new?deal=d1', 'Новый договор')
-    fireEvent.click(screen.getByText('Далее'))
+    const next = screen.getByRole<HTMLButtonElement>('button', { name: 'Далее' })
+    await waitFor(() => expect(next.disabled).toBe(false))
+    fireEvent.click(next)
     fireEvent.change(screen.getByPlaceholderText('ФИО заказчика — как в паспорте'), { target: { value: 'Анна Иванова' } })
-    fireEvent.click(screen.getByText('Сгенерировать договор ✨'))
+    fireEvent.click(screen.getByText('Создать черновик договора'))
     expect(await screen.findByText('Договор оформляется по забронированной сделке')).toBeTruthy()
-    expect(screen.queryByText('Договор готов')).toBeNull()
+    expect(screen.queryByText('Черновик сохранён')).toBeNull()
   })
 })
 
@@ -509,6 +598,20 @@ describe('D2-14 документы: заголовок не обещает по�
     expect(calls.every(call => call.method === 'GET')).toBe(true)
   })
 
+  it.each(['link', 'header'] as const)('неверные условия исполнителя возвращают в его сделки через %s', async method => {
+    const calls = serve(base({
+      '/vendor/deals': { items: [], expected: { amount: 0, currency: 'RUB' } },
+    }))
+    await open('/vendor-app/deals/not-a-deal/terms', 'Сделка не найдена')
+    const link = screen.getByRole('link', { name: 'К списку сделок' })
+    expect(link.getAttribute('href')).toBe('/vendor-app/deals')
+    const back = method === 'link' ? link : screen.getByRole('button', { name: 'Назад' })
+    fireEvent.click(back)
+    expect(await screen.findByRole('heading', { name: 'Сделки' })).toBeTruthy()
+    expect(calls.some(call => call.path.includes('/deals/not-a-deal'))).toBe(false)
+    expect(calls.every(call => call.method === 'GET')).toBe(true)
+  })
+
   it('FR-055 оставляет отказ сервера видимым и возвращает в карточку подрядчика', async () => {
     const dealId = '00000000-0000-4000-8000-000000000101'
     const path = `/deals/${dealId}`
@@ -522,7 +625,7 @@ describe('D2-14 документы: заголовок не обещает по�
     }))
     await open(`/vendor-app/deals/${dealId}/terms`, 'Доступ к истории отозван')
     expect(screen.queryByText('Пока ничего не происходило')).toBeNull()
-    expect(screen.getByRole('link', { name: 'Вернуться к редакциям договора' }).getAttribute('href')).toBe(`/vendor-app/deals/${dealId}`)
+    expect(screen.getByRole('link', { name: 'Вернуться к сделке' }).getAttribute('href')).toBe(`/vendor-app/deals/${dealId}`)
     fireEvent.click(screen.getByRole('button', { name: 'Показать предложения переноса' }))
     await waitFor(() => expect(calls.some(call => call.path === `${path}/event-moves`)).toBe(true))
     expect(screen.queryByText('Предложений переноса пока нет')).toBeNull()
@@ -813,6 +916,26 @@ describe('D3-05 именные ссылки: выданная копируетс
     expect(calls.some(c => c.method === 'POST')).toBe(false)
   })
 
+  it('отделяет готовую и открытую ссылку от участия каждого гостя', async () => {
+    const primary = { ...guests[0], name: 'Основной гость', status: 'pending', partyId: 'party1', isPrimary: true }
+    const second = { ...primary, id: 'g4', name: 'Второй участник', status: 'no', isPrimary: false, partyPosition: 2 }
+    const calls = serve(base({ '/weddings/w1/guests': [primary, second, guests[1], guests[2]] }))
+    await open('/wedding/invites', 'Основной гость')
+
+    expect(screen.getByText('Ссылка готова')).toBeTruthy()
+    const readyRow = screen.getByText('Ссылка выдана').closest('li')!
+    expect(within(readyRow).getByText('Ссылка готова')).toBeTruthy()
+    expect(within(readyRow).getByText('Ждём ответа')).toBeTruthy()
+    expect(within(readyRow).queryByText('Открыта ✓')).toBeNull()
+    const openedRow = screen.getByText('Основной гость').closest('li')!
+    expect(within(openedRow).getByText('Открыта ✓')).toBeTruthy()
+    expect(within(openedRow).getByText('Ждём ответа')).toBeTruthy()
+    const secondRow = screen.getByText('Второй участник').closest('li')!
+    expect(within(secondRow).getByText('Не придёт')).toBeTruthy()
+    expect(within(secondRow).queryByRole('button')).toBeNull()
+    expect(calls.some(call => call.method === 'POST')).toBe(false)
+  })
+
   it('показывает действия мессенджеров только в строке основного гостя с выданной ссылкой', async () => {
     const member = { ...guests[1], id: 'g4', name: 'Член семьи', isPrimary: false, partyPosition: 2 }
     const calls = serve(base({ '/weddings/w1/guests': [...guests, member] }))
@@ -1056,16 +1179,24 @@ describe('D3-06 рассылки говорят правду: команда у�
     expect(text(r)).not.toContain('поставлены в очередь')
   })
 
-  it('меню: «Напомнить» — команда уведомлена, а не «В очереди»', async () => {
-    serve(base({
+  it('меню заранее называет команду адресатом и разделяет получателей и гостей', async () => {
+    const endpoint = '/weddings/w1/menu-poll/remind'
+    const calls = serve(base({
       '/weddings/w1/menu-poll': { question: 'Что на горячее?', options: [{ id: 'o1', name: 'Мясо', votes: 0, confirmedVotes: 0 }], expectedPortions: 1, unselectedGuests: 1 },
       '/weddings/w1/guests': [{ id: 'g1', name: 'Ольга', status: 'yes', plusOne: false }],
-      '/weddings/w1/menu-poll/remind': { broadcastId: 'y', recipients: 1, notified: 1, debounced: false },
+      [endpoint]: { broadcastId: 'y', recipients: 1, notified: 2, debounced: false },
     }))
     const r = await open('/wedding/catering', 'Мясо')
-    fireEvent.click(screen.getByText('Напомнить'))
-    /* Фича 005: та же подпись из двух чисел, что у точек сбора (audit32, T10). */
-    await waitFor(() => expect(text(r)).toContain('Команде ушло'))
+    const requests = () => calls.filter(call => call.method === 'POST' && call.path === endpoint)
+    const remind = screen.getByRole('button', {
+      name: 'Напомнить команде',
+      description: 'Гостям нужно написать отдельно.',
+    })
+    expect(requests()).toHaveLength(0)
+    fireEvent.click(remind)
+    const result = await screen.findByText('Команде ушло: 2 · касается гостей: 1')
+    expect(result.getAttribute('role')).toBe('status')
+    expect(requests()).toHaveLength(1)
     expect(text(r)).not.toContain('В очереди')
   })
 })
@@ -1298,5 +1429,29 @@ describe('D3-21 CSV гостей переводится целиком', () => {
     expect(csv).toContain('Olga;Coming;yes')
     expect(csv).not.toContain('Имя')
     expect(csv).not.toContain(';да')
+  })
+
+  it('exports formula-like guest names as text and preserves ordinary CSV escaping', async () => {
+    const capture = vi.fn<(blob: Blob) => string>(() => 'blob:guest-export')
+    Object.defineProperty(URL, 'createObjectURL', { value: capture, configurable: true })
+    Object.defineProperty(URL, 'revokeObjectURL', { value: vi.fn(), configurable: true })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    const names = ['=Первый', '  +Второй', '-Третий', '@Четвёртый; "отметка"', '\tПятый', '\r\nШестой', 'Анна; "Петрова"']
+    serve(base({ '/weddings/w1/guests': names.map((name, index) => ({ id: `g${index}`, name, status: 'yes' })) }))
+    render(<MemoryRouter initialEntries={['/wedding/guests']}><StoreProvider><Guests /></StoreProvider></MemoryRouter>)
+    expect(await screen.findByText('Анна; "Петрова"')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Список CSV' }))
+
+    const csv = await readBlob(capture.mock.calls[0]![0])
+    expect(csv).toBe([
+      'Имя;Статус;Семья',
+      `"'=Первый";Придёт;нет`,
+      `"'  +Второй";Придёт;нет`,
+      `"'-Третий";Придёт;нет`,
+      `"'@Четвёртый; ""отметка""";Придёт;нет`,
+      `"'\tПятый";Придёт;нет`,
+      `"'\r\nШестой";Придёт;нет`,
+      '"Анна; ""Петрова""";Придёт;нет',
+    ].join('\n'))
   })
 })

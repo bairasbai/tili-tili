@@ -112,7 +112,7 @@ it.each([
   let releaseRead!: (value: Response) => void
   const heldRead = new Promise<Response>(resolve => { releaseRead = resolve })
   const beganRefresh = vi.fn()
-  const resultPayload = { status, managedUploadEnabled: status === 'rejected' }
+  const resultPayload = { status, submittedAt: '2026-12-10T12:00:00Z', managedUploadEnabled: status === 'rejected' }
   serve(call => {
     if (!decided || call.route !== root || call.method !== 'GET') return
     if (holdRefresh) {
@@ -143,6 +143,26 @@ it.each([
   await act(async () => releaseRead(json(resultPayload)))
 })
 
+it('после подтверждения новой отправки поздний ответ со старым отказом не возвращает форму', async () => {
+  let read = 0
+  const oldRequest = { status: 'rejected', submittedAt: '2026-12-09T12:00:00Z', managedUploadEnabled: true }
+  const newRequest = { ...oldRequest, submittedAt: '2026-12-10T12:00:00Z' }
+  const calls = serve(call => {
+    if (call.route === root && call.method === 'GET') return json(++read < 3 ? oldRequest : newRequest)
+  })
+  open()
+  const submit = await screen.findByRole('button', { name: button })
+  attach()
+  fireSubmit(submit)
+  await waitFor(() => expect(read).toBe(2))
+  await screen.findByText('Заявка на проверке')
+  expect(screen.queryByRole('button', { name: button })).toBeNull()
+  fireEvent.focus(window)
+  await screen.findByRole('button', { name: button })
+  expect(screen.getByText('Документы не подтверждены')).toBeTruthy()
+  expect(calls.filter(call => call.route === submission)).toHaveLength(1)
+})
+
 it('переводит фокус к ошибке неподдерживаемого файла без сетевого запроса', async () => {
   const calls = serve()
   open()
@@ -155,6 +175,20 @@ it('переводит фокус к ошибке неподдерживаемо
   submit.focus()
   fireSubmit(submit)
   expect(document.activeElement).toBe(error)
+  expect(calls.filter(call => call.method === 'POST')).toHaveLength(0)
+})
+
+it.each([
+  [0, 'Выберите документ для верификации'],
+  [10 * 1024 * 1024 + 1, 'Нужен PDF размером до 10 МиБ'],
+])('блокирует PDF размером %s байт до запроса загрузки', async (size, message) => {
+  const calls = serve()
+  open()
+  const submit = await screen.findByRole('button', { name: button })
+  const file = new File([new Uint8Array(size)], 'fixture.pdf', { type: 'application/pdf' })
+  fireEvent.change(screen.getByLabelText('Документ для верификации'), { target: { files: [file] } })
+  fireSubmit(submit)
+  expect((await screen.findByRole('alert')).textContent).toBe(message)
   expect(calls.filter(call => call.method === 'POST')).toHaveLength(0)
 })
 
@@ -279,8 +313,12 @@ it.each([
   const calls = serve(call => call.route === route ? json(result, status) : undefined)
   open()
   await waitFor(() => expect(calls.filter(call => call.method === 'GET')).toHaveLength(2))
-  await screen.findByText(status === 200 && 'status' in result && result.status === 'pending'
-    ? 'Заявка на проверке' : 'Загрузка документов пока не подключена')
+  if (route === '/vendor/profile') {
+    expect((await screen.findByRole('link', { name: 'Заполнить анкету' })).getAttribute('href')).toBe('/vendor-app/profile')
+  } else {
+    await screen.findByText(status === 200 && 'status' in result && result.status === 'pending'
+      ? 'Заявка на проверке' : 'Загрузка документов пока не подключена')
+  }
   expect(screen.queryByRole('button', { name: button })).toBeNull()
   expect(calls.every(call => call.method === 'GET')).toBe(true)
 })
